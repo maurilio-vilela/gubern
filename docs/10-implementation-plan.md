@@ -63,7 +63,7 @@ permite consultá-los após reinício. Dispatch, shell e escrita em workspaces s
 - [x] Contrato de Runtime Adapter e adapter de processo `gubern.runtime.v1` com start/stream/status/cancel, NDJSON estrito e registro de sessão metadata-only.
 - [ ] Worker/vendor específico após spike de compatibilidade e autenticação; não há adapter Claude/OpenCode/Antigravity neste slice.
 - [x] Eventos normalizados, timeouts, cancelamento e captura de usage reportado pelo worker.
-- [ ] Relatório de execução com diff e artefatos.
+- [x] Relatório metadata-only de caminhos alterados, tamanhos e hashes de artefatos do worktree.
 
 O scheduler local apenas inspeciona a fila. O runner executa perfis estáticos; o adapter inicia um worker local instalado que implementa `gubern.runtime.v1`. Nenhum prompt, texto de saída ou argumento do worker é persistido no ledger/sessão. A tarefa permanece `queued`: resultado do worker não substitui gates nem revisão independente. Provider-specific runtime, egress controlado e dispatch multi-processo continuam pendentes.
 
@@ -74,7 +74,8 @@ resultado auditável sem tocar no checkout principal.
 - [x] Gate registry local: lint, tests, typecheck, build, security e checks específicos do workspace por perfil fixo.
 - Revisor independente e registro de findings.
 - Aprovação de merge/PR conforme policy; nenhum auto-merge em branch protegida sem regra.
-- Coleta de diff, testes e artefatos por tarefa.
+- [x] Inventário metadata-only de caminhos alterados, status Git, tamanhos e hashes por tarefa.
+- [ ] Revisão do conteúdo e findings estruturados por reviewer independente.
 
 **Aceite:** uma entrega só é elegível para integração quando todos os gates obrigatórios
 passarem e as findings impeditivas estiverem resolvidas.

@@ -24,7 +24,8 @@ runner e manter aprovação, revisão e integração como decisões separadas.
 - Registros em `.gubern/gate-checks/` e eventos do Event Ledger armazenam apenas metadados
   allowlisted. Saída bruta não é persistida.
 - Resultado de gate não altera lifecycle, aprovação, branch ou integração. Reviewer
-  independente e coleta de diff/artefatos são etapas futuras.
+  independente e verificação do conteúdo são etapas futuras; o relatório atual registra
+  somente metadados dos arquivos alterados.
 
 ## Consequências
 

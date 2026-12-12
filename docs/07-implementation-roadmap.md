@@ -30,7 +30,8 @@ estão suportadas pelo backend.
 - [x] Contrato de Runtime Adapter e adapter local de processo `gubern.runtime.v1` (start/stream/status/cancel), com frames NDJSON validados e persistência metadata-only.
 - [ ] Worker/vendor específico para Claude, OpenCode, Antigravity ou outro provider, após spike de compatibilidade, autenticação e política de egress.
 - [x] Eventos normalizados, timeout, cancelamento e captura de uso quando reportado pelo worker.
-- [ ] Relatório de diff/artefatos, reviewer independente e transição formal da tarefa seguem pendentes.
+- [x] Relatório metadata-only de caminhos alterados, tamanhos e hashes no worktree gerenciado.
+- [ ] Reviewer independente e transição formal da tarefa seguem pendentes.
 
 **Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees, lifecycle/fila, runner estático e contrato/adapter local NDJSON estão implementados. Um worker compatível deve ser instalado separadamente; integração com providers e dispatch durável permanecem pendentes.
 

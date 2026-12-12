@@ -42,8 +42,9 @@ início e resultado agregado com metadados allowlisted.
 
 Gates obrigatórios que não terminam com código zero resultam em check `failed` e exit code
 não-zero da CLI. Gates opcionais também são executados e registrados, mas não bloqueiam o
-resultado agregado. O relatório não coleta diff nem artefatos e ainda não existe registry de
-reviewers independentes; esses itens permanecem pendentes para completar P3.
+resultado agregado. A coleta separada de mudanças está descrita em
+[`docs/24-execution-reports.md`](24-execution-reports.md); ainda não existe registry de
+reviewers independentes.
 
 ## Limites
 

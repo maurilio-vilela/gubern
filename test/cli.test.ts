@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
@@ -355,6 +356,76 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
   assert.match(ledger, /task.worktree.created/);
   assert.match(ledger, /task.worktree.removed/);
+});
+
+test('report inventories managed worktree changes with hashes without persisting source contents', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Report isolated changes', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Report paths and hashes only',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const created = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], created.io), 0, created.output().stderr);
+  const worktreePath = created.output().stdout.split('\n').find((line) => line.startsWith('Diretório isolado: '))?.slice('Diretório isolado: '.length);
+  assert.ok(worktreePath);
+  const source = 'private source payload must not be copied';
+  await writeFile(join(worktreePath, 'README.md'), source);
+  await writeFile(join(worktreePath, 'result.txt'), 'reportable artifact metadata');
+
+  const reportRun = capture(root, env);
+  assert.equal(await runCli(['report', taskId], reportRun.io), 0, reportRun.output().stderr);
+  assert.match(reportRun.output().stdout, /Arquivos alterados: 2/);
+  const reportId = reportRun.output().stdout.match(/Relatório criado: ([0-9a-f-]+)/)?.[1];
+  assert.ok(reportId);
+  const recordPath = join(root, '.gubern', 'reports', reportId + '.json');
+  const raw = await readFile(recordPath, 'utf8');
+  const record = JSON.parse(raw) as {
+    files: Array<{path: string; kind: string; size_bytes: number; sha256: string | null}>;
+  };
+  assert.equal(raw.includes(source), false);
+  assert.deepEqual(record.files.map((item) => item.path).sort(), ['README.md', 'result.txt']);
+  const readme = record.files.find((item) => item.path === 'README.md');
+  assert.equal(readme?.sha256, createHash('sha256').update(source).digest('hex'));
+  assert.equal(readme?.size_bytes, Buffer.byteLength(source));
+  assert.equal((await stat(recordPath)).mode & 0o777, 0o600);
+
+  const show = capture(root, env);
+  assert.equal(await runCli(['report', 'show', reportId], show.io), 0, show.output().stderr);
+  assert.match(show.output().stdout, /"path": "result.txt"/);
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /task.report.created/);
+  assert.equal(ledger.includes('result.txt'), false);
+  assert.equal(ledger.includes(source), false);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
+});
+
+test('report blocks worktrees containing sensitive files and releases its task lock', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Block sensitive report', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Secrets are never inventoried',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const created = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], created.io), 0, created.output().stderr);
+  const worktreePath = created.output().stdout.split('\n').find((line) => line.startsWith('Diretório isolado: '))?.slice('Diretório isolado: '.length);
+  assert.ok(worktreePath);
+  await writeFile(join(worktreePath, '.env'), 'API_TOKEN=do-not-read');
+
+  const reportRun = capture(root, env);
+  assert.equal(await runCli(['report', taskId], reportRun.io), 1);
+  assert.match(reportRun.output().stderr, /potencialmente sensíveis/);
+  assert.equal(reportRun.output().stdout.includes('API_TOKEN'), false);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
 });
 
 test('worktree creation rejects plans whose configured workspace is not a Git repository', async (t) => {

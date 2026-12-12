@@ -14,3 +14,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0010 — Runner Linux com Bubblewrap e prlimit](ADR-0010-linux-sandboxed-command-runner.md)
 - [ADR-0011 — Protocolo NDJSON de Runtime Adapter local](ADR-0011-runtime-adapter-protocol.md)
 - [ADR-0012 — Registry local de quality gates](ADR-0012-local-quality-gate-registry.md)
+- [ADR-0013 — Relatórios locais de mudanças do worktree](ADR-0013-local-worktree-change-reports.md)

@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { createGateCheckId, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
+import { collectExecutionReport, executionReportFingerprint, readExecutionReport, saveExecutionReport } from './execution-report.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
@@ -54,6 +55,8 @@ const HELP = [
   '  runner run <task>        Run a fixed command profile in the task worktree',
   '  gate list                List configured deterministic quality gates',
   '  gate check <task>        Run workspace gates in the managed task worktree',
+  '  report <task>            Create a metadata-only worktree change report',
+  '  report show <report-id>  Show a stored change report',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -85,6 +88,7 @@ const HELP = [
   '  gubern runner doctor',
   '  gubern runner profiles',
   '  gubern gate list',
+  '  gubern report <task-id>',
   '  gubern runtime status <session-id>',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
@@ -721,6 +725,74 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   throw new GubernError('Uso inválido. Execute gubern gate list ou gate check <task-id>.');
 }
 
+async function reportCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const operation = args.positionals[0];
+  if (operation === 'show' && args.positionals.length === 2) {
+    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('report show aceita somente --config.');
+    const reportId = args.positionals[1]!;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reportId)) {
+      throw new GubernError('Report ID inválido.');
+    }
+    const record = await readExecutionReport(join(project.stateDirectory, 'reports', reportId + '.json'), project.stateDirectory);
+    io.stdout(JSON.stringify(record, null, 2) + '\n');
+    return;
+  }
+  if (operation && args.positionals.length === 1) {
+    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('report aceita somente --config.');
+    const taskId = operation;
+    const plan = await getTaskPlan(project.stateDirectory, taskId);
+    const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
+      item.task_id === taskId && item.workspace_id === plan.workspace_id);
+    if (!managed) throw new GubernError('Worktree gerenciado não encontrado para a tarefa ' + taskId + '.');
+    const stateRoot = await realpath(project.stateDirectory);
+    const expectedPath = join(stateRoot, 'worktrees', plan.workspace_id, taskId);
+    const worktreeInfo = await lstat(expectedPath);
+    if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink() || managed.worktree_path !== expectedPath) {
+      throw new GubernError('Worktree não corresponde ao diretório gerenciado esperado; relatório bloqueado.');
+    }
+    const worktreeReal = await realpath(expectedPath);
+    const worktreeRelative = relative(stateRoot, worktreeReal);
+    if (worktreeReal !== expectedPath || worktreeRelative === '..'
+      || worktreeRelative.startsWith('..' + sep) || isAbsolute(worktreeRelative)) {
+      throw new GubernError('Worktree resolve para fora do estado local; relatório bloqueado.');
+    }
+    const releaseLock = await acquireRunnerLock(project.stateDirectory, plan.workspace_id, taskId);
+    try {
+      const report = await collectExecutionReport({
+        task_id: taskId,
+        workspace_id: plan.workspace_id,
+        worktree_path: worktreeReal,
+        branch: managed.branch,
+        base_commit: managed.base_commit,
+      });
+      const reportPath = await saveExecutionReport(project.stateDirectory, report);
+      await appendLedgerEvent(project.stateDirectory, {
+        event_type: 'task.report.created',
+        workspace_id: plan.workspace_id,
+        correlation_id: taskId,
+        idempotency_key: 'task-report:' + report.report_id,
+        payload: {
+          report_id: report.report_id,
+          report_sha256: executionReportFingerprint(report),
+          changed_file_count: report.changed_file_count,
+          total_bytes: report.total_bytes,
+        },
+      });
+      io.stdout('Relatório criado: ' + report.report_id + '\n');
+      io.stdout('Arquivos alterados: ' + report.changed_file_count + ' | bytes inventariados: ' + report.total_bytes + '\n');
+      io.stdout('Evidência: ' + relative(project.projectRoot, reportPath).split(sep).join('/') + '\n');
+      io.stdout('O relatório contém caminhos, tamanhos e hashes; conteúdo dos arquivos não foi copiado.\n');
+    } finally {
+      await releaseLock().catch((error) => io.stderr('Aviso: lock runner não removido automaticamente: '
+        + (error instanceof Error ? error.message : String(error)) + '\n'));
+    }
+    return;
+  }
+  throw new GubernError('Uso inválido. Execute gubern report <task-id> ou report show <report-id>.');
+}
+
 async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
@@ -1237,6 +1309,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'task') { await manageTasks(args, io); return 0; }
     if (command === 'runner') { await runnerCommand(args, io); return 0; }
     if (command === 'gate') { await gateCommand(args, io); return 0; }
+    if (command === 'report') { await reportCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
