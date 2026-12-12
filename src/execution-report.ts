@@ -339,3 +339,14 @@ export async function readExecutionReport(path: string, stateDirectory: string):
 export function executionReportFingerprint(report: ExecutionReport): string {
   return createHash('sha256').update(JSON.stringify(report), 'utf8').digest('hex');
 }
+
+export function executionReportSnapshotFingerprint(report: ExecutionReport): string {
+  return createHash('sha256').update(JSON.stringify({
+    task_id: report.task_id,
+    workspace_id: report.workspace_id,
+    branch: report.branch,
+    base_commit: report.base_commit,
+    head_commit: report.head_commit,
+    files: report.files,
+  }), 'utf8').digest('hex');
+}

@@ -85,6 +85,7 @@ export interface RunnerSpawnDependencies {
   readonly stdin_data?: string;
   readonly on_stdout?: (chunk: Buffer) => void;
   readonly abort_signal?: AbortSignal;
+  readonly workspace_access?: 'read-write' | 'read-only';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -255,7 +256,7 @@ export async function getCurrentRealUidProcessCount(): Promise<number> {
   return count;
 }
 
-function baseSandboxArguments(worktreePath: string): string[] {
+function baseSandboxArguments(worktreePath: string, workspaceAccess: 'read-write' | 'read-only' = 'read-write'): string[] {
   return [
     '--die-with-parent',
     '--new-session',
@@ -282,7 +283,7 @@ function baseSandboxArguments(worktreePath: string): string[] {
     '--size', '134217728',
     '--tmpfs', '/tmp',
     '--dir', '/workspace',
-    '--bind', worktreePath, '/workspace',
+    workspaceAccess === 'read-only' ? '--ro-bind' : '--bind', worktreePath, '/workspace',
     '--chdir', '/workspace',
     '--setenv', 'HOME', '/tmp',
     '--setenv', 'TMPDIR', '/tmp',
@@ -291,10 +292,17 @@ function baseSandboxArguments(worktreePath: string): string[] {
   ];
 }
 
-export function buildSandboxArguments(worktreePath: string, profile: RunnerProfile): readonly string[] {
+export function buildSandboxArguments(
+  worktreePath: string,
+  profile: RunnerProfile,
+  workspaceAccess: 'read-write' | 'read-only' = 'read-write',
+): readonly string[] {
   if (!isAbsolute(worktreePath)) throw new Error('Worktree precisa ser um caminho absoluto.');
+  if (workspaceAccess !== 'read-write' && workspaceAccess !== 'read-only') {
+    throw new Error('Modo de acesso ao worktree inválido.');
+  }
   return [
-    ...baseSandboxArguments(worktreePath),
+    ...baseSandboxArguments(worktreePath, workspaceAccess),
     '--',
     profile.executable,
     ...profile.args,
@@ -443,7 +451,7 @@ export async function runSandboxedCommand(
     throw new Error('Worktree precisa ser um diretório real, sem link simbólico.');
   }
   await assertRunnerWorkspaceSafe(canonicalWorktree);
-  const sandboxArguments = buildSandboxArguments(canonicalWorktree, profile);
+  const sandboxArguments = buildSandboxArguments(canonicalWorktree, profile, dependencies.workspace_access);
   const processCountBaseline = await getCurrentRealUidProcessCount();
   const spawnProcess = dependencies.spawn_process ?? spawn;
   const child = spawnProcess(tools.prlimit_path, buildPrlimitArguments(

@@ -65,6 +65,9 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const gatesPath = join(root, '.gubern', 'gates.yaml');
   assert.equal(await readFile(gatesPath, 'utf8'), 'version: 1\ngates: []\n');
   assert.equal((await stat(gatesPath)).mode & 0o777, 0o600);
+  const reviewersPath = join(root, '.gubern', 'reviewers.yaml');
+  assert.equal(await readFile(reviewersPath, 'utf8'), 'version: 1\nreviewers: []\n');
+  assert.equal((await stat(reviewersPath)).mode & 0o777, 0o600);
   const runnerProfiles = capture(root);
   assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
   assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);
@@ -615,6 +618,39 @@ test('gate list shows workspace-scoped deterministic checks and gate check fails
   assert.equal(await runCli(['gate', 'check', taskId], check.io), 1);
   assert.match(check.output().stderr, /perfil runner não autorizado/);
   await assert.rejects(readdir(join(root, '.gubern', 'gate-checks')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('review list is local and review run fails closed when reviewer profile is not authorized', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Run isolated review', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Review does not edit the worktree',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queued = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queued.io), 0);
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  await writeFile(join(root, '.gubern', 'reviewers.yaml'), [
+    'version: 1', 'reviewers:', '  - id: independent-reviewer', '    workspace_id: firmvs',
+    '    profile_id: unauthorized-reviewer', '',
+  ].join('\n'), { mode: 0o600 });
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['review', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /independent-reviewer\s+firmvs\s+unauthorized-reviewer/);
+  const review = capture(root, env);
+  assert.equal(await runCli([
+    'review', 'run', taskId, '--reviewer', 'independent-reviewer',
+    '--report', '123e4567-e89b-42d3-a456-426614174111',
+  ], review.io), 1);
+  assert.match(review.output().stderr, /Perfil runner do reviewer não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'reviews')));
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });
 

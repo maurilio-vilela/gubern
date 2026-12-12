@@ -13,20 +13,21 @@ incremento que altera status, dependências ou critérios de aceite.
 
 ## Status atual
 
-**Fase:** P2 — execução isolada, com gates locais e relatórios metadata-only adicionados.
+**Fase:** P3 — gates locais, relatórios metadata-only e adapter local de revisão independente.
 
 | Fatia | Estado | Evidência |
 |---|---|---|
 | GUB-009 quality gate registry | Implementado localmente | `gubern gate list/check`, perfis estáticos, lock compartilhado e registros metadata-only |
 | Relatório do worktree | Implementado localmente | `gubern report/show`, caminhos, status Git, tamanhos e SHA-256 sem copiar conteúdo |
-| GUB-010 revisão independente | Próximo | Identidade/processo de reviewer separado, worktree em somente leitura e findings estruturados |
+| GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados |
 | Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |
 | Worker de provider | Pendente | Requer spike de compatibilidade, autenticação suportada e egress mediado |
 
-Os resultados de gates e relatórios não autorizam merge, não mudam o estado da tarefa e não
-substituem revisão do conteúdo. O limite aprovado para GUB-010 é: reviewer separado do
-executor, acesso somente de leitura ao diff/worktree, findings estruturados e nenhuma
-permissão de edição, aprovação de integração ou transição de tarefa.
+Os resultados de gates, relatórios e revisão não autorizam merge e não mudam o estado da
+tarefa. O adapter de GUB-010 está implementado, mas ainda não há worker reviewer auditado
+nem identidade de provider autenticada. O limite é: processo separado do executor, acesso
+somente de leitura ao worktree, findings estruturados e nenhuma permissão de edição,
+aprovação de integração ou transição de tarefa.
 
 ## Planejamento de cada fatia
 
@@ -50,7 +51,9 @@ Ao concluir:
 
 ## Estado local e dados
 
-`.gubern/` é ignorado pelo Git e pode conter planos, locks, resultados e relatórios locais.
+`.Codex/` e `.gubern/` são ignorados pelo Git. `.Codex/worktrees/` guarda worktrees locais
+persistentes; `.Codex/skills/` e `.Codex/agents/` guardam material local do projeto. Nunca
+use `/tmp` para worktrees. `.gubern/` pode conter planos, locks, resultados e relatórios locais.
 Não inclua sua configuração privada em commits. Os exemplos versionados em `config/` não
 devem conter paths pessoais, credenciais ou dados de clientes. A ausência de um arquivo
 local de configuração deve falhar de forma clara; não invente caminhos de workspace.

@@ -72,10 +72,11 @@ resultado auditável sem tocar no checkout principal.
 
 ### P3 — Quality Gates e integração Git
 - [x] Gate registry local: lint, tests, typecheck, build, security e checks específicos do workspace por perfil fixo.
-- Revisor independente e registro de findings.
+- [x] Adapter local de reviewer e registro privado de findings estruturados, em processo separado e sandbox somente leitura.
+- [ ] Worker reviewer auditado com identidade/provider independente e enforcement de findings na integração.
 - Aprovação de merge/PR conforme policy; nenhum auto-merge em branch protegida sem regra.
 - [x] Inventário metadata-only de caminhos alterados, status Git, tamanhos e hashes por tarefa.
-- [ ] Revisão do conteúdo e findings estruturados por reviewer independente.
+- [x] Protocolo local para revisão de conteúdo e findings estruturados por reviewer independente.
 
 **Aceite:** uma entrega só é elegível para integração quando todos os gates obrigatórios
 passarem e as findings impeditivas estiverem resolvidas.

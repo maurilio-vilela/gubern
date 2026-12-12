@@ -71,6 +71,16 @@ test('sandbox arguments disable network, keep system files read-only and bind on
   assert.equal(args.at(-1), '--version');
 });
 
+test('reviewer sandbox mounts the task worktree read-only', () => {
+  const args = buildSandboxArguments('/state/worktrees/firmvs/task_example', profile(), 'read-only');
+  assert.ok(args.some((value, index) => value === '--ro-bind'
+    && args[index + 1] === '/state/worktrees/firmvs/task_example'
+    && args[index + 2] === '/workspace'));
+  assert.equal(args.some((value, index) => value === '--bind'
+    && args[index + 1] === '/state/worktrees/firmvs/task_example'), false);
+  assert.ok(args.includes('--unshare-net'));
+});
+
 test('runner security scan allows example env templates but blocks real environment files and key material', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gubern-runner-sensitive-'));
   t.after(async () => rm(root, { recursive: true, force: true }));

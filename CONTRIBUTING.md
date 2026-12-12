@@ -29,8 +29,9 @@ documents. The project does not currently define a separate formatter or linter 
 - Use the backlog in `docs/11-initial-backlog.md` and phase criteria in
   `docs/07-implementation-roadmap.md` to scope work. Every task needs an owner, bounded
   write set, acceptance criteria, risk and relevant checks.
-- Keep task changes isolated in a dedicated branch and Git worktree. Never share a writable
-  worktree between concurrent executors.
+- Keep task changes isolated in a dedicated branch and Git worktree under
+  `.Codex/worktrees/`. Never use `/tmp` for worktrees and never share a writable worktree
+  between concurrent executors.
 - Add or update tests for behavior changes. Keep local runtime state, generated output and
   credentials out of commits.
 - Create a commit only after checks pass. Report the commit, changed files, checks, security
@@ -43,3 +44,11 @@ access, copy provider sessions, or place `.env`, tokens, private keys or custome
 repository. Production, external, destructive, financial and access-control changes require
 human approval for the exact action. See `docs/04-security-autonomy.md` and the accepted
 ADRs for the full policy.
+
+## Persistent local workspace
+
+This repository uses the ignored `.Codex/` directory for project-local development support:
+Git worktrees go under `.Codex/worktrees/`, local skills under `.Codex/skills/`, and local
+agent definitions under `.Codex/agents/`. Never use `/tmp` for worktree storage. Keep shared
+rules in the tracked root `AGENTS.md` and this guide; do not put secrets or provider sessions
+in `.Codex/`.

@@ -31,13 +31,15 @@ estão suportadas pelo backend.
 - [ ] Worker/vendor específico para Claude, OpenCode, Antigravity ou outro provider, após spike de compatibilidade, autenticação e política de egress.
 - [x] Eventos normalizados, timeout, cancelamento e captura de uso quando reportado pelo worker.
 - [x] Relatório metadata-only de caminhos alterados, tamanhos e hashes no worktree gerenciado.
-- [ ] Reviewer independente e transição formal da tarefa seguem pendentes.
+- [x] Adapter local de reviewer separado, worktree somente leitura, findings estruturados e resultado sem autoridade de lifecycle.
+- [ ] Worker reviewer auditado com identidade/provider separada e transição formal da tarefa seguem pendentes.
 
 **Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees, lifecycle/fila, runner estático e contrato/adapter local NDJSON estão implementados. Um worker compatível deve ser instalado separadamente; integração com providers e dispatch durável permanecem pendentes.
 
 ## Fase 3 — Integração e Quality Gates
 - [x] Gate registry local com perfis estáticos, execução sandboxed e evidência metadata-only.
-- [ ] Reviewer independente e findings estruturados.
+- [x] Protocolo/adapter local de reviewer e findings estruturados, sem permissão de escrita ou aprovação.
+- [ ] Configurar worker reviewer com identidade independente; bloquear integração por findings impeditivas.
 - Integração de branches e PRs sob política.
 - Evidências, relatórios e auditoria append-only.
 
