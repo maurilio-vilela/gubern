@@ -19,6 +19,11 @@ import {
   saveRunnerRunRecord,
   type RunnerRunRecord,
 } from './sandbox-runner.js';
+import {
+  SandboxedNdjsonRuntimeAdapter,
+  readRuntimeSessionRecord,
+  type RuntimeAgentTask,
+} from './runtime-adapter.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -45,7 +50,9 @@ const HELP = [
   '  task scheduler           Inspect eligible and dependency-blocked queued tasks',
   '  runner doctor            Verify Linux sandbox and resource-limit prerequisites',
   '  runner profiles          List locally authorized static command profiles',
-  '  runner run <task>        Run a profile in the task worktree (requires --profile)',
+  '  runner run <task>        Run a fixed command profile in the task worktree',
+  '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
+  '  runtime status <session> Show a persisted Runtime Session record',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -56,7 +63,7 @@ const HELP = [
   '  --constraint <text>     Constraint for the plan (repeatable)',
   '  --context-ref <ref>     Allowed context reference (repeatable)',
   '  --depends-on <task-id>  Task dependency (repeatable; same workspace only)',
-  '  --profile <id>          Fixed local runner profile (runner run only)',
+  '  --profile <id>          Fixed local profile (runner/runtime run only)',
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --limit <number>        Maximum events returned by ledger list (default: 20; max: 200)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
@@ -74,11 +81,12 @@ const HELP = [
   '  gubern task scheduler',
   '  gubern runner doctor',
   '  gubern runner profiles',
+  '  gubern runtime status <session-id>',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
-  'The runner executes only fixed profiles inside a Linux sandbox; it does not dispatch agents or accept shell commands from task input.',
+  'The runner executes only fixed profiles inside a Linux sandbox; the runtime adapter accepts only the versioned gubern.runtime.v1 NDJSON protocol and does not grant host credentials or network access.',
 ].join('\n') + '\n';
 
 class GubernError extends Error {
@@ -576,6 +584,166 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   throw new GubernError('Uso inválido. Execute gubern runner doctor, profiles ou run <task-id> --profile <id>.');
 }
 
+async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const operation = args.positionals[0];
+
+  if (operation === 'status' && args.positionals.length === 2) {
+    if (args.options.size > (args.options.has('config') ? 1 : 0)) {
+      throw new GubernError('runtime status aceita somente --config.');
+    }
+    const record = await readRuntimeSessionRecord(project.stateDirectory, args.positionals[1]!);
+    io.stdout(JSON.stringify(record, null, 2) + '\n');
+    return;
+  }
+
+  if (operation === 'run' && args.positionals.length === 2) {
+    for (const key of args.options.keys()) {
+      if (!['config', 'profile'].includes(key)) throw new GubernError('A opção --' + key + ' não é permitida em runtime run.');
+    }
+    const taskId = args.positionals[1]!;
+    const profileId = requireText(option(args, 'profile'), '--profile');
+    const plan = await getTaskPlan(project.stateDirectory, taskId);
+    if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de iniciar um runtime de agente.');
+    const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
+    if (!scheduled?.eligible) {
+      throw new GubernError('Tarefa bloqueada por dependências: ' + (scheduled?.blocked_by.join(', ') ?? 'não elegível') + '.');
+    }
+
+    if (typeof plan.objective !== 'string' || !plan.objective.trim()
+      || !['L0', 'L1', 'L2', 'L3', 'L4'].includes(String(plan.risk_level))
+      || !Array.isArray(plan.acceptance_criteria) || plan.acceptance_criteria.length === 0) {
+      throw new GubernError('Task Envelope persistido não possui objetivo, risco ou critérios de aceite válidos.');
+    }
+    const budget = isRecord(plan.budget) ? plan.budget : {};
+    const maxRuntime = typeof budget.max_runtime_seconds === 'number'
+      && Number.isSafeInteger(budget.max_runtime_seconds) && budget.max_runtime_seconds > 0
+      ? Math.min(budget.max_runtime_seconds, 3600) : 1800;
+    const currency = typeof budget.currency === 'string' && /^[A-Z]{3}$/.test(budget.currency)
+      ? budget.currency : 'BRL';
+    const maxCost = typeof budget.max_estimated_cost === 'number' && Number.isFinite(budget.max_estimated_cost)
+      && budget.max_estimated_cost >= 0 ? budget.max_estimated_cost : 0;
+    const toStringArray = (value: unknown, label: string): string[] => {
+      if (value === undefined) return [];
+      if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+        throw new GubernError(label + ' precisa ser uma lista de textos.');
+      }
+      return value as string[];
+    };
+    const runtimeTask: RuntimeAgentTask = {
+      task_id: plan.task_id,
+      workspace_id: plan.workspace_id,
+      objective: plan.objective,
+      constraints: toStringArray(plan.constraints, 'constraints'),
+      context_refs: toStringArray(plan.context_refs, 'context_refs'),
+      acceptance_criteria: toStringArray(plan.acceptance_criteria, 'acceptance_criteria'),
+      risk_level: plan.risk_level as RuntimeAgentTask['risk_level'],
+      budget: {
+        max_estimated_cost: maxCost,
+        currency,
+        max_runtime_seconds: maxRuntime,
+      },
+    };
+
+    const profiles = await loadRunnerProfiles(project.stateDirectory);
+    const configuredProfile = profiles.find((item) => item.id === profileId);
+    if (!configuredProfile) throw new GubernError('Perfil runtime não autorizado: ' + profileId + '. Consulte gubern runner profiles.');
+    const timeout = Math.min(configuredProfile.timeout_seconds, runtimeTask.budget.max_runtime_seconds);
+    const profile = {
+      ...configuredProfile,
+      timeout_seconds: timeout,
+      cpu_seconds: Math.min(configuredProfile.cpu_seconds, timeout),
+    };
+
+    const stateRoot = await realpath(project.stateDirectory);
+    const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
+      item.task_id === taskId && item.workspace_id === plan.workspace_id);
+    if (!managed) throw new GubernError('Worktree gerenciado não encontrado. Execute gubern worktree create ' + taskId + '.');
+    const expectedPath = join(stateRoot, 'worktrees', plan.workspace_id, taskId);
+    const worktreeInfo = await lstat(expectedPath);
+    if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink() || managed.worktree_path !== expectedPath) {
+      throw new GubernError('Worktree não corresponde ao diretório gerenciado esperado; runtime bloqueado.');
+    }
+    const worktreeReal = await realpath(expectedPath);
+    const worktreeRelative = relative(stateRoot, worktreeReal);
+    if (worktreeReal !== expectedPath || worktreeRelative === '..'
+      || worktreeRelative.startsWith('..' + sep) || isAbsolute(worktreeRelative)) {
+      throw new GubernError('Worktree resolve para fora do estado local; runtime bloqueado.');
+    }
+
+    const adapter = new SandboxedNdjsonRuntimeAdapter();
+    const handle = await adapter.start({
+      state_directory: project.stateDirectory,
+      worktree_path: worktreeReal,
+      profile,
+      task: runtimeTask,
+    });
+    await recordLocalEvent(project, {
+      event_type: 'task.runtime.session.started',
+      workspace_id: plan.workspace_id,
+      correlation_id: taskId,
+      idempotency_key: 'runtime:start:' + handle.session_id,
+      payload: {
+        session_id: handle.session_id,
+        profile_id: profile.id,
+        protocol_version: 1,
+        command_sha256: runnerCommandFingerprint(profile),
+        timeout_seconds: profile.timeout_seconds,
+      },
+    }, io);
+    io.stdout('Runtime Session: ' + handle.session_id + ' | tarefa: ' + taskId + '\n');
+    io.stdout('Protocolo: gubern.runtime.v1 | perfil: ' + profile.id + '\n');
+
+    for await (const event of adapter.stream(handle)) {
+      if (event.type === 'text_delta') io.stdout(event.text);
+      else if (event.type === 'tool') io.stderr('[tool] ' + event.name + ' — ' + event.status + '\n');
+      else if (event.type === 'result') {
+        io.stdout('\nResultado do agente: ' + event.result.status + '\n');
+        io.stdout(event.result.summary + '\n');
+        if (event.result.files_changed?.length) {
+          io.stdout('Arquivos informados: ' + event.result.files_changed.length + '\n');
+        }
+        if (event.result.checks.length) {
+          io.stdout('Checks reportados: ' + event.result.checks.length
+            + ' | aprovados: ' + event.result.checks.filter((item) => item.status === 'passed').length + '\n');
+        }
+      }
+    }
+
+    const record = await adapter.status(handle);
+    await recordLocalEvent(project, {
+      event_type: 'task.runtime.session.finished',
+      workspace_id: plan.workspace_id,
+      correlation_id: taskId,
+      idempotency_key: 'runtime:finish:' + handle.session_id,
+      payload: {
+        session_id: handle.session_id,
+        profile_id: profile.id,
+        runtime_status: record.status,
+        duration_ms: record.duration_ms ?? 0,
+        exit_code: record.exit_code ?? null,
+        ...(record.runner_status === undefined ? {} : { runner_status: record.runner_status }),
+        ...(record.result_status === undefined ? {} : { result_status: record.result_status }),
+        ...(record.input_tokens === undefined ? {} : { input_units: record.input_tokens }),
+        ...(record.output_tokens === undefined ? {} : { output_units: record.output_tokens }),
+        ...(record.estimated_cost === undefined ? {} : { estimated_cost: record.estimated_cost }),
+        ...(record.currency === undefined ? {} : { currency: record.currency }),
+      },
+    }, io);
+    io.stdout('\nSessão: ' + record.status + ' | duração: ' + (record.duration_ms ?? 0) + ' ms\n');
+    io.stdout('Registro: .gubern/runtime-sessions/' + handle.session_id + '.json\n');
+    io.stdout('A tarefa permanece queued; resultado do agente não substitui gates nem revisão independente.\n');
+    if (record.status !== 'succeeded') {
+      throw new GubernError('Runtime terminou com estado ' + record.status + '.');
+    }
+
+    return;
+  }
+
+  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id> ou status <session-id>.');
+}
+
 async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
@@ -931,6 +1099,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'worktree') { await manageWorktree(args, io); return 0; }
     if (command === 'task') { await manageTasks(args, io); return 0; }
     if (command === 'runner') { await runnerCommand(args, io); return 0; }
+    if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {

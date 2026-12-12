@@ -1,0 +1,14 @@
+version: 1
+# Copie apenas depois de instalar e auditar um worker que implemente gubern.runtime.v1.
+# O executável precisa estar em /usr, /bin ou /sbin, pois o sandbox não monta diretórios de usuário.
+# Não inclua tokens, cookies, chaves ou segredos nos args.
+profiles:
+  - id: local-agent-bridge
+    executable: /usr/local/bin/gubern-agent-bridge
+    args: ["--protocol", "gubern.runtime.v1"]
+    timeout_seconds: 1800
+    cpu_seconds: 1200
+    memory_mb: 4096
+    process_limit: 64
+    file_size_mb: 512
+    max_output_bytes: 1048576

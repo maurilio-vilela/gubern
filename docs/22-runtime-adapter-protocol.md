@@ -1,0 +1,148 @@
+# 22 — Protocolo Runtime Adapter local (gubern.runtime.v1)
+
+## Escopo
+
+Este slice entrega a interface de ciclo de vida do runtime e um adapter local de processo:
+`SandboxedNdjsonRuntimeAdapter`. Ele inicia um executável fixo autorizado pelo registry
+privado do runner, envia um Task Envelope limitado por stdin e recebe eventos JSON Lines
+(NDJSON) pela stdout.
+
+O adapter não é um worker de IA e não instala Claude Code, OpenCode, Antigravity ou outro
+provider. É a ponte de protocolo entre o GUBERN e um worker local instalado separadamente.
+O worker precisa ser explicitamente cadastrado em `.gubern/runner-profiles.yaml`.
+
+## Limites de segurança
+
+- O adapter valida que o caminho corresponde ao worktree gerenciado exato da tarefa e possui
+  metadados do Worktree Manager; diretórios arbitrários do host são recusados.
+- O adapter recarrega o registry privado, verifica executável/args e impede ampliar qualquer
+  limite do perfil autorizado. O timeout/CPU também são limitados pelo budget da tarefa.
+- O adapter próprio executa o probe de Bubblewrap + `prlimit` e usa somente os binários
+  descobertos por esse probe; o chamador não escolhe caminhos de ferramentas do sandbox.
+- O processo é executado pelo Bubblewrap + `prlimit` existente: worktree gravável, filesystem
+  de sistema somente leitura, rede isolada, ambiente limpo, limites de recursos e timeout.
+- O worker recebe apenas o envelope da tarefa e o caminho de trabalho interno `/workspace`.
+  O caminho absoluto do host, os tokens do processo GUBERN, cookies, sessões locais e
+  variáveis de ambiente do usuário não são enviados.
+- A rede do sandbox continua desativada. Um worker que dependa de API/modelo remoto não
+  funcionará neste slice. Egress mediado por proxy/conector, grants e credenciais de serviço
+  serão tratados no Connector Manager; não habilite rede irrestrita para contornar isso.
+- Um perfil declara executável e argumentos fixos. Não há comando, argumento ou variável de
+  ambiente dinâmicos provenientes do prompt ou do Task Envelope.
+- O worker pode escrever somente dentro do worktree montado em `/workspace`.
+- Texto, prompts, argumentos, tool inputs e stdout/stderr brutos não são persistidos na
+  sessão nem no Event Ledger. O terminal pode exibir os deltas que o worker envia.
+- `result.status = succeeded` encerra somente a sessão. A tarefa permanece `queued`; gates,
+  revisão independente e transição de tarefa continuam separados.
+
+## Configurar um worker local
+
+Instale primeiro um executável compatível em um caminho de sistema coberto pelo sandbox
+(`/usr`, `/bin` ou `/sbin`). Depois crie `.gubern/runner-profiles.yaml` com base no exemplo:
+
+```bash
+cp config/runtime-worker-profile.example.yaml .gubern/runner-profiles.yaml
+chmod 600 .gubern/runner-profiles.yaml
+gubern runner profiles
+```
+
+O exemplo aponta para `/usr/local/bin/gubern-agent-bridge`, que **não é distribuído neste
+repositório**. Substitua pelo worker local que você instalou e auditou. O caminho deve
+existir, ser executável e estar nas raízes de sistema permitidas. Não adicione segredos aos
+argumentos do perfil.
+
+## Executar e consultar sessão
+
+```bash
+gubern runtime run <task-id> --profile local-agent-bridge
+gubern runtime status <session-id>
+```
+
+A tarefa precisa estar `queued`, elegível no DAG e possuir worktree gerenciado. A CLI
+mantém o lock exclusivo durante a sessão. Ctrl+C solicita cancelamento do processo e o
+sandbox envia SIGTERM/SIGKILL ao grupo. A API do adapter também expõe `start`, `stream`,
+`status` e `cancel` para integração posterior com um worker/control plane.
+
+Os registros ficam em `.gubern/runtime-sessions/<session-id>.json`, com ID, tarefa,
+workspace, perfil, hash do comando, status, timestamps, duração, exit code e métricas de uso
+reportadas. `max_estimated_cost` é transmitido ao worker como teto declarado, mas não existe
+interceptação de billing nem verificação independente de custo neste slice; as métricas são
+informadas pelo próprio worker. O sandbox não tem rede, então providers remotos não podem ser
+usados até existir egress mediado pelo Connector Manager. Os registros não contêm objetivo,
+summary, texto, diffs, arquivos, tool arguments ou conteúdo do worker.
+
+## Request enviado ao worker
+
+O processo recebe uma linha JSON no stdin e o canal é fechado logo depois:
+
+```json
+{
+  "protocol": "gubern.runtime.v1",
+  "type": "start",
+  "session_id": "7e2c0b8a-23e5-4bb9-aaf5-e7a31d2c9f65",
+  "task": {
+    "task_id": "task_8f87113b-43cc-45ad-9fe5-6af8f14f2c31",
+    "workspace_id": "firmvs",
+    "objective": "Implement the approved task",
+    "constraints": [],
+    "context_refs": ["AGENTS.md"],
+    "acceptance_criteria": ["The change is tested"],
+    "risk_level": "L1",
+    "budget": {
+      "max_estimated_cost": 0,
+      "currency": "BRL",
+      "max_runtime_seconds": 900
+    },
+    "working_directory": "/workspace"
+  }
+}
+```
+
+O worker não deve tentar ler o stdin como shell, nem inferir permissões que não constam no
+envelope. O valor `working_directory` é o caminho dentro do sandbox, nunca o host path.
+
+## Eventos enviados pelo worker
+
+Cada evento é uma linha JSON terminada em newline. Frames aceitos:
+
+```json
+{"type":"status","status":"running"}
+{"type":"text_delta","text":"Inspecting the assigned worktree..."}
+{"type":"tool","name":"read_file","status":"completed"}
+{"type":"usage","usage":{"input_tokens":1200,"output_tokens":300,"runtime_seconds":12}}
+{"type":"result","result":{"task_id":"task_UUID","status":"succeeded","summary":"Implemented the change.","checks":[],"artifacts":[],"usage":{"input_tokens":1200,"output_tokens":300}}}
+```
+
+- `status`: `starting`, `running` ou `waiting`.
+- `text_delta`: trecho de texto limitado a 16 KiB.
+- `tool`: nome e estado (`started`, `completed`, `failed`); argumentos de ferramenta não são aceitos.
+- `usage`: tokens, custo estimado, moeda e runtime quando o provider os reportar.
+- `result`: objeto compatível com `contracts/agent-result.schema.json`, com mesmo `task_id`
+  do request. Caminhos de arquivos e artifacts devem ser relativos ao worktree e não podem
+  conter segmentos `..`, caminhos absolutos ou separadores Windows.
+
+O parser impõe 64 KiB por frame, limite de eventos, campos estritos e teto total de saída
+definido pelo perfil. Frame inválido, resultado duplicado, tarefa divergente ou ausência de
+resultado final tornam a sessão `protocol_error`/falha. O adapter não considera um código
+zero sem evento `result` como sucesso.
+
+## Estados e auditoria
+
+Estados da sessão: `starting`, `running`, `waiting`, `succeeded`, `failed`, `blocked`,
+`needs_approval`, `cancelled`, `timed_out`, `output_limit`, `spawn_error` e
+`protocol_error`.
+
+O Event Ledger registra apenas `task.runtime.session.started` e `task.runtime.session.finished`, com session ID, profile ID, hash do comando, status, duração, exit
+code e uso reportado. O registro de sessão local usa permissão `0600`.
+
+## O que continua pendente
+
+- Worker compatível fornecido pelo GUBERN ou integração de um provider específico (Claude,
+  OpenCode, Antigravity etc.) após validar a interface atual, autenticação e licença.
+- Connector Manager, vault, grants, egress proxy/allowlist, credenciais de serviço e budget
+  real por provider.
+- Worker/daemon durável capaz de reconectar a sessões após reinício do processo CLI.
+- Coleta e verificação independente de diff, gates determinísticos, reviewer e transição
+  formal da tarefa para `completed`.
+
+Este adapter é uma fundação de protocolo local, não uma alegação de suporte a um vendor.

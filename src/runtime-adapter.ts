@@ -1,0 +1,773 @@
+import { randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { listManagedWorktrees } from './worktree-manager.js';
+import { StringDecoder } from 'node:string_decoder';
+import {
+  acquireRunnerLock,
+  loadRunnerProfiles,
+  probeSandboxTools,
+  runnerCommandFingerprint,
+  runSandboxedCommand,
+  type RunnerProfile,
+  type RunnerResult,
+  type RunnerResultStatus,
+  type SandboxProbe,
+  type SandboxTools,
+} from './sandbox-runner.js';
+
+export const GUBERN_RUNTIME_PROTOCOL = 'gubern.runtime.v1' as const;
+const MAX_PROTOCOL_LINE_BYTES = 64 * 1024;
+const MAX_SESSION_RECORD_BYTES = 64 * 1024;
+const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type AgentResultStatus = 'succeeded' | 'failed' | 'blocked' | 'cancelled' | 'needs_approval';
+export type RuntimeSessionStatus =
+  | 'starting' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'blocked' | 'needs_approval'
+  | 'cancelled' | 'timed_out' | 'output_limit' | 'spawn_error' | 'protocol_error';
+
+export interface RuntimeAgentTask {
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly objective: string;
+  readonly constraints: readonly string[];
+  readonly context_refs: readonly string[];
+  readonly acceptance_criteria: readonly string[];
+  readonly risk_level: 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
+  readonly budget: {
+    readonly max_estimated_cost: number;
+    readonly currency: string;
+    readonly max_runtime_seconds: number;
+  };
+}
+
+export interface AgentUsage {
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  readonly estimated_cost?: number;
+  readonly currency?: string;
+  readonly runtime_seconds?: number;
+}
+
+export interface AgentCheck {
+  readonly name: string;
+  readonly status: 'passed' | 'failed' | 'skipped' | 'blocked';
+  readonly details?: string;
+}
+
+export interface AgentArtifact {
+  readonly kind: string;
+  readonly uri: string;
+  readonly sha256?: string;
+}
+
+export interface AgentResult {
+  readonly task_id: string;
+  readonly status: AgentResultStatus;
+  readonly summary: string;
+  readonly files_changed?: readonly string[];
+  readonly checks: readonly AgentCheck[];
+  readonly artifacts: readonly AgentArtifact[];
+  readonly usage: AgentUsage;
+  readonly approval_request_id?: string | null;
+}
+
+export type RuntimeEvent =
+  | { readonly type: 'status'; readonly status: 'starting' | 'running' | 'waiting' }
+  | { readonly type: 'text_delta'; readonly text: string }
+  | { readonly type: 'tool'; readonly name: string; readonly status: 'started' | 'completed' | 'failed' }
+  | { readonly type: 'usage'; readonly usage: AgentUsage }
+  | { readonly type: 'result'; readonly result: AgentResult }
+  | { readonly type: 'session_end'; readonly status: RuntimeSessionStatus; readonly duration_ms: number; readonly exit_code: number | null };
+
+export interface RuntimeSessionHandle {
+  readonly session_id: string;
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly profile_id: string;
+  readonly started_at: string;
+}
+
+export interface RuntimeSessionRecord {
+  readonly schema_version: 1;
+  readonly protocol: typeof GUBERN_RUNTIME_PROTOCOL;
+  readonly session_id: string;
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly profile_id: string;
+  readonly command_sha256: string;
+  readonly status: RuntimeSessionStatus;
+  readonly started_at: string;
+  readonly finished_at?: string;
+  readonly duration_ms?: number;
+  readonly exit_code?: number | null;
+  readonly runner_status?: RunnerResultStatus;
+  readonly result_status?: AgentResultStatus;
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  readonly estimated_cost?: number;
+  readonly currency?: string;
+  readonly runtime_seconds?: number;
+}
+
+export interface RuntimeStartOptions {
+  readonly state_directory: string;
+  readonly worktree_path: string;
+  readonly profile: RunnerProfile;
+  readonly task: RuntimeAgentTask;
+}
+
+export interface RuntimeAdapter {
+  start(options: RuntimeStartOptions): Promise<RuntimeSessionHandle>;
+  stream(handle: RuntimeSessionHandle): AsyncIterable<RuntimeEvent>;
+  status(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord>;
+  cancel(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord>;
+}
+
+export interface RuntimeExecutionOptions extends RuntimeStartOptions {
+  readonly sandbox_tools: SandboxTools;
+}
+
+export interface RuntimeExecutionHost {
+  execute(
+    options: RuntimeExecutionOptions,
+    requestLine: string,
+    signal: AbortSignal,
+    onStdout: (chunk: Buffer) => void,
+  ): Promise<RunnerResult>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+  const set = new Set(allowed);
+  return Object.keys(value).every((key) => set.has(key));
+}
+
+function validText(value: unknown, maxLength: number): value is string {
+  return typeof value === 'string' && value.length <= maxLength && !value.includes('\u0000');
+}
+
+function validNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function validateUsage(value: unknown): AgentUsage {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['input_tokens', 'output_tokens', 'estimated_cost', 'currency', 'runtime_seconds'])) {
+    throw new Error('Objeto usage inválido no protocolo gubern.runtime.v1.');
+  }
+  const result: {
+    input_tokens?: number; output_tokens?: number; estimated_cost?: number;
+    currency?: string; runtime_seconds?: number;
+  } = {};
+  for (const key of ['input_tokens', 'output_tokens', 'runtime_seconds'] as const) {
+    const candidate = value[key];
+    if (candidate !== undefined) {
+      if (!Number.isSafeInteger(candidate) || !validNumber(candidate)) {
+        throw new Error('Métrica inteira inválida no objeto usage.');
+      }
+      result[key] = candidate;
+    }
+  }
+  if (value.estimated_cost !== undefined) {
+    if (!validNumber(value.estimated_cost)) throw new Error('estimated_cost inválido no objeto usage.');
+    result.estimated_cost = value.estimated_cost;
+  }
+  if (value.currency !== undefined) {
+    if (typeof value.currency !== 'string' || !/^[A-Z]{3}$/.test(value.currency)) {
+      throw new Error('currency inválida no objeto usage.');
+    }
+    result.currency = value.currency;
+  }
+  return result;
+}
+
+function safeWorkspacePath(value: unknown, label: string): value is string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 1024
+    || value.startsWith('/') || value.includes('\\') || value.includes('\u0000')) return false;
+  const normalized = value.endsWith('/') ? value.slice(0, -1) : value;
+  const segments = normalized.split('/');
+  return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+    && !/^[A-Za-z]:/.test(normalized);
+}
+
+function validateAgentResult(value: unknown, expectedTaskId: string): AgentResult {
+  if (!isRecord(value)
+    || !hasOnlyKeys(value, ['task_id', 'status', 'summary', 'files_changed', 'checks', 'artifacts', 'usage', 'approval_request_id'])
+    || value.task_id !== expectedTaskId
+    || !['succeeded', 'failed', 'blocked', 'cancelled', 'needs_approval'].includes(String(value.status))
+    || !validText(value.summary, 4096)
+    || !Array.isArray(value.checks) || value.checks.length > 256
+    || !Array.isArray(value.artifacts) || value.artifacts.length > 256) {
+    throw new Error('Resultado do agente inválido ou não corresponde à tarefa.');
+  }
+  let filesChanged: string[] | undefined;
+  if (value.files_changed !== undefined) {
+    if (!Array.isArray(value.files_changed) || value.files_changed.length > 500
+      || value.files_changed.some((path) => !safeWorkspacePath(path, 'files_changed'))) {
+      throw new Error('files_changed contém caminho inválido.');
+    }
+    filesChanged = [...value.files_changed] as string[];
+  }
+  const checks = value.checks.map((item) => {
+    if (!isRecord(item) || !hasOnlyKeys(item, ['name', 'status', 'details'])
+      || !validText(item.name, 128)
+      || !['passed', 'failed', 'skipped', 'blocked'].includes(String(item.status))
+      || (item.details !== undefined && !validText(item.details, 2048))) {
+      throw new Error('Check inválido no resultado do agente.');
+    }
+    return {
+      name: item.name,
+      status: item.status as AgentCheck['status'],
+      ...(item.details === undefined ? {} : { details: item.details as string }),
+    };
+  });
+  const artifacts = value.artifacts.map((item) => {
+    if (!isRecord(item) || !hasOnlyKeys(item, ['kind', 'uri', 'sha256'])
+      || !validText(item.kind, 64) || !safeWorkspacePath(item.uri, 'artifact uri')
+      || (item.sha256 !== undefined && (typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(item.sha256)))) {
+      throw new Error('Artifact inválido no resultado do agente.');
+    }
+    return {
+      kind: item.kind,
+      uri: item.uri,
+      ...(item.sha256 === undefined ? {} : { sha256: item.sha256 as string }),
+    };
+  });
+  if (value.approval_request_id !== undefined
+    && value.approval_request_id !== null
+    && !validText(value.approval_request_id, 128)) {
+    throw new Error('approval_request_id inválido.');
+  }
+  return {
+    task_id: expectedTaskId,
+    status: value.status as AgentResultStatus,
+    summary: value.summary,
+    ...(filesChanged === undefined ? {} : { files_changed: filesChanged }),
+    checks,
+    artifacts,
+    usage: validateUsage(value.usage),
+    ...(value.approval_request_id === undefined ? {} : { approval_request_id: value.approval_request_id as string | null }),
+  };
+}
+
+function parseRuntimeEvent(value: unknown, taskId: string): RuntimeEvent {
+  if (!isRecord(value) || typeof value.type !== 'string') throw new Error('Frame NDJSON inválido.');
+  if (value.type === 'status' && hasOnlyKeys(value, ['type', 'status'])
+    && ['starting', 'running', 'waiting'].includes(String(value.status))) {
+    return { type: 'status', status: value.status as 'starting' | 'running' | 'waiting' };
+  }
+  if (value.type === 'text_delta' && hasOnlyKeys(value, ['type', 'text']) && validText(value.text, 16_384)) {
+    return { type: 'text_delta', text: value.text };
+  }
+  if (value.type === 'tool' && hasOnlyKeys(value, ['type', 'name', 'status'])
+    && validText(value.name, 128) && ['started', 'completed', 'failed'].includes(String(value.status))) {
+    return { type: 'tool', name: value.name, status: value.status as 'started' | 'completed' | 'failed' };
+  }
+  if (value.type === 'usage' && hasOnlyKeys(value, ['type', 'usage'])) {
+    return { type: 'usage', usage: validateUsage(value.usage) };
+  }
+  if (value.type === 'result' && hasOnlyKeys(value, ['type', 'result'])) {
+    return { type: 'result', result: validateAgentResult(value.result, taskId) };
+  }
+  throw new Error('Evento não reconhecido ou campos não permitidos no protocolo gubern.runtime.v1.');
+}
+
+class AsyncEventQueue<T> implements AsyncIterable<T>, AsyncIterator<T> {
+  private readonly items: T[] = [];
+  private readonly waiters: Array<(result: IteratorResult<T>) => void> = [];
+  private closed = false;
+
+  push(value: T): void {
+    if (this.closed) return;
+    const waiter = this.waiters.shift();
+    if (waiter) waiter({ value, done: false });
+    else this.items.push(value);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    while (this.waiters.length > 0) this.waiters.shift()!({ value: undefined, done: true });
+  }
+
+  next(): Promise<IteratorResult<T>> {
+    const item = this.items.shift();
+    if (item !== undefined) return Promise.resolve({ value: item, done: false });
+    if (this.closed) return Promise.resolve({ value: undefined, done: true });
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<T> { return this; }
+}
+
+interface ActiveRuntimeSession {
+  readonly handle: RuntimeSessionHandle;
+  readonly queue: AsyncEventQueue<RuntimeEvent>;
+  readonly abortController: AbortController;
+  readonly releaseLock: () => Promise<void>;
+  readonly options: RuntimeExecutionOptions;
+  record: RuntimeSessionRecord;
+  execution?: Promise<void>;
+  result?: AgentResult;
+  latestUsage: AgentUsage;
+  protocolError?: Error;
+}
+
+class SandboxRuntimeExecutionHost implements RuntimeExecutionHost {
+  async execute(
+    options: RuntimeExecutionOptions,
+    requestLine: string,
+    signal: AbortSignal,
+    onStdout: (chunk: Buffer) => void,
+  ): Promise<RunnerResult> {
+    return runSandboxedCommand(options.worktree_path, options.profile, options.sandbox_tools, {
+      stdin_data: requestLine,
+      on_stdout: onStdout,
+      abort_signal: signal,
+    });
+  }
+}
+
+function validateTask(task: RuntimeAgentTask): void {
+  if (!TASK_ID_PATTERN.test(task.task_id) || !WORKSPACE_ID_PATTERN.test(task.workspace_id)
+    || !validText(task.objective, 20_000) || !task.objective.trim()
+    || !['L0', 'L1', 'L2', 'L3', 'L4'].includes(task.risk_level)
+    || !Array.isArray(task.constraints) || task.constraints.length > 100
+    || task.constraints.some((item) => !validText(item, 2048))
+    || !Array.isArray(task.context_refs) || task.context_refs.length > 100
+    || task.context_refs.some((item) => !safeWorkspacePath(item, 'context_ref'))
+    || !Array.isArray(task.acceptance_criteria) || task.acceptance_criteria.length < 1
+    || task.acceptance_criteria.length > 100
+    || task.acceptance_criteria.some((item) => !validText(item, 2048) || !item.trim())
+    || !validNumber(task.budget.max_estimated_cost)
+    || !/^[A-Z]{3}$/.test(task.budget.currency)
+    || !Number.isSafeInteger(task.budget.max_runtime_seconds)
+    || task.budget.max_runtime_seconds < 1 || task.budget.max_runtime_seconds > 3600) {
+    throw new Error('Task Envelope inválido para o Runtime Adapter.');
+  }
+}
+
+function initialRecord(handle: RuntimeSessionHandle, options: RuntimeExecutionOptions): RuntimeSessionRecord {
+  return {
+    schema_version: 1,
+    protocol: GUBERN_RUNTIME_PROTOCOL,
+    session_id: handle.session_id,
+    task_id: handle.task_id,
+    workspace_id: handle.workspace_id,
+    profile_id: handle.profile_id,
+    command_sha256: runnerCommandFingerprint(options.profile),
+    status: 'starting',
+    started_at: handle.started_at,
+  };
+}
+
+function mapRunnerStatus(status: RunnerResultStatus): RuntimeSessionStatus {
+  if (status === 'timed_out' || status === 'output_limit' || status === 'cancelled' || status === 'spawn_error') return status;
+  return 'failed';
+}
+
+function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSessionRecord {
+  const allowed = new Set([
+    'schema_version', 'protocol', 'session_id', 'task_id', 'workspace_id', 'profile_id',
+    'command_sha256', 'status', 'started_at', 'finished_at', 'duration_ms', 'exit_code',
+    'runner_status', 'result_status', 'input_tokens', 'output_tokens', 'estimated_cost',
+    'currency', 'runtime_seconds',
+  ]);
+  if (!isRecord(value)
+    || Object.keys(value).some((key) => !allowed.has(key))
+    || value.schema_version !== 1 || value.protocol !== GUBERN_RUNTIME_PROTOCOL
+    || value.session_id !== sessionId || !TASK_ID_PATTERN.test(String(value.task_id))
+    || !WORKSPACE_ID_PATTERN.test(String(value.workspace_id))
+    || typeof value.profile_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(value.profile_id)
+    || typeof value.command_sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.command_sha256)
+    || typeof value.status !== 'string'
+    || !['starting', 'running', 'waiting', 'succeeded', 'failed', 'blocked', 'needs_approval', 'cancelled', 'timed_out', 'output_limit', 'spawn_error', 'protocol_error'].includes(value.status)
+    || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))) {
+    throw new Error('Registro de Runtime Session inválido.');
+  }
+  if (value.finished_at !== undefined && (typeof value.finished_at !== 'string' || !Number.isFinite(Date.parse(value.finished_at)))) {
+    throw new Error('Timestamp final inválido no Runtime Session.');
+  }
+  if (value.duration_ms !== undefined && (!Number.isSafeInteger(value.duration_ms) || (value.duration_ms as number) < 0)) {
+    throw new Error('Duração inválida no Runtime Session.');
+  }
+  if (value.exit_code !== undefined && value.exit_code !== null && !Number.isSafeInteger(value.exit_code)) {
+    throw new Error('Exit code inválido no Runtime Session.');
+  }
+  if (value.runner_status !== undefined
+    && !['completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'].includes(String(value.runner_status))) {
+    throw new Error('Runner status inválido no Runtime Session.');
+  }
+  if (value.result_status !== undefined
+    && !['succeeded', 'failed', 'blocked', 'cancelled', 'needs_approval'].includes(String(value.result_status))) {
+    throw new Error('Result status inválido no Runtime Session.');
+  }
+  for (const key of ['input_tokens', 'output_tokens', 'runtime_seconds'] as const) {
+    if (value[key] !== undefined && (!Number.isSafeInteger(value[key]) || (value[key] as number) < 0)) {
+      throw new Error('Métrica inteira inválida no Runtime Session: ' + key + '.');
+    }
+  }
+  if (value.estimated_cost !== undefined && !validNumber(value.estimated_cost)) {
+    throw new Error('estimated_cost inválido no Runtime Session.');
+  }
+  if (value.currency !== undefined && (typeof value.currency !== 'string' || !/^[A-Z]{3}$/.test(value.currency))) {
+    throw new Error('currency inválida no Runtime Session.');
+  }
+  return value as unknown as RuntimeSessionRecord;
+}
+
+export async function readRuntimeSessionRecord(stateDirectory: string, sessionId: string): Promise<RuntimeSessionRecord> {
+  if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error('Session ID inválido.');
+  const root = await realpath(stateDirectory);
+  const directory = join(root, 'runtime-sessions');
+  let directoryInfo;
+  try { directoryInfo = await lstat(directory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Runtime Session não encontrada: ' + sessionId + '.');
+    throw error;
+  }
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
+  }
+  const directoryReal = await realpath(directory);
+  if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
+  const filePath = join(directoryReal, sessionId + '.json');
+  const info = await lstat(filePath);
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1
+    || info.size > MAX_SESSION_RECORD_BYTES || (info.mode & 0o077) !== 0) {
+    throw new Error('Arquivo de Runtime Session inválido ou com permissões amplas.');
+  }
+  const handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let content: string;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino
+      || opened.nlink !== 1 || opened.size > MAX_SESSION_RECORD_BYTES || (opened.mode & 0o077) !== 0) {
+      throw new Error('Arquivo de Runtime Session mudou durante a leitura ou excedeu as permissões/limites.');
+    }
+    content = await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(content); }
+  catch { throw new Error('Arquivo de Runtime Session contém JSON inválido.'); }
+  return sessionRecordFromUnknown(parsed, sessionId);
+}
+
+async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
+  const root = await realpath(stateDirectory);
+  const directory = join(root, 'runtime-sessions');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const directoryInfo = await lstat(directory);
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
+  }
+  const directoryReal = await realpath(directory);
+  if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
+  const target = join(directoryReal, record.session_id + '.json');
+  const temporary = join(directoryReal, '.' + record.session_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(record, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temporary, target);
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function withUsage(record: RuntimeSessionRecord, usage: AgentUsage): RuntimeSessionRecord {
+  return {
+    ...record,
+    ...(usage.input_tokens === undefined ? {} : { input_tokens: usage.input_tokens }),
+    ...(usage.output_tokens === undefined ? {} : { output_tokens: usage.output_tokens }),
+    ...(usage.estimated_cost === undefined ? {} : { estimated_cost: usage.estimated_cost }),
+    ...(usage.currency === undefined ? {} : { currency: usage.currency }),
+    ...(usage.runtime_seconds === undefined ? {} : { runtime_seconds: usage.runtime_seconds }),
+  };
+}
+
+export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
+  private readonly sessions = new Map<string, ActiveRuntimeSession>();
+  private readonly host: RuntimeExecutionHost;
+  private readonly sandboxProbe: () => Promise<SandboxProbe>;
+
+  constructor(
+    host: RuntimeExecutionHost = new SandboxRuntimeExecutionHost(),
+    sandboxProbe: () => Promise<SandboxProbe> = probeSandboxTools,
+  ) {
+    this.host = host;
+    this.sandboxProbe = sandboxProbe;
+  }
+
+  async start(options: RuntimeStartOptions): Promise<RuntimeSessionHandle> {
+    validateTask(options.task);
+    const stateRoot = await realpath(options.state_directory);
+    const expectedWorktreePath = join(stateRoot, 'worktrees', options.task.workspace_id, options.task.task_id);
+    if (options.worktree_path !== expectedWorktreePath) {
+      throw new Error('Runtime Adapter aceita somente o worktree gerenciado exato da tarefa.');
+    }
+    const worktreeInfo = await lstat(expectedWorktreePath);
+    if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink()
+      || await realpath(expectedWorktreePath) !== expectedWorktreePath) {
+      throw new Error('Worktree runtime inválido, ausente ou com link simbólico.');
+    }
+    const managedWorktrees = await listManagedWorktrees(options.state_directory);
+    if (!managedWorktrees.some((item) => item.workspace_id === options.task.workspace_id
+      && item.task_id === options.task.task_id && item.worktree_path === expectedWorktreePath)) {
+      throw new Error('Worktree não possui metadados válidos do Worktree Manager.');
+    }
+    const profiles = await loadRunnerProfiles(options.state_directory);
+    const approvedProfile = profiles.find((profile) => profile.id === options.profile.id);
+    if (!approvedProfile
+      || approvedProfile.executable !== options.profile.executable
+      || JSON.stringify(approvedProfile.args) !== JSON.stringify(options.profile.args)
+      || !Number.isSafeInteger(options.profile.timeout_seconds)
+      || options.profile.timeout_seconds < 1
+      || options.profile.timeout_seconds > approvedProfile.timeout_seconds
+      || !Number.isSafeInteger(options.profile.cpu_seconds)
+      || options.profile.cpu_seconds < 1
+      || options.profile.cpu_seconds > approvedProfile.cpu_seconds
+      || !Number.isSafeInteger(options.profile.memory_mb)
+      || options.profile.memory_mb < 256
+      || options.profile.memory_mb > approvedProfile.memory_mb
+      || !Number.isSafeInteger(options.profile.process_limit)
+      || options.profile.process_limit < 1
+      || options.profile.process_limit > approvedProfile.process_limit
+      || !Number.isSafeInteger(options.profile.file_size_mb)
+      || options.profile.file_size_mb < 1
+      || options.profile.file_size_mb > approvedProfile.file_size_mb
+      || !Number.isSafeInteger(options.profile.max_output_bytes)
+      || options.profile.max_output_bytes < 1024
+      || options.profile.max_output_bytes > approvedProfile.max_output_bytes) {
+      throw new Error('Perfil runtime não corresponde a um perfil autorizado ou tenta ampliar seus limites.');
+    }
+    const timeoutSeconds = Math.min(options.profile.timeout_seconds, options.task.budget.max_runtime_seconds);
+    const constrainedProfile: RunnerProfile = {
+      ...options.profile,
+      timeout_seconds: timeoutSeconds,
+      cpu_seconds: Math.min(options.profile.cpu_seconds, timeoutSeconds),
+    };
+    const sandbox = await this.sandboxProbe();
+    if (!sandbox.available || !sandbox.tools) {
+      throw new Error(sandbox.detail || 'Sandbox indisponível; Runtime Adapter falhou fechado.');
+    }
+    const executionOptions: RuntimeExecutionOptions = {
+      ...options,
+      profile: constrainedProfile,
+      sandbox_tools: sandbox.tools,
+    };
+    const releaseLock = await acquireRunnerLock(
+      options.state_directory,
+      options.task.workspace_id,
+      options.task.task_id,
+    );
+    const sessionId = randomUUID();
+    const handle: RuntimeSessionHandle = {
+      session_id: sessionId,
+      task_id: options.task.task_id,
+      workspace_id: options.task.workspace_id,
+      profile_id: options.profile.id,
+      started_at: new Date().toISOString(),
+    };
+    const controller = new AbortController();
+    const session: ActiveRuntimeSession = {
+      handle,
+      queue: new AsyncEventQueue<RuntimeEvent>(),
+      abortController: controller,
+      releaseLock,
+      options: executionOptions,
+      record: initialRecord(handle, executionOptions),
+      latestUsage: {},
+    };
+    this.sessions.set(sessionId, session);
+    try {
+      await saveRuntimeSessionRecord(executionOptions.state_directory, session.record);
+    } catch (error) {
+      this.sessions.delete(sessionId);
+      await releaseLock().catch(() => undefined);
+      throw error;
+    }
+
+    const request = {
+      protocol: GUBERN_RUNTIME_PROTOCOL,
+      type: 'start',
+      session_id: sessionId,
+      task: {
+        task_id: options.task.task_id,
+        workspace_id: options.task.workspace_id,
+        objective: options.task.objective,
+        constraints: options.task.constraints,
+        context_refs: options.task.context_refs,
+        acceptance_criteria: options.task.acceptance_criteria,
+        risk_level: options.task.risk_level,
+        budget: options.task.budget,
+        working_directory: '/workspace',
+      },
+    };
+    const requestLine = JSON.stringify(request) + '\n';
+    if (Buffer.byteLength(requestLine, 'utf8') > 256 * 1024) {
+      await this.finish(session, {
+        status: 'protocol_error', exit_code: null, duration_ms: 0, runner_status: 'failed',
+      });
+      throw new Error('Task Envelope serializado excede 256 KiB.');
+    }
+    session.execution = this.executeSession(session, requestLine);
+    return handle;
+  }
+
+  stream(handle: RuntimeSessionHandle): AsyncIterable<RuntimeEvent> {
+    return this.getSession(handle).queue;
+  }
+
+  async status(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord> {
+    return { ...this.getSession(handle).record };
+  }
+
+  async cancel(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord> {
+    const session = this.getSession(handle);
+    if (!session.record.finished_at) {
+      session.abortController.abort();
+      await session.execution;
+    }
+    return { ...session.record };
+  }
+
+  private getSession(handle: RuntimeSessionHandle): ActiveRuntimeSession {
+    const session = this.sessions.get(handle.session_id);
+    if (!session || session.handle.task_id !== handle.task_id || session.handle.workspace_id !== handle.workspace_id) {
+      throw new Error('Runtime Session não pertence a esta instância do adapter.');
+    }
+    return session;
+  }
+
+  private executeSession(session: ActiveRuntimeSession, requestLine: string): Promise<void> {
+    let buffered = '';
+    const decoder = new StringDecoder('utf8');
+    let eventCount = 0;
+    const onStdout = (chunk: Buffer): void => {
+      if (session.protocolError) return;
+      buffered += decoder.write(chunk);
+      if (Buffer.byteLength(buffered, 'utf8') > MAX_PROTOCOL_LINE_BYTES && !buffered.includes('\n')) {
+        session.protocolError = new Error('Frame NDJSON excede 64 KiB.');
+        session.abortController.abort();
+        return;
+      }
+      let newline = buffered.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (line.length > 0) {
+          try {
+            if (Buffer.byteLength(line, 'utf8') > MAX_PROTOCOL_LINE_BYTES) throw new Error('Frame NDJSON excede 64 KiB.');
+            eventCount += 1;
+            if (eventCount > 10_000) throw new Error('Runtime excedeu 10 mil eventos.');
+            if (session.result) throw new Error('O worker enviou um evento após o resultado final.');
+            const event = parseRuntimeEvent(JSON.parse(line) as unknown, session.handle.task_id);
+            if (event.type === 'status') {
+              if (event.status === 'running' || event.status === 'waiting') {
+                session.record = { ...session.record, status: event.status };
+              }
+            } else if (event.type === 'usage') {
+              session.latestUsage = { ...session.latestUsage, ...event.usage };
+              session.record = withUsage(session.record, session.latestUsage);
+            } else if (event.type === 'result') {
+              if (session.result) throw new Error('Runtime enviou mais de um evento result.');
+              session.result = event.result;
+              session.record = { ...session.record, result_status: event.result.status };
+              session.latestUsage = { ...session.latestUsage, ...event.result.usage };
+              session.record = withUsage(session.record, session.latestUsage);
+            }
+            session.queue.push(event);
+          } catch (error) {
+            session.protocolError = error instanceof Error ? error : new Error('Frame NDJSON inválido.');
+            session.abortController.abort();
+            return;
+          }
+        }
+        newline = buffered.indexOf('\n');
+      }
+    };
+
+    return Promise.resolve()
+      .then(() => this.host.execute(session.options, requestLine, session.abortController.signal, onStdout))
+      .then(async (runnerResult) => {
+        buffered += decoder.end();
+        if (buffered.trim()) {
+          session.protocolError ??= new Error('O worker terminou com um frame NDJSON sem newline final.');
+        }
+        let status: RuntimeSessionStatus;
+        if (session.protocolError) status = 'protocol_error';
+        else if (runnerResult.status !== 'completed') status = mapRunnerStatus(runnerResult.status);
+        else if (!session.result) status = 'protocol_error';
+        else if (session.result.status === 'succeeded' && runnerResult.exit_code !== 0) status = 'failed';
+        else status = session.result.status === 'succeeded' ? 'succeeded'
+          : session.result.status === 'failed' ? 'failed'
+            : session.result.status === 'blocked' ? 'blocked'
+              : session.result.status === 'cancelled' ? 'cancelled' : 'needs_approval';
+        await this.finish(session, {
+          status,
+          exit_code: runnerResult.exit_code,
+          duration_ms: runnerResult.duration_ms,
+          runner_status: runnerResult.status,
+        });
+      })
+      .catch(async (error: unknown) => {
+        const wasCancelled = session.abortController.signal.aborted;
+        const status: RuntimeSessionStatus = session.protocolError ? 'protocol_error'
+          : wasCancelled ? 'cancelled' : 'spawn_error';
+        session.queue.push({ type: 'text_delta', text: 'Runtime adapter error: '
+          + (error instanceof Error ? error.message.slice(0, 500) : 'erro de execução') + '\\n' });
+        await this.finish(session, {
+          status,
+          exit_code: null,
+          duration_ms: 0,
+          runner_status: wasCancelled ? 'cancelled' : 'spawn_error',
+        });
+      });
+  }
+
+  private async finish(
+    session: ActiveRuntimeSession,
+    result: { status: RuntimeSessionStatus; exit_code: number | null; duration_ms: number; runner_status: RunnerResultStatus },
+  ): Promise<void> {
+    const record: RuntimeSessionRecord = {
+      ...session.record,
+      status: result.status,
+      finished_at: new Date().toISOString(),
+      duration_ms: result.duration_ms,
+      exit_code: result.exit_code,
+      runner_status: result.runner_status,
+    };
+    session.record = record;
+    try { await saveRuntimeSessionRecord(session.options.state_directory, record); }
+    catch (error) {
+      session.queue.push({ type: 'text_delta', text: 'Aviso: não foi possível persistir o registro da sessão: '
+        + (error instanceof Error ? error.message.slice(0, 300) : 'erro local') + '\n' });
+    } finally {
+      await session.releaseLock().catch((error) => {
+        session.queue.push({ type: 'text_delta', text: 'Aviso: lock runtime não removido automaticamente: '
+          + (error instanceof Error ? error.message.slice(0, 300) : 'erro local') + '\n' });
+      });
+    }
+    session.queue.push({
+      type: 'session_end',
+      status: result.status,
+      duration_ms: result.duration_ms,
+      exit_code: result.exit_code,
+    });
+    session.queue.close();
+  }
+}

@@ -514,3 +514,29 @@ test('runner refuses an unapproved profile before invoking any sandbox or worker
   await assert.rejects(readdir(join(root, '.gubern', 'runs')));
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });
+
+
+test('runtime run refuses an unapproved worker profile before probing or starting a session', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Run a local agent for customer search', '--workspace', 'firmvs', '--risk', 'L1',
+    '--accept', 'Worker reports the scoped changes and checks',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queue = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queue.io), 0);
+
+  const runtime = capture(root, env);
+  assert.equal(await runCli(['runtime', 'run', taskId, '--profile', 'not-installed'], runtime.io), 1);
+  assert.match(runtime.output().stderr, /Perfil runtime não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'runtime-sessions')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});

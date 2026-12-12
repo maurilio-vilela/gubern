@@ -12,3 +12,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0008 — Git Worktree Manager local e isolamento por tarefa](ADR-0008-git-worktree-manager.md)
 - [ADR-0009 — Lifecycle de tarefas e fila local por dependências](ADR-0009-task-lifecycle-and-local-queue.md)
 - [ADR-0010 — Runner Linux com Bubblewrap e prlimit](ADR-0010-linux-sandboxed-command-runner.md)
+- [ADR-0011 — Protocolo NDJSON de Runtime Adapter local](ADR-0011-runtime-adapter-protocol.md)
