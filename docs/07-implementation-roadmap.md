@@ -27,10 +27,11 @@ estão suportadas pelo backend.
 - [x] Git branch/worktree manager local: criar/listar/remover worktrees gerenciados por plano.
 - [x] Lifecycle persistente da tarefa, DAG validado e fila local com elegibilidade por dependências (sem dispatch).
 - [x] Runner Linux para perfis estáticos via Bubblewrap + prlimit; worktree gravável, rede isolada, filesystem mínimo e limites de processo/tempo/saída.
-- [ ] Runtime adapter de agente após spike e contrato start/stream/status/cancel.
-- Eventos normalizados, timeout, cancelamento e coleta de uso/artefatos.
+- [x] Contrato de Runtime Adapter e adapter local de processo `gubern.runtime.v1` (start/stream/status/cancel), com frames NDJSON validados e persistência metadata-only.
+- [ ] Worker/vendor específico para Claude, OpenCode, Antigravity ou outro provider, após spike de compatibilidade, autenticação e política de egress.
+- [x] Eventos normalizados, timeout, cancelamento e captura de uso quando reportado pelo worker; relatório de diff/artefatos e quality gates independentes seguem pendentes.
 
-**Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees, lifecycle/fila e runner de comandos estáticos estão implementados. Dispatch de agentes e runtime adapter seguem pendentes.
+**Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees, lifecycle/fila, runner estático e contrato/adapter local NDJSON estão implementados. Um worker compatível deve ser instalado separadamente; integração com providers e dispatch durável permanecem pendentes.
 
 ## Fase 3 — Integração e Quality Gates
 - Gate registry, reviewer independente e findings estruturados.

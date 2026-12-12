@@ -66,6 +66,8 @@ gubern task scheduler
 gubern runner doctor
 gubern runner profiles
 gubern runner run <task-id> --profile <id>
+gubern runtime run <task-id> --profile <id>
+gubern runtime status <session-id>
 gubern run <plan-or-task>
 gubern wave status
 gubern gate check
@@ -73,7 +75,7 @@ gubern audit <run-id>
 ```
 
 Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`) and a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`). The runner executes no agent and does not complete the task. Commands such as `run`, `wave` and
+`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`) and a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), plus the provider-neutral `gubern.runtime.v1` NDJSON session adapter (`runtime run/status`). The adapter invokes only a fixed local profile and requires an installed worker implementing the protocol; no vendor worker is bundled. It does not complete or approve the task. Commands such as `run`, `wave` and
 `gate` remain planned, not implemented.
 
 ## Documentation map
@@ -97,16 +99,17 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Local Event Ledger](docs/18-event-ledger.md)
 - [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
 - [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
+- [Runtime adapter protocol](docs/22-runtime-adapter-protocol.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
 ## Current status
 
-**Phase:** P2 — isolated execution (first Git worktree slice delivered).  
+**Phase:** P2 — isolated execution (sandbox runner and generic runtime protocol delivered; vendor worker pending).  
 **Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
-Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, and a Linux sandboxed command runner that accepts only fixed local profiles. Task transitions are reviewed (`draft` → `ready` → `queued`) or cancelled; the runner executes bounded profile commands only, not agents. Worktrees use dedicated branches,
+Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, and the provider-neutral `gubern.runtime.v1` process adapter with start/stream/status/cancel, validated NDJSON events and metadata-only session records. A separately installed local worker is still required; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task states remain controlled by independent review; a worker result does not complete the task. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.  
-**Not implemented:** agent dispatch, agent runtime adapters, remote workers, quality-gate registry, CEO runtime, Office UI and production integrations.  
+**Not implemented:** vendor-specific workers/provider integrations, remote workers, independent quality-gate/reviewer registry, durable multi-process dispatch, CEO runtime, Office UI and production integrations.  
 **Repository:** private GitHub repository; license remains intentionally undecided.
 
 ## Local CLI development

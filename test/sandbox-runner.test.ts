@@ -232,3 +232,66 @@ test('runner run records are atomically persisted with private permissions and n
   assert.equal(info.mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), record);
 });
+
+test('sandbox runner can send one bounded protocol request on stdin and forward stdout chunks', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Linux sandbox runner only');
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-stdin-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  let capturedArgs: readonly string[] = [];
+  let capturedOptions: Record<string, unknown> = {};
+  let receivedInput = '';
+  const streamed: string[] = [];
+  const fakeSpawn = ((_command: string, args: string[], options: Record<string, unknown>) => {
+    capturedArgs = args;
+    capturedOptions = options;
+    const child = new EventEmitter() as EventEmitter & {
+      stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; pid: number; kill: (signal?: NodeJS.Signals) => boolean;
+    };
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.pid = 12346;
+    child.kill = () => true;
+    child.stdin.on('data', (chunk: Buffer) => { receivedInput += chunk.toString('utf8'); });
+    child.stdin.on('end', () => {
+      queueMicrotask(() => {
+        child.stdout.write('{"type":"status","status":"running"}\n');
+        child.stdout.end();
+        child.stderr.end();
+        child.emit('close', 0, null);
+      });
+    });
+    return child;
+  }) as unknown as typeof spawn;
+  const input = JSON.stringify({ protocol: 'gubern.runtime.v1', type: 'start' }) + '\n';
+  const result = await runSandboxedCommand(root, profile(), {
+    bwrap_path: '/usr/bin/bwrap', prlimit_path: '/usr/bin/prlimit',
+  }, {
+    spawn_process: fakeSpawn,
+    stdin_data: input,
+    on_stdout: (chunk) => { streamed.push(chunk.toString('utf8')); },
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(receivedInput, input);
+  assert.equal((capturedOptions.stdio as string[])[0], 'pipe');
+  assert.ok(streamed.join('').includes('"gubern.runtime.v1"') === false);
+  assert.ok(streamed.join('').includes('"status":"running"'));
+  assert.ok(capturedArgs.includes('--unshare-net'));
+});
+
+test('sandbox runner rejects oversized protocol input before invoking the process', async () => {
+  let invoked = false;
+  const fakeSpawn = (() => {
+    invoked = true;
+    throw new Error('must not spawn');
+  }) as unknown as typeof spawn;
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-big-stdin-'));
+  try {
+    await assert.rejects(runSandboxedCommand(root, profile(), {
+      bwrap_path: '/usr/bin/bwrap', prlimit_path: '/usr/bin/prlimit',
+    }, { spawn_process: fakeSpawn, stdin_data: 'x'.repeat(256 * 1024 + 1) }), /256 KiB/);
+    assert.equal(invoked, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

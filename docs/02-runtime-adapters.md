@@ -77,6 +77,9 @@ worktree gravável, ambiente limpo, timeout, limites de saída e auditoria metad
 Essa camada executa comandos fixos de build/teste, não um runtime de agente. Não aceita
 comando ou argumento vindo do Task Envelope, não instala dependências nem dá acesso de rede
 ao processo. O registro de um perfil com exit code zero não marca a tarefa como concluída.
-O runtime adapter de agente, streaming, uso de modelos e ciclo completo de execução continuam
-pendentes. O backend exige Linux, Bubblewrap, util-linux, namespaces de usuário funcionais e
-usuário local não-root; consulte `docs/21-sandboxed-command-runner.md` para as limitações.
+O contrato local de sessão e o adapter de processo `gubern.runtime.v1` foram adicionados em
+`src/runtime-adapter.ts`. Um worker local precisa implementar o protocolo NDJSON; veja
+`docs/22-runtime-adapter-protocol.md`. Ainda não há worker/vendor incluído para Claude,
+OpenCode ou Antigravity. O processo continua Linux-only, com rede isolada, sem credenciais do
+host e sem estado `completed` automático. O backend exige Bubblewrap, util-linux, namespaces
+de usuário funcionais e usuário local não-root; consulte `docs/21-sandboxed-command-runner.md`.

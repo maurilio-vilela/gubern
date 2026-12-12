@@ -11,7 +11,7 @@ com código zero.
 ## Pré-requisitos
 
 - Linux com namespaces de usuário habilitados.
-- Usuário local sem privilégios (UID real diferente de zero); o runner recusa execução como root.
+- Usuário local sem privilégios (UID e EUID diferentes de zero); o runner recusa execução com privilégios de root.
 - Bubblewrap (`bwrap`) e util-linux (`prlimit`).
 - Binário do perfil instalado em `/usr`, `/bin` ou `/sbin`.
 - Dependências do projeto já presentes no worktree; o namespace de rede é isolado.

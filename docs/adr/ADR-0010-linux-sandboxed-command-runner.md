@@ -26,7 +26,7 @@ com status próprio, mas não marca a tarefa completa.
 
 ## Consequências
 
-- O backend inicial é Linux-only, exige usuário local com UID real diferente de zero e falha fechado sem bwrap, prlimit ou namespaces disponíveis.
+- O backend inicial é Linux-only, exige usuário local com UID/EUID diferentes de zero e falha fechado sem bwrap, prlimit ou namespaces disponíveis.
 - Executar npm ou outra ferramenta pode iniciar subprocessos, que permanecem no sandbox.
 - `RLIMIT_NPROC` é contabilizado pelo UID real, não por tarefa; o runner soma a margem do perfil à contagem inicial, sujeita à atividade concorrente desse UID. Não substitui cgroup `pids.max`.
 - `RLIMIT_CPU` e `RLIMIT_AS` são por processo; `RLIMIT_FSIZE` é por arquivo. Não substituem cgroups ou quotas agregadas de RAM e disco.

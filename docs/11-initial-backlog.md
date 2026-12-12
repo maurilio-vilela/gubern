@@ -13,8 +13,8 @@ critérios de aceite e revisão de segurança.
 | GUB-004 | Planner | decomposição, dependências, risco e proposta de runtime | DAG legível e revisável antes do dispatch |
 | GUB-005 | Durable execution state | estados, transições, cancelamento, retomada e idempotência | run consistente após restart |
 | GUB-006 | Git worktree manager | criar/listar/remover worktrees por plano; branches gerenciadas; remoção bloqueada se dirty | cada tarefa de escrita possui checkout isolado e rastreável |
-| GUB-007 | Runtime adapter contract | start, events, status, cancel, usage e artifacts | adaptador fake cobre contrato e lifecycle |
-| GUB-008 | First supported runtime | adapter real após spike de compatibilidade | tarefa de teste conclui por runtime suportado |
+| GUB-007 | Runtime adapter contract | start, events, status, cancel, usage e artifacts | contrato `gubern.runtime.v1` e adapter local NDJSON com testes de lifecycle |
+| GUB-008 | First supported vendor runtime | bridge/provider específico após spike de compatibilidade, auth e política de egress | tarefa de teste conclui por runtime suportado sem expor credenciais |
 | GUB-009 | Quality gate registry | comandos declarativos, condições, resultados e políticas | gates reproduzíveis com evidência |
 | GUB-010 | Independent review | reviewer separado do executor e findings estruturados | entrega bloqueada por finding crítica |
 | GUB-011 | Skill registry | pin, checksum, licença, compatibilidade e aprovação | skills não são instaladas sem aprovação |

@@ -82,6 +82,9 @@ export interface RunnerRunRecord {
 export interface RunnerSpawnDependencies {
   readonly spawn_process?: typeof spawn;
   readonly signal_process_group?: (pid: number, signal: NodeJS.Signals) => void;
+  readonly stdin_data?: string;
+  readonly on_stdout?: (chunk: Buffer) => void;
+  readonly abort_signal?: AbortSignal;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -222,7 +225,9 @@ async function findSystemExecutable(name: string): Promise<string | undefined> {
 
 export async function getCurrentRealUidProcessCount(): Promise<number> {
   const uid = process.getuid?.();
-  if (uid === undefined || uid === 0) throw new Error('O runner exige um UID real local diferente de zero.');
+  if (uid === undefined || uid === 0 || process.geteuid?.() === 0) {
+    throw new Error('O runner exige usuário sem privilégios: UID e EUID devem ser diferentes de zero.');
+  }
   const entries = await readdir('/proc');
   let count = 0;
   for (const name of entries) {
@@ -322,8 +327,9 @@ function buildPrlimitArguments(
 }
 
 export async function probeSandboxTools(): Promise<SandboxProbe> {
-  if (typeof process.getuid === 'function' && process.getuid() === 0) {
-    return { available: false, detail: 'Runner bloqueado para UID real 0/root. Configure um usuário local sem privilégios; nenhum comando foi iniciado.' };
+  if ((typeof process.getuid === 'function' && process.getuid() === 0)
+    || (typeof process.geteuid === 'function' && process.geteuid() === 0)) {
+    return { available: false, detail: 'Runner bloqueado para UID/EUID 0/root. Configure um usuário local sem privilégios; nenhum comando foi iniciado.' };
   }
   if (process.platform !== 'linux') {
     return { available: false, detail: 'O backend sandboxed inicial requer Linux; nenhum comando foi iniciado.' };
@@ -426,6 +432,11 @@ export async function runSandboxedCommand(
   dependencies: RunnerSpawnDependencies = {},
 ): Promise<RunnerResult> {
   if (process.platform !== 'linux') throw new Error('Execução sandboxed desabilitada fora do Linux.');
+  if (dependencies.stdin_data !== undefined
+    && Buffer.byteLength(dependencies.stdin_data, 'utf8') > 256 * 1024) {
+    throw new Error('Entrada do runner excede o limite de 256 KiB.');
+  }
+  if (dependencies.abort_signal?.aborted) throw new Error('Execução cancelada antes do início.');
   const canonicalWorktree = await realpath(worktreePath);
   const worktreeInfo = await lstat(worktreePath);
   if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink() || canonicalWorktree !== worktreePath) {
@@ -445,10 +456,22 @@ export async function runSandboxedCommand(
     cwd: canonicalWorktree,
     env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', TMPDIR: '/tmp', LANG: 'C.UTF-8' },
     detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [dependencies.stdin_data === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  if (!child.stdout || !child.stderr) throw new Error('Não foi possível capturar a saída limitada do processo runner.');
+  if (!child.stdout || !child.stderr) {
+    child.kill('SIGKILL');
+    throw new Error('Não foi possível capturar a saída limitada do processo runner.');
+  }
+  let stdinError: Error | undefined;
+  if (dependencies.stdin_data !== undefined) {
+    if (!child.stdin) {
+      child.kill('SIGKILL');
+      throw new Error('Canal stdin do processo sandbox não foi criado.');
+    }
+    child.stdin.on('error', (error) => { stdinError = error; });
+    child.stdin.end(dependencies.stdin_data, 'utf8');
+  }
 
   const startedAt = Date.now();
   const stdoutChunks: Buffer[] = [];
@@ -485,8 +508,11 @@ export async function runSandboxedCommand(
 
   const onSigint = (): void => terminate('cancelled');
   const onSigterm = (): void => terminate('cancelled');
+  const onAbort = (): void => terminate('cancelled');
   process.once('SIGINT', onSigint);
   process.once('SIGTERM', onSigterm);
+  dependencies.abort_signal?.addEventListener('abort', onAbort, { once: true });
+  if (dependencies.abort_signal?.aborted) onAbort();
 
   const consume = (destination: Buffer[], chunk: Buffer | string, stream: 'stdout' | 'stderr'): void => {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -497,6 +523,7 @@ export async function runSandboxedCommand(
     if (accepted.length > 0) {
       destination.push(accepted);
       capturedBytes += accepted.length;
+      if (stream === 'stdout') dependencies.on_stdout?.(accepted);
     }
     if (stdoutBytes + stderrBytes > profile.max_output_bytes) terminate('output_limit');
   };
@@ -510,6 +537,7 @@ export async function runSandboxedCommand(
       if (killTimer) clearTimeout(killTimer);
       process.removeListener('SIGINT', onSigint);
       process.removeListener('SIGTERM', onSigterm);
+      dependencies.abort_signal?.removeEventListener('abort', onAbort);
     };
     timeoutTimer = setTimeout(() => terminate('timed_out'), profile.timeout_seconds * 1000);
     timeoutTimer.unref();
@@ -519,7 +547,7 @@ export async function runSandboxedCommand(
       if (settled) return;
       settled = true;
       cleanup();
-      const status: RunnerResultStatus = spawnError ? 'spawn_error'
+      const status: RunnerResultStatus = spawnError || stdinError ? 'spawn_error'
         : termination ?? (code === 0 ? 'completed' : 'failed');
       resolveResult({
         status,

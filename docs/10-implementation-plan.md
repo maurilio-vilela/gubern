@@ -60,11 +60,12 @@ permite consultá-los após reinício. Dispatch, shell e escrita em workspaces s
 - [x] Implementar listagem e remoção segura de worktrees limpos, preservando branches.
 - [x] Lifecycle persistente (`draft` → `ready` → `queued`, cancelamento), validação de DAG e fila local elegível/bloqueada por dependências.
 - [x] Runner Linux de comandos estáticos por perfil, com Bubblewrap, `prlimit`, timeout, limite de saída, cancelamento de grupo e registro metadata-only.
-- [ ] Runtime adapter de agente escolhido por spike; contrato comum de start/stream/status/cancel.
-- [ ] Eventos normalizados, timeouts, cancellation e usage capture.
+- [x] Contrato de Runtime Adapter e adapter de processo `gubern.runtime.v1` com start/stream/status/cancel, NDJSON estrito e registro de sessão metadata-only.
+- [ ] Worker/vendor específico após spike de compatibilidade e autenticação; não há adapter Claude/OpenCode/Antigravity neste slice.
+- [x] Eventos normalizados, timeouts, cancelamento e captura de usage reportado pelo worker.
 - [ ] Relatório de execução com diff e artefatos.
 
-O scheduler local apenas inspeciona a fila. O runner executa perfis de build/teste explicitamente autorizados, não despacha agentes nem altera o estado da tarefa; execução de agentes e estados finais permanecem reservados ao runtime futuro.
+O scheduler local apenas inspeciona a fila. O runner executa perfis estáticos; o adapter inicia um worker local instalado que implementa `gubern.runtime.v1`. Nenhum prompt, texto de saída ou argumento do worker é persistido no ledger/sessão. A tarefa permanece `queued`: resultado do worker não substitui gates nem revisão independente. Provider-specific runtime, egress controlado e dispatch multi-processo continuam pendentes.
 
 **Aceite:** uma tarefa de engenharia pode rodar em worktree isolada, ser cancelada e produzir
 resultado auditável sem tocar no checkout principal.
