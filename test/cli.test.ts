@@ -90,6 +90,9 @@ test('blocks state directory symlink escapes', async (t) => {
   const root = await setup(t);
   const outside = await mkdtemp(join(tmpdir(), 'gubern-outside-'));
   t.after(async () => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(root, 'gubern.yaml'), JSON.stringify({
+    version: 1, workspace_registry: 'config/workspaces.yaml', state_dir: '.gubern/runtime', default_workspace: null,
+  }));
   await symlink(outside, join(root, '.gubern'));
   const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') });
   assert.equal(await runCli([
