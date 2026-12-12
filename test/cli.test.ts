@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, readdir, stat } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
+import { computeSkillDigest } from '../src/skill-integrity.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -680,6 +681,38 @@ test('skill list and validate read the private metadata registry without install
   const unknownWorkspace = capture(root);
   assert.equal(await runCli(['skill', 'validate'], unknownWorkspace.io), 1);
   assert.match(unknownWorkspace.output().stderr, /workspace não configurado/);
+});
+
+test('skill verify checks canonical workspace content and records metadata-only evidence', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  const skillDir = join(workspaceRoot, '.agents', 'skills', 'local-review');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(join(skillDir, 'SKILL.md'), '# Local review\nRead source carefully.\n');
+  const digest = await computeSkillDigest(skillDir);
+  const registryPath = join(root, '.gubern', 'skills.yaml');
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(registryPath, [
+    'version: 1', 'skills:', '  - name: local-review', '    workspace_id: firmvs',
+    '    version: 1.0.0', '    commit: null', '    sha256: ' + digest.sha256,
+    '    license: MIT', '    source: local:reviewed', '    runtimes: [claude-code]',
+    '    dependencies: []', '    conflicts: []', '    risk: low', '    scripts: false',
+    '    status: pinned', '    approved_by: operator', '    approved_at: 2026-12-12T00:00:00Z', '',
+  ].join('\n'), { mode: 0o600 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const verify = capture(root, env);
+  assert.equal(await runCli(['skill', 'verify', 'firmvs', 'local-review'], verify.io), 0);
+  assert.match(verify.output().stdout, /SHA-256 confere/);
+  const ledger = JSON.parse((await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8')).trim());
+  assert.equal(ledger.event.event_type, 'skill.integrity.checked');
+  assert.equal(ledger.event.payload.matches, true);
+  assert.equal(ledger.event.payload.computed_sha256, digest.sha256);
+  assert.equal(JSON.stringify(ledger).includes('Read source carefully'), false);
+
+  await writeFile(join(skillDir, 'SKILL.md'), '# Changed content\n');
+  const mismatch = capture(root, env);
+  assert.equal(await runCli(['skill', 'verify', 'firmvs', 'local-review'], mismatch.io), 1);
+  assert.match(mismatch.output().stderr, /não corresponde ao checksum/);
 });
 
 

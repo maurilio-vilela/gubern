@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, chmod, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadSkillRegistry, parseSkillRegistry } from '../src/skill-registry.js';
+import { computeSkillDigest } from '../src/skill-integrity.js';
 
 function entry(overrides: Record<string, unknown> = {}) {
   return {
@@ -42,4 +43,21 @@ test('skill registry requires a private regular local file', async (t) => {
   assert.deepEqual(await loadSkillRegistry(root), []);
   await chmod(path, 0o644);
   await assert.rejects(loadSkillRegistry(root), /permissões 0600/);
+});
+
+test('skill content digest is deterministic, includes paths and rejects secrets and symlinks', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-skill-content-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'SKILL.md'), '# Safe skill\n');
+  await mkdir(join(root, 'references'));
+  await writeFile(join(root, 'references', 'guide.md'), 'Bounded reference.\n');
+  const first = await computeSkillDigest(root);
+  const second = await computeSkillDigest(root);
+  assert.deepEqual(first, second);
+  assert.equal(first.file_count, 2);
+  await writeFile(join(root, '.env'), 'NEVER READ\n');
+  await assert.rejects(computeSkillDigest(root), /potencialmente sensível/);
+  await rm(join(root, '.env'));
+  await symlink(join(root, 'SKILL.md'), join(root, 'references', 'linked.md'));
+  await assert.rejects(computeSkillDigest(root), /symlink/);
 });

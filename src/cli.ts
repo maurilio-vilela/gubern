@@ -9,6 +9,7 @@ import { collectExecutionReport, executionReportFingerprint, executionReportSnap
 import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
 import { loadReviewerProfiles } from './review-registry.js';
 import { loadSkillRegistry } from './skill-registry.js';
+import { computeSkillDigest } from './skill-integrity.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
@@ -65,6 +66,7 @@ const HELP = [
   '  review show <review-id>  Show a stored review and findings',
   '  skill list               List approved and proposed workspace skill metadata',
   '  skill validate           Validate the private local skill registry',
+  '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -1019,14 +1021,54 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
   const operation = args.positionals[0];
-  if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
+  const verifying = operation === 'verify';
+  if ((!['list', 'validate'].includes(operation ?? '') && !verifying)
+    || args.positionals.length !== (verifying ? 3 : 1)
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
-    throw new GubernError('Uso inválido. Execute gubern skill list ou skill validate.');
+    throw new GubernError('Uso inválido. Execute gubern skill list, skill validate ou skill verify <workspace> <name>.');
   }
   const skills = await loadSkillRegistry(project.stateDirectory);
   const workspaceIds = new Set((await loadWorkspaces(project)).map((workspace) => workspace.id));
   const unknownWorkspace = skills.find((skill) => !workspaceIds.has(skill.workspace_id));
   if (unknownWorkspace) throw new GubernError('Skill ' + unknownWorkspace.name + ' referencia workspace não configurado: ' + unknownWorkspace.workspace_id + '.');
+  if (verifying) {
+    const workspaceId = args.positionals[1]!;
+    const name = args.positionals[2]!;
+    const skill = skills.find((item) => item.workspace_id === workspaceId && item.name === name);
+    if (!skill) throw new GubernError('Skill não registrada para o workspace solicitado.');
+    const workspaces = await loadWorkspaces(project);
+    const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
+    if (!workspace) throw new GubernError('Workspace não habilitado para verificação de skills: ' + workspaceId + '.');
+    const workspaceRoot = await realpath(await resolveWorkspace(workspace, io.env));
+    let directory = workspaceRoot;
+    for (const part of ['.agents', 'skills', skill.name]) {
+      directory = join(directory, part);
+      const info = await lstat(directory);
+      if (!info.isDirectory() || info.isSymbolicLink() || await realpath(directory) !== directory) {
+        throw new GubernError('Caminho da skill deve ser um diretório real, sem symlinks.');
+      }
+    }
+    const digest = await computeSkillDigest(directory);
+    const matches = digest.sha256 === skill.sha256;
+    await recordLocalEvent(project, {
+      event_type: 'skill.integrity.checked',
+      workspace_id: workspaceId,
+      correlation_id: skill.name,
+      payload: {
+        skill_name: skill.name,
+        declared_sha256: skill.sha256,
+        computed_sha256: digest.sha256,
+        matches,
+        file_count: digest.file_count,
+        total_bytes: digest.total_bytes,
+      },
+    }, io);
+    io.stdout('Skill ' + skill.name + ' | SHA-256 ' + (matches ? 'confere' : 'divergente')
+      + ' | arquivos ' + digest.file_count + ' | bytes ' + digest.total_bytes + '\n');
+    io.stdout('Declarado: ' + skill.sha256 + '\nCalculado: ' + digest.sha256 + '\n');
+    if (!matches) throw new GubernError('Conteúdo instalado não corresponde ao checksum declarado.');
+    return;
+  }
   if (operation === 'validate') {
     io.stdout('Registry de skills válido: ' + skills.length + ' entrada(s). Nenhuma skill foi instalada ou executada.\n');
     return;
