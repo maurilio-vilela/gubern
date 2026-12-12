@@ -1,4 +1,4 @@
-name: Documentation validation
+name: Documentation and CLI validation
 
 on:
   push:
@@ -11,8 +11,20 @@ permissions:
 
 jobs:
   validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Typecheck and test CLI
+        run: npm run check
       - name: Validate contracts and project blueprint
-        run: ./scripts/validate-blueprint.sh
+        run: bash ./scripts/validate-blueprint.sh

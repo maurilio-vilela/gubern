@@ -11,6 +11,7 @@ credentials/
 .sessions/
 
 # Runtime and generated files
+.gubern/
 node_modules/
 dist/
 build/

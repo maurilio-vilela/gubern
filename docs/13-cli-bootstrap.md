@@ -1,0 +1,67 @@
+# 13 — Contrato da CLI inicial (GUB-001)
+
+## Objetivo
+
+Entregar uma CLI local utilizável para iniciar o GUBERN, validar o ambiente, consultar
+workspaces cadastrados e materializar planos revisáveis. Esta fase não despacha agentes.
+
+## Comandos implementados
+
+| Comando | Comportamento | Efeitos permitidos |
+|---|---|---|
+| `gubern init` | Cria `gubern.yaml`, um registry vazio quando não existe e `.gubern/plans/` | Cria somente arquivos locais do GUBERN; não sobrescreve `gubern.yaml` |
+| `gubern doctor` | Verifica versão do Node, configuração e registry; mostra disponibilidade local dos workspaces | Somente leitura |
+| `gubern workspace list` | Lista workspaces habilitados e status da variável de caminho | Somente leitura; não exibe caminhos absolutos |
+| `gubern plan <objective>` | Valida workspace, risco, critérios e orçamento e salva um Task Envelope | Escreve somente em `.gubern/plans/`; estado inicial `draft` |
+
+## Configuração raiz
+
+`gubern.yaml`:
+
+```yaml
+version: 1
+workspace_registry: config/workspaces.yaml
+state_dir: .gubern
+default_workspace: null
+```
+
+- `workspace_registry` é resolvido em relação ao diretório de `gubern.yaml`.
+- `state_dir` deve permanecer dentro da raiz do projeto; symlinks que escapem da raiz são recusados.
+- `default_workspace` é opcional; quando não definido, `plan` exige `--workspace`.
+- O registry mantém `root_path_env` como referência, não como caminho persistido.
+  As variáveis precisam conter caminhos absolutos e não são impressas pela CLI.
+
+## Plano e estado local
+
+`gubern plan` exige `--workspace`, `--risk` e ao menos um `--accept`, salvo se um
+workspace padrão estiver configurado. O plano contém ID, objetivo, workspace, risco,
+critérios, restrições, referências de contexto, dependências e teto de custo/tempo.
+
+Os arquivos são gravados atomicamente em `.gubern/plans/<task_id>.json`, com modo
+`0600`; a pasta local usa modo `0700` em sistemas POSIX. `.gubern/` é ignorado pelo Git.
+
+## Limites de segurança
+
+- Não há shell runner, runtime adapter, Git write ou dispatch.
+- Criar ou consultar um plano não executa trabalho.
+- O registry é validado antes de listar ou planejar.
+- Workspace desabilitado ou inexistente é recusado.
+- A raiz do workspace precisa estar configurada e apontar para diretório absoluto existente.
+- Falhas de configuração são fail-closed; status de diretório ausente é mostrado sem revelar
+  caminho local.
+- O GUBERN ainda não lê arquivos internos do workspace nem carrega contexto de repositório.
+
+## Critérios de aceite do primeiro slice
+
+1. `init` cria arquivos somente quando ainda não existem.
+2. `doctor` identifica configuração válida e sinaliza workspace não configurado.
+3. `workspace list` não revela caminho absoluto nem segredo.
+4. `plan` exige risco e critérios, persiste `draft` e não executa trabalho.
+5. Plano sobre workspace desabilitado ou sem raiz configurada é recusado.
+6. Testes cobrem inicialização, validação, persistência, symlink de escape e ausência de dispatch.
+
+## Próximos incrementos
+
+- Avaliar distribuição multiplataforma, completions e atualização.
+- Adicionar `gubern plan show <id>` e listagem pesquisável.
+- Introduzir uma interface de state store antes de adotar SQLite/PostgreSQL.
