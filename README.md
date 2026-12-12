@@ -105,6 +105,8 @@ independent review remain planned, not implemented.
 - [Runtime adapter protocol](docs/22-runtime-adapter-protocol.md)
 - [Local quality gates](docs/23-quality-gates.md)
 - [Local execution reports](docs/24-execution-reports.md)
+- [Project management](docs/25-project-management.md)
+- [Contribution guide](CONTRIBUTING.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
@@ -136,7 +138,7 @@ creates a local draft only; it does not dispatch an agent or execute commands.
 
 ```bash
 npm run check
-./scripts/validate-blueprint.sh
+bash ./scripts/validate-blueprint.sh
 ```
 
 No production credentials, private CLI sessions or customer data belong in this repository.
