@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
@@ -199,11 +199,37 @@ async function resolveWorkspace(workspace: Workspace, env: NodeJS.ProcessEnv): P
   return resolve(root);
 }
 async function ensureStateInsideProject(project: ProjectConfig): Promise<void> {
-  await mkdir(project.stateDirectory, { recursive: true, mode: 0o700 });
   const rootReal = await realpath(project.projectRoot);
+  const lexicalRelative = relative(rootReal, project.stateDirectory);
+  if (lexicalRelative === '' || lexicalRelative === '..' || lexicalRelative.startsWith('..' + sep) || isAbsolute(lexicalRelative)) {
+    throw new GubernError('state_dir deve ser um diretório dedicado dentro da raiz do projeto.');
+  }
+
+  // Inspect the nearest existing ancestor before mkdir. This prevents a missing
+  // child beneath an external symlink from being created outside the project.
+  let existingAncestor = project.stateDirectory;
+  while (true) {
+    try {
+      await lstat(existingAncestor);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const parent = dirname(existingAncestor);
+      if (parent === existingAncestor) throw new GubernError('Não foi possível localizar a raiz do state_dir.');
+      existingAncestor = parent;
+    }
+  }
+
+  const ancestorReal = await realpath(existingAncestor);
+  const ancestorRelative = relative(rootReal, ancestorReal);
+  if (ancestorRelative === '..' || ancestorRelative.startsWith('..' + sep) || isAbsolute(ancestorRelative)) {
+    throw new GubernError('state_dir resolve para fora da raiz do projeto; gravação bloqueada.');
+  }
+
+  await mkdir(project.stateDirectory, { recursive: true, mode: 0o700 });
   const stateReal = await realpath(project.stateDirectory);
-  const rel = relative(rootReal, stateReal);
-  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+  const stateRelative = relative(rootReal, stateReal);
+  if (stateRelative === '..' || stateRelative.startsWith('..' + sep) || isAbsolute(stateRelative)) {
     throw new GubernError('state_dir resolve para fora da raiz do projeto; gravação bloqueada.');
   }
 }
