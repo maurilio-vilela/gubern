@@ -63,6 +63,9 @@ gubern task list
 gubern task ready <task-id>
 gubern task queue <task-id>
 gubern task scheduler
+gubern runner doctor
+gubern runner profiles
+gubern runner run <task-id> --profile <id>
 gubern run <plan-or-task>
 gubern wave status
 gubern gate check
@@ -70,7 +73,7 @@ gubern audit <run-id>
 ```
 
 Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify`, `worktree create/list/remove` and local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`). The queue does not dispatch workers. Commands such as `run`, `wave` and
+`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`) and a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`). The runner executes no agent and does not complete the task. Commands such as `run`, `wave` and
 `gate` remain planned, not implemented.
 
 ## Documentation map
@@ -93,6 +96,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
 - [Local Event Ledger](docs/18-event-ledger.md)
 - [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
+- [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
@@ -100,9 +104,9 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 
 **Phase:** P2 — isolated execution (first Git worktree slice delivered).  
 **Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
-Event Ledger and managed Git worktrees linked to plan IDs, and a persisted task lifecycle with dependency-aware local queue. Task transitions are reviewed (`draft` → `ready` → `queued`) or cancelled; no worker is started. Worktrees use dedicated branches,
+Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, and a Linux sandboxed command runner that accepts only fixed local profiles. Task transitions are reviewed (`draft` → `ready` → `queued`) or cancelled; the runner executes bounded profile commands only, not agents. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.  
-**Not implemented:** agent dispatch, project command execution, sandboxed runner, runtime adapters, CEO runtime, Office UI and production integrations.  
+**Not implemented:** agent dispatch, agent runtime adapters, remote workers, quality-gate registry, CEO runtime, Office UI and production integrations.  
 **Repository:** private GitHub repository; license remains intentionally undecided.
 
 ## Local CLI development

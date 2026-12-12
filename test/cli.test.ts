@@ -2,7 +2,7 @@ import test from 'node:test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
@@ -58,6 +58,12 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const first = capture(root);
   assert.equal(await runCli(['init'], first.io), 0);
   assert.match(first.output().stdout, /GUBERN inicializado/);
+  const runnerProfilesPath = join(root, '.gubern', 'runner-profiles.yaml');
+  assert.equal(await readFile(runnerProfilesPath, 'utf8'), 'version: 1\nprofiles: []\n');
+  assert.equal((await stat(runnerProfilesPath)).mode & 0o777, 0o600);
+  const runnerProfiles = capture(root);
+  assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
+  assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);
   assert.match(await readFile(join(root, 'config', 'workspaces.yaml'), 'utf8'), /workspaces: \[\]/);
   const second = capture(root);
   assert.equal(await runCli(['init'], second.io), 1);
@@ -322,9 +328,17 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   const blockedRemove = capture(root, env);
   assert.equal(await runCli(['worktree', 'remove', taskId], blockedRemove.io), 1);
   assert.match(blockedRemove.output().stderr, /alterações ou arquivos não rastreados/);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
   assert.equal(await readFile(join(worktreePath, 'untracked.txt'), 'utf8'), 'Do not silently delete this file.');
 
   await rm(join(worktreePath, 'untracked.txt'));
+  const runnerLocks = join(root, '.gubern', 'runner-locks');
+  await mkdir(runnerLocks, { recursive: true, mode: 0o700 });
+  await writeFile(join(runnerLocks, 'firmvs-' + taskId + '.lock'), '{"pid":1}', { mode: 0o600 });
+  const lockedRemove = capture(root, env);
+  assert.equal(await runCli(['worktree', 'remove', taskId], lockedRemove.io), 1);
+  assert.match(lockedRemove.output().stderr, /execução runner ativa ou lock residual/);
+  await rm(join(runnerLocks, 'firmvs-' + taskId + '.lock'));
   const remove = capture(root, env);
   assert.equal(await runCli(['worktree', 'remove', taskId], remove.io), 0, remove.output().stderr);
   await assert.rejects(readFile(join(worktreePath, 'README.md')));
@@ -334,6 +348,7 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   const finalList = capture(root, env);
   assert.equal(await runCli(['worktree', 'list'], finalList.io), 0);
   assert.match(finalList.output().stdout, /Nenhum worktree gerenciado/);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
   const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
   assert.match(ledger, /task.worktree.created/);
   assert.match(ledger, /task.worktree.removed/);
@@ -473,4 +488,29 @@ test('task list validates the dependency graph and rejects cycles', async (t) =>
   const list = capture(root, env);
   assert.equal(await runCli(['task', 'list'], list.io), 1);
   assert.match(list.output().stderr, /Ciclo detectado/);
+});
+
+
+test('runner refuses an unapproved profile before invoking any sandbox or worker', async (t) => {
+  const root = await setup(t);
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Sandboxed command task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Only a fixed profile may run',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queue = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queue.io), 0);
+
+  const unauthorized = capture(root, env);
+  assert.equal(await runCli(['runner', 'run', taskId, '--profile', 'unapproved-command'], unauthorized.io), 1);
+  assert.match(unauthorized.output().stderr, /Perfil runner não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'runs')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });

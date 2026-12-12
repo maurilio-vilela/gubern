@@ -9,6 +9,16 @@ import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, readEventLedger, verifyEventLedger } from './event-ledger.js';
 import { getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
+import {
+  acquireRunnerLock,
+  createRunnerRunId,
+  loadRunnerProfiles,
+  probeSandboxTools,
+  runnerCommandFingerprint,
+  runSandboxedCommand,
+  saveRunnerRunRecord,
+  type RunnerRunRecord,
+} from './sandbox-runner.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -33,6 +43,9 @@ const HELP = [
   '  task queue <task>        Put a ready task in the dependency-aware queue',
   '  task cancel <task>       Cancel a draft, ready or queued task',
   '  task scheduler           Inspect eligible and dependency-blocked queued tasks',
+  '  runner doctor            Verify Linux sandbox and resource-limit prerequisites',
+  '  runner profiles          List locally authorized static command profiles',
+  '  runner run <task>        Run a profile in the task worktree (requires --profile)',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -43,6 +56,7 @@ const HELP = [
   '  --constraint <text>     Constraint for the plan (repeatable)',
   '  --context-ref <ref>     Allowed context reference (repeatable)',
   '  --depends-on <task-id>  Task dependency (repeatable; same workspace only)',
+  '  --profile <id>          Fixed local runner profile (runner run only)',
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --limit <number>        Maximum events returned by ledger list (default: 20; max: 200)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
@@ -58,11 +72,13 @@ const HELP = [
   '  gubern worktree list',
   '  gubern task list',
   '  gubern task scheduler',
+  '  gubern runner doctor',
+  '  gubern runner profiles',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
-  'Task lifecycle and the local dependency queue are metadata-only; no agent is dispatched and no shell command is run.',
+  'The runner executes only fixed profiles inside a Linux sandbox; it does not dispatch agents or accept shell commands from task input.',
 ].join('\n') + '\n';
 
 class GubernError extends Error {
@@ -100,7 +116,7 @@ interface ParsedArgs {
 
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
-  'max-cost', 'currency', 'timeout', 'file', 'limit',
+  'max-cost', 'currency', 'timeout', 'file', 'limit', 'profile',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -300,6 +316,9 @@ async function initialize(directory: string, io: CliIO): Promise<void> {
   const project: ProjectConfig = { projectRoot: root, workspaceRegistryPath: registryPath, stateDirectory: stateDir };
   await ensureStateInsideProject(project);
   await mkdir(join(stateDir, 'plans'), { recursive: true, mode: 0o700 });
+  const runnerProfilesPath = join(stateDir, 'runner-profiles.yaml');
+  try { await writeFile(runnerProfilesPath, 'version: 1\nprofiles: []\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   io.stdout('GUBERN inicializado em ' + root + '\n');
   io.stdout('Configuração: gubern.yaml\nEstado local: .gubern/\n');
   io.stdout('Configure os caminhos GUBERN_WORKSPACE_* e execute gubern doctor.\n');
@@ -401,6 +420,160 @@ async function resolveTaskWorkspace(project: ProjectConfig, workspaceId: string,
   const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
   if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
   return { workspace, rootPath: await resolveWorkspace(workspace, io.env) };
+}
+
+async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const operation = args.positionals[0];
+
+  if (operation === 'doctor' && args.positionals.length === 1) {
+    const probe = await probeSandboxTools();
+    if (!probe.available) throw new GubernError(probe.detail);
+    io.stdout('Sandbox Linux disponível: ' + probe.detail + '\n');
+    io.stdout('Rede isolada, sistema base somente leitura, worktree gravável e limites de processo ativos.\n');
+    return;
+  }
+
+  if (operation === 'profiles' && args.positionals.length === 1) {
+    const profiles = await loadRunnerProfiles(project.stateDirectory);
+    if (profiles.length === 0) {
+      io.stdout('Nenhum perfil autorizado. Edite .gubern/runner-profiles.yaml com permissões 0600.\n');
+      return;
+    }
+    io.stdout('PROFILE          EXECUTABLE                 TIMEOUT  CPU  RAM(MB)  PIDS+ FILE(MB)  OUTPUT(B)\n');
+    for (const profile of profiles) {
+      io.stdout(profile.id.padEnd(16) + ' ' + profile.executable.padEnd(26) + ' '
+        + String(profile.timeout_seconds).padEnd(8) + ' ' + String(profile.cpu_seconds).padEnd(4) + ' '
+        + String(profile.memory_mb).padEnd(8) + ' ' + String(profile.process_limit).padEnd(5) + ' '
+        + String(profile.file_size_mb).padEnd(9) + ' ' + profile.max_output_bytes + '\n');
+    }
+    return;
+  }
+
+  if (operation === 'run' && args.positionals.length === 2) {
+    for (const key of args.options.keys()) {
+      if (!['config', 'profile'].includes(key)) throw new GubernError('A opção --' + key + ' não é permitida em runner run.');
+    }
+    const taskId = args.positionals[1]!;
+    const profileId = requireText(option(args, 'profile'), '--profile');
+    const plan = await getTaskPlan(project.stateDirectory, taskId);
+    if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de executar um perfil runner.');
+    const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
+    if (!scheduled?.eligible) {
+      throw new GubernError('Tarefa bloqueada por dependências: ' + (scheduled?.blocked_by.join(', ') ?? 'não elegível') + '.');
+    }
+
+    const profiles = await loadRunnerProfiles(project.stateDirectory);
+    const profile = profiles.find((item) => item.id === profileId);
+    if (!profile) throw new GubernError('Perfil runner não autorizado: ' + profileId + '. Consulte gubern runner profiles.');
+
+    const stateRoot = await realpath(project.stateDirectory);
+    const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
+      item.task_id === taskId && item.workspace_id === plan.workspace_id);
+    if (!managed) throw new GubernError('Worktree gerenciado não encontrado. Execute gubern worktree create ' + taskId + '.');
+    const expectedPath = join(stateRoot, 'worktrees', plan.workspace_id, taskId);
+    const worktreeInfo = await lstat(expectedPath);
+    if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink() || managed.worktree_path !== expectedPath) {
+      throw new GubernError('Worktree não corresponde ao diretório gerenciado esperado; execução bloqueada.');
+    }
+    const worktreeReal = await realpath(expectedPath);
+    const worktreeRelative = relative(stateRoot, worktreeReal);
+    if (worktreeReal !== expectedPath || worktreeRelative === '..'
+      || worktreeRelative.startsWith('..' + sep) || isAbsolute(worktreeRelative)) {
+      throw new GubernError('Worktree resolve para fora do estado local; execução bloqueada.');
+    }
+
+    const probe = await probeSandboxTools();
+    if (!probe.available || !probe.tools) throw new GubernError(probe.detail);
+    const releaseLock = await acquireRunnerLock(project.stateDirectory, plan.workspace_id, taskId);
+    try {
+      const runId = createRunnerRunId();
+      const startedAt = new Date().toISOString();
+      const commandSha256 = runnerCommandFingerprint(profile);
+      await appendLedgerEvent(project.stateDirectory, {
+        event_type: 'task.runner.started',
+        workspace_id: plan.workspace_id,
+        correlation_id: taskId,
+        idempotency_key: 'runner:start:' + runId,
+        payload: {
+          run_id: runId,
+          profile_id: profile.id,
+          command_sha256: commandSha256,
+          timeout_seconds: profile.timeout_seconds,
+          memory_mb: profile.memory_mb,
+          process_limit: profile.process_limit,
+          output_limit_bytes: profile.max_output_bytes,
+        },
+      });
+      const initialRecord: RunnerRunRecord = {
+        schema_version: 1,
+        run_id: runId,
+        task_id: taskId,
+        workspace_id: plan.workspace_id,
+        profile_id: profile.id,
+        command_sha256: commandSha256,
+        status: 'running',
+        started_at: startedAt,
+      };
+      const runPath = await saveRunnerRunRecord(project.stateDirectory, initialRecord);
+      const result = await runSandboxedCommand(worktreeReal, profile, probe.tools);
+      const finishedAt = new Date().toISOString();
+      const finalRecord: RunnerRunRecord = {
+        ...initialRecord,
+        status: result.status,
+        finished_at: finishedAt,
+        duration_ms: result.duration_ms,
+        exit_code: result.exit_code,
+        signal: result.signal,
+        stdout_bytes: result.stdout_bytes,
+        stderr_bytes: result.stderr_bytes,
+      };
+      try { await saveRunnerRunRecord(project.stateDirectory, finalRecord); }
+      catch (error) {
+        io.stderr('Aviso: resultado executado, mas o registro final não foi atualizado: '
+          + (error instanceof Error ? error.message : String(error)) + '\n');
+      }
+      try {
+        await appendLedgerEvent(project.stateDirectory, {
+          event_type: result.status === 'completed' ? 'task.runner.completed' : 'task.runner.failed',
+          workspace_id: plan.workspace_id,
+          correlation_id: taskId,
+          idempotency_key: 'runner:finish:' + runId,
+          payload: {
+            run_id: runId,
+            profile_id: profile.id,
+            run_status: result.status,
+            duration_ms: result.duration_ms,
+            exit_code: result.exit_code,
+            signal: result.signal,
+            stdout_bytes: result.stdout_bytes,
+            stderr_bytes: result.stderr_bytes,
+          },
+        });
+      } catch (error) {
+        io.stderr('Aviso: resultado executado, mas o evento final não foi registrado: '
+          + (error instanceof Error ? error.message : String(error)) + '\n');
+      }
+
+      io.stdout('Runner ' + result.status + ' | tarefa ' + taskId + ' | perfil ' + profile.id + '\n');
+      io.stdout('Run ID: ' + runId + ' | duração: ' + result.duration_ms + ' ms | exit code: '
+        + (result.exit_code === null ? 'null' : result.exit_code) + '\n');
+      io.stdout('Registro: ' + relative(project.projectRoot, runPath).split(sep).join('/') + '\n');
+      io.stdout('A tarefa permanece queued; o resultado do perfil não conclui a tarefa nem faz dispatch de agente.\n');
+      if (result.stdout) io.stdout(result.stdout);
+      if (result.stderr) io.stderr(result.stderr);
+      if (result.status !== 'completed') throw new GubernError('Execução runner terminou com estado ' + result.status + '.');
+    } finally {
+      await releaseLock().catch((error) => {
+        io.stderr('Aviso: lock runner não removido automaticamente: '
+          + (error instanceof Error ? error.message : String(error)) + '\n');
+      });
+    }
+    return;
+  }
+
+  throw new GubernError('Uso inválido. Execute gubern runner doctor, profiles ou run <task-id> --profile <id>.');
 }
 
 async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
@@ -757,6 +930,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
     if (command === 'worktree') { await manageWorktree(args, io); return 0; }
     if (command === 'task') { await manageTasks(args, io); return 0; }
+    if (command === 'runner') { await runnerCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {

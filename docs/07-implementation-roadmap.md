@@ -26,11 +26,11 @@ estão suportadas pelo backend.
 ## Fase 2 — Execução isolada
 - [x] Git branch/worktree manager local: criar/listar/remover worktrees gerenciados por plano.
 - [x] Lifecycle persistente da tarefa, DAG validado e fila local com elegibilidade por dependências (sem dispatch).
-- [ ] Runner local sandboxed com limites de processo, filesystem, rede e recursos.
-- Primeiro runtime adapter após spike e contrato start/stream/status/cancel.
+- [x] Runner Linux para perfis estáticos via Bubblewrap + prlimit; worktree gravável, rede isolada, filesystem mínimo e limites de processo/tempo/saída.
+- [ ] Runtime adapter de agente após spike e contrato start/stream/status/cancel.
 - Eventos normalizados, timeout, cancelamento e coleta de uso/artefatos.
 
-**Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees e a primeira fatia de lifecycle/fila estão implementados; runner e runtime seguem pendentes.
+**Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees, lifecycle/fila e runner de comandos estáticos estão implementados. Dispatch de agentes e runtime adapter seguem pendentes.
 
 ## Fase 3 — Integração e Quality Gates
 - Gate registry, reviewer independente e findings estruturados.

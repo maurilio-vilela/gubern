@@ -1,0 +1,14 @@
+version: 1
+# Copie para .gubern/runner-profiles.yaml e ajuste após verificar os binários locais.
+# O arquivo local precisa ter permissões 0600. Não inclua tokens ou segredos nos args.
+# process_limit é margem acima da contagem existente do UID real; não é cgroup pids.max.
+profiles:
+  - id: node-tests
+    executable: /usr/bin/npm
+    args: ["test"]
+    timeout_seconds: 900
+    cpu_seconds: 600
+    memory_mb: 8192
+    process_limit: 64
+    file_size_mb: 512
+    max_output_bytes: 262144

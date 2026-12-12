@@ -1,0 +1,619 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { constants as fsConstants } from 'node:fs';
+import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { parse } from 'yaml';
+
+const execFileAsync = promisify(execFile);
+const PROFILE_FILE = 'runner-profiles.yaml';
+const MAX_PROFILE_FILE_BYTES = 256 * 1024;
+const MAX_PROFILE_COUNT = 64;
+const MAX_PROFILE_ARGUMENTS = 64;
+const MAX_ARGUMENT_LENGTH = 2048;
+const MAX_ARGUMENT_BYTES = 8192;
+const SYSTEM_ROOTS = ['/usr', '/bin', '/sbin'];
+const TOOL_DIRECTORIES = ['/usr/bin', '/bin', '/usr/local/bin', '/usr/sbin', '/sbin'];
+const MAX_WORKSPACE_SCAN_ENTRIES = 50_000;
+const MAX_WORKSPACE_SCAN_DEPTH = 32;
+const SAFE_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
+const BLOCKED_EXECUTABLES = new Set([
+  'sh', 'bash', 'dash', 'zsh', 'fish', 'ash', 'csh', 'tcsh', 'pwsh', 'powershell',
+  'cmd', 'cmd.exe', 'env', 'sudo', 'su', 'doas', 'pkexec', 'mount', 'umount',
+  'chroot', 'nsenter', 'unshare', 'bwrap', 'prlimit',
+]);
+
+export interface RunnerProfile {
+  readonly id: string;
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly timeout_seconds: number;
+  readonly cpu_seconds: number;
+  readonly memory_mb: number;
+  readonly process_limit: number;
+  readonly file_size_mb: number;
+  readonly max_output_bytes: number;
+}
+
+export interface SandboxTools {
+  readonly bwrap_path: string;
+  readonly prlimit_path: string;
+}
+
+export interface SandboxProbe {
+  readonly available: boolean;
+  readonly tools?: SandboxTools;
+  readonly detail: string;
+}
+
+export type RunnerResultStatus = 'completed' | 'failed' | 'timed_out' | 'output_limit' | 'cancelled' | 'spawn_error';
+
+export interface RunnerResult {
+  readonly status: RunnerResultStatus;
+  readonly exit_code: number | null;
+  readonly signal: string | null;
+  readonly duration_ms: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly stdout_bytes: number;
+  readonly stderr_bytes: number;
+  readonly command_sha256: string;
+}
+
+export interface RunnerRunRecord {
+  readonly schema_version: 1;
+  readonly run_id: string;
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly profile_id: string;
+  readonly command_sha256: string;
+  readonly status: 'running' | RunnerResultStatus;
+  readonly started_at: string;
+  readonly finished_at?: string;
+  readonly duration_ms?: number;
+  readonly exit_code?: number | null;
+  readonly signal?: string | null;
+  readonly stdout_bytes?: number;
+  readonly stderr_bytes?: number;
+}
+
+export interface RunnerSpawnDependencies {
+  readonly spawn_process?: typeof spawn;
+  readonly signal_process_group?: (pid: number, signal: NodeJS.Signals) => void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isWithinRoot(root: string, candidate: string): boolean {
+  const value = relative(root, candidate);
+  return value === '' || (value !== '..' && !value.startsWith('..' + sep) && !isAbsolute(value));
+}
+
+function isIntegerBetween(value: unknown, minimum: number, maximum: number): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
+}
+
+function validateProfileId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value);
+}
+
+export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.profiles) || value.profiles.length > MAX_PROFILE_COUNT) {
+    throw new Error('Registry de runner inválido: esperado version: 1 e profiles em lista.');
+  }
+  const ids = new Set<string>();
+  return value.profiles.map((item, index) => {
+    if (!isRecord(item)) throw new Error('Perfil runner ' + index + ' precisa ser um objeto.');
+    const allowed = new Set([
+      'id', 'executable', 'args', 'timeout_seconds', 'cpu_seconds', 'memory_mb',
+      'process_limit', 'file_size_mb', 'max_output_bytes',
+    ]);
+    if (Object.keys(item).some((key) => !allowed.has(key)) || Object.keys(item).length !== allowed.size) {
+      throw new Error('Perfil runner ' + index + ' contém campos ausentes ou não reconhecidos.');
+    }
+    if (!validateProfileId(item.id) || ids.has(item.id)) throw new Error('ID de perfil runner inválido ou duplicado.');
+    ids.add(item.id);
+    if (typeof item.executable !== 'string' || !isAbsolute(item.executable)
+      || item.executable.trim() !== item.executable || item.executable.includes('\u0000')) {
+      throw new Error('O executável do perfil ' + item.id + ' precisa ser um caminho absoluto válido.');
+    }
+    const executableName = item.executable.split(/[\\/]/).at(-1)?.toLowerCase() ?? '';
+    if (BLOCKED_EXECUTABLES.has(executableName)) {
+      throw new Error('Executável de shell ou de elevação bloqueado no perfil ' + item.id + '.');
+    }
+    if (!Array.isArray(item.args) || item.args.length > MAX_PROFILE_ARGUMENTS
+      || item.args.some((argument) => typeof argument !== 'string'
+        || argument.length > MAX_ARGUMENT_LENGTH || argument.includes('\u0000'))) {
+      throw new Error('Argumentos inválidos no perfil ' + item.id + '.');
+    }
+    const args = item.args as string[];
+    if (args.reduce((total, argument) => total + Buffer.byteLength(argument, 'utf8'), 0) > MAX_ARGUMENT_BYTES
+      || args.some((argument) => /\$\{[^}]*\}|\{\{[^}]*\}\}/.test(argument))) {
+      throw new Error('Argumentos excedem os limites ou contêm interpolação dinâmica no perfil ' + item.id + '.');
+    }
+    if (!isIntegerBetween(item.timeout_seconds, 1, 3600)
+      || !isIntegerBetween(item.cpu_seconds, 1, 3600)
+      || item.cpu_seconds > item.timeout_seconds
+      || !isIntegerBetween(item.memory_mb, 256, 8192)
+      || !isIntegerBetween(item.process_limit, 1, 256)
+      || !isIntegerBetween(item.file_size_mb, 1, 1024)
+      || !isIntegerBetween(item.max_output_bytes, 1024, 1024 * 1024)) {
+      throw new Error('Limites inválidos no perfil ' + item.id + '.');
+    }
+    return {
+      id: item.id,
+      executable: item.executable,
+      args: [...args],
+      timeout_seconds: item.timeout_seconds,
+      cpu_seconds: item.cpu_seconds,
+      memory_mb: item.memory_mb,
+      process_limit: item.process_limit,
+      file_size_mb: item.file_size_mb,
+      max_output_bytes: item.max_output_bytes,
+    };
+  });
+}
+
+export async function loadRunnerProfiles(stateDirectory: string): Promise<readonly RunnerProfile[]> {
+  const stateRoot = await realpath(stateDirectory);
+  const profilePath = join(stateRoot, PROFILE_FILE);
+  let info;
+  try { info = await lstat(profilePath); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error('Registry de perfis não encontrado. Execute gubern init e configure .gubern/' + PROFILE_FILE + '.');
+    }
+    throw error;
+  }
+  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_PROFILE_FILE_BYTES || (info.mode & 0o077) !== 0) {
+    throw new Error('Registry de perfis inválido: use arquivo regular com permissões 0600 e até 256 KiB.');
+  }
+  const canonicalPath = await realpath(profilePath);
+  if (!isWithinRoot(stateRoot, canonicalPath)) throw new Error('Registry de perfis resolve para fora do estado local.');
+  const opened = await open(profilePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let content: string;
+  try {
+    const after = await opened.stat();
+    if (!after.isFile() || after.dev !== info.dev || after.ino !== info.ino) {
+      throw new Error('Registry de perfis mudou durante a leitura.');
+    }
+    content = await opened.readFile('utf8');
+  } finally {
+    await opened.close();
+  }
+  let parsed: unknown;
+  try { parsed = parse(content, { uniqueKeys: true }); }
+  catch { throw new Error('YAML inválido no registry de perfis runner.'); }
+  const profiles = parseRunnerProfiles(parsed);
+  for (const profile of profiles) {
+    const executableReal = await realpath(profile.executable).catch(() => {
+      throw new Error('Executável não encontrado para o perfil ' + profile.id + '.');
+    });
+    if (!SYSTEM_ROOTS.some((root) => isWithinRoot(root, executableReal))) {
+      throw new Error('Executável do perfil ' + profile.id + ' precisa estar em /usr, /bin ou /sbin; diretórios de usuário não são montados.');
+    }
+    const executableInfo = await stat(executableReal);
+    if (!executableInfo.isFile()) throw new Error('Executável do perfil ' + profile.id + ' não é arquivo regular.');
+    await access(executableReal, fsConstants.X_OK);
+  }
+  return profiles;
+}
+
+async function findSystemExecutable(name: string): Promise<string | undefined> {
+  for (const directory of TOOL_DIRECTORIES) {
+    const candidate = join(directory, name);
+    try {
+      const canonical = await realpath(candidate);
+      const info = await stat(canonical);
+      if (info.isFile()) {
+        await access(canonical, fsConstants.X_OK);
+        return canonical;
+      }
+    } catch {
+      // Continue through the fixed, trusted system directories only.
+    }
+  }
+  return undefined;
+}
+
+export async function getCurrentRealUidProcessCount(): Promise<number> {
+  const uid = process.getuid?.();
+  if (uid === undefined || uid === 0) throw new Error('O runner exige um UID real local diferente de zero.');
+  const entries = await readdir('/proc');
+  let count = 0;
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    const statusPath = join('/proc', name, 'status');
+    try {
+      const status = await readFile(statusPath, 'utf8');
+      const match = status.match(/^Uid:\s+(\d+)\s/m);
+      if (!match) throw new Error('Não foi possível identificar o UID real de um processo do sistema.');
+      if (Number(match[1]) === uid) count += 1;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') continue;
+      if (code === 'EACCES') {
+        const owner = await stat(join('/proc', name)).catch(() => undefined);
+        if (owner?.uid === uid || owner === undefined) {
+          throw new Error('Não foi possível contar os processos do próprio usuário; limite de processos não pode ser aplicado com segurança.');
+        }
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (count < 1) throw new Error('Contagem de processos do usuário inválida.');
+  return count;
+}
+
+function baseSandboxArguments(worktreePath: string): string[] {
+  return [
+    '--die-with-parent',
+    '--new-session',
+    '--unshare-user',
+    '--unshare-pid',
+    '--unshare-ipc',
+    '--unshare-uts',
+    '--unshare-net',
+    '--cap-drop', 'ALL',
+    '--clearenv',
+    '--ro-bind-try', '/usr', '/usr',
+    '--ro-bind-try', '/bin', '/bin',
+    '--ro-bind-try', '/sbin', '/sbin',
+    '--ro-bind-try', '/lib', '/lib',
+    '--ro-bind-try', '/lib64', '/lib64',
+    '--dir', '/etc',
+    '--ro-bind-try', '/etc/passwd', '/etc/passwd',
+    '--ro-bind-try', '/etc/group', '/etc/group',
+    '--ro-bind-try', '/etc/nsswitch.conf', '/etc/nsswitch.conf',
+    '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
+    '--ro-bind-try', '/etc/ssl/certs', '/etc/ssl/certs',
+    '--proc', '/proc',
+    '--dev', '/dev',
+    '--size', '134217728',
+    '--tmpfs', '/tmp',
+    '--dir', '/workspace',
+    '--bind', worktreePath, '/workspace',
+    '--chdir', '/workspace',
+    '--setenv', 'HOME', '/tmp',
+    '--setenv', 'TMPDIR', '/tmp',
+    '--setenv', 'PATH', '/usr/local/bin:/usr/bin:/bin',
+    '--setenv', 'LANG', 'C.UTF-8',
+  ];
+}
+
+export function buildSandboxArguments(worktreePath: string, profile: RunnerProfile): readonly string[] {
+  if (!isAbsolute(worktreePath)) throw new Error('Worktree precisa ser um caminho absoluto.');
+  return [
+    ...baseSandboxArguments(worktreePath),
+    '--',
+    profile.executable,
+    ...profile.args,
+  ];
+}
+
+function buildPrlimitArguments(
+  bwrapPath: string,
+  worktreePath: string,
+  profile: Pick<RunnerProfile, 'cpu_seconds' | 'memory_mb' | 'process_limit' | 'file_size_mb'>,
+  command: readonly string[],
+  processCountBaseline = 0,
+): string[] {
+  const memoryBytes = profile.memory_mb * 1024 * 1024;
+  const fileBytes = profile.file_size_mb * 1024 * 1024;
+  const processCeiling = processCountBaseline + profile.process_limit;
+  if (!Number.isSafeInteger(processCeiling) || processCeiling < 2 || processCeiling > 262_144) {
+    throw new Error('Limite de processos do runner fora da faixa suportada.');
+  }
+  return [
+    '--cpu=' + profile.cpu_seconds + ':' + profile.cpu_seconds,
+    '--as=' + memoryBytes + ':' + memoryBytes,
+    '--nproc=' + processCeiling + ':' + processCeiling,
+    '--fsize=' + fileBytes + ':' + fileBytes,
+    '--nofile=128:128',
+    '--',
+    bwrapPath,
+    ...command,
+  ];
+}
+
+export async function probeSandboxTools(): Promise<SandboxProbe> {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    return { available: false, detail: 'Runner bloqueado para UID real 0/root. Configure um usuário local sem privilégios; nenhum comando foi iniciado.' };
+  }
+  if (process.platform !== 'linux') {
+    return { available: false, detail: 'O backend sandboxed inicial requer Linux; nenhum comando foi iniciado.' };
+  }
+  const bwrap = await findSystemExecutable('bwrap');
+  const prlimit = await findSystemExecutable('prlimit');
+  if (!bwrap || !prlimit) {
+    return {
+      available: false,
+      detail: 'Dependências ausentes. Instale bubblewrap (bwrap) e util-linux (prlimit); nenhum comando foi iniciado.',
+    };
+  }
+  const processCountBaseline = await getCurrentRealUidProcessCount();
+  const directory = await mkdtemp(join(tmpdir(), 'gubern-sandbox-probe-'));
+  try {
+    const args = buildPrlimitArguments(bwrap, directory, {
+      cpu_seconds: 5,
+      memory_mb: 512,
+      process_limit: 8,
+      file_size_mb: 1,
+    }, [
+      ...baseSandboxArguments(directory),
+      '--',
+      '/usr/bin/true',
+    ], processCountBaseline);
+    await execFileAsync(prlimit, args, {
+      cwd: directory,
+      env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', TMPDIR: '/tmp', LANG: 'C.UTF-8' },
+      timeout: 10_000,
+      maxBuffer: 16 * 1024,
+      windowsHide: true,
+      encoding: 'utf8',
+    });
+    return { available: true, tools: { bwrap_path: bwrap, prlimit_path: prlimit }, detail: 'Bubblewrap, user/pid/network namespaces e limites prlimit disponíveis.' };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.slice(0, 240) : 'falha no teste de isolamento';
+    return { available: false, detail: 'Sandbox indisponível ou user namespaces bloqueados: ' + reason + '. Nenhum comando de projeto foi iniciado.' };
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+export function runnerCommandFingerprint(profile: RunnerProfile): string {
+  return createHash('sha256').update(JSON.stringify({ executable: profile.executable, args: profile.args }), 'utf8').digest('hex');
+}
+
+
+function isSensitiveWorkspaceEntry(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (SAFE_ENV_TEMPLATES.has(lower)) return false;
+  if (/^\.env(?:$|[._-])/i.test(name) || /^.+\.env(?:$|[._-])/i.test(name)) return true;
+  if (/\.(?:pem|key|p12|pfx|jks|keystore)$/i.test(name)) return true;
+  if (/^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|authorized_keys|\.netrc|\.npmrc|\.pypirc|\.git-credentials|credentials(?:\..+)?|application_default_credentials\.json|kubeconfig)$/i.test(name)) return true;
+  return false;
+}
+
+function isSensitiveWorkspaceDirectory(name: string): boolean {
+  return /^(?:\.ssh|\.aws|\.azure|\.kube|\.gnupg|\.docker|\.secrets|secrets|credentials)$/i.test(name);
+}
+
+export async function assertRunnerWorkspaceSafe(worktreePath: string): Promise<void> {
+  let visited = 0;
+  const findings: string[] = [];
+  const visit = async (directory: string, depth: number): Promise<void> => {
+    if (depth > MAX_WORKSPACE_SCAN_DEPTH) throw new Error('Worktree excede a profundidade máxima de inspeção do runner.');
+    const entries = await readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      visited += 1;
+      if (visited > MAX_WORKSPACE_SCAN_ENTRIES) {
+        throw new Error('Worktree excede o limite de arquivos da inspeção de segurança; runner bloqueado.');
+      }
+      const candidate = join(directory, entry.name);
+      if (isSensitiveWorkspaceEntry(entry.name)
+        || (entry.isDirectory() && isSensitiveWorkspaceDirectory(entry.name))) {
+        findings.push(relative(worktreePath, candidate).split(sep).join('/'));
+        continue;
+      }
+      // Never follow symlinks while inspecting the tree. The sandbox has no
+      // host-home mount, and symlink targets remain constrained to its namespace.
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        await visit(candidate, depth + 1);
+      } else if (entry.isFile()) {
+        const fileInfo = await lstat(candidate);
+        if (fileInfo.nlink > 1) findings.push(relative(worktreePath, candidate).split(sep).join('/') + ' (hard link)');
+      }
+    }
+  };
+  await visit(worktreePath, 0);
+  if (findings.length > 0) {
+    const preview = findings.slice(0, 8).join(', ');
+    throw new Error('Worktree contém arquivos/diretórios potencialmente sensíveis; runner bloqueado: '
+      + preview + (findings.length > 8 ? ', …' : '') + '. Remova ou mova os itens para fora do worktree.');
+  }
+}
+
+export async function runSandboxedCommand(
+  worktreePath: string,
+  profile: RunnerProfile,
+  tools: SandboxTools,
+  dependencies: RunnerSpawnDependencies = {},
+): Promise<RunnerResult> {
+  if (process.platform !== 'linux') throw new Error('Execução sandboxed desabilitada fora do Linux.');
+  const canonicalWorktree = await realpath(worktreePath);
+  const worktreeInfo = await lstat(worktreePath);
+  if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink() || canonicalWorktree !== worktreePath) {
+    throw new Error('Worktree precisa ser um diretório real, sem link simbólico.');
+  }
+  await assertRunnerWorkspaceSafe(canonicalWorktree);
+  const sandboxArguments = buildSandboxArguments(canonicalWorktree, profile);
+  const processCountBaseline = await getCurrentRealUidProcessCount();
+  const spawnProcess = dependencies.spawn_process ?? spawn;
+  const child = spawnProcess(tools.prlimit_path, buildPrlimitArguments(
+    tools.bwrap_path,
+    canonicalWorktree,
+    profile,
+    sandboxArguments,
+    processCountBaseline,
+  ), {
+    cwd: canonicalWorktree,
+    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', TMPDIR: '/tmp', LANG: 'C.UTF-8' },
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  if (!child.stdout || !child.stderr) throw new Error('Não foi possível capturar a saída limitada do processo runner.');
+
+  const startedAt = Date.now();
+  const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
+  let stdoutBytes = 0;
+  let stderrBytes = 0;
+  let capturedBytes = 0;
+  let termination: 'timed_out' | 'output_limit' | 'cancelled' | null = null;
+  let spawnError: Error | undefined;
+  let killTimer: NodeJS.Timeout | undefined;
+  let timeoutTimer: NodeJS.Timeout | undefined;
+  let settled = false;
+
+  const sendSignal = (signal: NodeJS.Signals): void => {
+    if (child.pid !== undefined) {
+      try {
+        if (dependencies.signal_process_group) dependencies.signal_process_group(child.pid, signal);
+        else process.kill(-child.pid, signal);
+        return;
+      } catch {
+        // Fall back to the direct child when a process-group signal is unavailable.
+      }
+    }
+    try { child.kill(signal); } catch { /* Process may already have exited. */ }
+  };
+
+  const terminate = (reason: 'timed_out' | 'output_limit' | 'cancelled'): void => {
+    if (termination !== null || settled) return;
+    termination = reason;
+    sendSignal('SIGTERM');
+    killTimer = setTimeout(() => sendSignal('SIGKILL'), 1000);
+    killTimer.unref();
+  };
+
+  const onSigint = (): void => terminate('cancelled');
+  const onSigterm = (): void => terminate('cancelled');
+  process.once('SIGINT', onSigint);
+  process.once('SIGTERM', onSigterm);
+
+  const consume = (destination: Buffer[], chunk: Buffer | string, stream: 'stdout' | 'stderr'): void => {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (stream === 'stdout') stdoutBytes += buffer.length;
+    else stderrBytes += buffer.length;
+    const remaining = Math.max(0, profile.max_output_bytes - capturedBytes);
+    const accepted = buffer.subarray(0, remaining);
+    if (accepted.length > 0) {
+      destination.push(accepted);
+      capturedBytes += accepted.length;
+    }
+    if (stdoutBytes + stderrBytes > profile.max_output_bytes) terminate('output_limit');
+  };
+
+  child.stdout.on('data', (chunk: Buffer | string) => consume(stdoutChunks, chunk, 'stdout'));
+  child.stderr.on('data', (chunk: Buffer | string) => consume(stderrChunks, chunk, 'stderr'));
+
+  return await new Promise<RunnerResult>((resolveResult) => {
+    const cleanup = (): void => {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+      process.removeListener('SIGINT', onSigint);
+      process.removeListener('SIGTERM', onSigterm);
+    };
+    timeoutTimer = setTimeout(() => terminate('timed_out'), profile.timeout_seconds * 1000);
+    timeoutTimer.unref();
+
+    child.once('error', (error) => { spawnError = error; });
+    child.once('close', (code, signal) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const status: RunnerResultStatus = spawnError ? 'spawn_error'
+        : termination ?? (code === 0 ? 'completed' : 'failed');
+      resolveResult({
+        status,
+        exit_code: code,
+        signal,
+        duration_ms: Date.now() - startedAt,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
+        stdout_bytes: stdoutBytes,
+        stderr_bytes: stderrBytes,
+        command_sha256: runnerCommandFingerprint(profile),
+      });
+    });
+  });
+}
+
+export async function saveRunnerRunRecord(stateDirectory: string, record: RunnerRunRecord): Promise<string> {
+  const stateRoot = await realpath(stateDirectory);
+  const directory = join(stateRoot, 'runs');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const directoryInfo = await lstat(directory);
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório local de execuções inválido ou com permissões amplas.');
+  }
+  const directoryReal = await realpath(directory);
+  if (!isWithinRoot(stateRoot, directoryReal)) throw new Error('Diretório de execuções resolve para fora do estado local.');
+  const target = join(directoryReal, record.run_id + '.json');
+  const temporary = join(directoryReal, '.' + record.run_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(record, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temporary, target);
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  return target;
+}
+
+export async function acquireRunnerLock(
+  stateDirectory: string,
+  workspaceId: string,
+  taskId: string,
+): Promise<() => Promise<void>> {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)
+    || !/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
+    throw new Error('Identidade inválida para lock de runner.');
+  }
+  const stateRoot = await realpath(stateDirectory);
+  const directory = join(stateRoot, 'runner-locks');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const info = await lstat(directory);
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório de locks do runner inválido ou com permissões amplas.');
+  }
+  const realDirectory = await realpath(directory);
+  if (!isWithinRoot(stateRoot, realDirectory)) throw new Error('Diretório de locks resolve para fora do estado local.');
+  const lockPath = join(realDirectory, workspaceId + '-' + taskId + '.lock');
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(lockPath, 'wx', 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error('Já existe uma execução runner para esta tarefa. Aguarde ou inspecione o lock residual.');
+    }
+    throw error;
+  }
+  try {
+    await handle.writeFile(JSON.stringify({
+      workspace_id: workspaceId,
+      task_id: taskId,
+      pid: process.pid,
+      started_at: new Date().toISOString(),
+    }) + '\n', 'utf8');
+    await handle.sync();
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    await rm(lockPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  let released = false;
+  return async (): Promise<void> => {
+    if (released) return;
+    released = true;
+    await handle.close().catch(() => undefined);
+    await rm(lockPath, { force: true });
+  };
+}
+
+export function createRunnerRunId(): string {
+  return randomUUID();
+}
