@@ -374,14 +374,14 @@ export function runnerCommandFingerprint(profile: RunnerProfile): string {
 function isSensitiveWorkspaceEntry(name: string): boolean {
   const lower = name.toLowerCase();
   if (SAFE_ENV_TEMPLATES.has(lower)) return false;
-  if (/^\\.env(?:$|[._-])/i.test(name) || /^.+\\.env(?:$|[._-])/i.test(name)) return true;
-  if (/\\.(?:pem|key|p12|pfx|jks|keystore)$/i.test(name)) return true;
-  if (/^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|authorized_keys|\\.netrc|\\.npmrc|\\.pypirc|\\.git-credentials|credentials(?:\\..+)?|application_default_credentials\\.json|kubeconfig)$/i.test(name)) return true;
+  if (/^\.env(?:$|[._-])/i.test(name) || /^.+\.env(?:$|[._-])/i.test(name)) return true;
+  if (/\.(?:pem|key|p12|pfx|jks|keystore)$/i.test(name)) return true;
+  if (/^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|authorized_keys|\.netrc|\.npmrc|\.pypirc|\.git-credentials|credentials(?:\..+)?|application_default_credentials\.json|kubeconfig)$/i.test(name)) return true;
   return false;
 }
 
 function isSensitiveWorkspaceDirectory(name: string): boolean {
-  return /^(?:\\.ssh|\\.aws|\\.azure|\\.kube|\\.gnupg|\\.docker|\\.secrets|secrets|credentials)$/i.test(name);
+  return /^(?:\.ssh|\.aws|\.azure|\.kube|\.gnupg|\.docker|\.secrets|secrets|credentials)$/i.test(name);
 }
 
 export async function assertRunnerWorkspaceSafe(worktreePath: string): Promise<void> {

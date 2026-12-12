@@ -81,6 +81,10 @@ test('runner security scan allows example env templates but blocks real environm
   await rm(join(root, '.env'));
   await writeFile(join(root, 'service.pem'), 'PRIVATE KEY MATERIAL');
   await assert.rejects(assertRunnerWorkspaceSafe(root), /service.pem/);
+  await rm(join(root, 'service.pem'));
+  await mkdir(join(root, '.aws'));
+  await assert.rejects(assertRunnerWorkspaceSafe(root), /\.aws/);
+  await rm(join(root, '.aws'), { recursive: true, force: true });
   const externalRoot = await mkdtemp(join(tmpdir(), 'gubern-runner-outside-'));
   t.after(async () => rm(externalRoot, { recursive: true, force: true }));
   const externalSecret = join(externalRoot, 'host-private-data.txt');
