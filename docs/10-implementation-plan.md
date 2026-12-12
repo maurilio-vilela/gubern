@@ -58,11 +58,13 @@ permite consultá-los após reinício. Dispatch, shell e escrita em workspaces s
 ### P2 — Execução isolada e runtime adapter
 - [x] Implementar Git Worktree Manager com branch gerenciada por plano e diretório isolado.
 - [x] Implementar listagem e remoção segura de worktrees limpos, preservando branches.
-- [ ] Task DAG e scheduler por dependências/waves.
+- [x] Lifecycle persistente (`draft` → `ready` → `queued`, cancelamento), validação de DAG e fila local elegível/bloqueada por dependências.
 - [ ] Runner local sandboxed com limites de processo, filesystem, rede e recursos.
 - [ ] Primeiro runtime adapter escolhido por spike; contrato comum de start/stream/status/cancel.
 - [ ] Eventos normalizados, timeouts, cancellation e usage capture.
 - [ ] Relatório de execução com diff e artefatos.
+
+O scheduler local apenas inspeciona a fila; não inicia processos. Estados `running`, `completed` e `failed` são reservados ao runtime futuro.
 
 **Aceite:** uma tarefa de engenharia pode rodar em worktree isolada, ser cancelada e produzir
 resultado auditável sem tocar no checkout principal.

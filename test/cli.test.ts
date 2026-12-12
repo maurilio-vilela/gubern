@@ -355,3 +355,122 @@ test('worktree creation rejects plans whose configured workspace is not a Git re
   assert.equal(await runCli(['worktree', 'create', taskId], create.io), 1);
   assert.match(create.output().stderr, /Git não conseguiu identificar a raiz do repositório/);
 });
+
+
+test('task dependencies must exist and stay inside the same workspace', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const missing = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Child task', '--workspace', 'firmvs', '--risk', 'L1',
+    '--accept', 'Child waits for parent', '--depends-on',
+    'task_00000000-0000-4000-8000-000000000001',
+  ], missing.io), 1);
+  assert.match(missing.output().stderr, /Dependência não encontrada/);
+
+  const parent = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Parent task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Parent can finish',
+  ], parent.io), 0);
+  const parentId = parent.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(parentId);
+
+  const child = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Child task', '--workspace', 'firmvs', '--risk', 'L1',
+    '--accept', 'Child waits for parent', '--depends-on', parentId,
+  ], child.io), 0, child.output().stderr);
+  const childId = child.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(childId);
+  const plan = JSON.parse(await readFile(join(root, '.gubern', 'plans', childId + '.json'), 'utf8')) as {
+    dependencies: string[];
+  };
+  assert.deepEqual(plan.dependencies, [parentId]);
+});
+
+test('task lifecycle persists reviewed and queued states and scheduler reports dependency blocks', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const parent = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private parent objective', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Parent accepted',
+  ], parent.io), 0);
+  const parentId = parent.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(parentId);
+
+  const child = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private child objective', '--workspace', 'firmvs', '--risk', 'L1',
+    '--accept', 'Child accepted', '--depends-on', parentId,
+  ], child.io), 0);
+  const childId = child.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(childId);
+
+  const invalidQueue = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', parentId], invalidQueue.io), 1);
+  assert.match(invalidQueue.output().stderr, /Transição não permitida/);
+
+  const childReady = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', childId], childReady.io), 0);
+  const childQueue = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', childId], childQueue.io), 0);
+  assert.match(childQueue.output().stdout, /Aguardando dependências/);
+
+  const parentReady = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', parentId], parentReady.io), 0);
+  const parentQueue = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', parentId], parentQueue.io), 0);
+
+  const scheduler = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler'], scheduler.io), 0);
+  assert.match(scheduler.output().stdout, /eligible/);
+  assert.match(scheduler.output().stdout, /blocked/);
+  assert.match(scheduler.output().stdout, new RegExp(childId));
+  assert.match(scheduler.output().stdout, new RegExp(parentId));
+  assert.match(scheduler.output().stdout, /nenhum worker foi iniciado/);
+
+  const show = capture(root, env);
+  assert.equal(await runCli(['task', 'show', childId], show.io), 0);
+  const details = JSON.parse(show.output().stdout) as { status: string; dependencies: string[] };
+  assert.equal(details.status, 'queued');
+  assert.deepEqual(details.dependencies, [parentId]);
+
+  const cancel = capture(root, env);
+  assert.equal(await runCli(['task', 'cancel', childId], cancel.io), 0);
+  assert.match(cancel.output().stdout, /queued → cancelled/);
+  const retry = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', childId], retry.io), 1);
+  assert.match(retry.output().stderr, /Transição não permitida/);
+
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /task.lifecycle.transitioned/);
+  assert.equal(ledger.includes('Private parent objective'), false);
+  assert.equal(ledger.includes('Parent accepted'), false);
+});
+
+test('task list validates the dependency graph and rejects cycles', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const first = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'First task', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'First acceptance',
+  ], first.io), 0);
+  const firstId = first.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(firstId);
+  const second = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Second task', '--workspace', 'firmvs', '--risk', 'L0',
+    '--accept', 'Second acceptance', '--depends-on', firstId,
+  ], second.io), 0);
+  const secondId = second.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(secondId);
+
+  const firstPath = join(root, '.gubern', 'plans', firstId + '.json');
+  const firstPlan = JSON.parse(await readFile(firstPath, 'utf8')) as { dependencies: string[] };
+  firstPlan.dependencies = [secondId];
+  await writeFile(firstPath, JSON.stringify(firstPlan, null, 2), { mode: 0o600 });
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['task', 'list'], list.io), 1);
+  assert.match(list.output().stderr, /Ciclo detectado/);
+});
