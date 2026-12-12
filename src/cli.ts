@@ -670,6 +670,7 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
   if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
   await resolveWorkspace(workspace, io.env);
+  await ensureStateInsideProject(project);
   const risk = validateRisk(option(args, 'risk'));
   const dependencies = repeated(args, 'depends-on');
   await validateNewDependencies(project.stateDirectory, workspace.id, dependencies);
@@ -680,7 +681,6 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   if (maxCost < 0 || !Number.isInteger(timeout) || timeout < 1) throw new GubernError('Orçamento e timeout precisam ser valores válidos e não negativos.');
   const currency = (option(args, 'currency') ?? 'BRL').toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new GubernError('--currency deve conter três letras.');
-  await ensureStateInsideProject(project);
   const id = 'task_' + randomUUID();
   const plan = {
     task_id: id,
