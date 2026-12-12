@@ -56,13 +56,18 @@ gubern workspace list
 gubern ledger list --limit 20
 gubern ledger verify
 gubern plan <objective>
+gubern worktree create <task-id>
+gubern worktree list
+gubern worktree remove <task-id>
 gubern run <plan-or-task>
 gubern wave status
 gubern gate check
 gubern audit <run-id>
 ```
 
-The command surface is a proposal for the first CLI design, not an implemented interface.
+Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
+`ledger list/verify` and `worktree create/list/remove`. Commands such as `run`, `wave` and
+`gate` remain planned, not implemented.
 
 ## Documentation map
 
@@ -88,12 +93,12 @@ The command surface is a proposal for the first CLI design, not an implemented i
 
 ## Current status
 
-**Phase:** P1 — local CLI and workspace discovery.  
-**Implemented:** `init`, `doctor`, `workspace list`, read-only `workspace inspect`, bounded
-`workspace context`, draft-only `plan` and local metadata-only `ledger list/verify`; validated
-workspace links, provenance, secret-pattern redaction and SHA-256 hash-chain verification.  
-**Not implemented:** agent dispatch, shell execution, worktree writes, runtime adapters, CEO
-runtime, Office UI, connector execution and production integrations.  
+**Phase:** P2 — isolated execution (first Git worktree slice delivered).  
+**Implemented:** `init`, `doctor`, workspace discovery/context, draft-only plans, metadata-only
+Event Ledger and managed Git worktrees linked to plan IDs. Worktrees use dedicated branches,
+are listed and can only be removed when clean; branch history is preserved.  
+**Not implemented:** agent dispatch, project command execution, sandbox runner, runtime adapters,
+task scheduler/DAG, CEO runtime, Office UI and production integrations.  
 **Repository:** private GitHub repository; license remains intentionally undecided.
 
 ## Local CLI development

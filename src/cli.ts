@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
+import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, readEventLedger, verifyEventLedger } from './event-ledger.js';
 
 const VERSION = '0.1.0';
@@ -22,6 +23,9 @@ const HELP = [
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
   '  ledger list              List recent local audit events',
   '  ledger verify            Verify the local hash-chained event ledger',
+  '  worktree create <task>   Create an isolated Git worktree for a draft plan',
+  '  worktree list            List worktrees managed by GUBERN',
+  '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -42,6 +46,8 @@ const HELP = [
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
   '  gubern ledger list --limit 20',
   '  gubern ledger verify',
+  '  gubern worktree create task_<uuid>',
+  '  gubern worktree list',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
@@ -356,6 +362,109 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   throw new GubernError('Uso inválido. Execute gubern ledger list ou gubern ledger verify.');
 }
 
+const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function loadTaskPlan(project: ProjectConfig, taskId: string): Promise<{ task_id: string; workspace_id: string }> {
+  if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido. Informe o identificador retornado por gubern plan.');
+  const filePath = join(project.stateDirectory, 'plans', taskId + '.json');
+  let info;
+  try { info = await lstat(filePath); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new GubernError('Plano não encontrado: ' + taskId + '.');
+    throw error;
+  }
+  if (!info.isFile() || info.isSymbolicLink() || info.size > 1024 * 1024 || (info.mode & 0o077) !== 0) {
+    throw new GubernError('Arquivo do plano inválido ou com permissões amplas.');
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(await readFile(filePath, 'utf8')); }
+  catch { throw new GubernError('Não foi possível ler o plano selecionado.'); }
+  if (!isRecord(parsed) || parsed.task_id !== taskId || typeof parsed.workspace_id !== 'string'
+    || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(parsed.workspace_id)) {
+    throw new GubernError('Plano não contém identidade de workspace válida.');
+  }
+  return { task_id: taskId, workspace_id: parsed.workspace_id };
+}
+
+async function resolveTaskWorkspace(project: ProjectConfig, workspaceId: string, io: CliIO): Promise<{ workspace: Workspace; rootPath: string }> {
+  const workspaces = await loadWorkspaces(project);
+  const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
+  if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
+  return { workspace, rootPath: await resolveWorkspace(workspace, io.env) };
+}
+
+async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
+  const operation = args.positionals[0];
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+
+  if (operation === 'list' && args.positionals.length === 1) {
+    const records = await listManagedWorktrees(project.stateDirectory);
+    if (records.length === 0) {
+      io.stdout('Nenhum worktree gerenciado pelo GUBERN.\n');
+      return;
+    }
+    io.stdout('TASK ID                 WORKSPACE       BRANCH                                      STATUS\n');
+    for (const record of records) {
+      let status = 'missing';
+      try {
+        const info = await lstat(record.worktree_path);
+        status = info.isDirectory() && !info.isSymbolicLink() ? 'present' : 'invalid';
+      } catch { status = 'missing'; }
+      io.stdout(record.task_id.padEnd(24) + ' ' + record.workspace_id.padEnd(15) + ' '
+        + record.branch.padEnd(43) + ' ' + status + '\n');
+    }
+    return;
+  }
+
+  if ((operation === 'create' || operation === 'remove') && args.positionals.length === 2) {
+    const taskId = args.positionals[1]!;
+    const plan = await loadTaskPlan(project, taskId);
+    const { workspace, rootPath } = await resolveTaskWorkspace(project, plan.workspace_id, io);
+    if (operation === 'create') {
+      const record = await createManagedWorktree({
+        state_directory: project.stateDirectory,
+        workspace_id: workspace.id,
+        workspace_root: rootPath,
+        task_id: plan.task_id,
+        base_branch: workspace.default_branch,
+      });
+      await recordLocalEvent(project, {
+        event_type: 'task.worktree.created',
+        workspace_id: workspace.id,
+        correlation_id: taskId,
+        idempotency_key: 'worktree:create:' + taskId,
+        payload: { branch: record.branch, base_branch: record.base_branch, base_commit: record.base_commit },
+      }, io);
+      io.stdout('Worktree criado para ' + taskId + '\n');
+      io.stdout('Workspace: ' + workspace.id + ' | Branch: ' + record.branch + '\n');
+      io.stdout('Diretório isolado: ' + record.worktree_path + '\n');
+      io.stdout('Base: ' + record.base_branch + ' (' + record.base_commit + ')\n');
+      io.stdout('Nenhum agente foi iniciado e nenhum comando de projeto foi executado.\n');
+      return;
+    }
+
+    const record = await removeManagedWorktree({
+      state_directory: project.stateDirectory,
+      workspace_id: workspace.id,
+      workspace_root: rootPath,
+      task_id: taskId,
+    });
+    await recordLocalEvent(project, {
+      event_type: 'task.worktree.removed',
+      workspace_id: workspace.id,
+      correlation_id: taskId,
+      idempotency_key: 'worktree:remove:' + taskId,
+      payload: { branch: record.branch },
+    }, io);
+    io.stdout('Worktree removido: ' + taskId + '\n');
+    io.stdout('A branch ' + record.branch + ' foi preservada.\n');
+    return;
+  }
+
+  throw new GubernError('Uso inválido. Execute gubern worktree create <task-id>, list ou remove <task-id>.');
+}
+
 async function inspectWorkspace(workspaceId: string, configArg: string | undefined, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, configArg);
   const workspaces = await loadWorkspaces(project);
@@ -549,6 +658,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
       return 0;
     }
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
+    if (command === 'worktree') { await manageWorktree(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {

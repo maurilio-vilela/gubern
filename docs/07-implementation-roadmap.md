@@ -24,11 +24,12 @@ estão suportadas pelo backend.
 **Saída:** workspaces técnicos e de negócio inspecionados; contexto selecionado recuperado com proveniência e limites; eventos locais verificáveis; tarefa planejada/consultável após reiniciar.
 
 ## Fase 2 — Execução isolada
-- Git branch/worktree manager e runner local sandboxed.
+- [x] Git branch/worktree manager local: criar/listar/remover worktrees gerenciados por plano.
+- [ ] Runner local sandboxed com limites de processo, filesystem, rede e recursos.
 - Primeiro runtime adapter após spike e contrato start/stream/status/cancel.
 - Eventos normalizados, timeout, cancelamento e coleta de uso/artefatos.
 
-**Saída:** tarefa de engenharia roda em worktree isolada sem tocar no checkout principal.
+**Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees está implementado; runner e runtime seguem pendentes.
 
 ## Fase 3 — Integração e Quality Gates
 - Gate registry, reviewer independente e findings estruturados.

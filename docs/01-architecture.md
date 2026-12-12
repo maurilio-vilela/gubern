@@ -201,3 +201,24 @@ Cada indicador apresentado informa origem e última atualização. Se um conecto
 sincronização, a UI sinaliza dado desatualizado; não pode manter visualmente um estado
 "verde/ao vivo" sem evidência recente. Eventos críticos devem permitir drill-down para a
 execução, ferramenta, resposta, artefato e fonte original.
+
+
+## 10. Local Task Worktree Manager
+
+O Worktree Manager cria um branch dedicado e um Git worktree por plano, sob
+`.gubern/worktrees/<workspace>/<task-id>`. O branch é gerado pelo GUBERN
+(`gubern/<workspace>/<task-id>`) e parte do commit da branch base configurada no registry.
+
+O primeiro corte oferece `gubern worktree create <task-id>`, `gubern worktree list` e
+`gubern worktree remove <task-id>`. A remoção exige que o worktree esteja limpo, valida
+seu registro no Git e preserva a branch. Não há remoção forçada ou exclusão automática
+de branches.
+
+O gerenciador chama somente subcomandos Git fixos por `execFile`, sem shell, com timeout,
+buffer limitado e hooks desabilitados durante criação/remoção. Os caminhos são derivados
+do registry, plano e diretório de estado local; não há parâmetro para caminho arbitrário.
+Se o diretório de estado estiver dentro do repositório do workspace, o caminho de worktrees
+precisa estar ignorado pelo Git (por exemplo, via `.gubern/` no `.gitignore`).
+
+Criar um worktree **não executa agente nem comandos do projeto**. Sandbox, runtime adapter,
+execução de tarefas e scheduler permanecem etapas posteriores de P2.

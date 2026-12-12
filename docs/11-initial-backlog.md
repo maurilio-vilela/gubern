@@ -12,7 +12,7 @@ critérios de aceite e revisão de segurança.
 | GUB-003 | Task envelope | schemas, constraints, acceptance criteria, dependencies | plano validado e versionado |
 | GUB-004 | Planner | decomposição, dependências, risco e proposta de runtime | DAG legível e revisável antes do dispatch |
 | GUB-005 | Durable execution state | estados, transições, cancelamento, retomada e idempotência | run consistente após restart |
-| GUB-006 | Git worktree manager | branches, worktrees e limpeza segura | cada tarefa de escrita isolada |
+| GUB-006 | Git worktree manager | criar/listar/remover worktrees por plano; branches gerenciadas; remoção bloqueada se dirty | cada tarefa de escrita possui checkout isolado e rastreável |
 | GUB-007 | Runtime adapter contract | start, events, status, cancel, usage e artifacts | adaptador fake cobre contrato e lifecycle |
 | GUB-008 | First supported runtime | adapter real após spike de compatibilidade | tarefa de teste conclui por runtime suportado |
 | GUB-009 | Quality gate registry | comandos declarativos, condições, resultados e políticas | gates reproduzíveis com evidência |
