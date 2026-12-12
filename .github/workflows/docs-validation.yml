@@ -27,4 +27,4 @@ jobs:
       - name: Typecheck and test CLI
         run: npm run check
       - name: Validate contracts and project blueprint
-        run: ./scripts/validate-blueprint.sh
+        run: bash ./scripts/validate-blueprint.sh
