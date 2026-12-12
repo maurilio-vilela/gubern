@@ -153,10 +153,12 @@ function validateRegistry(value: unknown, source: string): Workspace[] {
     const id = requireText(item.id, source + ': workspace id');
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || ids.has(id)) throw new GubernError(source + ': id inválido ou duplicado: ' + id + '.');
     ids.add(id);
-    const kind = requireText(item.kind, source + ': kind');
-    const authority = requireText(item.authority_domain, source + ': authority_domain');
-    if (kind !== 'software' && kind !== 'business_operations') throw new GubernError(source + ': kind inválido para ' + id + '.');
-    if (authority !== 'product_workspace' && authority !== 'gubern_owner') throw new GubernError(source + ': authority_domain inválido para ' + id + '.');
+    const kindValue = requireText(item.kind, source + ': kind');
+    const authorityValue = requireText(item.authority_domain, source + ': authority_domain');
+    if (kindValue !== 'software' && kindValue !== 'business_operations') throw new GubernError(source + ': kind inválido para ' + id + '.');
+    if (authorityValue !== 'product_workspace' && authorityValue !== 'gubern_owner') throw new GubernError(source + ': authority_domain inválido para ' + id + '.');
+    const kind: Workspace['kind'] = kindValue;
+    const authority: Workspace['authority_domain'] = authorityValue;
     if (typeof item.enabled !== 'boolean') throw new GubernError(source + ': enabled precisa ser boolean para ' + id + '.');
     const rootEnv = requireText(item.root_path_env, source + ': root_path_env');
     if (!/^GUBERN_WORKSPACE_[A-Z0-9_]+$/.test(rootEnv)) throw new GubernError(source + ': root_path_env inválida para ' + id + '.');
