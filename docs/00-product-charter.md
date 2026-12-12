@@ -2,69 +2,80 @@
 
 ## Product definition
 
-GUBERN is an **Engineering Execution Control Plane**: a system that governs the lifecycle
-of engineering work across people, AI runtimes, repositories, tools and environments.
-It accepts an objective, turns it into a dependency-aware plan, dispatches scoped tasks,
-coordinates parallel work, evaluates results through quality gates and produces an
-auditable delivery outcome.
+GUBERN is a **governed execution control plane** for engineering and business operations.
+It coordinates people, AI runtimes, agents, repositories, connected applications and
+workflows. It turns goals into scoped plans, delegates work, tracks execution, checks
+results and returns auditable outcomes.
+
+GUBERN has two complementary product surfaces:
+
+- **GUBERN Core:** orchestration, workspaces, policies, runtimes, connectors, task state,
+  approvals, events and audit.
+- **GUBERN Office:** the company's executive operating brain. The owner works primarily
+  through a virtual CEO who coordinates department managers and project leads, consolidates
+  the state of operations and delegates approved work through connected tools and projects.
 
 ## Problem to solve
 
-Engineering work performed through multiple CLIs, models, agents and repositories is
-fragmented. Context, task state, permissions, parallelism, review and evidence are often
-spread across terminal sessions and informal instructions. GUBERN centralizes those
-responsibilities without trying to replace the underlying tools.
+Work is fragmented across chat, documents, spreadsheets, email, calendars, CRM/ERP,
+project trackers, coding agents, models and automation platforms. Context and task state
+are scattered. GUBERN centralizes orchestration and visibility without replacing the source
+systems or taking ownership of their data.
 
 ## Target users
 
-- Owner/operator responsible for the overall engineering portfolio.
-- Technical leads coordinating multiple repositories and contributors.
-- Engineers using several model providers and coding runtimes.
-- Office/workspace operators who need bounded, auditable access to project status and
-  approved work requests.
+- Owner/operator seeking a unified view of the company and project portfolio.
+- Department leads coordinating goals, people, workflows and connected tools.
+- Technical leads managing repositories, releases, incidents and quality.
+- Operators using multiple business productivity applications and AI runtimes.
 
 ## Core jobs
 
-1. Understand and plan a request.
-2. Break it into tasks and dependencies (DAG/waves).
-3. Select an approved runtime/model profile for each task.
-4. Run tasks in isolated environments and track events.
-5. Integrate branches and artifacts safely.
-6. Execute deterministic and independent quality reviews.
-7. Ask for human approval when risk or policy requires it.
-8. Record what happened and explain why the result passed or failed.
+1. Understand requests in natural language and identify the desired outcome.
+2. Consolidate reliable state across authorized business units, departments and projects.
+3. Turn goals into tasks, dependencies, owners, risk levels, acceptance criteria and budgets.
+4. Delegate to department managers, project leads, specialists or external workflows.
+5. Use connected applications through scoped, auditable connectors.
+6. Coordinate agents and runtimes in isolated workspaces.
+7. Monitor events, blockers, approvals, service health and delivery evidence.
+8. Produce executive briefings and actionable recommendations.
+9. Ask for human approval when policy or risk requires it.
+10. Record actions, source data, outcomes and decisions in an auditable ledger.
 
 ## Product boundaries
 
-GUBERN owns orchestration metadata, policies, task state, routing decisions, approvals,
-run ledgers, artifact references and audit records. FIRMVS and Dialogix remain authoritative
-for their own users, tenant data, business rules, administration and production state.
+GUBERN owns orchestration metadata, policies, task state, connector grants, routing decisions,
+approvals, event ledgers, artifact references and audit records. FIRMVS, Dialogix and other
+connected systems remain authoritative for their users, tenant data, business rules,
+administration and production state.
 
-The Office workspace can request work from product workspaces and read specifically
-published summaries. It is not a shortcut into source repositories, customer records or
-product administration.
+Office has no implicit super-admin rights in product systems. It sees published summaries
+and explicit grants. A connector does not inherit the full permissions of the human who
+installed it; it is constrained by scopes, department, workspace, action policy and approval.
 
 ## Non-functional objectives
 
-- Durable and restartable task execution.
-- Strong workspace and project isolation.
+- Durable, restartable workflows and traceable tasks.
+- Strong project, department and credential isolation.
+- Source attribution and freshness for aggregated data.
 - Idempotent dispatch and external effects where possible.
 - Observable execution with correlated logs, traces and artifacts.
 - Least privilege and explicit human approvals.
-- Provider/runtime substitution without rewriting task orchestration.
-- Local-first developer experience and a path to authenticated remote workers.
+- Provider/runtime/connector substitution without rebuilding orchestration.
+- Local-first CLI with a path to a remote control plane and Office UI.
 
 ## MVP success criteria
 
-A human can submit a task against an authorized repository; GUBERN creates a scoped plan,
-opens an isolated worktree/branch, dispatches one supported runtime, streams progress,
-runs configured tests, requests an independent review, collects the diff and report, and
-closes the run with an auditable result. No production action happens implicitly.
+A user can ask the Office CEO for a company/project status, receive a source-attributed
+briefing, delegate a bounded work request to the right workspace, track progress and
+receive an auditable result. In a later validated slice, a department agent can operate
+an approved connected productivity tool while respecting scopes and human approvals.
 
 ## Naming and positioning
 
 **Name:** GUBERN  
 **CLI:** `gubern`  
-**Category:** Engineering Execution Control Plane  
-**Positioning:** Governed execution for engineering work.  
+**Category:** Governed Execution Control Plane  
+**Office positioning:** The executive operating brain for connected work.  
+**Engineering positioning:** Governed execution for engineering work.  
 **Tone:** precise, calm, technical, disciplined; avoid generic AI branding.

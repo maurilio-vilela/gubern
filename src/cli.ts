@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } f
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
+import { discoverWorkspace } from './workspace-discovery.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -15,6 +16,7 @@ const HELP = [
   '  init                    Initialize GUBERN in the current directory',
   '  doctor                  Validate Node.js, configuration and workspace registry',
   '  workspace list          List configured workspaces and local availability',
+  '  workspace inspect <id>  Discover allowlisted context files (read-only source scan)',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -285,6 +287,61 @@ async function listWorkspaces(configArg: string | undefined, io: CliIO): Promise
     io.stdout(workspace.id.padEnd(14) + ' ' + (await workspaceStatus(workspace, io.env)).padEnd(17) + ' ' + workspace.authority_domain + '\n');
   }
 }
+
+async function inspectWorkspace(workspaceId: string, configArg: string | undefined, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, configArg);
+  const workspaces = await loadWorkspaces(project);
+  const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
+  if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
+
+  const rootPath = await resolveWorkspace(workspace, io.env);
+  const manifest = await discoverWorkspace({
+    id: workspace.id,
+    displayName: workspace.display_name,
+    kind: workspace.kind,
+    authorityDomain: workspace.authority_domain,
+    policy: workspace.policy,
+    defaultBranch: workspace.default_branch,
+    contextSources: workspace.context_sources,
+    rootPath,
+  });
+
+  await ensureStateInsideProject(project);
+  const discoveryDirectory = join(project.stateDirectory, 'discovery');
+  await mkdir(discoveryDirectory, { recursive: true, mode: 0o700 });
+  const stamp = manifest.generated_at.replace(/[:.]/g, '-');
+  const filename = workspace.id + '-' + stamp + '-' + randomUUID().slice(0, 8) + '.json';
+  const target = join(discoveryDirectory, filename);
+  const temporary = join(discoveryDirectory, '.' + filename + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temporary, target);
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw new GubernError('Não foi possível salvar o manifesto de descoberta: ' + (error instanceof Error ? error.message : String(error)));
+  }
+
+  const manifestPath = relative(project.projectRoot, target).split(sep).join('/');
+  io.stdout('Workspace: ' + workspace.display_name + ' (' + workspace.id + ')\n');
+  io.stdout('Autoridade: ' + workspace.authority_domain + ' | Política: ' + workspace.policy + '\n');
+  io.stdout('Tecnologias: ' + (manifest.technology_hints.join(', ') || 'não identificadas pelos manifests conhecidos') + '\n');
+  io.stdout('Arquivos de contexto permitidos: ' + manifest.inventory.context_files + '\n');
+  io.stdout('Diretórios analisados: ' + manifest.inventory.directories_scanned + ' | Links simbólicos ignorados: ' + manifest.inventory.skipped_symlinks + '\n');
+  io.stdout('Arquivos sensíveis ignorados: ' + manifest.inventory.skipped_sensitive_files + ' | Arquivos grandes ignorados: ' + manifest.inventory.skipped_large_files + '\n');
+  io.stdout('Inventário truncado: ' + (manifest.inventory.truncated ? 'sim' : 'não') + '\n');
+  for (const file of manifest.context_files) {
+    io.stdout('  ' + file.path + ' [' + file.category + ', ' + file.size_bytes + ' bytes]' + (file.title ? ' — ' + file.title : '') + '\n');
+  }
+  io.stdout('Manifesto: ' + manifestPath + '\n');
+  io.stdout('Descoberta somente leitura: nenhum arquivo do workspace foi alterado; conteúdos não foram copiados para o manifesto.\n');
+}
+
 async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   const objective = args.positionals.join(' ').trim();
   if (!objective) throw new GubernError('Informe o objetivo como primeiro argumento de gubern plan.');
@@ -355,6 +412,10 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'init') { await initialize(option(args, 'directory') ?? io.cwd, io); return 0; }
     if (command === 'doctor') { await doctor(option(args, 'config'), io); return 0; }
     if (command === 'workspace' && args.positionals.join(' ') === 'list') { await listWorkspaces(option(args, 'config'), io); return 0; }
+    if (command === 'workspace' && args.positionals[0] === 'inspect' && args.positionals.length === 2) {
+      await inspectWorkspace(args.positionals[1]!, option(args, 'config'), io);
+      return 0;
+    }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {

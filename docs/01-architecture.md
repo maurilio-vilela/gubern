@@ -28,7 +28,13 @@
 
        FIRMVS workspace ─┐
        Dialogix workspace ├── Workspace & Context Bridge (scoped)
-       Escritório workspace┘
+       Office workspace ──┘
+                              │
+                 CEO / Department Managers
+                              │
+          Connector Manager / Work Hub / Briefings
+                              │
+     Docs · Sheets · Calendar · Email · CRM · Projects · MCP · Browser
 
   Authority boundaries: Tenant/Company | Product Master | GUBERN Owner
 ```
@@ -110,3 +116,85 @@ A solicitação do usuário vira uma tarefa com:
 | Telemetria | OpenTelemetry | Traces entre workflow, adapter, provider e ferramentas |
 
 Não iniciar com microserviços. O control plane pode começar como um **monólito modular** e separar workers/serviços quando o volume, isolamento ou escala justificar.
+
+
+## 6. Office e camada executiva
+
+O GUBERN Office é a superfície executiva de coordenação da empresa. O proprietário interage
+principalmente com o CEO virtual. O CEO consulta fontes autorizadas, compõe briefings, chama
+gestores de departamento e líderes de projeto e acompanha work requests até a entrega.
+
+- **CEO Orchestrator:** interpreta objetivos, consolida estado, pede análises a gestores,
+  organiza prioridades, delega e escala decisões humanas.
+- **Department Agents:** gestores e especialistas com fila, budget, skills, fontes e grants
+  limitados ao departamento.
+- **Project Leads:** agentes que operam dentro dos workspaces de FIRMVS, Dialogix e outros
+  produtos; publicam status por Context Bridge.
+- **Office UI:** Executive Desk (conversa/briefings/aprovações), Organization View (mapa
+  ilustrado/eventos) e Work Hub (aplicativos conectados).
+
+O CEO pode coordenar a empresa sem ser administrador de todos os sistemas. Cada produto
+continua dono de seus dados e da sua autorização; Office Owner não herda papéis Master.
+
+## 7. Connector Manager e Work Hub
+
+O Connector Manager centraliza descoberta, instalação, autorização, teste, saúde, uso e
+revogação de ferramentas externas.
+
+### Tipos de adapter
+
+- API oficial/SDK: preferencial quando cobre as operações necessárias.
+- MCP client: descoberta de resources/tools e chamadas com scopes, timeout, rate limit e
+  auditoria.
+- OAuth connector: OAuth 2.1/PKCE quando suportado pelo fornecedor, com grants separados
+  por identidade, workspace/departamento e recurso.
+- Browser adapter: execução web delimitada quando não existe API adequada; exigir política
+  explícita, domínio allowlisted, sessão aprovada e confirmação para efeitos externos.
+
+Todos os adapters implementam contrato normalizado de capabilities, auth, health,
+discover, invoke, cancel quando suportado, usage e audit. Não esconder diferenças dos
+fornecedores: declarar limitações e nível de confiabilidade de cada integração.
+
+### Modelo de ferramentas
+
+Uma ferramenta é definida por fornecedor, conexão, recurso, ação, schema de entrada/saída,
+escopos, efeito colateral, classificação de risco, idempotência, timeout, quota e política de
+aprovação. Ferramentas de leitura e escrita são separadas. O agente recebe apenas o conjunto
+permitido ao seu departamento e tarefa.
+
+O vault guarda referências a segredos cifrados e nunca disponibiliza token em prompt,
+manifesto de descoberta ou log. Revogar grant ou desconectar conta invalida novas chamadas.
+Nenhum conector recebe acesso total só porque o proprietário iniciou a conexão.
+
+### Event ingestion
+
+Os conectores podem entregar eventos por webhook, subscription, polling ou workflow
+agendado. Normalizar os eventos para o ledger do GUBERN, preservando source system,
+source event ID, timestamp de origem, received_at, connection ID e correlation ID.
+Deduplicar quando possível e mostrar frescor da informação na UI. Source systems continuam
+sendo a fonte da verdade para seus próprios dados.
+
+## 8. Authority gateway para Office
+
+O CEO atua com autoridade GUBERN Owner para coordenar o GUBERN Office, seus agentes,
+workflows e conexões explicitamente concedidas. Essa autoridade não equivale a Tenant
+Admin nem a Master de Dialogix/FIRMVS.
+
+Toda ação deve ser autorizada em duas dimensões:
+1. identidade/autoridade sobre o workspace, departamento e conexão;
+2. política para a ferramenta/ação, dados, destino e risco.
+
+Uma ferramenta administrativa de produto só pode ser chamada por uma conexão Master daquele
+produto, com audience, grant e confirmação próprios. Context Bridge não fornece escrita em
+console Master. A aprovação humana é ligada ao hash da ação final, à conexão e ao alvo.
+
+## 9. Event Ledger e Organization View
+
+O Event Ledger registra transições de tarefas, estados de agentes, chamadas a ferramentas,
+sincronizações, aprovações e falhas. A Organization View é uma projeção do ledger e dos
+status publicados pelos sistemas conectados, nunca uma fonte primária de dados.
+
+Cada indicador apresentado informa origem e última atualização. Se um conector perder
+sincronização, a UI sinaliza dado desatualizado; não pode manter visualmente um estado
+"verde/ao vivo" sem evidência recente. Eventos críticos devem permitir drill-down para a
+execução, ferramenta, resposta, artefato e fonte original.

@@ -1,12 +1,12 @@
 # GUBERN
 
-**Engineering Execution Control Plane**  
-**Tagline:** Governed execution for engineering work.
+**Governing work across engineering and business operations**  
+**Tagline:** Governed execution. Connected operations.
 
-GUBERN coordinates engineering work across repositories, runtimes, models, agents,
-worktrees, quality gates and connected business systems. It converts an approved goal
-into a traceable execution plan, dispatches isolated work, checks the result and returns
-an auditable delivery package.
+GUBERN combines an engineering control plane with an executive operating Office. The owner
+works through a virtual CEO who coordinates department managers and project leads, while
+GUBERN orchestrates agents, repositories, productivity tools, workflows and connected
+business systems under explicit permissions and audit.
 
 > Working identity selected on 12 December 2026. Trademark and domain clearance are
 > still pending; see [name validation](docs/09-name-validation.md).
@@ -30,10 +30,12 @@ an auditable delivery package.
 
 ## What GUBERN is
 
-- A control plane and orchestrator for engineering execution.
-- A CLI-first product (`gubern`) with a web console as a complementary interface.
+- A governed control plane for engineering and business operations.
+- An executive Office where the owner interacts with a virtual CEO.
+- A department and project-agent hierarchy with queues, briefings and approvals.
+- A work hub for connected productivity tools, business applications, MCP servers and APIs.
+- A CLI-first core (`gubern`) with an Office web experience as a first-class interface.
 - A multi-workspace system for FIRMVS, Dialogix and the Escritório.
-- A governed client of runtimes and MCP servers, with explicit OAuth grants and scopes.
 - A platform that can start locally and grow into durable, distributed workers.
 
 ## What GUBERN is not
@@ -78,11 +80,11 @@ The command surface is a proposal for the first CLI design, not an implemented i
 
 ## Current status
 
-**Phase:** P1 — local CLI bootstrap.  
-**Implemented:** `init`, `doctor`, `workspace list` and draft-only `plan`; validated YAML
-configuration, workspace registry and local plan persistence.  
-**Not implemented:** agent dispatch, shell execution, worktree writes, runtime adapters,
-remote workers and production integrations.  
+**Phase:** P1 — local CLI and workspace discovery.  
+**Implemented:** `init`, `doctor`, `workspace list`, read-only `workspace inspect` and draft-only
+`plan`; validated YAML configuration, workspace registry and metadata manifests.  
+**Not implemented:** agent dispatch, shell execution, worktree writes, runtime adapters, CEO
+runtime, Office UI, connector execution and production integrations.  
 **Repository:** private GitHub repository; license remains intentionally undecided.
 
 ## Local CLI development
