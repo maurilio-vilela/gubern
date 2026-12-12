@@ -143,9 +143,20 @@ com schema estrito, autorização própria e resposta tipada.
 
 - `lead.created`
 - `lead.qualified`
-- `quote.presentation.requested`
-- `quote.acceptance.reported`
-- `customer.communication.requested` (quando aplicável e autorizado)
+- `quote.presented`
+- `quote.accepted` (manifestação do cliente registrada no canal; ainda sujeita à validação do FIRMVS)
+
+### Comandos enviados ao FIRMVS
+
+Exemplos conceituais de comandos, sujeitos aos schemas e grants que forem publicados:
+
+- `catalog.availability.query`
+- `quote.create` / `quote.revise`
+- `quote.accept` (com orçamento e versão explícitos)
+- `reservation.cancel.request`
+
+Comandos recebem resposta tipada. Eles não devem ser publicados como eventos factuais antes
+de o FIRMVS confirmar o resultado.
 
 ### Eventos de origem FIRMVS
 
