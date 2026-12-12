@@ -1,0 +1,343 @@
+#!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parse } from 'yaml';
+
+const VERSION = '0.1.0';
+const HELP = [
+  'GUBERN — Engineering Execution Control Plane',
+  '',
+  'Usage: gubern <command> [options]',
+  '',
+  'Commands:',
+  '  init                    Initialize GUBERN in the current directory',
+  '  doctor                  Validate Node.js, configuration and workspace registry',
+  '  workspace list          List configured workspaces and local availability',
+  '  plan <objective>        Create a reviewable plan (does not execute it)',
+  '  help                    Show this help',
+  '',
+  'Plan options:',
+  '  --workspace <id>        Target workspace (required unless default_workspace is set)',
+  '  --risk <L0-L4>          Risk level of the intended work (required)',
+  '  --accept <text>         Acceptance criterion (repeatable; at least one required)',
+  '  --constraint <text>     Constraint for the plan (repeatable)',
+  '  --context-ref <ref>     Allowed context reference (repeatable)',
+  '  --max-cost <number>     Maximum estimated cost (default: 0)',
+  '  --currency <ISO>        Currency for the budget (default: BRL)',
+  '  --timeout <seconds>     Maximum runtime (default: 1800)',
+  '  --config <path>         Configuration file (default: ./gubern.yaml)',
+  '',
+  'Example:',
+  '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
+  '',
+  'Planning is local and non-executing in this release. No agent is dispatched and no shell command is run.',
+].join('\n') + '\n';
+
+class GubernError extends Error {
+  constructor(message: string) { super(message); this.name = 'GubernError'; }
+}
+
+interface CliIO {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  stdout: (value: string) => void;
+  stderr: (value: string) => void;
+}
+interface Workspace {
+  id: string;
+  display_name: string;
+  kind: 'software' | 'business_operations';
+  root_path_env: string;
+  default_branch: string;
+  context_sources: string[];
+  policy: string;
+  authority_domain: 'product_workspace' | 'gubern_owner';
+  enabled: boolean;
+}
+interface ProjectConfig {
+  projectRoot: string;
+  workspaceRegistryPath: string;
+  stateDirectory: string;
+  defaultWorkspace?: string | null;
+}
+interface ParsedArgs {
+  positionals: string[];
+  options: Map<string, string[]>;
+}
+
+const ALLOWED_OPTIONS = new Set([
+  'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref',
+  'max-cost', 'currency', 'timeout',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function requireText(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.trim() === '') throw new GubernError(label + ' deve ser um texto não vazio.');
+  return value.trim();
+}
+function parseArgs(tokens: string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const options = new Map<string, string[]>();
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (!token.startsWith('--')) { positionals.push(token); continue; }
+    const [name, inline] = token.slice(2).split('=', 2);
+    if (!ALLOWED_OPTIONS.has(name!)) throw new GubernError('Opção desconhecida: --' + name + '.');
+    let value = inline;
+    if (value === undefined) {
+      const next = tokens[i + 1];
+      if (!next || next.startsWith('--')) throw new GubernError('A opção --' + name + ' precisa de um valor.');
+      value = next;
+      i += 1;
+    }
+    const values = options.get(name!) ?? [];
+    values.push(value);
+    options.set(name!, values);
+  }
+  return { positionals, options };
+}
+function option(args: ParsedArgs, name: string): string | undefined {
+  const values = args.options.get(name);
+  if (!values?.length) return undefined;
+  if (values.length > 1) throw new GubernError('A opção --' + name + ' só pode ser informada uma vez.');
+  return values[0];
+}
+function repeated(args: ParsedArgs, name: string): string[] { return args.options.get(name) ?? []; }
+function parseNumber(value: string | undefined, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number)) throw new GubernError('--' + name + ' precisa ser numérico.');
+  return number;
+}
+function validateRisk(value: string | undefined): 'L0' | 'L1' | 'L2' | 'L3' | 'L4' {
+  if (!value || !['L0', 'L1', 'L2', 'L3', 'L4'].includes(value)) {
+    throw new GubernError('Informe --risk com um dos níveis L0, L1, L2, L3 ou L4.');
+  }
+  return value as 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
+}
+function validateConfig(value: unknown, source: string): { workspaceRegistry: string; stateDir: string; defaultWorkspace?: string | null } {
+  if (!isRecord(value) || value.version !== 1) throw new GubernError(source + ': esperado objeto com version: 1.');
+  const registry = requireText(value.workspace_registry, source + ': workspace_registry');
+  const stateDir = requireText(value.state_dir, source + ': state_dir');
+  if (isAbsolute(registry) || registry.split(/[\\/]/).includes('..')) {
+    throw new GubernError(source + ': workspace_registry deve permanecer relativo à raiz do projeto.');
+  }
+  if (isAbsolute(stateDir) || stateDir.split(/[\\/]/).includes('..')) {
+    throw new GubernError(source + ': state_dir deve permanecer dentro da raiz do projeto.');
+  }
+  const defaultWorkspace = value.default_workspace;
+  if (defaultWorkspace !== undefined && defaultWorkspace !== null && typeof defaultWorkspace !== 'string') {
+    throw new GubernError(source + ': default_workspace deve ser texto ou null.');
+  }
+  return { workspaceRegistry: registry, stateDir, ...(defaultWorkspace === undefined ? {} : { defaultWorkspace: defaultWorkspace as string | null }) };
+}
+function validateRegistry(value: unknown, source: string): Workspace[] {
+  if (!isRecord(value) || value.version !== 1 || value.platform !== 'gubern' || !Array.isArray(value.workspaces)) {
+    throw new GubernError(source + ': esperado version: 1, platform: gubern e workspaces em lista.');
+  }
+  const ids = new Set<string>();
+  return value.workspaces.map((item, index) => {
+    if (!isRecord(item)) throw new GubernError(source + ': workspaces[' + index + '] deve ser objeto.');
+    const id = requireText(item.id, source + ': workspace id');
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || ids.has(id)) throw new GubernError(source + ': id inválido ou duplicado: ' + id + '.');
+    ids.add(id);
+    const kind = requireText(item.kind, source + ': kind');
+    const authority = requireText(item.authority_domain, source + ': authority_domain');
+    if (kind !== 'software' && kind !== 'business_operations') throw new GubernError(source + ': kind inválido para ' + id + '.');
+    if (authority !== 'product_workspace' && authority !== 'gubern_owner') throw new GubernError(source + ': authority_domain inválido para ' + id + '.');
+    if (typeof item.enabled !== 'boolean') throw new GubernError(source + ': enabled precisa ser boolean para ' + id + '.');
+    const rootEnv = requireText(item.root_path_env, source + ': root_path_env');
+    if (!/^GUBERN_WORKSPACE_[A-Z0-9_]+$/.test(rootEnv)) throw new GubernError(source + ': root_path_env inválida para ' + id + '.');
+    if (!Array.isArray(item.context_sources) || item.context_sources.some((entry) => typeof entry !== 'string')) {
+      throw new GubernError(source + ': context_sources precisa ser lista de textos para ' + id + '.');
+    }
+    return {
+      id,
+      display_name: requireText(item.display_name, source + ': display_name'),
+      kind,
+      root_path_env: rootEnv,
+      default_branch: requireText(item.default_branch, source + ': default_branch'),
+      context_sources: item.context_sources as string[],
+      policy: requireText(item.policy, source + ': policy'),
+      authority_domain: authority,
+      enabled: item.enabled,
+    };
+  });
+}
+async function readYaml(filePath: string): Promise<unknown> {
+  let text: string;
+  try { text = await readFile(filePath, 'utf8'); }
+  catch (error) { throw new GubernError('Não foi possível ler ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
+  try { return parse(text, { uniqueKeys: true }); }
+  catch (error) { throw new GubernError('YAML inválido em ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
+}
+async function loadProject(cwd: string, configArg?: string): Promise<ProjectConfig> {
+  const configPath = resolve(cwd, configArg ?? 'gubern.yaml');
+  const config = validateConfig(await readYaml(configPath), configPath);
+  const projectRoot = dirname(configPath);
+  return {
+    projectRoot,
+    workspaceRegistryPath: resolve(projectRoot, config.workspaceRegistry),
+    stateDirectory: resolve(projectRoot, config.stateDir),
+    ...(config.defaultWorkspace === undefined ? {} : { defaultWorkspace: config.defaultWorkspace }),
+  };
+}
+async function loadWorkspaces(project: ProjectConfig): Promise<Workspace[]> {
+  return validateRegistry(await readYaml(project.workspaceRegistryPath), project.workspaceRegistryPath);
+}
+async function resolveWorkspace(workspace: Workspace, env: NodeJS.ProcessEnv): Promise<string> {
+  const root = env[workspace.root_path_env];
+  if (!root || !root.trim()) throw new GubernError('Workspace ' + workspace.id + ' não configurado. Defina ' + workspace.root_path_env + '.');
+  if (!isAbsolute(root)) throw new GubernError(workspace.root_path_env + ' deve conter caminho absoluto.');
+  let info;
+  try { info = await stat(root); } catch { throw new GubernError('Diretório do workspace ' + workspace.id + ' não encontrado.'); }
+  if (!info.isDirectory()) throw new GubernError('O caminho do workspace ' + workspace.id + ' não é diretório.');
+  return resolve(root);
+}
+async function ensureStateInsideProject(project: ProjectConfig): Promise<void> {
+  await mkdir(project.stateDirectory, { recursive: true, mode: 0o700 });
+  const rootReal = await realpath(project.projectRoot);
+  const stateReal = await realpath(project.stateDirectory);
+  const rel = relative(rootReal, stateReal);
+  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+    throw new GubernError('state_dir resolve para fora da raiz do projeto; gravação bloqueada.');
+  }
+}
+async function initialize(directory: string, io: CliIO): Promise<void> {
+  const root = resolve(directory);
+  await mkdir(root, { recursive: true });
+  const configPath = join(root, 'gubern.yaml');
+  const registryPath = join(root, 'config', 'workspaces.yaml');
+  const stateDir = join(root, '.gubern');
+  const configText = 'version: 1\nworkspace_registry: config/workspaces.yaml\nstate_dir: .gubern\ndefault_workspace: null\n';
+  try { await writeFile(configPath, configText, { flag: 'wx', mode: 0o600 }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new GubernError('Já existe gubern.yaml; configuração não foi sobrescrita.');
+    throw error;
+  }
+  await mkdir(join(root, 'config'), { recursive: true });
+  try { await writeFile(registryPath, 'version: 1\nplatform: gubern\nworkspaces: []\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  const project: ProjectConfig = { projectRoot: root, workspaceRegistryPath: registryPath, stateDirectory: stateDir };
+  await ensureStateInsideProject(project);
+  await mkdir(join(stateDir, 'plans'), { recursive: true, mode: 0o700 });
+  io.stdout('GUBERN inicializado em ' + root + '\n');
+  io.stdout('Configuração: gubern.yaml\nEstado local: .gubern/\n');
+  io.stdout('Configure os caminhos GUBERN_WORKSPACE_* e execute gubern doctor.\n');
+}
+async function doctor(configArg: string | undefined, io: CliIO): Promise<void> {
+  const version = process.versions.node.split('.').map(Number);
+  if ((version[0] ?? 0) < 22 || ((version[0] ?? 0) === 22 && (version[1] ?? 0) < 16)) {
+    throw new GubernError('Node.js ' + process.versions.node + ' não é suportado; use Node.js 22.16 ou superior.');
+  }
+  const project = await loadProject(io.cwd, configArg);
+  const workspaces = await loadWorkspaces(project);
+  io.stdout('Node.js: ' + process.versions.node + ' OK\n');
+  io.stdout('Configuração: válida\nRegistry: ' + workspaces.length + ' workspace(s)\n');
+  for (const workspace of workspaces.filter((item) => item.enabled)) {
+    const status = await workspaceStatus(workspace, io.env);
+    io.stdout((status === 'ready' ? 'OK ' : 'WARN ') + workspace.id + ': ' + status + '\n');
+  }
+  io.stdout('Doctor concluído. Nenhum agente ou comando externo foi executado.\n');
+}
+async function workspaceStatus(workspace: Workspace, env: NodeJS.ProcessEnv): Promise<string> {
+  const root = env[workspace.root_path_env];
+  if (!root || !root.trim()) return 'not-configured';
+  if (!isAbsolute(root)) return 'path-not-found';
+  try { const info = await stat(root); return info.isDirectory() ? 'ready' : 'not-a-directory'; }
+  catch { return 'path-not-found'; }
+}
+async function listWorkspaces(configArg: string | undefined, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, configArg);
+  const workspaces = await loadWorkspaces(project);
+  io.stdout('WORKSPACE      STATUS            AUTHORITY\n');
+  for (const workspace of workspaces.filter((item) => item.enabled)) {
+    io.stdout(workspace.id.padEnd(14) + ' ' + (await workspaceStatus(workspace, io.env)).padEnd(17) + ' ' + workspace.authority_domain + '\n');
+  }
+}
+async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
+  const objective = args.positionals.join(' ').trim();
+  if (!objective) throw new GubernError('Informe o objetivo como primeiro argumento de gubern plan.');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  const workspaces = await loadWorkspaces(project);
+  const workspaceId = option(args, 'workspace') ?? project.defaultWorkspace ?? undefined;
+  if (!workspaceId) throw new GubernError('Informe --workspace ou configure default_workspace.');
+  const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
+  if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
+  await resolveWorkspace(workspace, io.env);
+  const risk = validateRisk(option(args, 'risk'));
+  const criteria = repeated(args, 'accept');
+  if (criteria.length === 0 || criteria.some((item) => !item.trim())) throw new GubernError('Informe ao menos um critério não vazio com --accept.');
+  const maxCost = parseNumber(option(args, 'max-cost'), 0, 'max-cost');
+  const timeout = parseNumber(option(args, 'timeout'), 1800, 'timeout');
+  if (maxCost < 0 || !Number.isInteger(timeout) || timeout < 1) throw new GubernError('Orçamento e timeout precisam ser valores válidos e não negativos.');
+  const currency = (option(args, 'currency') ?? 'BRL').toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new GubernError('--currency deve conter três letras.');
+  await ensureStateInsideProject(project);
+  const id = 'task_' + randomUUID();
+  const plan = {
+    task_id: id,
+    workspace_id: workspace.id,
+    objective,
+    status: 'draft',
+    dependencies: [],
+    context_refs: repeated(args, 'context-ref'),
+    constraints: repeated(args, 'constraint'),
+    acceptance_criteria: criteria,
+    risk_level: risk,
+    budget: { max_estimated_cost: maxCost, currency, max_runtime_seconds: timeout },
+    created_at: new Date().toISOString(),
+    requested_by: io.env.USER ?? io.env.USERNAME ?? 'local-user',
+  };
+  const plansDir = join(project.stateDirectory, 'plans');
+  await mkdir(plansDir, { recursive: true, mode: 0o700 });
+  const target = join(plansDir, id + '.json');
+  const temp = join(plansDir, '.' + id + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temp, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(plan, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temp, target);
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw new GubernError('Não foi possível salvar o plano: ' + (error instanceof Error ? error.message : String(error)));
+  }
+  io.stdout('Plano criado: ' + id + '\nWorkspace: ' + workspace.id + ' | Risco: ' + risk + ' | Estado: draft\n');
+  io.stdout('Arquivo: .gubern/plans/' + id + '.json\nO plano não foi executado.\n');
+}
+
+export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Promise<number> {
+  const io: CliIO = {
+    cwd: overrides.cwd ?? process.cwd(),
+    env: overrides.env ?? process.env,
+    stdout: overrides.stdout ?? ((value) => process.stdout.write(value)),
+    stderr: overrides.stderr ?? ((value) => process.stderr.write(value)),
+  };
+  try {
+    if (argv.length === 0 || argv.includes('--help') || argv[0] === 'help') { io.stdout(HELP); return 0; }
+    if (argv[0] === '--version' || argv[0] === '-V') { io.stdout('gubern ' + VERSION + '\n'); return 0; }
+    const command = argv[0];
+    const args = parseArgs(argv.slice(1));
+    if (command === 'init') { await initialize(option(args, 'directory') ?? io.cwd, io); return 0; }
+    if (command === 'doctor') { await doctor(option(args, 'config'), io); return 0; }
+    if (command === 'workspace' && args.positionals.join(' ') === 'list') { await listWorkspaces(option(args, 'config'), io); return 0; }
+    if (command === 'plan') { await makePlan(args, io); return 0; }
+    throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
+  } catch (error) {
+    io.stderr('Erro: ' + (error instanceof Error ? error.message : String(error)) + '\n');
+    return 1;
+  }
+}
+
+const invoked = process.argv[1] ? resolve(process.argv[1]) : '';
+if (invoked && import.meta.url === pathToFileURL(invoked).href) {
+  runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
+}

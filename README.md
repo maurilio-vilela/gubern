@@ -72,22 +72,38 @@ The command surface is a proposal for the first CLI design, not an implemented i
 - [Authority model](docs/08-authority-and-mcp-access.md)
 - [Name validation](docs/09-name-validation.md)
 - [Implementation plan](docs/10-implementation-plan.md)
+- [CLI bootstrap contract](docs/13-cli-bootstrap.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
 ## Current status
 
-**Phase:** documentation and architecture baseline.  
-**Code:** not started.  
-**Repository:** local scaffold prepared; create the remote GitHub repository before
-pushing this baseline.  
-**License and public/private status:** intentionally undecided.
+**Phase:** P1 — local CLI bootstrap.  
+**Implemented:** `init`, `doctor`, `workspace list` and draft-only `plan`; validated YAML
+configuration, workspace registry and local plan persistence.  
+**Not implemented:** agent dispatch, shell execution, worktree writes, runtime adapters,
+remote workers and production integrations.  
+**Repository:** private GitHub repository; license remains intentionally undecided.
+
+## Local CLI development
+
+Requirements: Node.js 22.16 or newer; Node.js 26 LTS is the recommended baseline.
+
+```bash
+npm install
+npm run check
+npm run build
+npm link
+```
+
+After linking, run `gubern init` in a project root. Configure workspace roots through
+`GUBERN_WORKSPACE_*`, then run `gubern doctor` and `gubern workspace list`. `gubern plan`
+creates a local draft only; it does not dispatch an agent or execute commands.
 
 ## Validation
 
-Run the repository checks:
-
 ```bash
+npm run check
 ./scripts/validate-blueprint.sh
 ```
 

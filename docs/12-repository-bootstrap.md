@@ -10,10 +10,9 @@
   detalhes operacionais de workspaces e integrações podem ser públicos.
 - Licença: não definida; não adicionar `LICENSE` até uma decisão explícita.
 
-A consulta ao GitHub conectado em 12/12/2026 não encontrou `maurilio-vilela/gubern`.
-A ferramenta GitHub disponível nesta sessão permite consultar e alterar arquivos em
-repositórios existentes, mas não oferece a operação de criação de repositório. A criação
-remota precisa ser feita pelo GitHub UI ou pela CLI autenticada do próprio usuário.
+O repositório privado `https://github.com/maurilio-vilela/gubern` foi criado e recebeu
+esta fundação documental em 12/12/2026. A branch principal é `main`. A implementação P1
+usa branches de feature e PRs; evitar commits diretos em `main` após o bootstrap.
 
 ## Criar usando GitHub CLI
 

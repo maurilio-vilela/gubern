@@ -39,14 +39,16 @@ operacional antes de virar compromisso de produção.
 **Saída:** arquitetura e limites suficientemente claros para implementar o primeiro slice.
 
 ### P1 — CLI e núcleo local
-- Criar `gubern init`, `gubern doctor`, `gubern workspace list` e `gubern plan`.
-- Carregar config validada e registry de workspaces.
-- Task envelope com IDs, escopo, dependências, critérios, risco e orçamento.
-- Persistência local/durável da execução e relatórios básicos.
-- Nenhum dispatch de escrita neste primeiro slice.
+- [x] Criar `gubern init`, `gubern doctor`, `gubern workspace list` e `gubern plan`.
+- [x] Carregar config YAML validada e registry de workspaces.
+- [x] Criar Task Envelope com ID, escopo, dependências, critérios, risco e orçamento.
+- [x] Persistir planos locais atomicamente em `.gubern/plans/` com permissões restritas.
+- [x] Manter o plano em estado `draft`; nenhum dispatch de escrita neste primeiro slice.
+- [ ] Validar instalação multiplataforma e experiência de distribuição/atualização.
 
-**Aceite:** iniciar em ambiente limpo, validar configuração, listar workspaces autorizados,
-criar um plano rastreável e retomar sua consulta após reinício.
+**Aceite técnico do primeiro slice:** a CLI inicializa sem sobrescrever arquivos existentes,
+valida configuração, identifica disponibilidade de workspaces, gera planos rastreáveis e
+permite consultá-los após reinício. Dispatch, shell e escrita em workspaces seguem bloqueados.
 
 ### P2 — Execução isolada e runtime adapter
 - Task DAG e scheduler por dependências/waves.
