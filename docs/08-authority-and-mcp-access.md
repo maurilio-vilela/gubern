@@ -125,3 +125,69 @@ GUBERN a expor a capacidade correspondente aos agentes.
 Enviar mensagens/e-mails, publicar, alterar registros reais, compartilhar arquivos,
 convidar usuários, movimentar dinheiro ou executar ação destrutiva exige aprovação conforme
 a política de risco. A aprovação é revogada quando conexão, destino ou argumentos mudam.
+
+
+## Workspace de negócio Mundo das Dunas
+
+Mundo das Dunas é uma operação empresarial acompanhada pelo GUBERN Office. Seu workspace
+usa a autoridade GUBERN Owner para administrar políticas, agentes, briefings e conectores
+do próprio Office; essa autoridade não substitui a autorização operacional do Dialogix ou
+do FIRMVS.
+
+Durante a migração:
+- Dialogix é a fonte operacional atual para os fluxos ainda mantidos nele.
+- FIRMVS é o destino de migração; passa a ser fonte de verdade para cada domínio somente
+  após validação explícita do respectivo cutover.
+- O Office deve mostrar sistema de origem, horário da última atualização e situação da
+  migração. Não pode somar registros dos dois sistemas como se fossem uma única base nem
+  presumir que uma migração concluída para um módulo concluiu todos os demais.
+- Não fazer dual-write entre Dialogix e FIRMVS por padrão. A escrita só será habilitada
+  em um sistema por operação, após grant e política próprios.
+- Dados de viajantes e clientes permanecem restritos aos sistemas de origem; briefings do
+  CEO usam agregados ou campos mínimos publicados, salvo concessão específica.
+
+
+## Frentes comerciais e autoridade por negócio
+
+O GUBERN Office acompanha frentes comerciais sem confundir a empresa que opera um produto,
+a operação turística que utiliza os produtos ou a equipe que desenvolve o software.
+
+- **Mundo das Dunas:** operação turística; Dialogix é CRM/conversação e FIRMVS é ERP.
+- **Dialogix SaaS:** operação comercial própria do produto Dialogix, em workspace
+  `dialogix-saas`, separada da operação turística e do workspace técnico `dialogix`.
+- **FIRMVS SaaS:** operação comercial própria do FIRMVS, em workspace `firmvs-saas`,
+  separada do workspace técnico `firmvs`; é ativada conforme o produto amadurecer.
+
+Os workspaces comerciais usam identidade GUBERN Owner para políticas e coordenação no
+Office. Isso não os transforma em identidades Master nos produtos. A venda de licenças,
+gestão de tenants, planos e cobrança só usa ferramentas publicadas pelo respectivo produto
+e grants próprios. Os gestores comerciais não recebem acesso automático ao repositório,
+ao banco de dados ou às ferramentas Master.
+
+No Office, funis, clientes, receita, custos, metas e KPIs são segregados por frente. Uma
+visão consolidada do portfólio deve preservar a origem de cada métrica e nunca somar
+contagens de clientes ou vendas que possam representar o mesmo registro em sistemas
+diferentes.
+
+## Integração operacional Mundo das Dunas: Dialogix ↔ FIRMVS
+
+Dialogix é a camada conversacional e CRM: recebe o lead, conduz atendimento, qualifica,
+apresenta orçamento, negocia, realiza follow-up e mantém o relacionamento com o viajante.
+FIRMVS é a retaguarda ERP: gerencia os registros empresariais de orçamentos, vendas,
+clientes, fornecedores, reservas, financeiro, serviços e demais operações, domínio a
+domínio, conforme os módulos forem migrados e validados.
+
+O agente de integração usa ferramentas MCP publicadas por cada produto. Sua política deve
+exigir:
+- vínculo explícito entre IDs de lead/cliente/orçamento/venda/reserva;
+- uma única fonte autoritativa por domínio e período;
+- idempotency key e correlation ID para sincronizações e comandos;
+- proveniência, timestamps, versão e status de cada atualização;
+- retries seguros e fila de exceções para duplicidades/conflitos;
+- ausência de dual-write por padrão;
+- grants operacionais por tenant, ferramenta e finalidade, sem acesso Master implícito.
+
+Após o cutover de um domínio, FIRMVS recebe a escrita oficial do registro empresarial;
+Dialogix conserva a trilha conversacional e referência ao identificador ERP. Mudanças
+operacionais/financeiras relevantes retornam ao Dialogix para que os agentes mantenham o
+cliente informado. Antes do cutover, aplica-se a autoridade temporária documentada.

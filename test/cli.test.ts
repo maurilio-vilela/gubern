@@ -150,3 +150,60 @@ test('workspace inspect inventories only allowlisted, non-sensitive context and 
   assert.equal(manifestText.includes('Private project notes'), false);
   assert.equal(manifestText.includes('API_TOKEN'), false);
 });
+
+
+test('workspace context emits bounded, provenance-tagged content and redacts common secrets', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await mkdir(join(workspaceRoot, 'docs'), { recursive: true });
+  await writeFile(
+    join(workspaceRoot, 'docs', 'architecture.md'),
+    `# System architecture
+The workspace has an isolated tenant boundary.
+password: "never-print-this-value"
+`,
+  );
+
+  const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'context', 'firmvs', '--file', 'docs/architecture.md'], io.io), 0);
+  const output = io.output().stdout;
+  const bundle = JSON.parse(output) as {
+    schema_version: number;
+    total_bytes: number;
+    limits: { max_files: number; max_file_bytes: number; max_total_bytes: number };
+    files: Array<{ path: string; source_ref: string; sha256: string; redactions: number; content: string }>;
+  };
+  assert.equal(bundle.schema_version, 1);
+  assert.ok(bundle.total_bytes <= bundle.limits.max_total_bytes);
+  assert.equal(bundle.files.length, 1);
+  assert.equal(bundle.files[0]?.path, 'docs/architecture.md');
+  assert.ok(bundle.files[0]?.source_ref?.startsWith('firmvs:docs/architecture.md@sha256:'));
+  assert.match(bundle.files[0]?.content ?? '', /isolated tenant boundary/);
+  assert.ok(bundle.files[0]?.content?.includes('[REDACTED]'));
+  assert.equal(bundle.files[0]?.redactions, 1);
+  assert.equal(output.includes('never-print-this-value'), false);
+  await assert.rejects(readdir(join(root, '.gubern')));
+});
+
+test('workspace context refuses files outside the current allowlisted inventory', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await writeFile(join(workspaceRoot, 'private-notes.md'), 'Not allowlisted.');
+  const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'context', 'firmvs', '--file', 'private-notes.md'], io.io), 1);
+  assert.match(io.output().stderr, /não consta no inventário atual/);
+  const traversal = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'context', 'firmvs', '--file', '../private.md'], traversal.io), 1);
+  assert.match(traversal.output().stderr, /Caminho inválido/);
+});
+
+
+test('workspace registry rejects references to nonexistent connected workspaces', async (t) => {
+  const root = await setup(t);
+  const invalid = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  invalid.workspaces[0]!.connected_workspaces = ['missing-workspace'];
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify(invalid));
+  const io = capture(root);
+  assert.equal(await runCli(['workspace', 'list'], io.io), 1);
+  assert.match(io.output().stderr, /referencia workspace inexistente/);
+});

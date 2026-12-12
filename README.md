@@ -35,7 +35,8 @@ business systems under explicit permissions and audit.
 - A department and project-agent hierarchy with queues, briefings and approvals.
 - A work hub for connected productivity tools, business applications, MCP servers and APIs.
 - A CLI-first core (`gubern`) with an Office web experience as a first-class interface.
-- A multi-workspace system for FIRMVS, Dialogix and the Escritório.
+- A portfolio system for three distinct business fronts: Mundo das Dunas tourism, Dialogix SaaS and FIRMVS SaaS.
+- Separate engineering workspaces and commercial operations for Dialogix/FIRMVS, coordinated by the GUBERN Office.
 - A platform that can start locally and grow into durable, distributed workers.
 
 ## What GUBERN is not
@@ -75,14 +76,19 @@ The command surface is a proposal for the first CLI design, not an implemented i
 - [Name validation](docs/09-name-validation.md)
 - [Implementation plan](docs/10-implementation-plan.md)
 - [CLI bootstrap contract](docs/13-cli-bootstrap.md)
+- [Workspace discovery](docs/14-workspace-discovery.md)
+- [Mundo das Dunas business workspace](docs/15-mundo-das-dunas.md)
+- [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
+- [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
 ## Current status
 
 **Phase:** P1 — local CLI and workspace discovery.  
-**Implemented:** `init`, `doctor`, `workspace list`, read-only `workspace inspect` and draft-only
-`plan`; validated YAML configuration, workspace registry and metadata manifests.  
+**Implemented:** `init`, `doctor`, `workspace list`, read-only `workspace inspect`, bounded
+`workspace context` and draft-only `plan`; validated workspace links, allowlisted context
+retrieval, provenance metadata and secret-pattern redaction.  
 **Not implemented:** agent dispatch, shell execution, worktree writes, runtime adapters, CEO
 runtime, Office UI, connector execution and production integrations.  
 **Repository:** private GitHub repository; license remains intentionally undecided.

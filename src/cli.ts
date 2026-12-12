@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { discoverWorkspace } from './workspace-discovery.js';
+import { retrieveWorkspaceContext } from './workspace-context.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -17,6 +18,7 @@ const HELP = [
   '  doctor                  Validate Node.js, configuration and workspace registry',
   '  workspace list          List configured workspaces and local availability',
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan)',
+  '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -26,14 +28,17 @@ const HELP = [
   '  --accept <text>         Acceptance criterion (repeatable; at least one required)',
   '  --constraint <text>     Constraint for the plan (repeatable)',
   '  --context-ref <ref>     Allowed context reference (repeatable)',
+  '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
   'Example:',
+  '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
+  'Context retrieval is local, allowlisted and bounded; it does not dispatch agents or persist file contents.',
   'Planning is local and non-executing in this release. No agent is dispatched and no shell command is run.',
 ].join('\n') + '\n';
 
@@ -57,6 +62,7 @@ interface Workspace {
   policy: string;
   authority_domain: 'product_workspace' | 'gubern_owner';
   enabled: boolean;
+  connected_workspaces?: string[];
 }
 interface ProjectConfig {
   projectRoot: string;
@@ -71,7 +77,7 @@ interface ParsedArgs {
 
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref',
-  'max-cost', 'currency', 'timeout',
+  'max-cost', 'currency', 'timeout', 'file',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -142,20 +148,31 @@ function validateRegistry(value: unknown, source: string): Workspace[] {
     throw new GubernError(source + ': esperado version: 1, platform: gubern e workspaces em lista.');
   }
   const ids = new Set<string>();
-  return value.workspaces.map((item, index) => {
+  const workspaces = value.workspaces.map((item, index) => {
     if (!isRecord(item)) throw new GubernError(source + ': workspaces[' + index + '] deve ser objeto.');
     const id = requireText(item.id, source + ': workspace id');
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || ids.has(id)) throw new GubernError(source + ': id inválido ou duplicado: ' + id + '.');
     ids.add(id);
-    const kind = requireText(item.kind, source + ': kind');
-    const authority = requireText(item.authority_domain, source + ': authority_domain');
-    if (kind !== 'software' && kind !== 'business_operations') throw new GubernError(source + ': kind inválido para ' + id + '.');
-    if (authority !== 'product_workspace' && authority !== 'gubern_owner') throw new GubernError(source + ': authority_domain inválido para ' + id + '.');
+    const kindValue = requireText(item.kind, source + ': kind');
+    const authorityValue = requireText(item.authority_domain, source + ': authority_domain');
+    if (kindValue !== 'software' && kindValue !== 'business_operations') throw new GubernError(source + ': kind inválido para ' + id + '.');
+    if (authorityValue !== 'product_workspace' && authorityValue !== 'gubern_owner') throw new GubernError(source + ': authority_domain inválido para ' + id + '.');
+    const kind: Workspace['kind'] = kindValue;
+    const authority: Workspace['authority_domain'] = authorityValue;
     if (typeof item.enabled !== 'boolean') throw new GubernError(source + ': enabled precisa ser boolean para ' + id + '.');
     const rootEnv = requireText(item.root_path_env, source + ': root_path_env');
     if (!/^GUBERN_WORKSPACE_[A-Z0-9_]+$/.test(rootEnv)) throw new GubernError(source + ': root_path_env inválida para ' + id + '.');
     if (!Array.isArray(item.context_sources) || item.context_sources.some((entry) => typeof entry !== 'string')) {
       throw new GubernError(source + ': context_sources precisa ser lista de textos para ' + id + '.');
+    }
+    let connectedWorkspaces: string[] | undefined;
+    if (item.connected_workspaces !== undefined) {
+      if (!Array.isArray(item.connected_workspaces)
+        || item.connected_workspaces.some((entry) => typeof entry !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(entry))
+        || new Set(item.connected_workspaces).size !== item.connected_workspaces.length) {
+        throw new GubernError(source + ': connected_workspaces inválido para ' + id + '.');
+      }
+      connectedWorkspaces = item.connected_workspaces as string[];
     }
     return {
       id,
@@ -167,8 +184,15 @@ function validateRegistry(value: unknown, source: string): Workspace[] {
       policy: requireText(item.policy, source + ': policy'),
       authority_domain: authority,
       enabled: item.enabled,
+      ...(connectedWorkspaces ? { connected_workspaces: connectedWorkspaces } : {}),
     };
   });
+  for (const workspace of workspaces) {
+    for (const connectedId of workspace.connected_workspaces ?? []) {
+      if (!ids.has(connectedId)) throw new GubernError(source + ': workspace ' + workspace.id + ' referencia workspace inexistente: ' + connectedId + '.');
+    }
+  }
+  return workspaces;
 }
 async function readYaml(filePath: string): Promise<unknown> {
   let text: string;
@@ -342,6 +366,34 @@ async function inspectWorkspace(workspaceId: string, configArg: string | undefin
   io.stdout('Descoberta somente leitura: nenhum arquivo do workspace foi alterado; conteúdos não foram copiados para o manifesto.\n');
 }
 
+async function retrieveWorkspace(workspaceId: string, files: string[], configArg: string | undefined, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, configArg);
+  const workspaces = await loadWorkspaces(project);
+  const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
+  if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
+  const rootPath = await resolveWorkspace(workspace, io.env);
+  const manifest = await discoverWorkspace({
+    id: workspace.id,
+    displayName: workspace.display_name,
+    kind: workspace.kind,
+    authorityDomain: workspace.authority_domain,
+    policy: workspace.policy,
+    defaultBranch: workspace.default_branch,
+    contextSources: workspace.context_sources,
+    rootPath,
+  });
+  const bundle = await retrieveWorkspaceContext({
+    workspaceId: workspace.id,
+    displayName: workspace.display_name,
+    policy: workspace.policy,
+    rootPath,
+    discoveredFiles: manifest.context_files,
+    selectedPaths: files,
+  });
+  io.stdout(JSON.stringify(bundle, null, 2) + '\n');
+  io.stderr('Contexto local recuperado. Conteúdo não foi persistido, enviado a modelos ou usado para executar ações.\n');
+}
+
 async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   const objective = args.positionals.join(' ').trim();
   if (!objective) throw new GubernError('Informe o objetivo como primeiro argumento de gubern plan.');
@@ -414,6 +466,10 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'workspace' && args.positionals.join(' ') === 'list') { await listWorkspaces(option(args, 'config'), io); return 0; }
     if (command === 'workspace' && args.positionals[0] === 'inspect' && args.positionals.length === 2) {
       await inspectWorkspace(args.positionals[1]!, option(args, 'config'), io);
+      return 0;
+    }
+    if (command === 'workspace' && args.positionals[0] === 'context' && args.positionals.length === 2) {
+      await retrieveWorkspace(args.positionals[1]!, repeated(args, 'file'), option(args, 'config'), io);
       return 0;
     }
     if (command === 'plan') { await makePlan(args, io); return 0; }
