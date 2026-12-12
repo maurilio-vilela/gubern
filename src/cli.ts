@@ -8,6 +8,7 @@ import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, readEventLedger, verifyEventLedger } from './event-ledger.js';
+import { getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -26,6 +27,12 @@ const HELP = [
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
+  '  task list                List persisted tasks and lifecycle states',
+  '  task show <task>         Show one task and its dependencies',
+  '  task ready <task>        Mark a reviewed draft as ready',
+  '  task queue <task>        Put a ready task in the dependency-aware queue',
+  '  task cancel <task>       Cancel a draft, ready or queued task',
+  '  task scheduler           Inspect eligible and dependency-blocked queued tasks',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -35,6 +42,7 @@ const HELP = [
   '  --accept <text>         Acceptance criterion (repeatable; at least one required)',
   '  --constraint <text>     Constraint for the plan (repeatable)',
   '  --context-ref <ref>     Allowed context reference (repeatable)',
+  '  --depends-on <task-id>  Task dependency (repeatable; same workspace only)',
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --limit <number>        Maximum events returned by ledger list (default: 20; max: 200)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
@@ -48,11 +56,13 @@ const HELP = [
   '  gubern ledger verify',
   '  gubern worktree create task_<uuid>',
   '  gubern worktree list',
+  '  gubern task list',
+  '  gubern task scheduler',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
-  'Planning is local and non-executing in this release. No agent is dispatched and no shell command is run.',
+  'Task lifecycle and the local dependency queue are metadata-only; no agent is dispatched and no shell command is run.',
 ].join('\n') + '\n';
 
 class GubernError extends Error {
@@ -89,7 +99,7 @@ interface ParsedArgs {
 }
 
 const ALLOWED_OPTIONS = new Set([
-  'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref',
+  'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit',
 ]);
 
@@ -393,6 +403,90 @@ async function resolveTaskWorkspace(project: ProjectConfig, workspaceId: string,
   return { workspace, rootPath: await resolveWorkspace(workspace, io.env) };
 }
 
+async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const operation = args.positionals[0];
+
+  if (operation === 'list' && args.positionals.length === 1) {
+    const plans = await listTaskPlans(project.stateDirectory);
+    if (plans.length === 0) {
+      io.stdout('Nenhuma tarefa persistida no GUBERN.\n');
+      return;
+    }
+    io.stdout('TASK ID                 WORKSPACE       STATUS          DEPENDENCIES\n');
+    for (const plan of plans) {
+      io.stdout(plan.task_id.padEnd(24) + ' ' + plan.workspace_id.padEnd(15) + ' '
+        + plan.status.padEnd(15) + String(plan.dependencies.length) + '\n');
+    }
+    io.stdout('Total: ' + plans.length + ' tarefa(s).\n');
+    return;
+  }
+
+  if (operation === 'scheduler' && args.positionals.length === 1) {
+    const queue = await getSchedulerQueue(project.stateDirectory);
+    if (queue.length === 0) {
+      io.stdout('Fila vazia. Nenhuma tarefa está no estado queued.\n');
+      io.stdout('O scheduler local não inicia agentes nem executa comandos.\n');
+      return;
+    }
+    io.stdout('TASK ID                 WORKSPACE       QUEUE STATUS   BLOCKED BY\n');
+    for (const item of queue) {
+      io.stdout(item.task_id.padEnd(24) + ' ' + item.workspace_id.padEnd(15) + ' '
+        + (item.eligible ? 'eligible' : 'blocked').padEnd(15) + (item.blocked_by.join(', ') || '—') + '\n');
+    }
+    io.stdout('Fila local: ' + queue.length + ' tarefa(s), ' + queue.filter((item) => item.eligible).length
+      + ' elegível(is), ' + queue.filter((item) => !item.eligible).length + ' bloqueada(s).\n');
+    io.stdout('Elegibilidade não equivale a execução: nenhum worker foi iniciado.\n');
+    return;
+  }
+
+  if (operation === 'show' && args.positionals.length === 2) {
+    const plan = await getTaskPlan(project.stateDirectory, args.positionals[1]!);
+    io.stdout(JSON.stringify({
+      task_id: plan.task_id,
+      workspace_id: plan.workspace_id,
+      status: plan.status,
+      dependencies: plan.dependencies,
+      created_at: plan.created_at,
+      updated_at: plan.updated_at ?? null,
+      risk_level: plan.risk_level,
+      acceptance_count: Array.isArray(plan.acceptance_criteria) ? plan.acceptance_criteria.length : 0,
+    }, null, 2) + '\n');
+    return;
+  }
+
+  if (['ready', 'queue', 'cancel'].includes(operation ?? '') && args.positionals.length === 2) {
+    const taskId = args.positionals[1]!;
+    const nextStatus = operation === 'ready' ? 'ready' : operation === 'queue' ? 'queued' : 'cancelled';
+    const transition = await transitionTask(project.stateDirectory, taskId, nextStatus);
+    await recordLocalEvent(project, {
+      event_type: 'task.lifecycle.transitioned',
+      workspace_id: transition.current.workspace_id,
+      correlation_id: taskId,
+      idempotency_key: 'task-transition:' + taskId + ':' + transition.current.status + ':' + transition.current.updated_at,
+      payload: {
+        previous_status: transition.previous.status,
+        next_status: transition.current.status,
+        dependency_count: transition.current.dependencies.length,
+      },
+    }, io);
+    io.stdout('Tarefa ' + taskId + ': ' + transition.previous.status + ' → ' + transition.current.status + '.\n');
+    if (transition.current.status === 'queued') {
+      const queue = await getSchedulerQueue(project.stateDirectory);
+      const item = queue.find((entry) => entry.task_id === taskId);
+      if (item && !item.eligible) {
+        io.stdout('Aguardando dependências: ' + item.blocked_by.join(', ') + '.\n');
+      } else {
+        io.stdout('Elegível na fila local; nenhum agente ou processo foi iniciado.\n');
+      }
+    }
+    return;
+  }
+
+  throw new GubernError('Uso inválido. Execute gubern task list, show <task-id>, ready <task-id>, queue <task-id>, cancel <task-id> ou scheduler.');
+}
+
 async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
   const operation = args.positionals[0];
   const project = await loadProject(io.cwd, option(args, 'config'));
@@ -576,7 +670,10 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
   if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
   await resolveWorkspace(workspace, io.env);
+  await ensureStateInsideProject(project);
   const risk = validateRisk(option(args, 'risk'));
+  const dependencies = repeated(args, 'depends-on');
+  await validateNewDependencies(project.stateDirectory, workspace.id, dependencies);
   const criteria = repeated(args, 'accept');
   if (criteria.length === 0 || criteria.some((item) => !item.trim())) throw new GubernError('Informe ao menos um critério não vazio com --accept.');
   const maxCost = parseNumber(option(args, 'max-cost'), 0, 'max-cost');
@@ -584,14 +681,13 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   if (maxCost < 0 || !Number.isInteger(timeout) || timeout < 1) throw new GubernError('Orçamento e timeout precisam ser valores válidos e não negativos.');
   const currency = (option(args, 'currency') ?? 'BRL').toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new GubernError('--currency deve conter três letras.');
-  await ensureStateInsideProject(project);
   const id = 'task_' + randomUUID();
   const plan = {
     task_id: id,
     workspace_id: workspace.id,
     objective,
     status: 'draft',
-    dependencies: [],
+    dependencies,
     context_refs: repeated(args, 'context-ref'),
     constraints: repeated(args, 'constraint'),
     acceptance_criteria: criteria,
@@ -629,6 +725,7 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
       budget_max: maxCost,
       budget_currency: currency,
       timeout_seconds: timeout,
+      dependency_count: dependencies.length,
     },
   }, io);
   io.stdout('Arquivo: .gubern/plans/' + id + '.json\nO plano não foi executado.\n');
@@ -659,6 +756,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     }
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
     if (command === 'worktree') { await manageWorktree(args, io); return 0; }
+    if (command === 'task') { await manageTasks(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {

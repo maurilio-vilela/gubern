@@ -59,6 +59,10 @@ gubern plan <objective>
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>
+gubern task list
+gubern task ready <task-id>
+gubern task queue <task-id>
+gubern task scheduler
 gubern run <plan-or-task>
 gubern wave status
 gubern gate check
@@ -66,7 +70,7 @@ gubern audit <run-id>
 ```
 
 Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify` and `worktree create/list/remove`. Commands such as `run`, `wave` and
+`ledger list/verify`, `worktree create/list/remove` and local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`). The queue does not dispatch workers. Commands such as `run`, `wave` and
 `gate` remain planned, not implemented.
 
 ## Documentation map
@@ -88,17 +92,17 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
 - [Local Event Ledger](docs/18-event-ledger.md)
+- [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
 ## Current status
 
 **Phase:** P2 — isolated execution (first Git worktree slice delivered).  
-**Implemented:** `init`, `doctor`, workspace discovery/context, draft-only plans, metadata-only
-Event Ledger and managed Git worktrees linked to plan IDs. Worktrees use dedicated branches,
+**Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
+Event Ledger and managed Git worktrees linked to plan IDs, and a persisted task lifecycle with dependency-aware local queue. Task transitions are reviewed (`draft` → `ready` → `queued`) or cancelled; no worker is started. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.  
-**Not implemented:** agent dispatch, project command execution, sandbox runner, runtime adapters,
-task scheduler/DAG, CEO runtime, Office UI and production integrations.  
+**Not implemented:** agent dispatch, project command execution, sandboxed runner, runtime adapters, CEO runtime, Office UI and production integrations.  
 **Repository:** private GitHub repository; license remains intentionally undecided.
 
 ## Local CLI development
