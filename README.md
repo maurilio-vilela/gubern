@@ -73,6 +73,7 @@ gubern review list
 gubern review run <task-id> --reviewer <id> --report <report-id>
 gubern skill list
 gubern skill validate
+gubern skill verify firmvs golang-pro
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern report show <report-id>
@@ -83,7 +84,7 @@ gubern audit <run-id>
 ```
 
 Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), deterministic quality gates (`gate list/check`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show`), and a workspace-scoped skills metadata registry (`skill list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install, inspect or execute skill content, and its checksum remains declared metadata. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
+`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), deterministic quality gates (`gate list/check`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
 
 ## Documentation map
 

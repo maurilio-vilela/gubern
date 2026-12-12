@@ -1,6 +1,6 @@
 # ADR-0015 — Registry local de metadados de skills
 
-- **Status:** Accepted for metadata registry slice
+- **Status:** Accepted for local metadata and integrity verification slices
 - **Date:** 2026-12-12
 - **Owners:** GUBERN Core
 
@@ -15,19 +15,21 @@ executar conteúdo automaticamente.
 - Guardar o registry privado local em `.gubern/skills.yaml`, com schema versionado e campos
   estritos para workspace, versão/commit, checksum declarado, licença, origem, runtimes,
   dependências/conflitos, risco, scripts e aprovação.
-- Expor somente `gubern skill list` e `gubern skill validate` neste slice.
+- Expor `gubern skill list`, `gubern skill validate` e `gubern skill verify <workspace> <name>`.
+- A verificação calcula SHA-256 sobre paths relativos e bytes da árvore instalada em
+  `.agents/skills/<name>`, limitada por profundidade, quantidade/tamanho e sem symlinks,
+  hard links, entradas especiais ou caminhos sensíveis. Evidência metadata-only vai ao ledger.
 - Não buscar, instalar, carregar, analisar diretórios arbitrários ou executar skills.
 - Exigir autor e timestamp nos estados `approved` e `pinned`; isso registra decisão local, não
   autentica identidade nem prova proveniência.
-- Manter instalação, comparação de checksum com conteúdo, assinatura e autorização de tools
-  fora deste slice.
+- Manter instalação, proveniência/assinatura e autorização de tools fora deste slice.
 
 ## Consequências
 
 - O registry melhora validação de metadados e escopo por workspace sem introduzir efeitos
   externos.
-- SHA-256 e aprovação são declarações até existir ingestão de conteúdo verificável e
-  identidade autenticada.
+- A comparação local detecta divergência com o pin declarado, mas não autentica a origem do
+  pacote nem a identidade do aprovador.
 - Um registro nunca concede grants; validação no gateway e no destino permanece necessária.
 
 ## Documentos relacionados
