@@ -174,9 +174,9 @@ test('workspace context emits bounded, provenance-tagged content and redacts com
   assert.ok(bundle.total_bytes <= bundle.limits.max_total_bytes);
   assert.equal(bundle.files.length, 1);
   assert.equal(bundle.files[0]?.path, 'docs/architecture.md');
-  assert.match(bundle.files[0]?.source_ref ?? '', /^firmvs:docs\\/architecture\\.md@sha256:/);
+  assert.ok(bundle.files[0]?.source_ref?.startsWith('firmvs:docs/architecture.md@sha256:'));
   assert.match(bundle.files[0]?.content ?? '', /isolated tenant boundary/);
-  assert.match(bundle.files[0]?.content ?? '', /\\[REDACTED\\]/);
+  assert.ok(bundle.files[0]?.content?.includes('[REDACTED]'));
   assert.equal(bundle.files[0]?.redactions, 1);
   assert.equal(output.includes('never-print-this-value'), false);
   await assert.rejects(readdir(join(root, '.gubern')));
