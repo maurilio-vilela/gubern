@@ -299,8 +299,12 @@ tarefas a workflows duráveis. O control plane registra eventos como:
 - briefing publicado e entregue.
 
 Toda atividade relevante tem correlation ID, timestamps, workspace, ator, conexão,
-ferramenta, resultado e referência a artefatos. O Office pode calcular a Organization View
-sobre esses eventos, enquanto os sistemas conectados continuam sendo fontes da verdade
+ferramenta, resultado e referência a artefatos. O primeiro corte local já registra
+`workspace.discovery.completed`, `workspace.context.retrieved` e `task.plan.created` em
+NDJSON com cadeia SHA-256 verificável. Ele armazena somente metadados allowlisted, nunca
+conteúdo de arquivos ou conversas. Eventos de agentes, MCP, conectores e aprovações serão
+adicionados quando esses runtimes forem implementados. O Office calcula a Organization View
+sobre esses eventos, enquanto os sistemas conectados continuam como fonte da verdade
 para seus próprios dados.
 
 Separar memória em:

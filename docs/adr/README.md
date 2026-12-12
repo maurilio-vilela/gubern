@@ -8,3 +8,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - Toda ADR deve conter contexto, decisão, consequências e links para documentos afetados.
 - [ADR-0005 — CLI e persistência local inicial](ADR-0005-cli-and-local-state.md)
 - [ADR-0006 — Office executivo e conectores de produtividade](ADR-0006-office-and-connectors.md)
+- [ADR-0007 — Event Ledger local e cadeia de integridade](ADR-0007-local-event-ledger.md)

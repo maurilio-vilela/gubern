@@ -191,8 +191,11 @@ console Master. A aprovação humana é ligada ao hash da ação final, à conex
 ## 9. Event Ledger e Organization View
 
 O Event Ledger registra transições de tarefas, estados de agentes, chamadas a ferramentas,
-sincronizações, aprovações e falhas. A Organization View é uma projeção do ledger e dos
-status publicados pelos sistemas conectados, nunca uma fonte primária de dados.
+sincronizações, aprovações e falhas. O primeiro corte implementado é local, em NDJSON,
+com metadados allowlisted, eventos de discovery/context/plan e cadeia SHA-256 verificável.
+Ele não guarda conteúdo bruto, conversas, dados de viajantes ou credenciais. A Organization
+View será uma projeção do ledger e dos status publicados pelos sistemas conectados, nunca
+uma fonte primária de dados.
 
 Cada indicador apresentado informa origem e última atualização. Se um conector perder
 sincronização, a UI sinaliza dado desatualizado; não pode manter visualmente um estado

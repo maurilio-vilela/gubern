@@ -47,6 +47,8 @@ operacional antes de virar compromisso de produção.
 - [x] Implementar `gubern workspace inspect <id>` com descoberta somente leitura e manifesto de metadados.
 - [x] Implementar `gubern workspace context <id> --file <path>` para recuperação local, allowlisted, limitada e com proveniência.
 - [x] Registrar Mundo das Dunas como workspace empresarial, ligado a Dialogix (operação atual) e FIRMVS (destino de migração).
+- [x] Registrar eventos locais metadata-only para discovery, recuperação de contexto e criação de planos.
+- [x] Verificar integridade da cadeia SHA-256 com `gubern ledger verify`.
 - [ ] Validar instalação multiplataforma e experiência de distribuição/atualização.
 
 **Aceite técnico do primeiro slice:** a CLI inicializa sem sobrescrever arquivos existentes,

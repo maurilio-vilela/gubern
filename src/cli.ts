@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
+import { appendLedgerEvent, readEventLedger, verifyEventLedger } from './event-ledger.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -19,6 +20,8 @@ const HELP = [
   '  workspace list          List configured workspaces and local availability',
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
+  '  ledger list              List recent local audit events',
+  '  ledger verify            Verify the local hash-chained event ledger',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -29,6 +32,7 @@ const HELP = [
   '  --constraint <text>     Constraint for the plan (repeatable)',
   '  --context-ref <ref>     Allowed context reference (repeatable)',
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
+  '  --limit <number>        Maximum events returned by ledger list (default: 20; max: 200)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
@@ -36,9 +40,12 @@ const HELP = [
   '',
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
+  '  gubern ledger list --limit 20',
+  '  gubern ledger verify',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
-  'Context retrieval is local, allowlisted and bounded; it does not dispatch agents or persist file contents.',
+  'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
+  'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
   'Planning is local and non-executing in this release. No agent is dispatched and no shell command is run.',
 ].join('\n') + '\n';
 
@@ -77,7 +84,7 @@ interface ParsedArgs {
 
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref',
-  'max-cost', 'currency', 'timeout', 'file',
+  'max-cost', 'currency', 'timeout', 'file', 'limit',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -312,6 +319,43 @@ async function listWorkspaces(configArg: string | undefined, io: CliIO): Promise
   }
 }
 
+async function recordLocalEvent(
+  project: ProjectConfig,
+  event: Parameters<typeof appendLedgerEvent>[1],
+  io: CliIO,
+): Promise<void> {
+  try {
+    await ensureStateInsideProject(project);
+    await appendLedgerEvent(project.stateDirectory, event);
+  } catch (error) {
+    io.stderr('Aviso: a operação foi concluída, mas o evento não pôde ser registrado no ledger: '
+      + (error instanceof Error ? error.message : String(error)) + '\n');
+  }
+}
+
+async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const operation = args.positionals[0];
+  if (operation === 'verify' && args.positionals.length === 1) {
+    const result = await verifyEventLedger(project.stateDirectory);
+    io.stdout('Integridade OK: ' + result.event_count + ' evento(s) verificado(s).\n');
+    io.stdout('Hash atual: ' + (result.head_hash ?? 'ledger vazio') + '\n');
+    return;
+  }
+  if (operation === 'list' && args.positionals.length === 1) {
+    const limit = parseNumber(option(args, 'limit'), 20, 'limit');
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new GubernError('--limit precisa ser um inteiro entre 1 e 200.');
+    }
+    const records = await readEventLedger(project.stateDirectory);
+    const selected = records.slice(-limit);
+    io.stdout(JSON.stringify({ total_events: records.length, returned: selected.length, records: selected }, null, 2) + '\n');
+    return;
+  }
+  throw new GubernError('Uso inválido. Execute gubern ledger list ou gubern ledger verify.');
+}
+
 async function inspectWorkspace(workspaceId: string, configArg: string | undefined, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, configArg);
   const workspaces = await loadWorkspaces(project);
@@ -364,6 +408,16 @@ async function inspectWorkspace(workspaceId: string, configArg: string | undefin
   }
   io.stdout('Manifesto: ' + manifestPath + '\n');
   io.stdout('Descoberta somente leitura: nenhum arquivo do workspace foi alterado; conteúdos não foram copiados para o manifesto.\n');
+  await recordLocalEvent(project, {
+    event_type: 'workspace.discovery.completed',
+    workspace_id: workspace.id,
+    payload: {
+      context_file_count: manifest.inventory.context_files,
+      directory_count: manifest.inventory.directories_scanned,
+      skipped_sensitive_count: manifest.inventory.skipped_sensitive_files,
+      inventory_truncated: manifest.inventory.truncated,
+    },
+  }, io);
 }
 
 async function retrieveWorkspace(workspaceId: string, files: string[], configArg: string | undefined, io: CliIO): Promise<void> {
@@ -391,6 +445,15 @@ async function retrieveWorkspace(workspaceId: string, files: string[], configArg
     selectedPaths: files,
   });
   io.stdout(JSON.stringify(bundle, null, 2) + '\n');
+  await recordLocalEvent(project, {
+    event_type: 'workspace.context.retrieved',
+    workspace_id: workspace.id,
+    payload: {
+      file_count: bundle.files.length,
+      total_bytes: bundle.total_bytes,
+      redaction_count: bundle.files.reduce((total, file) => total + file.redactions, 0),
+    },
+  }, io);
   io.stderr('Contexto local recuperado. Conteúdo não foi persistido, enviado a modelos ou usado para executar ações.\n');
 }
 
@@ -446,6 +509,19 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
     throw new GubernError('Não foi possível salvar o plano: ' + (error instanceof Error ? error.message : String(error)));
   }
   io.stdout('Plano criado: ' + id + '\nWorkspace: ' + workspace.id + ' | Risco: ' + risk + ' | Estado: draft\n');
+  await recordLocalEvent(project, {
+    event_type: 'task.plan.created',
+    workspace_id: workspace.id,
+    correlation_id: id,
+    idempotency_key: 'plan:' + id,
+    payload: {
+      risk_level: risk,
+      acceptance_count: criteria.length,
+      budget_max: maxCost,
+      budget_currency: currency,
+      timeout_seconds: timeout,
+    },
+  }, io);
   io.stdout('Arquivo: .gubern/plans/' + id + '.json\nO plano não foi executado.\n');
 }
 
@@ -472,6 +548,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
       await retrieveWorkspace(args.positionals[1]!, repeated(args, 'file'), option(args, 'config'), io);
       return 0;
     }
+    if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {
