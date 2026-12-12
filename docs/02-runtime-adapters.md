@@ -56,3 +56,19 @@ Agentty é opcional como estação local de desenvolvimento, interface de sessõ
 7. Descartar worktree só após persistir artefatos e resultado.
 
 Nunca permitir dois agentes com escrita concorrente no mesmo worktree. Dependências entre tarefas são expressas no DAG; integrações concorrentes usam branches separadas e uma etapa explícita de merge/rebase.
+
+
+## Managed Git worktrees
+
+Antes de existir um runtime de agente, a CLI pode preparar isolamento por tarefa:
+
+- cada plano usa um branch gerado `gubern/<workspace>/<task-id>`;
+- cada branch tem um checkout em `.gubern/worktrees/<workspace>/<task-id>`;
+- criação parte do commit da branch base configurada, sem mover o checkout principal;
+- metadados locais registram o repositório, branch, commit-base e data de criação;
+- remoção só é permitida quando não há alterações rastreadas nem arquivos não rastreados;
+- a branch é preservada após a remoção do diretório.
+
+O Worktree Manager não é um sandbox. Ainda não inicia runtimes, não executa scripts do
+projeto e não fornece isolamento de processos ou rede. A execução ficará bloqueada até a
+implementação e validação do runner sandboxed e do contrato de runtime.

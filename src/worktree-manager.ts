@@ -1,0 +1,326 @@
+import { execFile } from 'node:child_process';
+import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
+
+const execFileAsync = promisify(execFile);
+const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const MAX_METADATA_BYTES = 32 * 1024;
+const GIT_TIMEOUT_MS = 20_000;
+
+export interface ManagedWorktree {
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly repository_root: string;
+  readonly worktree_path: string;
+  readonly branch: string;
+  readonly base_branch: string;
+  readonly base_commit: string;
+  readonly created_at: string;
+}
+
+export interface CreateWorktreeInput {
+  readonly state_directory: string;
+  readonly workspace_id: string;
+  readonly workspace_root: string;
+  readonly task_id: string;
+  readonly base_branch: string;
+  readonly now?: Date;
+}
+
+export interface RemoveWorktreeInput {
+  readonly state_directory: string;
+  readonly workspace_id: string;
+  readonly workspace_root: string;
+  readonly task_id: string;
+}
+
+interface GitResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly code: number;
+}
+
+function withinRoot(root: string, candidate: string): boolean {
+  const value = relative(root, candidate);
+  return value === '' || (value !== '..' && !value.startsWith('..' + sep) && !isAbsolute(value));
+}
+
+function validateIds(workspaceId: string, taskId: string): void {
+  if (!WORKSPACE_ID_PATTERN.test(workspaceId)) throw new Error('Workspace inválido para operação de worktree.');
+  if (!TASK_ID_PATTERN.test(taskId)) throw new Error('Task ID inválido. Use um identificador criado por gubern plan.');
+}
+
+function validateBranchName(branch: string, label: string): void {
+  if (!branch || branch.length > 200 || branch.startsWith('-') || branch.includes('..')
+    || branch.endsWith('/') || branch.endsWith('.') || branch.includes('//')
+    || /[\u0000-\u0020~^:?*\\[]/.test(branch) || branch.includes('@{')) {
+    throw new Error(label + ' inválido.');
+  }
+}
+
+async function git(cwd: string, args: string[], disableHooks = false): Promise<GitResult> {
+  const prefix = disableHooks
+    ? ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null')]
+    : [];
+  try {
+    const result = await execFileAsync('git', [...prefix, '-C', cwd, ...args], {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true,
+      encoding: 'utf8',
+    });
+    return { stdout: result.stdout.trim(), stderr: result.stderr.trim(), code: 0 };
+  } catch (error) {
+    const details = error as NodeJS.ErrnoException & { stdout?: string | Buffer; stderr?: string | Buffer; code?: number | string };
+    const code = typeof details.code === 'number' ? details.code : 1;
+    return {
+      stdout: Buffer.isBuffer(details.stdout) ? details.stdout.toString('utf8').trim() : String(details.stdout ?? '').trim(),
+      stderr: Buffer.isBuffer(details.stderr) ? details.stderr.toString('utf8').trim() : String(details.stderr ?? '').trim(),
+      code,
+    };
+  }
+}
+
+async function gitRequired(cwd: string, args: string[], label: string, disableHooks = false): Promise<string> {
+  const result = await git(cwd, args, disableHooks);
+  if (result.code !== 0) {
+    const reason = result.stderr || result.stdout || 'código de saída ' + result.code;
+    throw new Error('Git não conseguiu ' + label + ': ' + reason);
+  }
+  return result.stdout;
+}
+
+async function ensurePrivateDirectory(path: string, root: string): Promise<string> {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Diretório gerenciado de worktrees inválido.');
+  const resolved = await realpath(path);
+  if (!withinRoot(root, resolved)) throw new Error('Diretório gerenciado resolve para fora do estado local.');
+  await chmod(resolved, 0o700);
+  return resolved;
+}
+
+function metadataPath(stateRoot: string, workspaceId: string, taskId: string): string {
+  return join(stateRoot, 'worktree-metadata', workspaceId + '-' + taskId + '.json');
+}
+
+async function writeMetadata(stateRoot: string, metadata: ManagedWorktree): Promise<void> {
+  const directory = await ensurePrivateDirectory(join(stateRoot, 'worktree-metadata'), stateRoot);
+  const filename = basename(metadataPath(stateRoot, metadata.workspace_id, metadata.task_id));
+  const target = join(directory, filename);
+  const temporary = join(directory, '.' + filename + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(metadata, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await lstat(target);
+      throw new Error('Já existem metadados para esta tarefa; não serão sobrescritos.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    const targetInfo = await lstat(directory);
+    if (!targetInfo.isDirectory() || targetInfo.isSymbolicLink()) throw new Error('Diretório de metadados mudou durante a gravação.');
+    await rename(temporary, target);
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function readMetadataFile(path: string, stateRoot: string): Promise<ManagedWorktree> {
+  const directoryPath = join(stateRoot, 'worktree-metadata');
+  const directoryInfo = await lstat(directoryPath);
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório de metadados de worktree inválido ou com permissões amplas.');
+  }
+  const directoryReal = await realpath(directoryPath);
+  if (!withinRoot(stateRoot, directoryReal)) throw new Error('Metadados de worktree resolvem para fora do estado local.');
+  const info = await lstat(path);
+  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_METADATA_BYTES || (info.mode & 0o077) !== 0) {
+    throw new Error('Metadados de worktree inválidos ou com permissões amplas.');
+  }
+  const handle = await open(path, 'r');
+  let raw: string;
+  try {
+    const opened = await handle.stat();
+    const after = await lstat(path);
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino
+      || after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino) {
+      throw new Error('Metadados de worktree mudaram durante a leitura.');
+    }
+    raw = await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
+  const value: unknown = JSON.parse(raw);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Metadados de worktree inválidos.');
+  const item = value as Record<string, unknown>;
+  if (typeof item.workspace_id !== 'string' || typeof item.task_id !== 'string') throw new Error('Metadados de worktree sem identidade.');
+  validateIds(item.workspace_id, item.task_id);
+  if (typeof item.repository_root !== 'string' || !isAbsolute(item.repository_root)
+    || typeof item.worktree_path !== 'string' || !isAbsolute(item.worktree_path)
+    || typeof item.branch !== 'string' || typeof item.base_branch !== 'string'
+    || typeof item.base_commit !== 'string' || typeof item.created_at !== 'string') {
+    throw new Error('Metadados de worktree incompletos.');
+  }
+  validateBranchName(item.branch, 'Branch');
+  validateBranchName(item.base_branch, 'Branch base');
+  if (!/^[a-f0-9]{40,64}$/i.test(item.base_commit) || !Number.isFinite(Date.parse(item.created_at))) {
+    throw new Error('Metadados de worktree contêm revisão ou data inválida.');
+  }
+  return item as unknown as ManagedWorktree;
+}
+
+function parseWorktreeList(content: string): Array<{ path: string; branch?: string }> {
+  const entries: Array<{ path: string; branch?: string }> = [];
+  let current: { path?: string; branch?: string } = {};
+  for (const line of content.split('\n')) {
+    if (line.startsWith('worktree ')) {
+      if (current.path) entries.push({ path: current.path, ...(current.branch ? { branch: current.branch } : {}) });
+      current = { path: line.slice('worktree '.length) };
+    } else if (line.startsWith('branch ')) {
+      current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '');
+    } else if (line === '') {
+      if (current.path) entries.push({ path: current.path, ...(current.branch ? { branch: current.branch } : {}) });
+      current = {};
+    }
+  }
+  if (current.path) entries.push({ path: current.path, ...(current.branch ? { branch: current.branch } : {}) });
+  return entries;
+}
+
+export async function createManagedWorktree(input: CreateWorktreeInput): Promise<ManagedWorktree> {
+  validateIds(input.workspace_id, input.task_id);
+  validateBranchName(input.base_branch, 'Branch base');
+  const stateRoot = await realpath(input.state_directory);
+  const workspaceRoot = await realpath(input.workspace_root);
+  const repositoryRoot = await realpath(await gitRequired(workspaceRoot, ['rev-parse', '--show-toplevel'], 'identificar a raiz do repositório'));
+  const baseCommit = await gitRequired(repositoryRoot, ['rev-parse', '--verify', 'refs/heads/' + input.base_branch + '^{commit}'], 'localizar a branch base');
+  if (!/^[a-f0-9]{40,64}$/i.test(baseCommit)) throw new Error('Git retornou um commit base inválido.');
+
+  const metadataDirectory = await ensurePrivateDirectory(join(stateRoot, 'worktree-metadata'), stateRoot);
+  const metadataFile = join(metadataDirectory, input.workspace_id + '-' + input.task_id + '.json');
+  try {
+    await lstat(metadataFile);
+    throw new Error('Já existem metadados para esta tarefa; nenhuma alteração foi feita.');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const worktreesRoot = await ensurePrivateDirectory(join(stateRoot, 'worktrees'), stateRoot);
+  const workspaceWorktrees = await ensurePrivateDirectory(join(worktreesRoot, input.workspace_id), worktreesRoot);
+  const targetPath = join(workspaceWorktrees, input.task_id);
+  try {
+    await lstat(targetPath);
+    throw new Error('Já existe um diretório para esta tarefa; nenhuma alteração foi feita.');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (await gitRequired(repositoryRoot, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/gubern/' + input.workspace_id + '/' + input.task_id], 'verificar a branch gerenciada')) {
+    throw new Error('A branch gerenciada para esta tarefa já existe.');
+  }
+
+  const relativeTarget = relative(repositoryRoot, targetPath);
+  if (withinRoot(repositoryRoot, targetPath)) {
+    const ignored = await git(repositoryRoot, ['check-ignore', '-q', '--', relativeTarget]);
+    if (ignored.code !== 0) throw new Error('O diretório de worktrees fica dentro do repositório, mas não é ignorado pelo Git. Inclua .gubern/ no .gitignore antes de continuar.');
+  }
+
+  const branch = 'gubern/' + input.workspace_id + '/' + input.task_id;
+  const worktreeList = parseWorktreeList(await gitRequired(repositoryRoot, ['worktree', 'list', '--porcelain'], 'listar worktrees'));
+  if (worktreeList.some((item) => item.branch === branch)) throw new Error('A branch já está associada a outro worktree.');
+
+  await gitRequired(repositoryRoot, ['worktree', 'add', '-b', branch, targetPath, baseCommit], 'criar o worktree', true);
+  const worktreeReal = await realpath(targetPath);
+  if (!withinRoot(stateRoot, worktreeReal)) {
+    await git(repositoryRoot, ['worktree', 'remove', worktreeReal], true);
+    throw new Error('O worktree criado resolveu para fora do estado local; criação revertida.');
+  }
+
+  const metadata: ManagedWorktree = {
+    task_id: input.task_id,
+    workspace_id: input.workspace_id,
+    repository_root: repositoryRoot,
+    worktree_path: worktreeReal,
+    branch,
+    base_branch: input.base_branch,
+    base_commit: baseCommit,
+    created_at: (input.now ?? new Date()).toISOString(),
+  };
+  try {
+    await writeMetadata(stateRoot, metadata);
+  } catch (error) {
+    await git(repositoryRoot, ['worktree', 'remove', worktreeReal], true);
+    throw new Error('Worktree criado, mas não foi possível registrar seus metadados; diretório revertido. '
+      + (error instanceof Error ? error.message : String(error)));
+  }
+  return metadata;
+}
+
+export async function listManagedWorktrees(stateDirectory: string): Promise<readonly ManagedWorktree[]> {
+  const stateRoot = await realpath(stateDirectory);
+  const directory = join(stateRoot, 'worktree-metadata');
+  let entries: string[];
+  try {
+    const info = await lstat(directory);
+    if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) throw new Error('Diretório de metadados de worktree inválido.');
+    const directoryReal = await realpath(directory);
+    if (!withinRoot(stateRoot, directoryReal)) throw new Error('Diretório de metadados resolve para fora do estado local.');
+    entries = await readdir(directoryReal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const records: ManagedWorktree[] = [];
+  for (const name of entries.filter((entry) => entry.endsWith('.json')).sort()) {
+    if (name.includes('/') || name.includes('\\')) throw new Error('Nome de metadados de worktree inválido.');
+    const path = join(directory, name);
+    const metadata = await readMetadataFile(path, stateRoot);
+    const expectedName = metadata.workspace_id + '-' + metadata.task_id + '.json';
+    if (name !== expectedName) throw new Error('Nome do arquivo de metadados não corresponde à tarefa.');
+    const expectedPath = join(stateRoot, 'worktrees', metadata.workspace_id, metadata.task_id);
+    if (metadata.worktree_path !== expectedPath) throw new Error('Caminho de worktree registrado não corresponde ao estado local.');
+    records.push(metadata);
+  }
+  return records;
+}
+
+export async function removeManagedWorktree(input: RemoveWorktreeInput): Promise<ManagedWorktree> {
+  validateIds(input.workspace_id, input.task_id);
+  const stateRoot = await realpath(input.state_directory);
+  const metadataFile = metadataPath(stateRoot, input.workspace_id, input.task_id);
+  const metadata = await readMetadataFile(metadataFile, stateRoot);
+  if (metadata.workspace_id !== input.workspace_id || metadata.task_id !== input.task_id) {
+    throw new Error('Metadados não correspondem à tarefa solicitada.');
+  }
+  const workspaceRoot = await realpath(input.workspace_root);
+  const repositoryRoot = await realpath(await gitRequired(workspaceRoot, ['rev-parse', '--show-toplevel'], 'identificar a raiz do repositório'));
+  if (repositoryRoot !== metadata.repository_root) throw new Error('O workspace aponta para um repositório diferente do worktree registrado.');
+  const worktreeParent = join(stateRoot, 'worktrees', input.workspace_id);
+  const parentInfo = await lstat(worktreeParent);
+  if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) throw new Error('Diretório pai do worktree inválido.');
+  const worktreeParentReal = await realpath(worktreeParent);
+  if (!withinRoot(stateRoot, worktreeParentReal)) throw new Error('Diretório pai do worktree resolve para fora do estado local.');
+  const expectedPath = join(worktreeParentReal, input.task_id);
+  if (metadata.worktree_path !== expectedPath) throw new Error('Caminho registrado não corresponde ao caminho gerenciado.');
+  const worktreeInfo = await lstat(expectedPath);
+  if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink()) throw new Error('Diretório do worktree inválido.');
+  const worktreePath = await realpath(expectedPath);
+  if (!withinRoot(stateRoot, worktreePath)) throw new Error('Worktree resolve para fora do estado local.');
+
+  const registered = parseWorktreeList(await gitRequired(repositoryRoot, ['worktree', 'list', '--porcelain'], 'validar o registro do worktree'));
+  const entry = registered.find((item) => item.path === worktreePath);
+  if (!entry || entry.branch !== metadata.branch) throw new Error('Git não confirma que este diretório pertence ao worktree gerenciado esperado.');
+  const status = await gitRequired(worktreePath, ['status', '--porcelain', '--untracked-files=all'], 'verificar alterações locais');
+  if (status) throw new Error('Worktree possui alterações ou arquivos não rastreados. Faça commit ou limpe os arquivos antes de remover; nada foi apagado.');
+  await gitRequired(repositoryRoot, ['worktree', 'remove', worktreePath], 'remover o worktree', true);
+  await rm(metadataFile);
+  return metadata;
+}

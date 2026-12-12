@@ -1,9 +1,13 @@
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
+
+const execFileAsync = promisify(execFile);
 
 function capture(cwd: string, env: NodeJS.ProcessEnv = {}) {
   let stdout = '';
@@ -21,6 +25,23 @@ const registry = JSON.stringify({
     authority_domain: 'product_workspace', enabled: true,
   }],
 });
+
+async function initializeGitRepository(directory: string): Promise<void> {
+  await mkdir(directory, { recursive: true });
+  const run = async (args: string[]) => execFileAsync('git', args, {
+    cwd: directory,
+    timeout: 20_000,
+    maxBuffer: 1024 * 1024,
+    encoding: 'utf8',
+  });
+  await run(['init', '--initial-branch=main']);
+  await run(['config', 'user.name', 'GUBERN Test']);
+  await run(['config', 'user.email', 'gubern-test@example.invalid']);
+  await writeFile(join(directory, 'README.md'), '# Test workspace\\n');
+  await run(['add', 'README.md']);
+  await run(['commit', '-m', 'initial test commit']);
+}
+
 async function setup(t: test.TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'gubern-cli-'));
   t.after(async () => rm(root, { recursive: true, force: true }));
@@ -263,4 +284,74 @@ test('ledger stores only allowlisted plan metadata', async (t) => {
   assert.equal(initial.includes('objective'), false);
   assert.equal(initial.includes('acceptance_criteria'), false);
   assert.equal(initial.includes('No side effects'), false);
+});
+
+
+test('worktree create isolates a plan in its own branch and remove keeps the branch', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Implement an isolated test task', '--workspace', 'firmvs',
+    '--risk', 'L1', '--accept', 'Worktree is isolated from main',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+
+  const create = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], create.io), 0, create.output().stderr);
+  const branch = 'gubern/firmvs/' + taskId;
+  assert.ok(create.output().stdout.includes(branch));
+  const worktreePath = create.output().stdout.split('\n').find((line) => line.startsWith('Diretório isolado: '))?.slice('Diretório isolado: '.length);
+  assert.ok(worktreePath);
+
+  const sourceBranch = await execFileAsync('git', ['branch', '--show-current'], { cwd: workspaceRoot, encoding: 'utf8' });
+  assert.equal(sourceBranch.stdout.trim(), 'main');
+  const isolatedBranch = await execFileAsync('git', ['branch', '--show-current'], { cwd: worktreePath, encoding: 'utf8' });
+  assert.equal(isolatedBranch.stdout.trim(), branch);
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list'], list.io), 0);
+  assert.ok(list.output().stdout.includes(taskId));
+  assert.ok(list.output().stdout.includes('present'));
+
+  await writeFile(join(worktreePath, 'untracked.txt'), 'Do not silently delete this file.');
+  const blockedRemove = capture(root, env);
+  assert.equal(await runCli(['worktree', 'remove', taskId], blockedRemove.io), 1);
+  assert.match(blockedRemove.output().stderr, /alterações ou arquivos não rastreados/);
+  assert.equal(await readFile(join(worktreePath, 'untracked.txt'), 'utf8'), 'Do not silently delete this file.');
+
+  await rm(join(worktreePath, 'untracked.txt'));
+  const remove = capture(root, env);
+  assert.equal(await runCli(['worktree', 'remove', taskId], remove.io), 0, remove.output().stderr);
+  await assert.rejects(readFile(join(worktreePath, 'README.md')));
+  const branches = await execFileAsync('git', ['branch', '--list', branch], { cwd: workspaceRoot, encoding: 'utf8' });
+  assert.ok(branches.stdout.includes(branch));
+
+  const finalList = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list'], finalList.io), 0);
+  assert.match(finalList.output().stdout, /Nenhum worktree gerenciado/);
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /task.worktree.created/);
+  assert.match(ledger, /task.worktree.removed/);
+});
+
+test('worktree creation rejects plans whose configured workspace is not a Git repository', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Plan for a non-git workspace', '--workspace', 'firmvs',
+    '--risk', 'L1', '--accept', 'Worktree creation must fail safely',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+
+  const create = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], create.io), 1);
+  assert.match(create.output().stderr, /Git não conseguiu identificar a raiz do repositório/);
 });

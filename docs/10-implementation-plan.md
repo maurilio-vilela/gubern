@@ -56,11 +56,13 @@ valida configuração, identifica disponibilidade de workspaces, gera planos ras
 permite consultá-los após reinício. Dispatch, shell e escrita em workspaces seguem bloqueados.
 
 ### P2 — Execução isolada e runtime adapter
-- Task DAG e scheduler por dependências/waves.
-- Git branch/worktree manager e sandbox de execução.
-- Primeiro runtime adapter escolhido por spike; contrato comum de start/stream/status/cancel.
-- Eventos normalizados, timeouts, cancellation e usage capture.
-- Relatório de execução com diff e artefatos.
+- [x] Implementar Git Worktree Manager com branch gerenciada por plano e diretório isolado.
+- [x] Implementar listagem e remoção segura de worktrees limpos, preservando branches.
+- [ ] Task DAG e scheduler por dependências/waves.
+- [ ] Runner local sandboxed com limites de processo, filesystem, rede e recursos.
+- [ ] Primeiro runtime adapter escolhido por spike; contrato comum de start/stream/status/cancel.
+- [ ] Eventos normalizados, timeouts, cancellation e usage capture.
+- [ ] Relatório de execução com diff e artefatos.
 
 **Aceite:** uma tarefa de engenharia pode rodar em worktree isolada, ser cancelada e produzir
 resultado auditável sem tocar no checkout principal.
