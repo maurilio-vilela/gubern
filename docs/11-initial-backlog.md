@@ -7,7 +7,7 @@ critérios de aceite e revisão de segurança.
 |---|---|---|---|
 | GUB-001 | CLI bootstrap | binário `gubern`, `init`, `doctor`, config loader | CLI instala, inicia e reporta diagnóstico |
 | GUB-002 | Workspace discovery and retrieval | inventário local e recuperação explícita de arquivos allowlisted, com limites e proveniência | contexto verificável sem alterar workspace |
-| GUB-024 | Tourism business workspace | operação Mundo das Dunas, departamentos, fontes e integração conversacional Dialogix ↔ ERP FIRMVS | workspace empresarial com autoridade por domínio e migração auditável |
+| GUB-024 | Tourism business workspace | operação Mundo das Dunas; modelo de cliente/participante, catálogo/pacote/serviço, orçamento versionado, venda, reserva/item, fornecedores e financeiro; contrato de eventos Dialogix ↔ FIRMVS, idempotência e cutover por domínio | workspace empresarial com autoridade por domínio, reservas compostas rastreáveis e migração auditável |
 | GUB-025 | Dual SaaS commercial operations | separar operação comercial Dialogix SaaS e FIRMVS SaaS dos workspaces técnicos dos produtos | funis, clientes, receitas, metas e agentes comerciais segregados por produto |
 | GUB-003 | Task envelope | schemas, constraints, acceptance criteria, dependencies | plano validado e versionado |
 | GUB-004 | Planner | decomposição, dependências, risco e proposta de runtime | DAG legível e revisável antes do dispatch |
