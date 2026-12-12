@@ -1,0 +1,8 @@
+# Architecture Decision Records
+
+ADRs registram decisões que afetam limites de domínio, contratos, segurança e dependências.
+
+- Use um arquivo por decisão: `ADR-NNNN-short-title.md`.
+- Estados: Proposed, Accepted, Superseded ou Deprecated.
+- Não edite uma decisão Accepted para alterar seu sentido; registre uma ADR substituta.
+- Toda ADR deve conter contexto, decisão, consequências e links para documentos afetados.

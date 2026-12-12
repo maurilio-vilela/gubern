@@ -1,0 +1,55 @@
+version: 1
+platform: gubern
+workspaces:
+  - id: firmvs
+    display_name: FIRMVS ERP
+    kind: software
+    root_path_env: GUBERN_WORKSPACE_FIRMVS
+    default_branch: main
+    context_sources:
+      - AGENTS.md
+      - CLAUDE.md
+      - docs/adr/**
+      - docs/**
+      - .agents/skills/**
+    policy: firmvs-engineering
+    authority_domain: product_workspace
+    enabled: true
+  - id: dialogix
+    display_name: Dialogix CRM
+    kind: software
+    root_path_env: GUBERN_WORKSPACE_DIALOGIX
+    default_branch: main
+    context_sources:
+      - AGENTS.md
+      - CLAUDE.md
+      - DESIGN.md
+      - docs/**
+      - .agents/skills/**
+      - .claude/skills/**
+    policy: dialogix-engineering
+    authority_domain: product_workspace
+    enabled: true
+  - id: office
+    display_name: Escritório
+    kind: business_operations
+    root_path_env: GUBERN_WORKSPACE_OFFICE
+    context_sources:
+      - policies/**
+      - knowledge/**
+      - departments/**
+    connected_workspaces:
+      - firmvs
+      - dialogix
+    context_bridge_scopes:
+      - projects.list
+      - project.summary.read
+      - project.capabilities.read
+      - project.roadmap.read
+      - project.release_history.read
+      - project.known_issues.read
+      - project.public_metrics.read
+      - project.work_request.create
+    policy: office-operations
+    authority_domain: gubern_owner
+    enabled: true

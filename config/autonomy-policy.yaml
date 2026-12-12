@@ -1,0 +1,39 @@
+version: 1
+default_workspace_policy:
+  L0_read_only:
+    mode: automatic
+  L1_reversible_workspace_changes:
+    mode: automatic
+    requirements:
+      - isolated_git_worktree
+      - tool_allowlist
+      - no_production_secrets
+  L2_branch_pr_ci:
+    mode: automatic
+    requirements:
+      - protected_branch
+      - all_quality_gates_pass
+      - independent_review
+  L3_external_side_effects:
+    mode: human_approval
+    examples:
+      - publish_social_post
+      - send_campaign_or_email
+      - change_live_crm_record
+      - create_paid_ad
+      - commit_to_paid_service
+  L4_critical_operations:
+    mode: explicit_human_approval
+    examples:
+      - production_deploy
+      - destructive_migration
+      - delete_customer_or_financial_data
+      - transfer_money
+      - change_rbac_or_secret_policy
+      - rotate_production_credentials
+  rules:
+    agent_cannot_modify_own_policy: true
+    approval_bound_to_action_hash: true
+    approval_expires: true
+    all_external_actions_idempotent_when_possible: true
+    audit_required: true

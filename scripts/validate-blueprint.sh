@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 1; }
+
+python3 - <<'PY' "$ROOT"
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for path in sorted((root / "contracts").glob("*.schema.json")):
+    json.loads(path.read_text(encoding="utf-8"))
+    print(f"JSON OK: {path.relative_to(root)}")
+required = [
+    "README.md", "AGENTS.md", "docs/00-product-charter.md", "docs/01-architecture.md", "docs/02-runtime-adapters.md",
+    "docs/03-office-and-context-bridge.md", "docs/04-security-autonomy.md",
+    "docs/05-skills-governance.md", "docs/06-model-routing-and-budgets.md",
+    "docs/07-implementation-roadmap.md", "docs/08-authority-and-mcp-access.md",
+    "docs/09-name-validation.md", "docs/10-implementation-plan.md",
+    "docs/11-initial-backlog.md", "docs/adr/ADR-0001-product-boundary-and-positioning.md",
+    "config/workspaces.yaml",
+    "config/model-routing.yaml", "config/autonomy-policy.yaml",
+]
+missing = [p for p in required if not (root / p).is_file()]
+if missing:
+    raise SystemExit("Missing required files: " + ", ".join(missing))
+try:
+    import yaml
+except ImportError:
+    print("YAML validation skipped (PyYAML not installed)")
+else:
+    for path in sorted((root / "config").glob("*.yaml")):
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+        print(f"YAML OK: {path.relative_to(root)}")
+print("GUBERN documentation structure OK")
+PY

@@ -1,0 +1,94 @@
+# GUBERN
+
+**Engineering Execution Control Plane**  
+**Tagline:** Governed execution for engineering work.
+
+GUBERN coordinates engineering work across repositories, runtimes, models, agents,
+worktrees, quality gates and connected business systems. It converts an approved goal
+into a traceable execution plan, dispatches isolated work, checks the result and returns
+an auditable delivery package.
+
+> Working identity selected on 12 December 2026. Trademark and domain clearance are
+> still pending; see [name validation](docs/09-name-validation.md).
+
+## Product principles
+
+1. **Plan before execution.** Objectives become scoped tasks with dependencies, owners,
+   acceptance criteria, risk levels and budgets.
+2. **One authority per boundary.** A task receives only the workspace, repository, tools
+   and credentials explicitly granted to it.
+3. **Parallelism without shared writes.** Independent tasks use separate branches and
+   Git worktrees; integration is an explicit stage.
+4. **Deterministic gates decide delivery.** Tests, type checks, security checks, policy
+   checks and independent review are required according to risk.
+5. **Runtimes keep their own identity.** GUBERN invokes supported CLIs/SDKs/APIs and does
+   not extract private sessions, copy cookies or turn consumer subscriptions into a proxy.
+6. **Human authority remains explicit.** External, destructive, financial, production
+   and access-control effects require an approval bound to the exact action.
+7. **Audit by default.** Plans, dispatches, tool calls, approvals, artifacts, tests,
+   costs/usage and final outcomes are correlated and reviewable.
+
+## What GUBERN is
+
+- A control plane and orchestrator for engineering execution.
+- A CLI-first product (`gubern`) with a web console as a complementary interface.
+- A multi-workspace system for FIRMVS, Dialogix and the Escritório.
+- A governed client of runtimes and MCP servers, with explicit OAuth grants and scopes.
+- A platform that can start locally and grow into durable, distributed workers.
+
+## What GUBERN is not
+
+- A model, chatbot or generic prompt wrapper.
+- A replacement for Claude Code, Antigravity, OpenCode, Git, CI or the source systems.
+- A shared credential pool or a proxy for consumer subscription accounts.
+- An implicit super-admin for FIRMVS or Dialogix.
+- A system that lets an agent approve its own risky action or rewrite its own policy.
+
+## Initial command vocabulary
+
+```bash
+gubern init
+gubern doctor
+gubern workspace list
+gubern plan <objective>
+gubern run <plan-or-task>
+gubern wave status
+gubern gate check
+gubern audit <run-id>
+```
+
+The command surface is a proposal for the first CLI design, not an implemented interface.
+
+## Documentation map
+
+- [Product charter](docs/00-product-charter.md)
+- [Logical architecture](docs/01-architecture.md)
+- [Runtime adapters and execution](docs/02-runtime-adapters.md)
+- [Office workspace and Context Bridge](docs/03-office-and-context-bridge.md)
+- [Security and autonomy](docs/04-security-autonomy.md)
+- [Skills and MCP governance](docs/05-skills-governance.md)
+- [Model routing and budgets](docs/06-model-routing-and-budgets.md)
+- [Implementation roadmap](docs/07-implementation-roadmap.md)
+- [Authority model](docs/08-authority-and-mcp-access.md)
+- [Name validation](docs/09-name-validation.md)
+- [Implementation plan](docs/10-implementation-plan.md)
+- [Initial backlog](docs/11-initial-backlog.md)
+- [Architecture decisions](docs/adr/)
+
+## Current status
+
+**Phase:** documentation and architecture baseline.  
+**Code:** not started.  
+**Repository:** local scaffold prepared; create the remote GitHub repository before
+pushing this baseline.  
+**License and public/private status:** intentionally undecided.
+
+## Validation
+
+Run the repository checks:
+
+```bash
+./scripts/validate-blueprint.sh
+```
+
+No production credentials, private CLI sessions or customer data belong in this repository.

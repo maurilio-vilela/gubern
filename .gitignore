@@ -1,0 +1,24 @@
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials/
+.sessions/
+
+# Runtime and generated files
+node_modules/
+dist/
+build/
+coverage/
+.temporal/
+.storage/
+*.log
+*.tmp
+.DS_Store
+.idea/
+.vscode/

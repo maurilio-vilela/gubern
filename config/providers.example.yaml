@@ -1,0 +1,14 @@
+version: 1
+# Metadata only. Never place API keys, OAuth tokens, cookies or session files here.
+# Credential references must resolve through the configured secret manager/keychain.
+accounts: []
+
+# Example shape (copy and complete only after verifying the provider's supported auth):
+# accounts:
+#   - id: provider-account-local
+#     provider: <provider-id>
+#     runtime: <runtime-id>
+#     auth_mode: native_cli_login | api_key_secret_ref | oauth_grant_ref
+#     use_class: interactive_local | autonomous_service | evaluation_only
+#     credential_secret_ref: GUBERN_PROVIDER_ACCOUNT_KEY
+#     allow_remote_worker: false

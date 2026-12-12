@@ -1,0 +1,75 @@
+version: 1
+canonical_layout: .agents/skills
+claude_compatibility_layout: .claude/skills
+policy:
+  auto_install_from_internet: false
+  require_version_or_commit_pin: true
+  require_checksum: true
+  review_scripts_before_approval: true
+  skills_cannot_override_security_policy: true
+  dialogix_design_precedence: DESIGN.md
+workspaces:
+  firmvs:
+    shared_skills:
+      - golang-pro
+      - go-concurrency-patterns
+      - prisma-expert
+      - docker-expert
+      - github-actions-debugger
+      - shellcheck-configuration
+      - database-migrations-sql-migrations
+      - api-security-best-practices
+      - auth-implementation-patterns
+      - ghost-qa
+      - bash-defensive-patterns
+      - better-accessibility
+    claude_only:
+      - read-all-adrs
+    connectors:
+      - chrome-devtools-mcp
+      - oh-my-claudecode
+      - cartographer
+      - claude-mem-cowork
+      - cloudflare
+      - linkedin-mcp-server
+      - resend
+      - sentry
+  dialogix:
+    project_specific:
+      - deploy-dialogix
+      - integrar-agente
+      - frontend-dialogix
+      - proposta-comercial
+    shared_stack:
+      - astro
+      - shadcn
+      - tanstack-query-expert
+      - zustand-store-ts
+      - zod-validation-expert
+      - typescript-pro
+      - react-patterns
+      - react-best-practices
+      - i18n-localization
+      - better-accessibility
+      - ui-ux-pro-max
+      - ui-styling
+      - frontend-design
+      - theme-factory
+      - canvas-design
+      - security-audit
+    connectors:
+      - playwright
+      - chrome-devtools
+      - oh-my-claudecode
+      - cartographer
+      - claude-mem-cowork
+  shared_candidates:
+    - name: ponytail
+      status: proposed_evaluation
+      scope: opt_in_engineering
+      restrictions:
+        - must_not_remove_security_validation
+        - must_not_remove_error_handling
+        - must_not_remove_accessibility
+        - must_not_remove_required_tests
+        - benchmark_on_representative_repositories_before_default
