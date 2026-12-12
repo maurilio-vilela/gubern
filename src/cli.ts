@@ -411,33 +411,33 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
   if (operation === 'list' && args.positionals.length === 1) {
     const plans = await listTaskPlans(project.stateDirectory);
     if (plans.length === 0) {
-      io.stdout('Nenhuma tarefa persistida no GUBERN.\\n');
+      io.stdout('Nenhuma tarefa persistida no GUBERN.\n');
       return;
     }
-    io.stdout('TASK ID                 WORKSPACE       STATUS          DEPENDENCIES\\n');
+    io.stdout('TASK ID                 WORKSPACE       STATUS          DEPENDENCIES\n');
     for (const plan of plans) {
       io.stdout(plan.task_id.padEnd(24) + ' ' + plan.workspace_id.padEnd(15) + ' '
-        + plan.status.padEnd(15) + String(plan.dependencies.length) + '\\n');
+        + plan.status.padEnd(15) + String(plan.dependencies.length) + '\n');
     }
-    io.stdout('Total: ' + plans.length + ' tarefa(s).\\n');
+    io.stdout('Total: ' + plans.length + ' tarefa(s).\n');
     return;
   }
 
   if (operation === 'scheduler' && args.positionals.length === 1) {
     const queue = await getSchedulerQueue(project.stateDirectory);
     if (queue.length === 0) {
-      io.stdout('Fila vazia. Nenhuma tarefa está no estado queued.\\n');
-      io.stdout('O scheduler local não inicia agentes nem executa comandos.\\n');
+      io.stdout('Fila vazia. Nenhuma tarefa está no estado queued.\n');
+      io.stdout('O scheduler local não inicia agentes nem executa comandos.\n');
       return;
     }
-    io.stdout('TASK ID                 WORKSPACE       QUEUE STATUS   BLOCKED BY\\n');
+    io.stdout('TASK ID                 WORKSPACE       QUEUE STATUS   BLOCKED BY\n');
     for (const item of queue) {
       io.stdout(item.task_id.padEnd(24) + ' ' + item.workspace_id.padEnd(15) + ' '
-        + (item.eligible ? 'eligible' : 'blocked').padEnd(15) + (item.blocked_by.join(', ') || '—') + '\\n');
+        + (item.eligible ? 'eligible' : 'blocked').padEnd(15) + (item.blocked_by.join(', ') || '—') + '\n');
     }
     io.stdout('Fila local: ' + queue.length + ' tarefa(s), ' + queue.filter((item) => item.eligible).length
-      + ' elegível(is), ' + queue.filter((item) => !item.eligible).length + ' bloqueada(s).\\n');
-    io.stdout('Elegibilidade não equivale a execução: nenhum worker foi iniciado.\\n');
+      + ' elegível(is), ' + queue.filter((item) => !item.eligible).length + ' bloqueada(s).\n');
+    io.stdout('Elegibilidade não equivale a execução: nenhum worker foi iniciado.\n');
     return;
   }
 
@@ -452,7 +452,7 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
       updated_at: plan.updated_at ?? null,
       risk_level: plan.risk_level,
       acceptance_count: Array.isArray(plan.acceptance_criteria) ? plan.acceptance_criteria.length : 0,
-    }, null, 2) + '\\n');
+    }, null, 2) + '\n');
     return;
   }
 
@@ -471,14 +471,14 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
         dependency_count: transition.current.dependencies.length,
       },
     }, io);
-    io.stdout('Tarefa ' + taskId + ': ' + transition.previous.status + ' → ' + transition.current.status + '.\\n');
+    io.stdout('Tarefa ' + taskId + ': ' + transition.previous.status + ' → ' + transition.current.status + '.\n');
     if (transition.current.status === 'queued') {
       const queue = await getSchedulerQueue(project.stateDirectory);
       const item = queue.find((entry) => entry.task_id === taskId);
       if (item && !item.eligible) {
-        io.stdout('Aguardando dependências: ' + item.blocked_by.join(', ') + '.\\n');
+        io.stdout('Aguardando dependências: ' + item.blocked_by.join(', ') + '.\n');
       } else {
-        io.stdout('Elegível na fila local; nenhum agente ou processo foi iniciado.\\n');
+        io.stdout('Elegível na fila local; nenhum agente ou processo foi iniciado.\n');
       }
     }
     return;

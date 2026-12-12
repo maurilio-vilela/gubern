@@ -58,7 +58,11 @@ gubern ledger verify
 gubern plan <objective>
 gubern worktree create <task-id>
 gubern worktree list
-gubern worktree remove <task-id>\ngubern task list\ngubern task ready <task-id>\ngubern task queue <task-id>\ngubern task scheduler
+gubern worktree remove <task-id>
+gubern task list
+gubern task ready <task-id>
+gubern task queue <task-id>
+gubern task scheduler
 gubern run <plan-or-task>
 gubern wave status
 gubern gate check
@@ -87,7 +91,8 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Mundo das Dunas business workspace](docs/15-mundo-das-dunas.md)
 - [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
-- [Local Event Ledger](docs/18-event-ledger.md)\n- [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
+- [Local Event Ledger](docs/18-event-ledger.md)
+- [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
