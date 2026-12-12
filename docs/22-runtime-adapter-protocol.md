@@ -142,7 +142,8 @@ code e uso reportado. O registro de sessão local usa permissão `0600`.
 - Connector Manager, vault, grants, egress proxy/allowlist, credenciais de serviço e budget
   real por provider.
 - Worker/daemon durável capaz de reconectar a sessões após reinício do processo CLI.
-- Coleta e verificação independente de diff, gates determinísticos, reviewer e transição
-  formal da tarefa para `completed`.
+- Coleta e verificação independente de diff/artefatos, reviewer e transição formal da tarefa
+  para `completed`. Gates determinísticos locais estão descritos em
+  [`docs/23-quality-gates.md`](23-quality-gates.md).
 
 Este adapter é uma fundação de protocolo local, não uma alegação de suporte a um vendor.

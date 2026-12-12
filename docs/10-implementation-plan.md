@@ -71,7 +71,7 @@ O scheduler local apenas inspeciona a fila. O runner executa perfis estáticos; 
 resultado auditável sem tocar no checkout principal.
 
 ### P3 — Quality Gates e integração Git
-- Gate registry: lint, tests, typecheck, build, security e checks específicos do workspace.
+- [x] Gate registry local: lint, tests, typecheck, build, security e checks específicos do workspace por perfil fixo.
 - Revisor independente e registro de findings.
 - Aprovação de merge/PR conforme policy; nenhum auto-merge em branch protegida sem regra.
 - Coleta de diff, testes e artefatos por tarefa.

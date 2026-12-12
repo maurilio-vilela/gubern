@@ -29,12 +29,14 @@ estão suportadas pelo backend.
 - [x] Runner Linux para perfis estáticos via Bubblewrap + prlimit; worktree gravável, rede isolada, filesystem mínimo e limites de processo/tempo/saída.
 - [x] Contrato de Runtime Adapter e adapter local de processo `gubern.runtime.v1` (start/stream/status/cancel), com frames NDJSON validados e persistência metadata-only.
 - [ ] Worker/vendor específico para Claude, OpenCode, Antigravity ou outro provider, após spike de compatibilidade, autenticação e política de egress.
-- [x] Eventos normalizados, timeout, cancelamento e captura de uso quando reportado pelo worker; relatório de diff/artefatos e quality gates independentes seguem pendentes.
+- [x] Eventos normalizados, timeout, cancelamento e captura de uso quando reportado pelo worker.
+- [ ] Relatório de diff/artefatos, reviewer independente e transição formal da tarefa seguem pendentes.
 
 **Saída:** tarefa de engenharia roda em worktree isolada, sob sandbox e limites de execução, sem tocar no checkout principal. O gerenciador de worktrees, lifecycle/fila, runner estático e contrato/adapter local NDJSON estão implementados. Um worker compatível deve ser instalado separadamente; integração com providers e dispatch durável permanecem pendentes.
 
 ## Fase 3 — Integração e Quality Gates
-- Gate registry, reviewer independente e findings estruturados.
+- [x] Gate registry local com perfis estáticos, execução sandboxed e evidência metadata-only.
+- [ ] Reviewer independente e findings estruturados.
 - Integração de branches e PRs sob política.
 - Evidências, relatórios e auditoria append-only.
 

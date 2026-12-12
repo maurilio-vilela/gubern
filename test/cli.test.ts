@@ -61,6 +61,9 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const runnerProfilesPath = join(root, '.gubern', 'runner-profiles.yaml');
   assert.equal(await readFile(runnerProfilesPath, 'utf8'), 'version: 1\nprofiles: []\n');
   assert.equal((await stat(runnerProfilesPath)).mode & 0o777, 0o600);
+  const gatesPath = join(root, '.gubern', 'gates.yaml');
+  assert.equal(await readFile(gatesPath, 'utf8'), 'version: 1\ngates: []\n');
+  assert.equal((await stat(gatesPath)).mode & 0o777, 0o600);
   const runnerProfiles = capture(root);
   assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
   assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);
@@ -512,6 +515,35 @@ test('runner refuses an unapproved profile before invoking any sandbox or worker
   assert.equal(await runCli(['runner', 'run', taskId, '--profile', 'unapproved-command'], unauthorized.io), 1);
   assert.match(unauthorized.output().stderr, /Perfil runner não autorizado/);
   await assert.rejects(readdir(join(root, '.gubern', 'runs')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('gate list shows workspace-scoped deterministic checks and gate check fails closed on unapproved runner profiles', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Run required quality checks', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'All required checks pass',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queued = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queued.io), 0);
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  await writeFile(join(root, '.gubern', 'gates.yaml'), [
+    'version: 1', 'gates:', '  - id: typecheck', '    workspace_id: firmvs',
+    '    profile_id: unapproved-profile', '    required: true', '',
+  ].join('\n'), { mode: 0o600 });
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['gate', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /typecheck\s+firmvs\s+unapproved-profile\s+yes/);
+  const check = capture(root, env);
+  assert.equal(await runCli(['gate', 'check', taskId], check.io), 1);
+  assert.match(check.output().stderr, /perfil runner não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'gate-checks')));
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });
 
