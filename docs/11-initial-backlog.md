@@ -15,9 +15,9 @@ critérios de aceite e revisão de segurança.
 | GUB-006 | Git worktree manager | criar/listar/remover worktrees por plano; branches gerenciadas; remoção bloqueada se dirty | cada tarefa de escrita possui checkout isolado e rastreável |
 | GUB-007 | Runtime adapter contract | start, events, status, cancel, usage e artifacts | contrato `gubern.runtime.v1` e adapter local NDJSON com testes de lifecycle |
 | GUB-008 | First supported vendor runtime | bridge/provider específico após spike de compatibilidade, auth e política de egress | tarefa de teste conclui por runtime suportado sem expor credenciais |
-| GUB-009 | Quality gate registry | comandos declarativos, condições, resultados e políticas | gates reproduzíveis com evidência |
-| GUB-010 | Independent review | reviewer separado do executor e findings estruturados | entrega bloqueada por finding crítica |
-| GUB-011 | Skill registry | pin, checksum, licença, compatibilidade e aprovação | skills não são instaladas sem aprovação |
+| GUB-009 | Quality gate registry | [x] registry local de workspace → perfil estático, execução sandboxed e evidência metadata-only; reviewer/integração seguem separados | gates reproduzíveis com evidência |
+| GUB-010 | Independent review | [x] adapter local, processo separado, sandbox read-only e findings estruturados; worker auditado, identidade autenticada e enforcement de integração continuam pendentes | protocolo validado; integração aguarda reviewer/provider configurado e política de aprovação |
+| GUB-011 | Skill registry | [x] registry metadata-only local com pin, checksum declarado, licença, compatibilidade, dependências e aprovação registrada; ingestão/validação do conteúdo e instalação continuam pendentes | metadados estritos por workspace; nenhuma skill é instalada ou executada |
 | GUB-012 | Connector Manager | catálogo, OAuth/MCP/API, grants, vault, health e revogação | conexões testáveis, auditáveis e revogáveis |
 | GUB-013 | Authorization gateway | separação Tenant/Master/GUBERN Owner e confirmação humana | testes de negação cruzada passam |
 | GUB-014 | Model router and budget | profiles, capabilities, quota e teto interno | dispatch respeita política e orçamento |

@@ -12,6 +12,7 @@ credentials/
 
 # Runtime and generated files
 .gubern/
+.Codex/
 node_modules/
 dist/
 build/

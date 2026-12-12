@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
@@ -61,6 +62,15 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const runnerProfilesPath = join(root, '.gubern', 'runner-profiles.yaml');
   assert.equal(await readFile(runnerProfilesPath, 'utf8'), 'version: 1\nprofiles: []\n');
   assert.equal((await stat(runnerProfilesPath)).mode & 0o777, 0o600);
+  const gatesPath = join(root, '.gubern', 'gates.yaml');
+  assert.equal(await readFile(gatesPath, 'utf8'), 'version: 1\ngates: []\n');
+  assert.equal((await stat(gatesPath)).mode & 0o777, 0o600);
+  const reviewersPath = join(root, '.gubern', 'reviewers.yaml');
+  assert.equal(await readFile(reviewersPath, 'utf8'), 'version: 1\nreviewers: []\n');
+  assert.equal((await stat(reviewersPath)).mode & 0o777, 0o600);
+  const skillsPath = join(root, '.gubern', 'skills.yaml');
+  assert.equal(await readFile(skillsPath, 'utf8'), 'version: 1\nskills: []\n');
+  assert.equal((await stat(skillsPath)).mode & 0o777, 0o600);
   const runnerProfiles = capture(root);
   assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
   assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);
@@ -354,6 +364,76 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   assert.match(ledger, /task.worktree.removed/);
 });
 
+test('report inventories managed worktree changes with hashes without persisting source contents', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Report isolated changes', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Report paths and hashes only',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const created = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], created.io), 0, created.output().stderr);
+  const worktreePath = created.output().stdout.split('\n').find((line) => line.startsWith('Diretório isolado: '))?.slice('Diretório isolado: '.length);
+  assert.ok(worktreePath);
+  const source = 'private source payload must not be copied';
+  await writeFile(join(worktreePath, 'README.md'), source);
+  await writeFile(join(worktreePath, 'result.txt'), 'reportable artifact metadata');
+
+  const reportRun = capture(root, env);
+  assert.equal(await runCli(['report', taskId], reportRun.io), 0, reportRun.output().stderr);
+  assert.match(reportRun.output().stdout, /Arquivos alterados: 2/);
+  const reportId = reportRun.output().stdout.match(/Relatório criado: ([0-9a-f-]+)/)?.[1];
+  assert.ok(reportId);
+  const recordPath = join(root, '.gubern', 'reports', reportId + '.json');
+  const raw = await readFile(recordPath, 'utf8');
+  const record = JSON.parse(raw) as {
+    files: Array<{path: string; kind: string; size_bytes: number; sha256: string | null}>;
+  };
+  assert.equal(raw.includes(source), false);
+  assert.deepEqual(record.files.map((item) => item.path).sort(), ['README.md', 'result.txt']);
+  const readme = record.files.find((item) => item.path === 'README.md');
+  assert.equal(readme?.sha256, createHash('sha256').update(source).digest('hex'));
+  assert.equal(readme?.size_bytes, Buffer.byteLength(source));
+  assert.equal((await stat(recordPath)).mode & 0o777, 0o600);
+
+  const show = capture(root, env);
+  assert.equal(await runCli(['report', 'show', reportId], show.io), 0, show.output().stderr);
+  assert.match(show.output().stdout, /"path": "result.txt"/);
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /task.report.created/);
+  assert.equal(ledger.includes('result.txt'), false);
+  assert.equal(ledger.includes(source), false);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
+});
+
+test('report blocks worktrees containing sensitive files and releases its task lock', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Block sensitive report', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Secrets are never inventoried',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const created = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], created.io), 0, created.output().stderr);
+  const worktreePath = created.output().stdout.split('\n').find((line) => line.startsWith('Diretório isolado: '))?.slice('Diretório isolado: '.length);
+  assert.ok(worktreePath);
+  await writeFile(join(worktreePath, '.env'), 'API_TOKEN=do-not-read');
+
+  const reportRun = capture(root, env);
+  assert.equal(await runCli(['report', taskId], reportRun.io), 1);
+  assert.match(reportRun.output().stderr, /potencialmente sensíveis/);
+  assert.equal(reportRun.output().stdout.includes('API_TOKEN'), false);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
+});
+
 test('worktree creation rejects plans whose configured workspace is not a Git repository', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
@@ -513,6 +593,93 @@ test('runner refuses an unapproved profile before invoking any sandbox or worker
   assert.match(unauthorized.output().stderr, /Perfil runner não autorizado/);
   await assert.rejects(readdir(join(root, '.gubern', 'runs')));
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('gate list shows workspace-scoped deterministic checks and gate check fails closed on unapproved runner profiles', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Run required quality checks', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'All required checks pass',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queued = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queued.io), 0);
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  await writeFile(join(root, '.gubern', 'gates.yaml'), [
+    'version: 1', 'gates:', '  - id: typecheck', '    workspace_id: firmvs',
+    '    profile_id: unapproved-profile', '    required: true', '',
+  ].join('\n'), { mode: 0o600 });
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['gate', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /typecheck\s+firmvs\s+unapproved-profile\s+yes/);
+  const check = capture(root, env);
+  assert.equal(await runCli(['gate', 'check', taskId], check.io), 1);
+  assert.match(check.output().stderr, /perfil runner não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'gate-checks')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('review list is local and review run fails closed when reviewer profile is not authorized', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Run isolated review', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Review does not edit the worktree',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queued = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queued.io), 0);
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  await writeFile(join(root, '.gubern', 'reviewers.yaml'), [
+    'version: 1', 'reviewers:', '  - id: independent-reviewer', '    workspace_id: firmvs',
+    '    profile_id: unauthorized-reviewer', '',
+  ].join('\n'), { mode: 0o600 });
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['review', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /independent-reviewer\s+firmvs\s+unauthorized-reviewer/);
+  const review = capture(root, env);
+  assert.equal(await runCli([
+    'review', 'run', taskId, '--reviewer', 'independent-reviewer',
+    '--report', '123e4567-e89b-42d3-a456-426614174111',
+  ], review.io), 1);
+  assert.match(review.output().stderr, /Perfil runner do reviewer não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'reviews')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('skill list and validate read the private metadata registry without installing or running skills', async (t) => {
+  const root = await setup(t);
+  const registryPath = join(root, '.gubern', 'skills.yaml');
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(registryPath, [
+    'version: 1', 'skills:', '  - name: typescript-pro', '    workspace_id: firmvs',
+    '    version: 1.0.0', '    commit: null', '    sha256: ' + 'a'.repeat(64),
+    '    license: MIT', '    source: https://example.invalid/skill', '    runtimes: [claude-code]',
+    '    dependencies: []', '    conflicts: []', '    risk: low', '    scripts: false',
+    '    status: proposed', '    approved_by: null', '    approved_at: null', '',
+  ].join('\n'), { mode: 0o600 });
+  const list = capture(root);
+  assert.equal(await runCli(['skill', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /typescript-pro\s+firmvs\s+proposed/);
+  assert.match(list.output().stdout, /não instala, carrega ou executa/);
+  const validate = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], validate.io), 0);
+  assert.match(validate.output().stdout, /1 entrada/);
+  const unknownWorkspaceConfig = (await readFile(registryPath, 'utf8')).replace('workspace_id: firmvs', 'workspace_id: unconfigured');
+  await writeFile(registryPath, unknownWorkspaceConfig, { mode: 0o600 });
+  const unknownWorkspace = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /workspace não configurado/);
 });
 
 

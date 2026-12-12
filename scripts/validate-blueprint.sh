@@ -11,7 +11,7 @@ for path in sorted((root / "contracts").glob("*.schema.json")):
     json.loads(path.read_text(encoding="utf-8"))
     print(f"JSON OK: {path.relative_to(root)}")
 required = [
-    "README.md", "AGENTS.md", "docs/00-product-charter.md", "docs/01-architecture.md", "docs/02-runtime-adapters.md",
+    "README.md", "AGENTS.md", "CONTRIBUTING.md", "docs/00-product-charter.md", "docs/01-architecture.md", "docs/02-runtime-adapters.md",
     "docs/03-office-and-context-bridge.md", "docs/04-security-autonomy.md",
     "docs/05-skills-governance.md", "docs/06-model-routing-and-budgets.md",
     "docs/07-implementation-roadmap.md", "docs/08-authority-and-mcp-access.md",
@@ -21,8 +21,8 @@ required = [
     "config/model-routing.yaml", "config/autonomy-policy.yaml",
     "package.json", "tsconfig.json", "src/cli.ts", "src/task-scheduler.ts", "src/sandbox-runner.ts", "src/runtime-adapter.ts", "src/workspace-discovery.ts", "src/workspace-context.ts", "src/event-ledger.ts", "src/worktree-manager.ts", "test/cli.test.ts", "test/sandbox-runner.test.ts", "test/runtime-adapter.test.ts",
     "docs/13-cli-bootstrap.md", "docs/14-workspace-discovery.md", "docs/15-mundo-das-dunas.md", "docs/16-workspace-context-retrieval.md", "docs/17-business-portfolio-and-commercial-operations.md", "docs/18-event-ledger.md", "docs/19-git-worktrees.md", "docs/adr/ADR-0007-local-event-ledger.md", "docs/adr/ADR-0008-git-worktree-manager.md",
-    "docs/20-task-lifecycle-and-scheduler.md", "contracts/runtime-protocol.schema.json", "config/runtime-worker-profile.example.yaml", "docs/21-sandboxed-command-runner.md", "docs/22-runtime-adapter-protocol.md", "docs/adr/ADR-0009-task-lifecycle-and-local-queue.md", "docs/adr/ADR-0010-linux-sandboxed-command-runner.md", "docs/adr/ADR-0011-runtime-adapter-protocol.md",
-    "docs/adr/ADR-0005-cli-and-local-state.md", "docs/adr/ADR-0006-office-and-connectors.md",
+    "docs/20-task-lifecycle-and-scheduler.md", "contracts/runtime-protocol.schema.json", "config/runtime-worker-profile.example.yaml", "docs/21-sandboxed-command-runner.md", "docs/22-runtime-adapter-protocol.md", "docs/23-quality-gates.md", "docs/24-execution-reports.md", "docs/25-project-management.md", "docs/26-independent-review.md", "docs/27-skill-registry.md", "config/skills.example.yaml", "contracts/skill-registry.schema.json", "src/skill-registry.ts", "test/skill-registry.test.ts", "docs/adr/ADR-0015-local-skill-metadata-registry.md", "config/gates.example.yaml", "config/reviewers.example.yaml", "src/gate-registry.ts", "src/execution-report.ts", "src/review-adapter.ts", "src/review-registry.ts", "test/gate-registry.test.ts", "test/review-adapter.test.ts", "test/review-registry.test.ts", "docs/adr/ADR-0009-task-lifecycle-and-local-queue.md", "docs/adr/ADR-0010-linux-sandboxed-command-runner.md", "docs/adr/ADR-0011-runtime-adapter-protocol.md", "docs/adr/ADR-0013-local-worktree-change-reports.md", "docs/adr/ADR-0014-local-independent-review-protocol.md",
+    "docs/adr/ADR-0005-cli-and-local-state.md", "docs/adr/ADR-0006-office-and-connectors.md", "docs/adr/ADR-0012-local-quality-gate-registry.md",
 ]
 missing = [p for p in required if not (root / p).is_file()]
 if missing:

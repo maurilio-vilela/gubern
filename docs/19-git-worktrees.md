@@ -44,6 +44,8 @@ generated worktree path (for example, `.gubern/` in `.gitignore`).
 
 The Worktree Manager only prepares checkouts. It does not run an agent, shell command,
 project script, build, test, or runtime. It is not a process/network/filesystem sandbox.
+Use `gubern report <task-id>` to record a bounded, metadata-only inventory of changes since
+the managed base commit; see [local execution reports](24-execution-reports.md).
 
 ## Recovery and cleanup
 

@@ -1,0 +1,12 @@
+version: 1
+# Copie para .gubern/gates.yaml (permissões 0600) após configurar os perfis estáticos.
+# Cada perfil referenciado precisa existir em .gubern/runner-profiles.yaml.
+gates:
+  - id: typecheck
+    workspace_id: firmvs
+    profile_id: firmvs-typecheck
+    required: true
+  - id: unit-tests
+    workspace_id: firmvs
+    profile_id: firmvs-unit-tests
+    required: true

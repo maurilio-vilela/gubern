@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gubern.local/contracts/skill-registry.schema.json",
+  "title": "GUBERN local skill metadata registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "skills"],
+  "properties": {
+    "version": { "const": 1 },
+    "skills": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "workspace_id", "version", "commit", "sha256", "license", "source", "runtimes", "dependencies", "conflicts", "risk", "scripts", "status", "approved_by", "approved_at"],
+        "properties": {
+          "name": { "$ref": "#/$defs/id" },
+          "workspace_id": { "$ref": "#/$defs/id" },
+          "version": { "type": ["string", "null"], "maxLength": 128 },
+          "commit": { "type": ["string", "null"], "pattern": "^[a-fA-F0-9]{40,64}$", "maxLength": 64 },
+          "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+          "license": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "source": { "type": "string", "minLength": 1, "maxLength": 2048 },
+          "runtimes": { "$ref": "#/$defs/idList", "minItems": 1 },
+          "dependencies": { "$ref": "#/$defs/idList" },
+          "conflicts": { "$ref": "#/$defs/idList" },
+          "risk": { "enum": ["low", "medium", "high"] },
+          "scripts": { "type": "boolean" },
+          "status": { "enum": ["proposed", "approved", "pinned", "deprecated"] },
+          "approved_by": { "type": ["string", "null"], "maxLength": 128 },
+          "approved_at": { "type": ["string", "null"], "format": "date-time", "maxLength": 64 }
+        },
+        "anyOf": [
+          { "properties": { "version": { "type": "string", "minLength": 1 } } },
+          { "properties": { "commit": { "type": "string", "pattern": "^[a-fA-F0-9]{40,64}$" } } }
+        ],
+        "allOf": [
+          { "if": { "properties": { "status": { "enum": ["approved", "pinned"] } } }, "then": { "properties": { "approved_by": { "type": "string", "minLength": 1 }, "approved_at": { "type": "string", "format": "date-time" } } } }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "idList": { "type": "array", "maxItems": 64, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+  }
+}
