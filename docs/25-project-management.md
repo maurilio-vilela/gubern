@@ -20,6 +20,7 @@ incremento que altera status, dependências ou critérios de aceite.
 | GUB-009 quality gate registry | Implementado localmente | `gubern gate list/check`, perfis estáticos, lock compartilhado e registros metadata-only |
 | Relatório do worktree | Implementado localmente | `gubern report/show`, caminhos, status Git, tamanhos e SHA-256 sem copiar conteúdo |
 | GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados |
+| GUB-011 registry de skills | Metadata local implementado | `gubern skill list/validate`, campos estritos, pin/checksum declarado e escopo por workspace |
 | Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |
 | Worker de provider | Pendente | Requer spike de compatibilidade, autenticação suportada e egress mediado |
 

@@ -68,6 +68,9 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const reviewersPath = join(root, '.gubern', 'reviewers.yaml');
   assert.equal(await readFile(reviewersPath, 'utf8'), 'version: 1\nreviewers: []\n');
   assert.equal((await stat(reviewersPath)).mode & 0o777, 0o600);
+  const skillsPath = join(root, '.gubern', 'skills.yaml');
+  assert.equal(await readFile(skillsPath, 'utf8'), 'version: 1\nskills: []\n');
+  assert.equal((await stat(skillsPath)).mode & 0o777, 0o600);
   const runnerProfiles = capture(root);
   assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
   assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);
@@ -652,6 +655,31 @@ test('review list is local and review run fails closed when reviewer profile is 
   assert.match(review.output().stderr, /Perfil runner do reviewer não autorizado/);
   await assert.rejects(readdir(join(root, '.gubern', 'reviews')));
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('skill list and validate read the private metadata registry without installing or running skills', async (t) => {
+  const root = await setup(t);
+  const registryPath = join(root, '.gubern', 'skills.yaml');
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(registryPath, [
+    'version: 1', 'skills:', '  - name: typescript-pro', '    workspace_id: firmvs',
+    '    version: 1.0.0', '    commit: null', '    sha256: ' + 'a'.repeat(64),
+    '    license: MIT', '    source: https://example.invalid/skill', '    runtimes: [claude-code]',
+    '    dependencies: []', '    conflicts: []', '    risk: low', '    scripts: false',
+    '    status: proposed', '    approved_by: null', '    approved_at: null', '',
+  ].join('\n'), { mode: 0o600 });
+  const list = capture(root);
+  assert.equal(await runCli(['skill', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /typescript-pro\s+firmvs\s+proposed/);
+  assert.match(list.output().stdout, /não instala, carrega ou executa/);
+  const validate = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], validate.io), 0);
+  assert.match(validate.output().stdout, /1 entrada/);
+  const unknownWorkspaceConfig = (await readFile(registryPath, 'utf8')).replace('workspace_id: firmvs', 'workspace_id: unconfigured');
+  await writeFile(registryPath, unknownWorkspaceConfig, { mode: 0o600 });
+  const unknownWorkspace = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /workspace não configurado/);
 });
 
 

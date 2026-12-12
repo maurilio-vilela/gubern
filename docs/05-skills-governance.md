@@ -87,6 +87,8 @@ MCP/automação de QA:
 
 ## Registro, integridade e ciclo de vida
 
+O primeiro corte do registry local é metadata-only: `gubern skill list` e `gubern skill validate` leem `.gubern/skills.yaml`. Não baixa, instala, carrega nem executa conteúdo; o SHA-256 registrado ainda não é comparado com uma árvore de arquivos. Veja [docs/27-skill-registry.md](27-skill-registry.md).
+
 Cada skill no registry precisa de:
 - `name`, `scope`, `version`, `source`, `commit` ou tag;
 - `sha256` do conteúdo fixado;

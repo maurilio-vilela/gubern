@@ -8,6 +8,7 @@ import { createGateCheckId, loadQualityGates, saveGateCheckRecord, type GateChec
 import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, readExecutionReport, saveExecutionReport } from './execution-report.js';
 import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
 import { loadReviewerProfiles } from './review-registry.js';
+import { loadSkillRegistry } from './skill-registry.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
@@ -62,6 +63,8 @@ const HELP = [
   '  review list              List configured independent reviewers',
   '  review run <task>        Run a read-only reviewer for a specific report',
   '  review show <review-id>  Show a stored review and findings',
+  '  skill list               List approved and proposed workspace skill metadata',
+  '  skill validate           Validate the private local skill registry',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -346,6 +349,9 @@ async function initialize(directory: string, io: CliIO): Promise<void> {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const reviewersPath = join(stateDir, 'reviewers.yaml');
   try { await writeFile(reviewersPath, 'version: 1\nreviewers: []\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  const skillsPath = join(stateDir, 'skills.yaml');
+  try { await writeFile(skillsPath, 'version: 1\nskills: []\n', { flag: 'wx', mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   io.stdout('GUBERN inicializado em ' + root + '\n');
   io.stdout('Configuração: gubern.yaml\nEstado local: .gubern/\n');
@@ -1009,6 +1015,34 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   throw new GubernError('Uso inválido. Execute gubern review list, run <task-id> --reviewer <id> --report <id> ou show <review-id>.');
 }
 
+async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const operation = args.positionals[0];
+  if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
+    || args.options.size > (args.options.has('config') ? 1 : 0)) {
+    throw new GubernError('Uso inválido. Execute gubern skill list ou skill validate.');
+  }
+  const skills = await loadSkillRegistry(project.stateDirectory);
+  const workspaceIds = new Set((await loadWorkspaces(project)).map((workspace) => workspace.id));
+  const unknownWorkspace = skills.find((skill) => !workspaceIds.has(skill.workspace_id));
+  if (unknownWorkspace) throw new GubernError('Skill ' + unknownWorkspace.name + ' referencia workspace não configurado: ' + unknownWorkspace.workspace_id + '.');
+  if (operation === 'validate') {
+    io.stdout('Registry de skills válido: ' + skills.length + ' entrada(s). Nenhuma skill foi instalada ou executada.\n');
+    return;
+  }
+  if (skills.length === 0) {
+    io.stdout('Nenhuma skill registrada. Configure .gubern/skills.yaml após revisar origem, pin, checksum e licença.\n');
+    return;
+  }
+  io.stdout('SKILL                  WORKSPACE       STATUS      RISK     SCRIPTS\n');
+  for (const skill of skills) {
+    io.stdout(skill.name.padEnd(23) + ' ' + skill.workspace_id.padEnd(15) + ' '
+      + skill.status.padEnd(11) + ' ' + skill.risk.padEnd(8) + (skill.scripts ? 'yes' : 'no') + '\n');
+  }
+  io.stdout('Listagem exibe metadados; não instala, carrega ou executa skills.\n');
+}
+
 async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
@@ -1527,6 +1561,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'gate') { await gateCommand(args, io); return 0; }
     if (command === 'report') { await reportCommand(args, io); return 0; }
     if (command === 'review') { await reviewCommand(args, io); return 0; }
+    if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');

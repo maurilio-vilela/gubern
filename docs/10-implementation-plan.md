@@ -82,7 +82,8 @@ resultado auditável sem tocar no checkout principal.
 passarem e as findings impeditivas estiverem resolvidas.
 
 ### P4 — Registry de skills, tools e Model Router
-- Catálogo de skills com pin de versão/commit e checksum.
+- [x] Registry local metadata-only de skills com pin, checksum declarado, licença, runtimes, dependências, conflitos e aprovação registrada.
+- [ ] Ingestão verificável de conteúdo, comparação de checksum, revisão de scripts e instalação controlada de skills.
 - Catálogo de MCP servers/tools com owner, scopes, classificação e risco.
 - Aliases lógicos de modelo e perfis de runtime.
 - Budget reservations, circuit breaker e telemetry separada de cobrança oficial.

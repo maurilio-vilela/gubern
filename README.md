@@ -71,6 +71,8 @@ gubern gate check <task-id>
 gubern report <task-id>
 gubern review list
 gubern review run <task-id> --reviewer <id> --report <report-id>
+gubern skill list
+gubern skill validate
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern report show <report-id>
@@ -81,7 +83,7 @@ gubern audit <run-id>
 ```
 
 Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), deterministic quality gates (`gate list/check`), metadata-only worktree reports (`report`/`report show`), and a local independent-review adapter (`review list/run/show`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
+`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), deterministic quality gates (`gate list/check`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show`), and a workspace-scoped skills metadata registry (`skill list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install, inspect or execute skill content, and its checksum remains declared metadata. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
 
 ## Documentation map
 
@@ -108,6 +110,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Local quality gates](docs/23-quality-gates.md)
 - [Local execution reports](docs/24-execution-reports.md)
 - [Independent review](docs/26-independent-review.md)
+- [Local skill registry](docs/27-skill-registry.md)
 - [Project management](docs/25-project-management.md)
 - [Contribution guide](CONTRIBUTING.md)
 - [Initial backlog](docs/11-initial-backlog.md)
