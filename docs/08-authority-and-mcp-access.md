@@ -125,3 +125,23 @@ GUBERN a expor a capacidade correspondente aos agentes.
 Enviar mensagens/e-mails, publicar, alterar registros reais, compartilhar arquivos,
 convidar usuários, movimentar dinheiro ou executar ação destrutiva exige aprovação conforme
 a política de risco. A aprovação é revogada quando conexão, destino ou argumentos mudam.
+
+
+## Workspace de negócio Mundo das Dunas
+
+Mundo das Dunas é uma operação empresarial acompanhada pelo GUBERN Office. Seu workspace
+usa a autoridade GUBERN Owner para administrar políticas, agentes, briefings e conectores
+do próprio Office; essa autoridade não substitui a autorização operacional do Dialogix ou
+do FIRMVS.
+
+Durante a migração:
+- Dialogix é a fonte operacional atual para os fluxos ainda mantidos nele.
+- FIRMVS é o destino de migração; passa a ser fonte de verdade para cada domínio somente
+  após validação explícita do respectivo cutover.
+- O Office deve mostrar sistema de origem, horário da última atualização e situação da
+  migração. Não pode somar registros dos dois sistemas como se fossem uma única base nem
+  presumir que uma migração concluída para um módulo concluiu todos os demais.
+- Não fazer dual-write entre Dialogix e FIRMVS por padrão. A escrita só será habilitada
+  em um sistema por operação, após grant e política próprios.
+- Dados de viajantes e clientes permanecem restritos aos sistemas de origem; briefings do
+  CEO usam agregados ou campos mínimos publicados, salvo concessão específica.

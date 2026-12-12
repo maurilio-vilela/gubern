@@ -30,6 +30,26 @@ workspaces:
     policy: dialogix-engineering
     authority_domain: product_workspace
     enabled: true
+  - id: mundo-das-dunas
+    display_name: Mundo das Dunas
+    kind: business_operations
+    root_path_env: GUBERN_WORKSPACE_MUNDO_DAS_DUNAS
+    default_branch: main
+    context_sources:
+      - AGENTS.md
+      - README.md
+      - docs/**
+      - policies/**
+      - knowledge/**
+      - departments/**
+      - processes/**
+      - processos/**
+    connected_workspaces:
+      - dialogix
+      - firmvs
+    policy: mundo-das-dunas-operations
+    authority_domain: gubern_owner
+    enabled: true
   - id: office
     display_name: Escritório
     kind: business_operations
@@ -41,6 +61,7 @@ workspaces:
     connected_workspaces:
       - firmvs
       - dialogix
+      - mundo-das-dunas
     context_bridge_scopes:
       - projects.list
       - project.summary.read

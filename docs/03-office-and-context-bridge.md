@@ -59,6 +59,8 @@ Departamentos iniciais sugeridos:
 - **Operações:** processos, automações, capacidade, produtividade e indicadores.
 - **Tecnologia/Engenharia:** portfólio técnico, incidentes, qualidade, releases e evolução
   de FIRMVS, Dialogix e demais produtos.
+- **Operação de Turismo (Mundo das Dunas):** atendimento, vendas, reservas, logística de
+  passeios e transfers, relacionamento com viajantes e desempenho dos produtos turísticos.
 
 Cada departamento tem um agente gestor, especialistas, fila de trabalho, skills, fontes de
 dados, conectores permitidos, orçamento e política próprios. O gestor responde ao CEO e
@@ -70,10 +72,13 @@ suas próprias ações de alto risco.
 
 ### Projetos e workspaces
 
-Projetos como FIRMVS ERP e Dialogix permanecem domínios de autoridade independentes. O
-Office pode consultar resumos, métricas autorizadas, roadmaps, releases, incidentes e estado
-das entregas por Context Bridge. O CEO consegue responder “como está cada projeto?” sem
-receber acesso irrestrito a código, dados de clientes ou consoles administrativos.
+FIRMVS ERP e Dialogix permanecem domínios de autoridade independentes. A **Mundo das Dunas**
+é um workspace de negócio próprio, acompanhado pelo CEO, e não um terceiro produto SaaS.
+O Office consolida a operação de turismo por dados publicados e autorizados, preservando a
+fonte da verdade de cada sistema: Dialogix continua como sistema operacional durante a
+migração; FIRMVS é o destino planejado e assume os registros conforme o cutover seja
+validado. O Context Bridge não concede acesso irrestrito a código, conversas, contatos,
+dados de clientes ou consoles administrativos.
 
 Cada produto pode ter um agente líder de projeto. Ele coordena o trabalho técnico dentro
 do workspace do produto e reporta status ao CEO por contratos publicados e escopos
@@ -100,6 +105,7 @@ Exemplos de solicitações:
 - “Como está a operação hoje?”
 - “O que está atrasado em cada departamento?”
 - “Qual é a situação do Dialogix e do FIRMVS?”
+- “Como está a operação da Mundo das Dunas: leads, reservas, passeios e financeiro?”
 - “Quais entregas estão bloqueadas e quem está responsável?”
 - “Quais decisões precisam de mim?”
 - “Prepare o resumo financeiro e operacional desta semana.”

@@ -15,10 +15,12 @@ estão suportadas pelo backend.
 ## Fase 1 — GUBERN Core local
 - CLI, configuração, workspace registry e identidade local.
 - Workspace discovery somente leitura e manifestos de contexto permitidos.
+- Recuperação explícita de arquivos allowlisted, limitada por tamanho, hash, origem e redaction.
+- Registro da Mundo das Dunas como workspace empresarial ligado aos workspaces Dialogix/FIRMVS.
 - Task envelope, Planner, planos persistidos e DAG inicial.
 - Primeiro ciclo read-only: planejar, inspecionar e gerar relatório.
 
-**Saída:** workspace inspecionado com segurança e tarefa planejada/consultável após reiniciar.
+**Saída:** workspaces técnicos e de negócio inspecionados; contexto selecionado recuperado com proveniência e limites; tarefa planejada/consultável após reiniciar.
 
 ## Fase 2 — Execução isolada
 - Git branch/worktree manager e runner local sandboxed.

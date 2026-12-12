@@ -45,6 +45,8 @@ operacional antes de virar compromisso de produção.
 - [x] Persistir planos locais atomicamente em `.gubern/plans/` com permissões restritas.
 - [x] Manter o plano em estado `draft`; nenhum dispatch de escrita neste primeiro slice.
 - [x] Implementar `gubern workspace inspect <id>` com descoberta somente leitura e manifesto de metadados.
+- [x] Implementar `gubern workspace context <id> --file <path>` para recuperação local, allowlisted, limitada e com proveniência.
+- [x] Registrar Mundo das Dunas como workspace empresarial, ligado a Dialogix (operação atual) e FIRMVS (destino de migração).
 - [ ] Validar instalação multiplataforma e experiência de distribuição/atualização.
 
 **Aceite técnico do primeiro slice:** a CLI inicializa sem sobrescrever arquivos existentes,
