@@ -158,7 +158,10 @@ test('workspace context emits bounded, provenance-tagged content and redacts com
   await mkdir(join(workspaceRoot, 'docs'), { recursive: true });
   await writeFile(
     join(workspaceRoot, 'docs', 'architecture.md'),
-    '# System architecture\\nThe workspace has an isolated tenant boundary.\\npassword: "never-print-this-value"\\n',
+    `# System architecture
+The workspace has an isolated tenant boundary.
+password: "never-print-this-value"
+`,
   );
 
   const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
@@ -192,4 +195,15 @@ test('workspace context refuses files outside the current allowlisted inventory'
   const traversal = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
   assert.equal(await runCli(['workspace', 'context', 'firmvs', '--file', '../private.md'], traversal.io), 1);
   assert.match(traversal.output().stderr, /Caminho inválido/);
+});
+
+
+test('workspace registry rejects references to nonexistent connected workspaces', async (t) => {
+  const root = await setup(t);
+  const invalid = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  invalid.workspaces[0]!.connected_workspaces = ['missing-workspace'];
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify(invalid));
+  const io = capture(root);
+  assert.equal(await runCli(['workspace', 'list'], io.io), 1);
+  assert.match(io.output().stderr, /referencia workspace inexistente/);
 });

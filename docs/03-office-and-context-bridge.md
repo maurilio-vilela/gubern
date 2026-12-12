@@ -59,8 +59,12 @@ Departamentos iniciais sugeridos:
 - **Operações:** processos, automações, capacidade, produtividade e indicadores.
 - **Tecnologia/Engenharia:** portfólio técnico, incidentes, qualidade, releases e evolução
   de FIRMVS, Dialogix e demais produtos.
-- **Operação de Turismo (Mundo das Dunas):** atendimento, vendas, reservas, logística de
-  passeios e transfers, relacionamento com viajantes e desempenho dos produtos turísticos.
+- **Operação de Turismo (Mundo das Dunas):** relacionamento conversacional no Dialogix,
+  gestão ERP no FIRMVS e operação de viagens.
+- **Comercial SaaS — Dialogix:** aquisição, demonstrações, testes, propostas, vendas,
+  onboarding, relacionamento e suporte da plataforma Dialogix.
+- **Comercial SaaS — FIRMVS:** prospecção, propostas, contratos, vendas, implantação,
+  relacionamento e suporte do FIRMVS conforme o produto e a operação comercial amadureçam.
 
 Cada departamento tem um agente gestor, especialistas, fila de trabalho, skills, fontes de
 dados, conectores permitidos, orçamento e política próprios. O gestor responde ao CEO e
@@ -72,13 +76,23 @@ suas próprias ações de alto risco.
 
 ### Projetos e workspaces
 
-FIRMVS ERP e Dialogix permanecem domínios de autoridade independentes. A **Mundo das Dunas**
-é um workspace de negócio próprio, acompanhado pelo CEO, e não um terceiro produto SaaS.
-O Office consolida a operação de turismo por dados publicados e autorizados, preservando a
-fonte da verdade de cada sistema: Dialogix continua como sistema operacional durante a
-migração; FIRMVS é o destino planejado e assume os registros conforme o cutover seja
-validado. O Context Bridge não concede acesso irrestrito a código, conversas, contatos,
-dados de clientes ou consoles administrativos.
+O Office acompanha três frentes de negócio distintas: **Mundo das Dunas (turismo)**,
+**Dialogix SaaS** e **FIRMVS SaaS**. Dialogix e FIRMVS também possuem workspaces técnicos
+independentes, com seus próprios líderes de projeto e limites de autoridade.
+
+- Mundo das Dunas conecta-se aos dois produtos porque utiliza Dialogix como CRM e frente
+  conversacional e FIRMVS como ERP/retaguarda, em migração progressiva.
+- A operação comercial Dialogix SaaS é acompanhada separadamente da operação turística e
+  usa o workspace comercial `dialogix-saas`, ligado ao produto técnico `dialogix`.
+- A operação comercial FIRMVS SaaS usa o workspace `firmvs-saas`, ligado ao produto técnico
+  `firmvs`, e amadurece junto com o produto.
+- Os agentes de produto cuidam de engenharia, roadmap, releases e incidentes. Os agentes
+  comerciais cuidam de prospecção, pipeline, propostas, clientes e receita. Compartilham
+  apenas dados publicados pelo Context Bridge.
+
+O CEO pode consolidar a visão de portfólio, mas deve separar funis, clientes, receitas,
+metas e KPIs de cada frente. A soma consolidada só aparece identificada como consolidado,
+sem misturar os registros de origem.
 
 Cada produto pode ter um agente líder de projeto. Ele coordena o trabalho técnico dentro
 do workspace do produto e reporta status ao CEO por contratos publicados e escopos
@@ -106,6 +120,9 @@ Exemplos de solicitações:
 - “O que está atrasado em cada departamento?”
 - “Qual é a situação do Dialogix e do FIRMVS?”
 - “Como está a operação da Mundo das Dunas: leads, reservas, passeios e financeiro?”
+- “Como estão as vendas e o crescimento do Dialogix SaaS?”
+- “Como está a operação comercial do FIRMVS SaaS?”
+- “Compare as três frentes sem misturar as receitas.”
 - “Quais entregas estão bloqueadas e quem está responsável?”
 - “Quais decisões precisam de mim?”
 - “Prepare o resumo financeiro e operacional desta semana.”

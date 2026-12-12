@@ -54,11 +54,13 @@ estão suportadas pelo backend.
 ## Fase 6 — Office Foundation
 - CEO virtual como interface executiva conversacional.
 - Gestores de departamento e líderes de projeto como agentes delegados.
+- Três frentes de negócio separadas: Mundo das Dunas, Dialogix SaaS e FIRMVS SaaS.
+- Coordenação dos agentes comerciais separada dos agentes líderes de engenharia dos produtos.
 - Briefings com dados autorizados, fonte, timestamp e lacunas.
 - Work requests para workspaces e acompanhamento até a conclusão.
 - GUBERN Owner separado de Master identities dos produtos.
 
-**Saída:** proprietário pergunta sobre operação e projetos, recebe panorama rastreável e delega
+**Saída:** proprietário pergunta sobre as três frentes e os projetos, recebe panorama rastreável e delega
 trabalho; nenhuma escrita externa acontece sem grant e política.
 
 ## Fase 7 — Organization View e Work Hub
