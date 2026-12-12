@@ -95,7 +95,8 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
 - [Local Event Ledger](docs/18-event-ledger.md)
-- [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)\n- [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
+- [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
+- [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 

@@ -328,6 +328,7 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   const blockedRemove = capture(root, env);
   assert.equal(await runCli(['worktree', 'remove', taskId], blockedRemove.io), 1);
   assert.match(blockedRemove.output().stderr, /alterações ou arquivos não rastreados/);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
   assert.equal(await readFile(join(worktreePath, 'untracked.txt'), 'utf8'), 'Do not silently delete this file.');
 
   await rm(join(worktreePath, 'untracked.txt'));
@@ -347,6 +348,7 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   const finalList = capture(root, env);
   assert.equal(await runCli(['worktree', 'list'], finalList.io), 0);
   assert.match(finalList.output().stdout, /Nenhum worktree gerenciado/);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
   const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
   assert.match(ledger, /task.worktree.created/);
   assert.match(ledger, /task.worktree.removed/);

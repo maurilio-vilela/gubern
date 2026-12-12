@@ -292,42 +292,86 @@ export async function listManagedWorktrees(stateDirectory: string): Promise<read
   return records;
 }
 
+async function acquireWorktreeRemovalLock(
+  stateRoot: string,
+  workspaceId: string,
+  taskId: string,
+): Promise<() => Promise<void>> {
+  const directory = join(stateRoot, 'runner-locks');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const info = await lstat(directory);
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório de locks do runner inválido ou com permissões amplas.');
+  }
+  const realDirectory = await realpath(directory);
+  if (!withinRoot(stateRoot, realDirectory)) throw new Error('Diretório de locks resolve para fora do estado local.');
+  const lockPath = join(realDirectory, workspaceId + '-' + taskId + '.lock');
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(lockPath, 'wx', 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error('A tarefa possui execução runner ativa ou lock residual; não remova o worktree até inspecionar o lock.');
+    }
+    throw error;
+  }
+  try {
+    await handle.writeFile(JSON.stringify({
+      workspace_id: workspaceId,
+      task_id: taskId,
+      operation: 'worktree-remove',
+      pid: process.pid,
+      started_at: new Date().toISOString(),
+    }) + '\n', 'utf8');
+    await handle.sync();
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    await rm(lockPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  let released = false;
+  return async (): Promise<void> => {
+    if (released) return;
+    released = true;
+    await handle.close().catch(() => undefined);
+    await rm(lockPath, { force: true });
+  };
+}
+
 export async function removeManagedWorktree(input: RemoveWorktreeInput): Promise<ManagedWorktree> {
   validateIds(input.workspace_id, input.task_id);
   const stateRoot = await realpath(input.state_directory);
-  const runnerLockPath = join(stateRoot, 'runner-locks', input.workspace_id + '-' + input.task_id + '.lock');
+  const releaseLock = await acquireWorktreeRemovalLock(stateRoot, input.workspace_id, input.task_id);
   try {
-    await lstat(runnerLockPath);
-    throw new Error('A tarefa possui execução runner ativa ou lock residual; não remova o worktree até inspecionar o lock.');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  const metadataFile = metadataPath(stateRoot, input.workspace_id, input.task_id);
-  const metadata = await readMetadataFile(metadataFile, stateRoot);
-  if (metadata.workspace_id !== input.workspace_id || metadata.task_id !== input.task_id) {
-    throw new Error('Metadados não correspondem à tarefa solicitada.');
-  }
-  const workspaceRoot = await realpath(input.workspace_root);
-  const repositoryRoot = await realpath(await gitRequired(workspaceRoot, ['rev-parse', '--show-toplevel'], 'identificar a raiz do repositório'));
-  if (repositoryRoot !== metadata.repository_root) throw new Error('O workspace aponta para um repositório diferente do worktree registrado.');
-  const worktreeParent = join(stateRoot, 'worktrees', input.workspace_id);
-  const parentInfo = await lstat(worktreeParent);
-  if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) throw new Error('Diretório pai do worktree inválido.');
-  const worktreeParentReal = await realpath(worktreeParent);
-  if (!withinRoot(stateRoot, worktreeParentReal)) throw new Error('Diretório pai do worktree resolve para fora do estado local.');
-  const expectedPath = join(worktreeParentReal, input.task_id);
-  if (metadata.worktree_path !== expectedPath) throw new Error('Caminho registrado não corresponde ao caminho gerenciado.');
-  const worktreeInfo = await lstat(expectedPath);
-  if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink()) throw new Error('Diretório do worktree inválido.');
-  const worktreePath = await realpath(expectedPath);
-  if (!withinRoot(stateRoot, worktreePath)) throw new Error('Worktree resolve para fora do estado local.');
+    const metadataFile = metadataPath(stateRoot, input.workspace_id, input.task_id);
+    const metadata = await readMetadataFile(metadataFile, stateRoot);
+    if (metadata.workspace_id !== input.workspace_id || metadata.task_id !== input.task_id) {
+      throw new Error('Metadados não correspondem à tarefa solicitada.');
+    }
+    const workspaceRoot = await realpath(input.workspace_root);
+    const repositoryRoot = await realpath(await gitRequired(workspaceRoot, ['rev-parse', '--show-toplevel'], 'identificar a raiz do repositório'));
+    if (repositoryRoot !== metadata.repository_root) throw new Error('O workspace aponta para um repositório diferente do worktree registrado.');
+    const worktreeParent = join(stateRoot, 'worktrees', input.workspace_id);
+    const parentInfo = await lstat(worktreeParent);
+    if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) throw new Error('Diretório pai do worktree inválido.');
+    const worktreeParentReal = await realpath(worktreeParent);
+    if (!withinRoot(stateRoot, worktreeParentReal)) throw new Error('Diretório pai do worktree resolve para fora do estado local.');
+    const expectedPath = join(worktreeParentReal, input.task_id);
+    if (metadata.worktree_path !== expectedPath) throw new Error('Caminho registrado não corresponde ao caminho gerenciado.');
+    const worktreeInfo = await lstat(expectedPath);
+    if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink()) throw new Error('Diretório do worktree inválido.');
+    const worktreePath = await realpath(expectedPath);
+    if (!withinRoot(stateRoot, worktreePath)) throw new Error('Worktree resolve para fora do estado local.');
 
-  const registered = parseWorktreeList(await gitRequired(repositoryRoot, ['worktree', 'list', '--porcelain'], 'validar o registro do worktree'));
-  const entry = registered.find((item) => item.path === worktreePath);
-  if (!entry || entry.branch !== metadata.branch) throw new Error('Git não confirma que este diretório pertence ao worktree gerenciado esperado.');
-  const status = await gitRequired(worktreePath, ['status', '--porcelain', '--untracked-files=all'], 'verificar alterações locais');
-  if (status) throw new Error('Worktree possui alterações ou arquivos não rastreados. Faça commit ou limpe os arquivos antes de remover; nada foi apagado.');
-  await gitRequired(repositoryRoot, ['worktree', 'remove', worktreePath], 'remover o worktree', true);
-  await rm(metadataFile);
-  return metadata;
+    const registered = parseWorktreeList(await gitRequired(repositoryRoot, ['worktree', 'list', '--porcelain'], 'validar o registro do worktree'));
+    const entry = registered.find((item) => item.path === worktreePath);
+    if (!entry || entry.branch !== metadata.branch) throw new Error('Git não confirma que este diretório pertence ao worktree gerenciado esperado.');
+    const status = await gitRequired(worktreePath, ['status', '--porcelain', '--untracked-files=all'], 'verificar alterações locais');
+    if (status) throw new Error('Worktree possui alterações ou arquivos não rastreados. Faça commit ou limpe os arquivos antes de remover; nada foi apagado.');
+    await gitRequired(repositoryRoot, ['worktree', 'remove', worktreePath], 'remover o worktree', true);
+    await rm(metadataFile);
+    return metadata;
+  } finally {
+    await releaseLock();
+  }
 }
