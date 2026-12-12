@@ -1,0 +1,77 @@
+# 18 — Event Ledger local
+
+## Objetivo
+
+O Event Ledger é a linha do tempo auditável do GUBERN. A Organization View e os briefings
+do Office serão projeções desse ledger combinadas com estados publicados pelos sistemas
+de origem. O ledger não substitui FIRMVS, Dialogix nem qualquer fonte externa.
+
+## Primeiro corte implementado
+
+A CLI registra eventos locais de:
+- `workspace.discovery.completed`;
+- `workspace.context.retrieved`;
+- `task.plan.created`.
+
+Comandos:
+
+```bash
+gubern ledger list --limit 20
+gubern ledger verify
+```
+
+A listagem retorna os eventos mais recentes em JSON. A verificação percorre a cadeia
+completa e valida sequência, hash anterior e hash de cada registro.
+
+## Formato e integridade
+
+O arquivo fica em `.gubern/events/ledger.ndjson`, um evento JSON por linha. Cada registro
+contém:
+- sequência monotônica;
+- evento com ID, tipo, horários de ocorrência/registro, origem, ator e workspace;
+- correlation ID e idempotency key quando aplicáveis;
+- payload de metadados allowlisted;
+- hash SHA-256 do registro e hash anterior.
+
+A cadeia detecta truncamento, alteração acidental, remoção e reordenação de registros.
+O arquivo é append-only pela API da CLI, com lock exclusivo local durante a gravação,
+permissão restrita e `fsync` após append.
+
+**Limite de segurança:** SHA-256 encadeado oferece evidência de integridade, não assinatura
+digital nem imutabilidade contra alguém com permissão para alterar o arquivo e recalcular
+toda a cadeia. Para garantias mais fortes serão necessários armazenamento remoto append-only,
+assinatura/ancoragem de hashes e controle de acesso no Control Plane.
+
+## Minimização e privacidade
+
+O payload aceita apenas valores escalares e listas simples, com limites de tamanho e
+campos bloqueados para segredos e conteúdo pessoal. Não registrar:
+- conteúdo de conversas, mensagens ou arquivos;
+- nomes, e-mails, telefones ou documentos de viajantes/clientes;
+- tokens, senhas, cookies ou credenciais;
+- corpos completos de respostas de ferramentas.
+
+Os eventos atuais guardam apenas contagens, IDs de tarefa, risco, orçamento e status
+necessários para reconstruir a atividade local. Objetivos e critérios textuais de planos
+não são copiados para o ledger.
+
+A redaction de padrões suspeitos é defesa em profundidade, não classificação automática de
+dados. Novos produtores de eventos precisam definir payloads pequenos e allowlisted.
+
+## Falhas, concorrência e limites
+
+- O arquivo é limitado a 16 MiB neste primeiro corte; retenção/segmentação serão definidas
+  antes de operação contínua.
+- Um lock impede dois processos GUBERN de gravarem ao mesmo tempo.
+- Se um processo terminar abruptamente e deixar um lock residual, novas gravações falham
+  de forma segura até a remoção manual após verificar que não há escritor ativo.
+- Se uma gravação de evento falhar após a operação local, a CLI emite um aviso; o evento
+  ausente não é apresentado como registrado.
+- O ledger atual é local ao projeto. Ele ainda não recebe eventos de agentes, MCP, SaaS ou
+  conectores externos.
+
+## Evolução
+
+A próxima etapa conectará o ledger ao lifecycle de tarefas, runtime adapters, chamadas MCP,
+aprovações, sincronizações e heartbeats. Cada evento externo deverá preservar source system,
+source event ID, occurred_at, received_at, connection ID, correlation ID e frescor da fonte.

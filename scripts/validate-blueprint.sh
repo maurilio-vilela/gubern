@@ -19,8 +19,8 @@ required = [
     "docs/11-initial-backlog.md", "docs/adr/ADR-0001-product-boundary-and-positioning.md",
     "config/workspaces.yaml",
     "config/model-routing.yaml", "config/autonomy-policy.yaml",
-    "package.json", "tsconfig.json", "src/cli.ts", "src/workspace-discovery.ts", "src/workspace-context.ts", "test/cli.test.ts",
-    "docs/13-cli-bootstrap.md", "docs/14-workspace-discovery.md", "docs/15-mundo-das-dunas.md", "docs/16-workspace-context-retrieval.md", "docs/17-business-portfolio-and-commercial-operations.md",
+    "package.json", "tsconfig.json", "src/cli.ts", "src/workspace-discovery.ts", "src/workspace-context.ts", "src/event-ledger.ts", "test/cli.test.ts",
+    "docs/13-cli-bootstrap.md", "docs/14-workspace-discovery.md", "docs/15-mundo-das-dunas.md", "docs/16-workspace-context-retrieval.md", "docs/17-business-portfolio-and-commercial-operations.md", "docs/18-event-ledger.md", "docs/adr/ADR-0007-local-event-ledger.md",
     "docs/adr/ADR-0005-cli-and-local-state.md", "docs/adr/ADR-0006-office-and-connectors.md",
 ]
 missing = [p for p in required if not (root / p).is_file()]

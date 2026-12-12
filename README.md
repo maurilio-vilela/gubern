@@ -53,6 +53,8 @@ business systems under explicit permissions and audit.
 gubern init
 gubern doctor
 gubern workspace list
+gubern ledger list --limit 20
+gubern ledger verify
 gubern plan <objective>
 gubern run <plan-or-task>
 gubern wave status
@@ -80,6 +82,7 @@ The command surface is a proposal for the first CLI design, not an implemented i
 - [Mundo das Dunas business workspace](docs/15-mundo-das-dunas.md)
 - [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
+- [Local Event Ledger](docs/18-event-ledger.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
@@ -87,8 +90,8 @@ The command surface is a proposal for the first CLI design, not an implemented i
 
 **Phase:** P1 — local CLI and workspace discovery.  
 **Implemented:** `init`, `doctor`, `workspace list`, read-only `workspace inspect`, bounded
-`workspace context` and draft-only `plan`; validated workspace links, allowlisted context
-retrieval, provenance metadata and secret-pattern redaction.  
+`workspace context`, draft-only `plan` and local metadata-only `ledger list/verify`; validated
+workspace links, provenance, secret-pattern redaction and SHA-256 hash-chain verification.  
 **Not implemented:** agent dispatch, shell execution, worktree writes, runtime adapters, CEO
 runtime, Office UI, connector execution and production integrations.  
 **Repository:** private GitHub repository; license remains intentionally undecided.

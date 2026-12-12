@@ -23,7 +23,7 @@ critérios de aceite e revisão de segurança.
 | GUB-014 | Model router and budget | profiles, capabilities, quota e teto interno | dispatch respeita política e orçamento |
 | GUB-015 | Office Context Bridge | resumos e work requests entre workspaces | Office só vê dados publicados/permitidos |
 | GUB-016 | Remote worker/control plane | worker enrollment, lease, heartbeat e reconnect | tarefa distribuída retoma com segurança |
-| GUB-017 | Observability and audit | correlation IDs, tracing, event ledger, redaction | execução reconstruível sem expor segredos |
+| GUB-017 | Observability and audit | Event Ledger encadeado, correlation IDs, tracing, auditoria, redaction e frescor das fontes | atividade reconstruível com proveniência sem expor dados sensíveis |
 | GUB-018 | Office CEO | CEO conversacional, briefings, delegação e coordenação de gestores | owner pergunta e delega através de um único ponto |
 | GUB-019 | Department agents | gestores e especialistas, filas, skills e orçamento | departamentos operam com fronteiras explícitas |
 | GUB-020 | Organization View | mapa visual ligado ao event ledger e frescor das fontes | UI reflete operação real com drill-down |

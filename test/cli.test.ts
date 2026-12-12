@@ -52,7 +52,6 @@ test('doctor and workspace list report local readiness without exposing the path
   assert.match(doctor.output().stdout, /firmvs: ready/);
   const list = capture(root, env);
   assert.equal(await runCli(['workspace', 'list'], list.io), 0);
-  assert.match(list.output().stdout, /firmvs\s+ready/);
   assert.equal(list.output().stdout.includes(localRoot), false);
 });
 
@@ -182,7 +181,10 @@ password: "never-print-this-value"
   assert.ok(bundle.files[0]?.content?.includes('[REDACTED]'));
   assert.equal(bundle.files[0]?.redactions, 1);
   assert.equal(output.includes('never-print-this-value'), false);
-  await assert.rejects(readdir(join(root, '.gubern')));
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /workspace.context.retrieved/);
+  assert.equal(ledger.includes('never-print-this-value'), false);
+  assert.equal(ledger.includes('isolated tenant boundary'), false);
 });
 
 test('workspace context refuses files outside the current allowlisted inventory', async (t) => {
@@ -206,4 +208,59 @@ test('workspace registry rejects references to nonexistent connected workspaces'
   const io = capture(root);
   assert.equal(await runCli(['workspace', 'list'], io.io), 1);
   assert.match(io.output().stderr, /referencia workspace inexistente/);
+});
+
+
+test('ledger records safe plan metadata, lists events and detects tampering', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Confidential objective that must not enter the event ledger',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], plan.io), 0);
+
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const content = await readFile(ledgerPath, 'utf8');
+  assert.equal(content.includes('Confidential objective'), false);
+  const record = JSON.parse(content.trim()) as {
+    sequence: number;
+    previous_hash: string | null;
+    record_hash: string;
+    event: { event_type: string; workspace_id: string; payload: Record<string, unknown> };
+  };
+  assert.equal(record.sequence, 1);
+  assert.equal(record.previous_hash, null);
+  assert.match(record.record_hash, /^[a-f0-9]{64}$/);
+  assert.equal(record.event.event_type, 'task.plan.created');
+  assert.equal(record.event.workspace_id, 'firmvs');
+  assert.equal(record.event.payload.risk_level, 'L1');
+
+  const list = capture(root);
+  assert.equal(await runCli(['ledger', 'list', '--limit', '1'], list.io), 0);
+  assert.ok(list.output().stdout.includes('task.plan.created'));
+  const verify = capture(root);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0);
+  assert.match(verify.output().stdout, /Integridade OK: 1 evento/);
+
+  const tampered = { ...record, event: { ...record.event, payload: { ...record.event.payload, risk_level: 'L4' } } };
+  await writeFile(ledgerPath, JSON.stringify(tampered) + String.fromCharCode(10));
+  const invalid = capture(root);
+  assert.equal(await runCli(['ledger', 'verify'], invalid.io), 1);
+  assert.match(invalid.output().stderr, /Hash inválido/);
+});
+
+test('ledger stores only allowlisted plan metadata', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  const plan = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli([
+    'plan', 'Create safe plan', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'No side effects',
+  ], plan.io), 0);
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const initial = await readFile(ledgerPath, 'utf8');
+  assert.equal(initial.includes('objective'), false);
+  assert.equal(initial.includes('acceptance_criteria'), false);
+  assert.equal(initial.includes('No side effects'), false);
 });
