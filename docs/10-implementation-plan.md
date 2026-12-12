@@ -44,6 +44,7 @@ operacional antes de virar compromisso de produção.
 - [x] Criar Task Envelope com ID, escopo, dependências, critérios, risco e orçamento.
 - [x] Persistir planos locais atomicamente em `.gubern/plans/` com permissões restritas.
 - [x] Manter o plano em estado `draft`; nenhum dispatch de escrita neste primeiro slice.
+- [x] Implementar `gubern workspace inspect <id>` com descoberta somente leitura e manifesto de metadados.
 - [ ] Validar instalação multiplataforma e experiência de distribuição/atualização.
 
 **Aceite técnico do primeiro slice:** a CLI inicializa sem sobrescrever arquivos existentes,
@@ -87,15 +88,25 @@ passarem e as findings impeditivas estiverem resolvidas.
 **Aceite:** o control plane reinicia sem perder workflow e distribui tarefa somente a workers
 com workspace/capacidade/autorização compatíveis.
 
-### P6 — Escritório e Context Bridge
-- Workflows e departamentos do Escritório.
-- Context Bridge de leitura restrita para FIRMVS e Dialogix.
-- Criação de work requests para a fila do workspace correto.
-- Identidades Master para cada SaaS como grants independentes e opt-in.
-- GUBERN Owner separado das identidades Master dos produtos.
+### P6 — Office Foundation
+- CEO virtual como interface executiva conversacional.
+- Gestores de departamento e líderes de projeto como agentes delegados.
+- Briefings sobre operação e projetos com fonte, timestamp e lacunas explícitos.
+- Work requests para os workspaces corretos e acompanhamento até a entrega.
+- Separação entre GUBERN Owner e Master identities dos produtos.
 
-**Aceite:** o Escritório consulta status e abre demandas sem ter acesso amplo ao código,
-dados privados ou autoridade administrativa dos produtos.
+**Aceite:** o proprietário conversa com o CEO, consulta o estado dos setores/projetos e delega
+trabalho sem que Office herde autoridade administrativa dos produtos.
+
+### P7 — Organization View e Work Hub
+- Mapa ilustrado ligado ao Event Ledger, com estado real e frescor de cada fonte.
+- Connector Manager para OAuth, MCP e APIs oficiais, com vault, scopes, health e revogação.
+- Work Hub com documentos, planilhas, agenda, e-mail, arquivos, tarefas e comunicação.
+- Browser adapter delimitado para fluxos sem API, sujeito a política e aprovação.
+- Workflows agendados e event-driven com idempotência, retries e auditoria.
+
+**Aceite:** o Office visualiza a operação e agentes executam ferramentas externas autorizadas,
+com grants por departamento/workspace e confirmações humanas para efeitos externos.
 
 ## Critérios de passagem
 

@@ -96,3 +96,32 @@ contexto e chave de idempotência quando aplicável. A mudança de payload inval
 - Nenhuma ferramenta genérica de SQL, shell remoto ou proxy de rota administrativa.
 - Segredos não entram em prompts, outputs, logs, diffs ou artefatos.
 - Testes negativos para acesso cruzado entre tenant, Master e GUBERN Owner.
+
+
+## Papel do CEO virtual e autoridade do Office
+
+O CEO é o principal agente de coordenação da empresa, não um superusuário implícito dos
+produtos. Ele pode consultar o estado publicado de departamentos e projetos, abrir demandas,
+delegar para gestores, produzir briefings e usar ferramentas conectadas mediante grants
+explícitos. A identidade de CEO/Office Owner é uma autoridade do ambiente GUBERN Office.
+
+- O CEO pode administrar filas, agentes, workflows, metas e conectores do Office conforme
+  as permissões GUBERN Owner.
+- O CEO não pode chamar console Master do Dialogix/FIRMVS sem grant OAuth Master separado.
+- O gestor Financeiro não recebe automaticamente as ferramentas concedidas a Marketing.
+- Uma conexão instalada pelo proprietário precisa ter escopo de uso por departamento,
+  identidade, ferramenta e finalidade.
+- O uso de ferramenta externa deve registrar conexão, agente, usuário patrocinador, ação,
+  payload hash, resultado e origem.
+
+## Grants de ferramentas de produtividade
+
+Cada connector grant identifica fornecedor, conta, identidade autorizadora, workspace,
+departamento, scopes, ferramentas permitidas, classificação de risco e validade. Separar
+capacidade de leitura da capacidade de escrita. Um token amplo do fornecedor deve ser
+reduzido por política interna: o fato de o OAuth grant possuir scope amplo não obriga o
+GUBERN a expor a capacidade correspondente aos agentes.
+
+Enviar mensagens/e-mails, publicar, alterar registros reais, compartilhar arquivos,
+convidar usuários, movimentar dinheiro ou executar ação destrutiva exige aprovação conforme
+a política de risco. A aprovação é revogada quando conexão, destino ou argumentos mudam.

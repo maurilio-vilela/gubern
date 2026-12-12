@@ -17,7 +17,7 @@ const rootConfig = JSON.stringify({ version: 1, workspace_registry: 'config/work
 const registry = JSON.stringify({
   version: 1, platform: 'gubern', workspaces: [{
     id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
-    default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+    default_branch: 'main', context_sources: ['AGENTS.md', 'docs/**', '.agents/skills/**', '.env'], policy: 'firmvs-engineering',
     authority_domain: 'product_workspace', enabled: true,
   }],
 });
@@ -100,4 +100,53 @@ test('blocks state directory symlink escapes', async (t) => {
   ], io.io), 1);
   assert.match(io.output().stderr, /fora da raiz/);
   assert.deepEqual(await readdir(outside), []);
+});
+
+
+test('workspace inspect inventories only allowlisted, non-sensitive context and saves a metadata manifest', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  const outside = await mkdtemp(join(tmpdir(), 'gubern-context-outside-'));
+  t.after(async () => rm(outside, { recursive: true, force: true }));
+
+  await mkdir(join(workspaceRoot, 'docs'), { recursive: true });
+  await mkdir(join(workspaceRoot, '.agents', 'skills', 'review'), { recursive: true });
+  await writeFile(join(workspaceRoot, 'AGENTS.md'), '# Workspace rules\nDo not leak these instructions to terminal output.');
+  await writeFile(join(workspaceRoot, 'docs', 'architecture.md'), '# System architecture\nPrivate project notes must not be copied into the report.');
+  await writeFile(join(workspaceRoot, '.agents', 'skills', 'review', 'SKILL.md'), '# Review skill\nReview source changes.');
+  await writeFile(join(workspaceRoot, 'docs', 'credentials.md'), '# Credentials\nThis file must be excluded.');
+  await writeFile(join(workspaceRoot, '.env'), 'API_TOKEN=do-not-read');
+  await writeFile(join(workspaceRoot, 'package.json'), '{"name":"firmvs"}');
+  await writeFile(join(outside, 'outside.md'), '# Outside\nMust not be traversed.');
+  await symlink(outside, join(workspaceRoot, 'docs', 'external'));
+
+  const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'inspect', 'firmvs'], io.io), 0);
+  const output = io.output().stdout;
+  assert.match(output, /Workspace: FIRMVS ERP/);
+  assert.match(output, /Node.js \/ JavaScript \/ TypeScript/);
+  assert.match(output, /Links simbólicos ignorados: [1-9]/);
+  assert.equal(output.includes(workspaceRoot), false);
+  assert.equal(output.includes('Private project notes'), false);
+  assert.equal(output.includes('API_TOKEN'), false);
+
+  const manifestRelativePath = output.match(/Manifesto: (.+)\n/)?.[1];
+  assert.ok(manifestRelativePath);
+  const manifestText = await readFile(join(root, manifestRelativePath), 'utf8');
+  const manifest = JSON.parse(manifestText) as {
+    context_files: Array<{path: string; category: string; sha256: string}>;
+    inventory: {skipped_sensitive_files: number; skipped_symlinks: number};
+  };
+  const paths = manifest.context_files.map((file) => file.path);
+  assert.ok(paths.includes('AGENTS.md'));
+  assert.ok(paths.includes('docs/architecture.md'));
+  assert.ok(paths.includes('.agents/skills/review/SKILL.md'));
+  assert.equal(paths.includes('docs/credentials.md'), false);
+  assert.equal(paths.includes('.env'), false);
+  assert.equal(paths.includes('docs/external/outside.md'), false);
+  assert.ok(manifest.context_files.every((file) => /^[a-f0-9]{64}$/.test(file.sha256)));
+  assert.ok(manifest.inventory.skipped_sensitive_files >= 2);
+  assert.ok(manifest.inventory.skipped_symlinks >= 1);
+  assert.equal(manifestText.includes('Private project notes'), false);
+  assert.equal(manifestText.includes('API_TOKEN'), false);
 });

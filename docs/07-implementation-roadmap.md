@@ -1,76 +1,92 @@
 # 07 — Roadmap de implementação
 
-O roadmap é orientado por critérios de aceite, não por datas. A ordem evita construir UI,
-Office e integrações administrativas antes de validar o núcleo de execução.
+O roadmap é orientado por critérios de aceite, não por datas. O GUBERN Core, o Office e
+seus conectores evoluem em camadas; nenhuma tela deve simular capacidades que ainda não
+estão suportadas pelo backend.
 
 ## Fase 0 — Fundação e baseline
 - Consolidar charter, arquitetura, authority model e ADRs.
-- Criar repositório remoto, branches protegidas e CI documental.
-- Confirmar ambientes locais e inventariar versões de runtimes e skills sem sobrescrever
-  configurações existentes.
-- Fazer spikes curtos para CLI, workflow durável, sandbox e primeiro runtime adapter.
+- Criar repositório remoto, branches protegidas e CI.
+- Confirmar ambientes e inventariar runtimes/skills sem sobrescrever configurações.
+- Validar spikes de CLI, workflow durável, sandbox e runtime adapter.
 
 **Saída:** decisões técnicas validadas, riscos conhecidos e baseline reprodutível.
 
 ## Fase 1 — GUBERN Core local
-- CLI `gubern` e carregamento de configuração.
-- Workspace registry e identidade humana inicial.
-- Task envelope, Planner e DAG de dependências.
-- Persistência de runs e eventos.
+- CLI, configuração, workspace registry e identidade local.
+- Workspace discovery somente leitura e manifestos de contexto permitidos.
+- Task envelope, Planner, planos persistidos e DAG inicial.
 - Primeiro ciclo read-only: planejar, inspecionar e gerar relatório.
 
-**Saída:** tarefa de engenharia planejada e consultável após reiniciar o CLI.
+**Saída:** workspace inspecionado com segurança e tarefa planejada/consultável após reiniciar.
 
 ## Fase 2 — Execução isolada
-- Git branch/worktree manager.
-- Runner local com sandbox, limites e allowlists.
-- Primeiro adapter de runtime após spike e contrato comum.
-- Streaming de eventos, timeout, cancelamento e coleta de uso/artefatos.
+- Git branch/worktree manager e runner local sandboxed.
+- Primeiro runtime adapter após spike e contrato start/stream/status/cancel.
+- Eventos normalizados, timeout, cancelamento e coleta de uso/artefatos.
 
-**Saída:** executar tarefa localizada em worktree isolada e recuperar seu relatório.
+**Saída:** tarefa de engenharia roda em worktree isolada sem tocar no checkout principal.
 
 ## Fase 3 — Integração e Quality Gates
-- Gates determinísticos por workspace.
-- Reviewer independente e findings estruturados.
+- Gate registry, reviewer independente e findings estruturados.
 - Integração de branches e PRs sob política.
-- Auditoria append-only e evidências.
+- Evidências, relatórios e auditoria append-only.
 
-**Saída:** entrega só passa quando os gates obrigatórios forem aprovados.
+**Saída:** entrega só integra quando os gates obrigatórios passam e findings impeditivas são resolvidas.
 
-## Fase 4 — Registry, MCP e Model Router
-- Registry de skills, MCP servers e ferramentas.
-- Vault cifrado para credenciais e OAuth grants.
+## Fase 4 — Connectors e Model Router
+- Connector Manager com OAuth, MCP e API oficial.
+- Vault cifrado, grants por departamento/workspace e revogação.
 - Scopes, allowlists, rate limits, SSRF defense e redaction.
-- Model Router por perfil lógico e orçamento interno.
+- Aliases de modelos, capabilities e budget manager.
 
-**Saída:** cada tarefa só usa ferramentas e runtimes permitidos.
+**Saída:** ferramentas e runtimes são consumidos apenas por grants autorizados e auditáveis.
 
 ## Fase 5 — Control Plane remoto
-- API e workflow durável.
-- Registro de workers, leases, heartbeat e reconnect.
-- Console operacional para runs, diffs, gates e aprovações.
+- API autenticada, workflows duráveis e registro de workers.
+- Leases, heartbeats, reconnect e console operacional.
 - Backups, restore, health, tracing, alertas e runbooks.
 
-**Saída:** control plane suporta restart e workers autenticados remotos.
+**Saída:** control plane suporta restart e workers remotos autenticados.
 
-## Fase 6 — Escritório e Context Bridge
-- Departamentos, filas, gestores e especialistas.
-- Resumos publicados de FIRMVS/Dialogix e criação controlada de work requests.
-- Conectar MCP operacional e, em fase própria, MCP Master de cada SaaS.
-- Manter GUBERN Owner separado dos papéis Master dos produtos.
+## Fase 6 — Office Foundation
+- CEO virtual como interface executiva conversacional.
+- Gestores de departamento e líderes de projeto como agentes delegados.
+- Briefings com dados autorizados, fonte, timestamp e lacunas.
+- Work requests para workspaces e acompanhamento até a conclusão.
+- GUBERN Owner separado de Master identities dos produtos.
 
-**Saída:** o Escritório coordena atividades sem acessar dados ou privilégios fora dos grants.
+**Saída:** proprietário pergunta sobre operação e projetos, recebe panorama rastreável e delega
+trabalho; nenhuma escrita externa acontece sem grant e política.
 
-## Fase 7 — Escala e hardening
-- Workers distribuídos isolados por classe de risco.
-- SLOs, tracing, auditoria, custos, backups e disaster recovery.
+## Fase 7 — Organization View e Work Hub
+- Mapa ilustrado de departamentos, agentes, tarefas, projetos e conectores.
+- Event stream, estado real e indicação de frescor/última sincronização.
+- Connector UI para instalar, testar, escopar, auditar e revogar conexões.
+- Work Hub com documentos, planilhas, arquivos, agenda, e-mail, tarefas e comunicação.
+- Aprovações e abertura do artefato/sistema de origem.
+
+**Saída:** Office visualiza a operação e agentes executam trabalho nas ferramentas conectadas
+com permissões específicas.
+
+## Fase 8 — Business workflows e inteligência executiva
+- Rotinas agendadas e event-driven com idempotência, retries e alertas.
+- Workflows compostos entre departamentos e sistemas autorizados.
+- KPIs, metas, previsões, análise de anomalias e briefings recorrentes.
+- Avaliação de capacidade, custos e qualidade dos agentes.
+
+**Saída:** operação coordenada proativamente com evidências, supervisão e limites.
+
+## Fase 9 — Escala e hardening
+- Workers distribuídos isolados por risco.
+- SLOs, tracing, auditoria, custos, backup e disaster recovery.
 - Testes de abuso de autorização e isolamento cruzado.
-- Plano formal de operação e resposta a incidentes.
+- Runbooks e resposta a incidentes.
 
 **Saída:** operação remota estável, monitorada e recuperável.
 
 ## Regra de passagem
 
 Não ativar autonomia de efeitos externos antes de aprovação vinculada à ação, idempotência,
-auditoria e rollback estarem comprovados. Não tratar a fase MCP Master como extensão
-implícita do cliente MCP operacional.
+auditoria e rollback estarem comprovados. O Office nunca herda implicitamente a autoridade
+Master dos produtos conectados.
