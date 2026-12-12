@@ -69,6 +69,14 @@ Antes de existir um runtime de agente, a CLI pode preparar isolamento por tarefa
 - remoção só é permitida quando não há alterações rastreadas nem arquivos não rastreados;
 - a branch é preservada após a remoção do diretório.
 
-O Worktree Manager não é um sandbox. Ainda não inicia runtimes, não executa scripts do
-projeto e não fornece isolamento de processos ou rede. A execução ficará bloqueada até a
-implementação e validação do runner sandboxed e do contrato de runtime.
+O Worktree Manager sozinho não é um sandbox. A primeira camada executável foi adicionada em
+`src/sandbox-runner.ts`: perfis estáticos autorizados são executados no Linux via Bubblewrap
+e `prlimit`, com namespaces de usuário/PID/IPC/UTS/rede, sistema base somente leitura,
+worktree gravável, ambiente limpo, timeout, limites de saída e auditoria metadata-only.
+
+Essa camada executa comandos fixos de build/teste, não um runtime de agente. Não aceita
+comando ou argumento vindo do Task Envelope, não instala dependências nem dá acesso de rede
+ao processo. O registro de um perfil com exit code zero não marca a tarefa como concluída.
+O runtime adapter de agente, streaming, uso de modelos e ciclo completo de execução continuam
+pendentes. O backend exige Linux, Bubblewrap, util-linux, namespaces de usuário funcionais e
+usuário local não-root; consulte `docs/21-sandboxed-command-runner.md` para as limitações.

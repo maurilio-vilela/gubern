@@ -1,0 +1,230 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { mkdtemp, readFile, rm, writeFile, chmod, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { spawn } from 'node:child_process';
+import {
+  assertRunnerWorkspaceSafe,
+  buildSandboxArguments,
+  loadRunnerProfiles,
+  parseRunnerProfiles,
+  runSandboxedCommand,
+  runnerCommandFingerprint,
+  saveRunnerRunRecord,
+  type RunnerProfile,
+} from '../src/sandbox-runner.js';
+
+function profile(overrides: Partial<RunnerProfile> = {}): RunnerProfile {
+  return {
+    id: 'node-tests',
+    executable: '/usr/bin/node',
+    args: ['--version'],
+    timeout_seconds: 30,
+    cpu_seconds: 20,
+    memory_mb: 1024,
+    process_limit: 32,
+    file_size_mb: 128,
+    max_output_bytes: 16_384,
+    ...overrides,
+  };
+}
+
+function profileRegistry(value: RunnerProfile): unknown {
+  return { version: 1, profiles: [{ ...value, args: [...value.args] }] };
+}
+
+test('runner profile parser accepts a bounded static command profile', () => {
+  const parsed = parseRunnerProfiles(profileRegistry(profile()));
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0]?.id, 'node-tests');
+  assert.deepEqual(parsed[0]?.args, ['--version']);
+});
+
+test('runner profile parser rejects shells, interpolated args and excessive limits', () => {
+  assert.throws(() => parseRunnerProfiles(profileRegistry(profile({ executable: '/bin/bash' }))), /shell ou de elevação bloqueado/);
+  assert.throws(() => parseRunnerProfiles(profileRegistry(profile({ args: ['${TASK_ID}'] }))), /interpolação dinâmica/);
+  assert.throws(() => parseRunnerProfiles(profileRegistry(profile({ timeout_seconds: 0 }))), /Limites inválidos/);
+  assert.throws(() => parseRunnerProfiles(profileRegistry(profile({ max_output_bytes: 2 * 1024 * 1024 }))), /Limites inválidos/);
+});
+
+test('sandbox arguments disable network, keep system files read-only and bind only the managed worktree writable', () => {
+  const args = buildSandboxArguments('/state/worktrees/firmvs/task_example', profile());
+  assert.ok(args.includes('--unshare-net'));
+  assert.ok(args.includes('--unshare-user'));
+  assert.ok(args.includes('--unshare-pid'));
+  assert.ok(args.includes('--clearenv'));
+  const tmpSizeIndex = args.indexOf('--size');
+  assert.ok(tmpSizeIndex >= 0);
+  assert.equal(args[tmpSizeIndex + 1], '134217728');
+  assert.equal(args[tmpSizeIndex + 2], '--tmpfs');
+  assert.ok(args.some((value, index) => value === '--ro-bind-try' && args[index + 1] === '/usr'));
+  assert.ok(args.some((value, index) => value === '--bind'
+    && args[index + 1] === '/state/worktrees/firmvs/task_example'
+    && args[index + 2] === '/workspace'));
+  assert.ok(args.includes('--tmpfs'));
+  assert.ok(args.includes('/tmp'));
+  assert.ok(args.includes('--chdir'));
+  assert.equal(args.at(-2), '/usr/bin/node');
+  assert.equal(args.at(-1), '--version');
+});
+
+test('runner security scan allows example env templates but blocks real environment files and key material', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-sensitive-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, '.env.example'), 'API_URL=https://example.invalid\\n');
+  await assertRunnerWorkspaceSafe(root);
+  await writeFile(join(root, '.env'), 'API_TOKEN=must-not-be-read\\n');
+  await assert.rejects(assertRunnerWorkspaceSafe(root), /potencialmente sensíveis/);
+  await rm(join(root, '.env'));
+  await writeFile(join(root, 'service.pem'), 'PRIVATE KEY MATERIAL');
+  await assert.rejects(assertRunnerWorkspaceSafe(root), /service.pem/);
+  const externalRoot = await mkdtemp(join(tmpdir(), 'gubern-runner-outside-'));
+  t.after(async () => rm(externalRoot, { recursive: true, force: true }));
+  const externalSecret = join(externalRoot, 'host-private-data.txt');
+  await writeFile(externalSecret, 'host-private-data');
+  const { link } = await import('node:fs/promises');
+  await link(externalSecret, join(root, 'linked-data.txt'));
+  await assert.rejects(assertRunnerWorkspaceSafe(root), /hard link/);
+});
+
+test('runner registry requires a private local file and an executable in a system mount', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-profiles-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'runner-profiles.yaml');
+  await writeFile(path, [
+    'version: 1',
+    'profiles:',
+    '  - id: node-tests',
+    '    executable: /usr/bin/true',
+    '    args: []',
+    '    timeout_seconds: 30',
+    '    cpu_seconds: 20',
+    '    memory_mb: 512',
+    '    process_limit: 16',
+    '    file_size_mb: 16',
+    '    max_output_bytes: 16384',
+    '',
+  ].join('\n'), { mode: 0o600 });
+  const loaded = await loadRunnerProfiles(root);
+  assert.equal(loaded[0]?.id, 'node-tests');
+  await chmod(path, 0o644);
+  await assert.rejects(loadRunnerProfiles(root), /permissões 0600/);
+});
+
+test('runner rejects a worktree symlink and never invokes the process launcher', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-link-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const link = join(root, 'worktree-link');
+  const { symlink } = await import('node:fs/promises');
+  await symlink(root, link);
+  let invoked = false;
+  const spawnProcess = (() => {
+    invoked = true;
+    throw new Error('must not spawn');
+  }) as unknown as typeof spawn;
+  await assert.rejects(runSandboxedCommand(link, profile(), {
+    bwrap_path: '/usr/bin/bwrap', prlimit_path: '/usr/bin/prlimit',
+  }, { spawn_process: spawnProcess }), /diretório real/);
+  assert.equal(invoked, false);
+});
+
+test('sandbox runner invokes prlimit with a fixed argument vector and captures bounded output', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Linux sandbox runner only');
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-worktree-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  let capturedCommand = '';
+  let capturedArgs: readonly string[] = [];
+  let capturedOptions: Record<string, unknown> = {};
+  const fakeSpawn = ((command: string, args: string[], options: Record<string, unknown>) => {
+    capturedCommand = command;
+    capturedArgs = args;
+    capturedOptions = options;
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough; stderr: PassThrough; pid: number; kill: (signal?: NodeJS.Signals) => boolean;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.pid = 12345;
+    child.kill = () => true;
+    queueMicrotask(() => {
+      child.stdout.write('sandbox-ok\n');
+      child.stderr.write('bounded-stderr\n');
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', 0, null);
+    });
+    return child;
+  }) as unknown as typeof spawn;
+  const result = await runSandboxedCommand(root, profile(), {
+    bwrap_path: '/usr/bin/bwrap', prlimit_path: '/usr/bin/prlimit',
+  }, { spawn_process: fakeSpawn });
+  assert.equal(result.status, 'completed');
+  assert.match(result.stdout, /sandbox-ok/);
+  assert.match(result.stderr, /bounded-stderr/);
+  assert.equal(capturedCommand, '/usr/bin/prlimit');
+  assert.ok(capturedArgs.some((value) => value === '--unshare-net'));
+  assert.ok(capturedArgs.includes('--cpu=20:20'));
+  assert.ok(capturedArgs.includes('--as=1073741824:1073741824'));
+  const processLimit = capturedArgs.find((value) => /^--nproc=\d+:\d+$/.test(value));
+  assert.ok(processLimit);
+  const processLimitValue = Number(processLimit.match(/^--nproc=(\d+):/)?.[1]);
+  assert.ok(processLimitValue >= profile().process_limit);
+  assert.equal(capturedOptions.shell, undefined);
+  assert.equal(capturedOptions.detached, true);
+  assert.equal(result.command_sha256, runnerCommandFingerprint(profile()));
+});
+
+test('runner terminates the process group when combined output exceeds the profile limit', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Linux sandbox runner only');
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-output-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const signals: string[] = [];
+  const fakeSpawn = (() => {
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough; stderr: PassThrough; pid: number; kill: (signal?: NodeJS.Signals) => boolean;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.pid = 9876;
+    child.kill = () => true;
+    queueMicrotask(() => {
+      child.stdout.write(Buffer.alloc(4096, 65));
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', null, 'SIGTERM');
+    });
+    return child;
+  }) as unknown as typeof spawn;
+  const result = await runSandboxedCommand(root, profile({ max_output_bytes: 1024 }), {
+    bwrap_path: '/usr/bin/bwrap', prlimit_path: '/usr/bin/prlimit',
+  }, {
+    spawn_process: fakeSpawn,
+    signal_process_group: (_pid, signal) => { signals.push(signal); },
+  });
+  assert.equal(result.status, 'output_limit');
+  assert.ok(signals.includes('SIGTERM'));
+  assert.ok(result.stdout_bytes > 1024);
+  assert.ok(Buffer.byteLength(result.stdout) <= 1024);
+});
+
+test('runner run records are atomically persisted with private permissions and no process output', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-run-record-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const record = {
+    schema_version: 1 as const,
+    run_id: '8f87113b-43cc-45ad-9fe5-6af8f14f2c31',
+    task_id: 'task_8f87113b-43cc-45ad-9fe5-6af8f14f2c31',
+    workspace_id: 'firmvs',
+    profile_id: 'node-tests',
+    command_sha256: 'a'.repeat(64),
+    status: 'running' as const,
+    started_at: new Date().toISOString(),
+  };
+  const path = await saveRunnerRunRecord(root, record);
+  const info = await stat(path);
+  assert.equal(info.mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), record);
+});

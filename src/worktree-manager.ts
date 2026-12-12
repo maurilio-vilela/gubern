@@ -295,6 +295,13 @@ export async function listManagedWorktrees(stateDirectory: string): Promise<read
 export async function removeManagedWorktree(input: RemoveWorktreeInput): Promise<ManagedWorktree> {
   validateIds(input.workspace_id, input.task_id);
   const stateRoot = await realpath(input.state_directory);
+  const runnerLockPath = join(stateRoot, 'runner-locks', input.workspace_id + '-' + input.task_id + '.lock');
+  try {
+    await lstat(runnerLockPath);
+    throw new Error('A tarefa possui execução runner ativa ou lock residual; não remova o worktree até inspecionar o lock.');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
   const metadataFile = metadataPath(stateRoot, input.workspace_id, input.task_id);
   const metadata = await readMetadataFile(metadataFile, stateRoot);
   if (metadata.workspace_id !== input.workspace_id || metadata.task_id !== input.task_id) {
