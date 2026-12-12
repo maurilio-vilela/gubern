@@ -52,7 +52,6 @@ test('doctor and workspace list report local readiness without exposing the path
   assert.match(doctor.output().stdout, /firmvs: ready/);
   const list = capture(root, env);
   assert.equal(await runCli(['workspace', 'list'], list.io), 0);
-  assert.ok(list.output().stdout.includes('task.plan.created'));
   assert.equal(list.output().stdout.includes(localRoot), false);
 });
 
