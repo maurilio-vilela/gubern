@@ -722,7 +722,7 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
         profile_id: profile.id,
         runtime_status: record.status,
         duration_ms: record.duration_ms ?? 0,
-        exit_code: record.exit_code,
+        exit_code: record.exit_code ?? null,
         ...(record.runner_status === undefined ? {} : { runner_status: record.runner_status }),
         ...(record.result_status === undefined ? {} : { result_status: record.result_status }),
         ...(record.input_tokens === undefined ? {} : { input_units: record.input_tokens }),

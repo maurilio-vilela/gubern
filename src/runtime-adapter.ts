@@ -502,9 +502,14 @@ function withUsage(record: RuntimeSessionRecord, usage: AgentUsage): RuntimeSess
 export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
   private readonly sessions = new Map<string, ActiveRuntimeSession>();
   private readonly host: RuntimeExecutionHost;
+  private readonly sandboxProbe: () => Promise<SandboxProbe>;
 
-  constructor(host: RuntimeExecutionHost = new SandboxRuntimeExecutionHost()) {
+  constructor(
+    host: RuntimeExecutionHost = new SandboxRuntimeExecutionHost(),
+    sandboxProbe: () => Promise<SandboxProbe> = probeSandboxTools,
+  ) {
     this.host = host;
+    this.sandboxProbe = sandboxProbe;
   }
 
   async start(options: RuntimeStartOptions): Promise<RuntimeSessionHandle> {
