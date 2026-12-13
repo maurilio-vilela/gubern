@@ -109,6 +109,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
 - [Local Event Ledger](docs/18-event-ledger.md)
+- [Event Ledger summary](docs/30-event-ledger-summary.md)
 - [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
 - [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
 - [Runtime adapter protocol](docs/22-runtime-adapter-protocol.md)

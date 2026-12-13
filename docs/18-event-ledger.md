@@ -17,11 +17,19 @@ Comandos:
 
 ```bash
 gubern ledger list --limit 20
+gubern ledger summary
+gubern ledger summary --workspace firmvs
 gubern ledger verify
 ```
 
 A listagem retorna os eventos mais recentes em JSON. A verificação percorre a cadeia
 completa e valida sequência, hash anterior e hash de cada registro.
+
+`summary` também verifica a cadeia e retorna contagem total, contagens por tipo/workspace e
+o primeiro/último horário registrado. O filtro aceita somente IDs presentes no registry
+local de workspaces. A saída nunca inclui registros, payloads, IDs de evento ou hashes.
+O resumo é uma projeção local do ledger e não representa sincronização ou frescor de
+sistemas externos.
 
 ## Formato e integridade
 

@@ -15,7 +15,7 @@ import { loadModelRoutingConfig } from './model-routing.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
-import { appendLedgerEvent, readEventLedger, verifyEventLedger } from './event-ledger.js';
+import { appendLedgerEvent, readEventLedger, summarizeEventRecords, verifyEventLedger } from './event-ledger.js';
 import { getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
 import {
   acquireRunnerLock,
@@ -46,6 +46,7 @@ const HELP = [
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
   '  ledger list              List recent local audit events',
+  '  ledger summary           Summarize local audit events without payloads',
   '  ledger verify            Verify the local hash-chained event ledger',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN',
@@ -96,6 +97,7 @@ const HELP = [
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
   '  gubern ledger list --limit 20',
+  '  gubern ledger summary --workspace firmvs',
   '  gubern ledger verify',
   '  gubern worktree create task_<uuid>',
   '  gubern worktree list',
@@ -452,7 +454,19 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     io.stdout(JSON.stringify({ total_events: records.length, returned: selected.length, records: selected }, null, 2) + '\n');
     return;
   }
-  throw new GubernError('Uso inválido. Execute gubern ledger list ou gubern ledger verify.');
+  if (operation === 'summary' && args.positionals.length === 1) {
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const records = await readEventLedger(project.stateDirectory);
+    io.stdout(JSON.stringify(summarizeEventRecords(records, workspaceId), null, 2) + '\n');
+    return;
+  }
+  throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary ou gubern ledger verify.');
 }
 
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

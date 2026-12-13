@@ -44,6 +44,47 @@ export interface LedgerVerification {
   readonly head_hash: string | null;
 }
 
+export interface EventLedgerSummary {
+  readonly total_events: number;
+  readonly workspace_id: string | null;
+  readonly first_recorded_at: string | null;
+  readonly last_recorded_at: string | null;
+  readonly by_event_type: Readonly<Record<string, number>>;
+  readonly by_workspace: Readonly<Record<string, number>>;
+}
+
+export function summarizeEventRecords(
+  records: readonly LedgerRecord[],
+  workspaceId?: string,
+): EventLedgerSummary {
+  const selected = workspaceId === undefined ? records
+    : records.filter((record) => record.event.workspace_id === workspaceId);
+  const eventTypes = new Map<string, number>();
+  const workspaces = new Map<string, number>();
+  const timestamps: string[] = [];
+  for (const record of selected) {
+    const rawType: unknown = record.event?.event_type;
+    const type = typeof rawType === 'string' && /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9_]*){1,4}$/.test(rawType)
+      ? rawType : 'invalid';
+    eventTypes.set(type, (eventTypes.get(type) ?? 0) + 1);
+    const rawWorkspace: unknown = record.event?.workspace_id;
+    const workspace = typeof rawWorkspace === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.test(rawWorkspace)
+      ? rawWorkspace : 'unscoped';
+    workspaces.set(workspace, (workspaces.get(workspace) ?? 0) + 1);
+    const recordedAt: unknown = record.event?.recorded_at;
+    if (typeof recordedAt === 'string' && Number.isFinite(Date.parse(recordedAt))) timestamps.push(recordedAt);
+  }
+  const orderedTimestamps = timestamps.sort((a, b) => Date.parse(a) - Date.parse(b));
+  return {
+    total_events: selected.length,
+    workspace_id: workspaceId ?? null,
+    first_recorded_at: orderedTimestamps[0] ?? null,
+    last_recorded_at: orderedTimestamps.at(-1) ?? null,
+    by_event_type: Object.fromEntries([...eventTypes.entries()].sort(([a], [b]) => a.localeCompare(b))),
+    by_workspace: Object.fromEntries([...workspaces.entries()].sort(([a], [b]) => a.localeCompare(b))),
+  };
+}
+
 const LEDGER_FILENAME = 'ledger.ndjson';
 const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
 const MAX_PAYLOAD_KEYS = 64;
