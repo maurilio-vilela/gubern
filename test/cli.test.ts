@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
 import { computeSkillDigest } from '../src/skill-integrity.js';
+import { transitionTask } from '../src/task-scheduler.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -745,6 +746,163 @@ test('task lifecycle persists reviewed and queued states and scheduler reports d
   assert.match(ledger, /task.lifecycle.transitioned/);
   assert.equal(ledger.includes('Private parent objective'), false);
   assert.equal(ledger.includes('Parent accepted'), false);
+});
+test('task transitions replay idempotently, repair a missing ledger event and stay metadata-only', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private replay objective', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Replay accepted',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  const readPlan = async () => JSON.parse(await readFile(planFile, 'utf8')) as {
+    status: string;
+    updated_at: string;
+    last_transition: { from: string; to: string; at: string };
+  };
+  const transitionedEvents = async () => (await readFile(ledgerPath, 'utf8')).split('\n')
+    .filter((line) => line.includes('task.lifecycle.transitioned') && line.includes(taskId)).length;
+
+  // Simulated interruption: the plan transition is persisted without the ledger append.
+  await transitionTask(join(root, '.gubern'), taskId, 'ready');
+  const crashed = await readPlan();
+  assert.equal(crashed.status, 'ready');
+  assert.deepEqual(crashed.last_transition, { from: 'draft', to: 'ready', at: crashed.updated_at });
+  assert.equal(await transitionedEvents(), 0);
+  const bytesAfterCrash = await readFile(planFile, 'utf8');
+
+  // First repeat repairs the missing ledger event without rewriting the plan.
+  const repair = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], repair.io), 0);
+  assert.match(repair.output().stdout, /draft → ready \(replay\)/);
+  assert.match(repair.output().stdout, /estado inalterado/);
+  assert.equal(await transitionedEvents(), 1);
+  assert.equal(await readFile(planFile, 'utf8'), bytesAfterCrash);
+
+  // Repeating again dedupes: one event only, plan bytes and timestamps untouched.
+  const repeat = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], repeat.io), 0);
+  assert.equal(await transitionedEvents(), 1);
+  assert.equal(await readFile(planFile, 'utf8'), bytesAfterCrash);
+
+  // queue and cancel follow the same contract.
+  const queueTransition = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queueTransition.io), 0);
+  const queuedBytes = await readFile(planFile, 'utf8');
+  const queued = await readPlan();
+  assert.deepEqual(queued.last_transition, { from: 'ready', to: 'queued', at: queued.updated_at });
+  const queueReplay = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queueReplay.io), 0);
+  assert.match(queueReplay.output().stdout, /ready → queued \(replay\)/);
+  assert.equal(await transitionedEvents(), 2);
+  assert.equal(await readFile(planFile, 'utf8'), queuedBytes);
+
+  const cancelTransition = capture(root, env);
+  assert.equal(await runCli(['task', 'cancel', taskId], cancelTransition.io), 0);
+  assert.match(cancelTransition.output().stdout, /queued → cancelled\./);
+  const cancelledBytes = await readFile(planFile, 'utf8');
+  const cancelledReplay = capture(root, env);
+  assert.equal(await runCli(['task', 'cancel', taskId], cancelledReplay.io), 0);
+  assert.match(cancelledReplay.output().stdout, /queued → cancelled \(replay\)/);
+  assert.equal(await transitionedEvents(), 3);
+  assert.equal(await readFile(planFile, 'utf8'), cancelledBytes);
+
+  // Ledger stays verifiable, keyed on task/status/updated_at and metadata-only.
+  const records = (await readFile(ledgerPath, 'utf8')).split('\n').filter(Boolean)
+    .map((line) => JSON.parse(line) as {
+      event: { event_type: string; correlation_id: string; idempotency_key: string; payload: Record<string, string | number> };
+    })
+    .filter((record) => record.event.event_type === 'task.lifecycle.transitioned' && record.event.correlation_id === taskId);
+  assert.deepEqual(records.map((record) => ({ key: record.event.idempotency_key, payload: record.event.payload })), [
+    {
+      key: 'task-transition:' + taskId + ':ready:' + crashed.updated_at,
+      payload: { previous_status: 'draft', next_status: 'ready', dependency_count: 0 },
+    },
+    {
+      key: 'task-transition:' + taskId + ':queued:' + queued.updated_at,
+      payload: { previous_status: 'ready', next_status: 'queued', dependency_count: 0 },
+    },
+    {
+      key: 'task-transition:' + taskId + ':cancelled:' + (await readPlan()).updated_at,
+      payload: { previous_status: 'queued', next_status: 'cancelled', dependency_count: 0 },
+    },
+  ]);
+  const ledger = await readFile(ledgerPath, 'utf8');
+  assert.equal(ledger.includes('Private replay objective'), false);
+  assert.equal(ledger.includes('Replay accepted'), false);
+  const verify = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0);
+  assert.match(verify.output().stdout, /Integridade OK: \d+ evento\(s\) verificado\(s\)\./);
+});
+test('task transitions accept legacy replay without writing or inventing ledger events', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private legacy objective', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Legacy accepted',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  const legacy = JSON.parse(await readFile(planFile, 'utf8')) as Record<string, unknown>;
+  legacy.status = 'queued';
+  legacy.updated_at = '2026-01-01T00:00:00.000Z';
+  await writeFile(planFile, JSON.stringify(legacy, null, 2) + '\n');
+  const legacyBytes = await readFile(planFile, 'utf8');
+
+  const replay = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], replay.io), 0);
+  assert.match(replay.output().stdout, /já está queued \(replay legado\)/);
+  assert.match(replay.output().stdout, /estado inalterado/);
+  assert.match(replay.output().stdout, /auditoria histórica não é reconstruída/);
+  assert.equal(await readFile(planFile, 'utf8'), legacyBytes);
+
+  const different = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], different.io), 1);
+  assert.match(different.output().stderr, /Transição não permitida/);
+  assert.equal(await readFile(planFile, 'utf8'), legacyBytes);
+
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  const invented = ledger.split('\n')
+    .filter((line) => line.includes('task.lifecycle.transitioned') && line.includes(taskId));
+  assert.equal(invented.length, 0);
+});
+test('malformed last_transition fails closed and never authorizes replay', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private malformed objective', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Malformed accepted',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  await transitionTask(join(root, '.gubern'), taskId, 'ready');
+  const corrupt = async (mutate: (meta: Record<string, unknown>) => void) => {
+    const parsed = JSON.parse(await readFile(planFile, 'utf8')) as { last_transition: Record<string, unknown> };
+    const meta = { ...parsed.last_transition };
+    mutate(meta);
+    parsed.last_transition = meta;
+    await writeFile(planFile, JSON.stringify(parsed, null, 2) + '\n');
+  };
+  await corrupt((meta) => { meta.to = 'queued'; });
+  const mismatch = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], mismatch.io), 1);
+  assert.match(mismatch.output().stderr, /metadado de transição inconsistente/);
+  await corrupt((meta) => { meta.to = 'ready'; meta.actor = 'someone'; });
+  const extra = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], extra.io), 1);
+  assert.match(extra.output().stderr, /metadado de transição inconsistente/);
+  await corrupt((meta) => { delete meta.actor; meta.at = '2020-01-01T00:00:00.000Z'; });
+  const forged = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], forged.io), 1);
+  assert.match(forged.output().stderr, /metadado de transição inconsistente/);
+  const show = capture(root, env);
+  assert.equal(await runCli(['task', 'show', taskId], show.io), 1);
+  assert.match(show.output().stderr, /metadado de transição inconsistente/);
 });
 
 test('task list validates the dependency graph and rejects cycles', async (t) => {

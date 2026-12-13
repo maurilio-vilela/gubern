@@ -88,8 +88,10 @@ Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `
 `review history`) são somente leitura; workers de provider, gateway autenticado e dispatch
 durável seguem pendentes.
 
-Use o backlog como fonte de seleção, não esta lista como autorização. Candidatos que seguem
-dependentes de desenho e validação incluem GUB-005 (retomada/idempotência), GUB-008 (runtime
-de provider após spike de autenticação e egress), GUB-013 (gateway de autorização) e GUB-016
-(control plane remoto). Não introduza execução remota, integração ou mudança de lifecycle
-antes de revisar as ADRs e os limites de autoridade aplicáveis.
+Use o backlog como fonte de seleção, não esta lista como autorização. A idempotência local de
+transições de tarefas está implementada (ADR-0025), mas a retomada geral não: GUB-005 segue
+aberto para retomada durable de dispatch/workers. Candidatos que seguem dependentes de desenho
+e validação incluem GUB-005 (retomada durable), GUB-008 (runtime de provider após spike de
+autenticação e egress), GUB-013 (gateway de autorização) e GUB-016 (control plane remoto). Não
+introduza execução remota, integração ou mudança de lifecycle antes de revisar as ADRs e os
+limites de autoridade aplicáveis.

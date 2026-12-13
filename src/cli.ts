@@ -1685,19 +1685,30 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     const taskId = args.positionals[1]!;
     const nextStatus = operation === 'ready' ? 'ready' : operation === 'queue' ? 'queued' : 'cancelled';
     const transition = await transitionTask(project.stateDirectory, taskId, nextStatus);
-    await recordLocalEvent(project, {
-      event_type: 'task.lifecycle.transitioned',
-      workspace_id: transition.current.workspace_id,
-      correlation_id: taskId,
-      idempotency_key: 'task-transition:' + taskId + ':' + transition.current.status + ':' + transition.current.updated_at,
-      payload: {
-        previous_status: transition.previous.status,
-        next_status: transition.current.status,
-        dependency_count: transition.current.dependencies.length,
-      },
-    }, io);
-    io.stdout('Tarefa ' + taskId + ': ' + transition.previous.status + ' → ' + transition.current.status + '.\n');
-    if (transition.current.status === 'queued') {
+    const current = transition.current;
+    if (transition.replay === 'legacy') {
+      io.stdout('Tarefa ' + taskId + ': já está ' + current.status + ' (replay legado); estado inalterado.\n');
+      io.stdout('Plano anterior a este controle não registra a transição original; auditoria histórica não é reconstruída.\n');
+    } else {
+      await recordLocalEvent(project, {
+        event_type: 'task.lifecycle.transitioned',
+        workspace_id: current.workspace_id,
+        correlation_id: taskId,
+        idempotency_key: 'task-transition:' + taskId + ':' + current.status + ':' + current.updated_at,
+        payload: {
+          previous_status: transition.replay_from,
+          next_status: current.status,
+          dependency_count: current.dependencies.length,
+        },
+      }, io);
+      if (transition.replay === 'idempotent') {
+        io.stdout('Tarefa ' + taskId + ': ' + transition.replay_from + ' → ' + current.status
+          + ' (replay); estado inalterado; evento reenviado ao ledger com a mesma idempotency key.\n');
+      } else {
+        io.stdout('Tarefa ' + taskId + ': ' + transition.replay_from + ' → ' + current.status + '.\n');
+      }
+    }
+    if (current.status === 'queued') {
       const queue = await getSchedulerQueue(project.stateDirectory);
       const item = queue.find((entry) => entry.task_id === taskId);
       if (item && !item.eligible) {

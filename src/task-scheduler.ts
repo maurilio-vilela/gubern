@@ -5,11 +5,19 @@ import { syncDirectory } from './durable-fs.js';
 
 export type TaskStatus = 'draft' | 'ready' | 'queued' | 'running' | 'waiting_approval' | 'completed' | 'failed' | 'cancelled';
 
+export interface TaskLastTransition {
+  readonly from: TaskStatus;
+  readonly to: TaskStatus;
+  readonly at: string;
+}
+
 export interface TaskPlan extends Record<string, unknown> {
   task_id: string;
   workspace_id: string;
   status: TaskStatus;
   dependencies: string[];
+  updated_at?: string;
+  last_transition?: TaskLastTransition;
 }
 
 export interface ScheduledTask {
@@ -25,6 +33,11 @@ const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0
 const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const STATUSES = new Set<TaskStatus>(['draft', 'ready', 'queued', 'running', 'waiting_approval', 'completed', 'failed', 'cancelled']);
 const MAX_PLAN_BYTES = 1024 * 1024;
+const ALLOWED_TRANSITIONS = new Set<string>(['draft>ready', 'ready>queued', 'draft>cancelled', 'ready>cancelled', 'queued>cancelled']);
+
+function isAllowedTransition(from: TaskStatus, to: TaskStatus): boolean {
+  return ALLOWED_TRANSITIONS.has(from + '>' + to);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -71,7 +84,23 @@ function validatePlan(value: unknown, expectedId?: string): TaskPlan {
   if (value.created_at !== undefined && (typeof value.created_at !== 'string' || !Number.isFinite(Date.parse(value.created_at)))) {
     throw new Error('Plano inválido: created_at não é um timestamp válido.');
   }
+  if (value.last_transition !== undefined) validateLastTransition(value);
   return value as unknown as TaskPlan;
+}
+
+function validateLastTransition(plan: Record<string, unknown>): void {
+  const meta = plan.last_transition;
+  const keys = isRecord(meta) ? Object.keys(meta).sort() : [];
+  if (keys.length !== 3 || keys[0] !== 'at' || keys[1] !== 'from' || keys[2] !== 'to'
+    || !isRecord(meta)
+    || typeof meta.from !== 'string' || !STATUSES.has(meta.from as TaskStatus)
+    || typeof meta.to !== 'string' || !STATUSES.has(meta.to as TaskStatus)
+    || typeof meta.at !== 'string' || !Number.isFinite(Date.parse(meta.at))
+    || meta.to !== plan.status
+    || typeof plan.updated_at !== 'string' || meta.at !== plan.updated_at
+    || !isAllowedTransition(meta.from as TaskStatus, meta.to as TaskStatus)) {
+    throw new Error('Plano inválido: metadado de transição inconsistente.');
+  }
 }
 
 async function readPlanFile(directory: string, taskId: string): Promise<TaskPlan> {
@@ -187,11 +216,20 @@ async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<vo
   }
 }
 
+export type TransitionReplay = 'none' | 'idempotent' | 'legacy';
+
+export interface TransitionResult {
+  readonly previous: TaskPlan;
+  readonly current: TaskPlan;
+  readonly replay: TransitionReplay;
+  readonly replay_from: TaskStatus;
+}
+
 export async function transitionTask(
   stateDirectory: string,
   taskId: string,
   nextStatus: 'ready' | 'queued' | 'cancelled',
-): Promise<{ readonly previous: TaskPlan; readonly current: TaskPlan }> {
+): Promise<TransitionResult> {
   validateTaskId(taskId);
   const directory = await getPlansDirectory(stateDirectory);
   const lockPath = join(directory, '.' + taskId + '.lock');
@@ -207,12 +245,15 @@ export async function transitionTask(
 
   try {
     const previous = await readPlanFile(directory, taskId);
-    const allowed = previous.status === 'draft'
-      ? nextStatus === 'ready' || nextStatus === 'cancelled'
-      : previous.status === 'ready'
-        ? nextStatus === 'queued' || nextStatus === 'cancelled'
-        : previous.status === 'queued' && nextStatus === 'cancelled';
-    if (!allowed) throw new Error('Transição não permitida: ' + previous.status + ' → ' + nextStatus + '.');
+    if (previous.status === nextStatus) {
+      const meta = previous.last_transition;
+      return meta
+        ? { previous, current: previous, replay: 'idempotent', replay_from: meta.from }
+        : { previous, current: previous, replay: 'legacy', replay_from: nextStatus };
+    }
+    if (!isAllowedTransition(previous.status, nextStatus)) {
+      throw new Error('Transição não permitida: ' + previous.status + ' → ' + nextStatus + '.');
+    }
 
     if (nextStatus === 'ready') {
       if (typeof previous.objective !== 'string' || !previous.objective.trim()
@@ -224,9 +265,15 @@ export async function transitionTask(
       validateDependencyGraph(plans);
     }
 
-    const current = { ...previous, status: nextStatus, updated_at: new Date().toISOString() } as TaskPlan;
+    const updatedAt = new Date().toISOString();
+    const current = {
+      ...previous,
+      status: nextStatus,
+      updated_at: updatedAt,
+      last_transition: { from: previous.status, to: nextStatus, at: updatedAt },
+    } as TaskPlan;
     await savePlanAtomically(directory, current);
-    return { previous, current };
+    return { previous, current, replay: 'none', replay_from: previous.status };
   } finally {
     if (lock) await lock.close().catch(() => undefined);
     await rm(lockPath, { force: true }).catch(() => undefined);
