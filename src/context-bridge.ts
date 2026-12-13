@@ -1,6 +1,22 @@
+import { constants as fsConstants } from 'node:fs';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
+import { parse } from 'yaml';
+
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_METRICS = 128;
 const MAX_CAPABILITIES = 64;
+const MAX_PUBLICATION_BYTES = 256 * 1024;
+
+export interface PublishedCapabilities {
+  readonly version: 1;
+  readonly workspace_id: string;
+  readonly published_at: string;
+  readonly source_system: string;
+  readonly source_updated_at: string;
+  readonly classification: 'public' | 'internal';
+  readonly capabilities: readonly string[];
+}
 
 export interface PublishedMetric {
   readonly id: string;
@@ -99,4 +115,73 @@ export function parsePublishedProjectContext(value: unknown): PublishedProjectCo
     capabilities: [...value.capabilities] as string[],
     metrics,
   };
+}
+
+export function parsePublishedCapabilities(value: unknown, expectedWorkspaceId?: string): PublishedCapabilities {
+  if (!isRecord(value)) throw new Error('Pacote de capabilities precisa ser um objeto.');
+  assertKeys(value,
+    ['version', 'workspace_id', 'published_at', 'source_system', 'source_updated_at', 'classification', 'capabilities'],
+    [], 'Pacote de capabilities');
+  if (value.version !== 1 || typeof value.workspace_id !== 'string' || !ID.test(value.workspace_id)
+    || (expectedWorkspaceId !== undefined && value.workspace_id !== expectedWorkspaceId)
+    || typeof value.source_system !== 'string' || !ID.test(value.source_system)
+    || !isTimestamp(value.published_at) || !isTimestamp(value.source_updated_at)
+    || !['public', 'internal'].includes(String(value.classification))) {
+    throw new Error('Identidade, proveniência, horário ou classificação inválida no pacote de capabilities.');
+  }
+  if (!Array.isArray(value.capabilities) || value.capabilities.length > MAX_CAPABILITIES
+    || value.capabilities.some((item) => typeof item !== 'string' || !ID.test(item))
+    || new Set(value.capabilities).size !== value.capabilities.length) {
+    throw new Error('Capabilities inválidas ou duplicadas.');
+  }
+  return {
+    version: 1,
+    workspace_id: value.workspace_id,
+    published_at: value.published_at,
+    source_system: value.source_system,
+    source_updated_at: value.source_updated_at,
+    classification: value.classification as PublishedCapabilities['classification'],
+    capabilities: [...value.capabilities] as string[],
+  };
+}
+
+export async function readPublishedCapabilities(workspaceRoot: string, expectedWorkspaceId: string): Promise<PublishedCapabilities> {
+  const root = await realpath(workspaceRoot);
+  const stateDirectory = join(root, '.gubern');
+  const stateInfo = await lstat(stateDirectory);
+  if (!stateInfo.isDirectory() || stateInfo.isSymbolicLink() || (stateInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório local do workspace inválido para publicação.');
+  }
+  const publicationDirectory = join(root, '.gubern', 'bridge');
+  const directoryInfo = await lstat(publicationDirectory);
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório de publicação do Context Bridge inválido.');
+  }
+  const directoryReal = await realpath(publicationDirectory);
+  const directoryRelative = relative(root, directoryReal);
+  if (directoryRelative === '..' || directoryRelative.startsWith('..' + sep)) {
+    throw new Error('Diretório de publicação resolve para fora do workspace.');
+  }
+  const path = join(directoryReal, 'capabilities.json');
+  const before = await lstat(path);
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
+    || before.size > MAX_PUBLICATION_BYTES || (before.mode & 0o077) !== 0) {
+    throw new Error('Pacote de capabilities inválido; use arquivo regular privado de até 256 KiB.');
+  }
+  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino
+      || opened.nlink !== 1 || opened.size > MAX_PUBLICATION_BYTES || (opened.mode & 0o077) !== 0) {
+      throw new Error('Pacote de capabilities mudou durante a leitura.');
+    }
+    let value: unknown;
+    try {
+      const content = await handle.readFile('utf8');
+      JSON.parse(content);
+      value = parse(content, { uniqueKeys: true });
+    }
+    catch { throw new Error('JSON/YAML inválido no pacote de capabilities.'); }
+    return parsePublishedCapabilities(value, expectedWorkspaceId);
+  } finally { await handle.close(); }
 }

@@ -64,6 +64,7 @@ estão suportadas pelo backend.
 
 ## Fase 6 — Office Foundation
 - [x] Contrato local validado para publicação de capabilities e métricas agregadas; consumo autenticado entre workspaces permanece pendente.
+- [x] Leitura local de capabilities por grant exato e fail-closed; gateway autenticado e dados agregados seguem pendentes.
 - CEO virtual como interface executiva conversacional.
 - Gestores de departamento e líderes de projeto como agentes delegados.
 - Três frentes de negócio separadas: Mundo das Dunas, Dialogix SaaS e FIRMVS SaaS.

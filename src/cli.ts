@@ -12,6 +12,8 @@ import { loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
+import { authorizeContextBridgeRead, loadContextBridgeAccess } from './context-bridge-access.js';
+import { readPublishedCapabilities } from './context-bridge.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
@@ -75,6 +77,7 @@ const HELP = [
   '  connector validate      Validate the private local connector catalog',
   '  route list              List logical model routes without candidate IDs',
   '  route validate          Validate routing policy metadata; does not dispatch',
+  '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -101,6 +104,7 @@ const HELP = [
   '  gubern ledger list --limit 20',
   '  gubern ledger summary --workspace firmvs',
   '  gubern ledger freshness --stale-after 3600',
+  '  gubern bridge capabilities dialogix --workspace mundo-das-dunas',
   '  gubern ledger verify',
   '  gubern worktree create task_<uuid>',
   '  gubern worktree list',
@@ -368,6 +372,9 @@ async function initialize(directory: string, io: CliIO): Promise<void> {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const connectorsPath = join(stateDir, 'connectors.yaml');
   try { await writeFile(connectorsPath, 'version: 1\nconnectors: []\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  const bridgeAccessPath = join(stateDir, 'bridge-access.yaml');
+  try { await writeFile(bridgeAccessPath, 'version: 1\ngrants: []\n', { flag: 'wx', mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const routingPath = join(root, 'config', 'model-routing.yaml');
   const routingText = [
@@ -1204,6 +1211,47 @@ async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout('Candidate IDs são omitidos; nenhum provider é selecionado ou invocado.\n');
 }
 
+async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals[0] !== 'capabilities' || args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern bridge capabilities <producer> --workspace <consumer>.');
+  }
+  const consumerId = option(args, 'workspace');
+  if (!consumerId) throw new GubernError('Informe --workspace com o workspace consumidor.');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const workspaces = await loadWorkspaces(project);
+  const consumer = workspaces.find((workspace) => workspace.id === consumerId && workspace.enabled);
+  const producer = workspaces.find((workspace) => workspace.id === args.positionals[1] && workspace.enabled);
+  if (!consumer || !producer) throw new GubernError('Acesso ao pacote de capabilities negado.');
+  const grants = await loadContextBridgeAccess(project.stateDirectory);
+  try { authorizeContextBridgeRead(grants, consumer.id, producer.id); }
+  catch { throw new GubernError('Acesso ao pacote de capabilities negado.'); }
+  const producerRoot = await resolveWorkspace(producer, io.env);
+  const published = await readPublishedCapabilities(producerRoot, producer.id);
+  await ensureStateInsideProject(project);
+  await appendLedgerEvent(project.stateDirectory, {
+    event_type: 'contextbridge.capabilities.read',
+    workspace_id: consumer.id,
+    payload: {
+      producer_workspace_id: producer.id,
+      capability_count: published.capabilities.length,
+      classification: published.classification,
+      source_system: published.source_system,
+      source_updated_at: published.source_updated_at,
+      publication_time: published.published_at,
+    },
+  });
+  io.stdout(JSON.stringify({
+    consumer_workspace_id: consumer.id,
+    producer_workspace_id: producer.id,
+    published_at: published.published_at,
+    source_system: published.source_system,
+    source_updated_at: published.source_updated_at,
+    classification: published.classification,
+    capabilities: published.capabilities,
+  }, null, 2) + '\n');
+}
+
 async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
@@ -1725,6 +1773,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
+    if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');

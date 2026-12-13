@@ -21,7 +21,7 @@ critérios de aceite e revisão de segurança.
 | GUB-012 | Connector Manager | [x] catálogo local metadata-only com isolamento de workspace/autoridade; OAuth/MCP/API, grants, vault, health e revogação permanecem pendentes | definições propostas validadas sem conexão ou acesso externo |
 | GUB-013 | Authorization gateway | separação Tenant/Master/GUBERN Owner e confirmação humana | testes de negação cruzada passam |
 | GUB-014 | Model router and budget | [x] perfis lógicos e regras locais validadas sem dispatch; capability resolution, quota, reserva e teto efetivos continuam pendentes | policy local validada; nenhum provider/model ID selecionado |
-| GUB-015 | Office Context Bridge | [parcial] contrato local estrito para pacotes de capacidades/métricas agregadas; entrega, consumo e work requests entre workspaces pendentes de gateway e grants | formato validado sem leitura cruzada ou concessão de acesso |
+| GUB-015 | Office Context Bridge | [parcial] contrato e leitura local allowlist de capabilities publicadas; gateway multiusuário, métricas, briefs e work requests seguem pendentes | leitura somente após grant exato por workspace, negação por padrão e trilha metadata-only |
 | GUB-016 | Remote worker/control plane | worker enrollment, lease, heartbeat e reconnect | tarefa distribuída retoma com segurança |
 | GUB-017 | Observability and audit | [parcial] Event Ledger encadeado, resumo payload-free e proveniência/frescor local de snapshots; tracing distribuído e produtores externos permanecem pendentes | atividade local consultável sem payload; fontes só indicam frescor após produtor autenticado e autorizado |
 | GUB-018 | Office CEO | CEO conversacional, briefings, delegação e coordenação de gestores | owner pergunta e delega através de um único ponto |
