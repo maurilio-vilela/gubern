@@ -11,7 +11,7 @@ critérios de aceite e revisão de segurança.
 | GUB-025 | Dual SaaS commercial operations | separar operação comercial Dialogix SaaS e FIRMVS SaaS dos workspaces técnicos dos produtos | funis, clientes, receitas, metas e agentes comerciais segregados por produto |
 | GUB-003 | Task envelope | schemas, constraints, acceptance criteria, dependencies | plano validado e versionado |
 | GUB-004 | Planner | decomposição, dependências, risco e proposta de runtime | DAG legível e revisável antes do dispatch |
-| GUB-005 | Durable execution state | estados, transições, cancelamento, retomada e idempotência | run consistente após restart |
+| GUB-005 | Durable execution state | [parcial] idempotência local de transições implementada: replay de ready/queue/cancel com reparo do evento no ledger (ADR-0025); retomada durable de dispatch/workers continua pendente | replay local consistente; run consistente após restart aguarda dispatch durável |
 | GUB-006 | Git worktree manager | criar/listar/remover worktrees por plano; branches gerenciadas; remoção bloqueada se dirty | cada tarefa de escrita possui checkout isolado e rastreável |
 | GUB-007 | Runtime adapter contract | start, events, status, cancel, usage e artifacts | contrato `gubern.runtime.v1` e adapter local NDJSON com testes de lifecycle |
 | GUB-008 | First supported vendor runtime | bridge/provider específico após spike de compatibilidade, auth e política de egress | tarefa de teste conclui por runtime suportado sem expor credenciais |

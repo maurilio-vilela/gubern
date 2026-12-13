@@ -30,6 +30,12 @@ A CLI não permite simular estados de execução, aprovação, sucesso ou falha.
 são definidos para compatibilidade do contrato e só poderão ser escritos por componentes
 de runtime/gateway autorizados em fatias futuras. Estados finais não podem ser reabertos
 pela CLI atual.
+Repetir o comando com a tarefa já no estado alvo é replay idempotente (ADR-0025), não erro.
+Com `last_transition` válida correspondente ao estado atual, o plano não é regravado, nenhum
+timestamp muda e o evento do ledger é reenviado com a mesma idempotency key — o ledger
+deduplica o evento existente ou preenche o evento ausente da janela entre a gravação do plano
+e o append. Planos legados sem `last_transition` aceitam a repetição sem escrita e sem
+inventar evento; auditoria histórica não é reconstruída.
 
 ## Dependências e integridade do DAG
 
@@ -67,6 +73,11 @@ O Event Ledger registra apenas workspace, correlation/idempotency IDs, estado an
 seguinte e quantidade de dependências. Objetivo, critérios de aceite, contexto e conteúdo
 do plano não são copiados para o ledger. Arquivo de estado e Event Ledger são dois recursos
 locais: cada escrita é atômica isoladamente, mas ainda não existe transação ACID entre eles.
+Cada transição real grava atomicamente no plano `updated_at` e o metadado estrito
+`last_transition` (`from`, `to`, `at`, com `at === updated_at`). A leitura valida esse
+metadado de forma fail-closed: campos exatos, estados e timestamps válidos, `to` igual ao
+estado atual e apenas os pares permitidos; metadado malformado bloqueia a leitura até correção
+manual e nunca autoriza replay (ADR-0025).
 
 ## Comandos
 
@@ -87,3 +98,5 @@ gubern task scheduler
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.
 - Eventos são metadata-only e não incluem objetivos ou critérios.
+- Repetir ready/queue/cancel no estado alvo é replay idempotente e repara evento ausente no
+  ledger sem duplicar nem alterar timestamps do plano (ADR-0025).
