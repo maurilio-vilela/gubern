@@ -85,7 +85,9 @@ OAuth: verifique documentação oficial e a versão instalada.
 O core local já cobre planejamento, lifecycle de tarefas, worktrees, runner sandboxed, adapter
 de runtime, gates, relatórios, revisão independente, catálogos locais, Context Bridge local e
 Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `gate checks`,
-`review history`) são somente leitura; workers de provider, gateway autenticado e dispatch
+`review history`) são somente leitura; `runtime list` também exibe o uso reportado pelo worker
+quando o registro tem métricas, como dado persistido e estimativa, sem billing manager nem
+verificação de custo. Workers de provider, gateway autenticado e dispatch
 durável seguem pendentes. O Context Bridge lê capabilities e métricas agregadas locais somente
 com grants exatos e separados por workspace/permissão; isso não é um gateway autenticado.
 

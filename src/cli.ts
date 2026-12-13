@@ -1498,8 +1498,14 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     const { rows: records, matching } = selectHistory(all, filters);
     if (records.length === 0) { io.stdout('Nenhuma Runtime Session registrada.\n'); return; }
     io.stdout('SESSION                              TASK                              WORKSPACE       STATUS          STARTED\n');
-    for (const record of records) io.stdout(record.session_id.padEnd(37) + record.task_id.padEnd(34)
-      + record.workspace_id.padEnd(16) + record.status.padEnd(16) + record.started_at + '\n');
+    for (const record of records) {
+      io.stdout(record.session_id.padEnd(37) + record.task_id.padEnd(34)
+        + record.workspace_id.padEnd(16) + record.status.padEnd(16) + record.started_at + '\n');
+      const usage = (['input_tokens', 'output_tokens', 'estimated_cost', 'currency', 'runtime_seconds'] as const)
+        .filter((key) => record[key] !== undefined)
+        .map((key) => key + '=' + record[key]);
+      if (usage.length > 0) io.stdout('  Uso reportado pelo worker: ' + usage.join(' | ') + '\n');
+    }
     if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' sessões correspondentes.\n');
     io.stdout('Sessões não finais podem ter sido interrompidas; nenhuma recuperação automática é executada.\n');
     return;

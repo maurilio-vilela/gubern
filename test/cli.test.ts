@@ -151,10 +151,12 @@ test('doctor and recovery plan inspect local execution state without modifying i
   const runner = await jsonDir('runs');
   const gates = await jsonDir('gate-checks');
   const reviews = await jsonDir('reviews');
+  const usage = { input_tokens: 10, output_tokens: 20, estimated_cost: 0.25, currency: 'USD', runtime_seconds: 3 };
   for (const [id, task, status] of [[runtimeA, taskA, 'running'], [runtimeB, taskB, 'succeeded']] as const) {
     await put(runtime, id, {
       schema_version: 1, protocol: 'gubern.runtime.v1', session_id: id, task_id: task,
       workspace_id: 'firmvs', profile_id: 'worker', command_sha256: 'a'.repeat(64), status, started_at: started,
+      ...(id === runtimeA ? usage : {}),
     });
   }
   for (const [id, task, status] of [[runA, taskA, 'running'], [runB, taskB, 'completed']] as const) {
@@ -198,6 +200,19 @@ test('doctor and recovery plan inspect local execution state without modifying i
     assert.match(result.output().stdout, new RegExp(included));
     assert.doesNotMatch(result.output().stdout, new RegExp(excluded));
   }
+
+  const usageList = capture(root);
+  assert.equal(await runCli(['runtime', 'list', '--task', taskA, '--status', 'running'], usageList.io), 0);
+  assert.match(usageList.output().stdout, new RegExp(runtimeA));
+  assert.match(usageList.output().stdout,
+    /Uso reportado pelo worker: input_tokens=10 \| output_tokens=20 \| estimated_cost=0\.25 \| currency=USD \| runtime_seconds=3/);
+  assert.doesNotMatch(usageList.output().stdout, new RegExp(runtimeB));
+
+  const noUsage = capture(root);
+  assert.equal(await runCli(['runtime', 'list', '--task', taskB, '--status', 'succeeded'], noUsage.io), 0);
+  assert.match(noUsage.output().stdout, new RegExp(runtimeB));
+  assert.doesNotMatch(noUsage.output().stdout, /Uso reportado pelo worker/);
+  assert.doesNotMatch(noUsage.output().stdout, /input_tokens|estimated_cost|currency=|runtime_seconds=/);
 
   const doctor = capture(root);
   assert.equal(await runCli(['doctor'], doctor.io), 0);
