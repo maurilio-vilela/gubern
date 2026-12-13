@@ -2,6 +2,8 @@
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for the verified local development commands and
 [project management](docs/25-project-management.md) for roadmap, backlog and task sequencing.
+For a clean session in another CLI or agent, follow the tool-neutral
+[agent handoff](docs/34-agent-handoff.md); repository policy must not depend on ignored local files.
 
 ## Mission
 Build a reliable engineering execution control plane. Do not reduce the product to a

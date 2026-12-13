@@ -128,6 +128,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Logical model routing catalog](docs/29-logical-model-routing-catalog.md)
 - [Project management](docs/25-project-management.md)
 - [Contribution guide](CONTRIBUTING.md)
+- [Cross-tool agent handoff](docs/34-agent-handoff.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
