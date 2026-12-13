@@ -287,6 +287,17 @@ test('ledger records safe plan metadata, lists events and detects tampering', as
   const list = capture(root);
   assert.equal(await runCli(['ledger', 'list', '--limit', '1'], list.io), 0);
   assert.ok(list.output().stdout.includes('task.plan.created'));
+  const summary = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--workspace', 'firmvs'], summary.io), 0);
+  const summaryOutput = summary.output().stdout;
+  assert.match(summaryOutput, /"total_events": 1/);
+  assert.match(summaryOutput, /"task\.plan\.created": 1/);
+  assert.match(summaryOutput, /"workspace_id": "firmvs"/);
+  assert.equal(summaryOutput.includes('records'), false);
+  assert.equal(summaryOutput.includes('risk_level'), false);
+  const invalidSummary = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--workspace', 'unknown'], invalidSummary.io), 1);
+  assert.match(invalidSummary.output().stderr, /não consta no registry/);
   const verify = capture(root);
   assert.equal(await runCli(['ledger', 'verify'], verify.io), 0);
   assert.match(verify.output().stdout, /Integridade OK: 1 evento/);
