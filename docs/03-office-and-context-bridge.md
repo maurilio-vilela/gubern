@@ -274,6 +274,11 @@ Os resumos publicados devem incluir origem, workspace, data de atualização, cl
 e escopo. Dados identificáveis de clientes, conversas, contatos, dados financeiros
 sensíveis, chaves, tokens e segredos não são compartilhados por padrão.
 
+O primeiro contrato local versionado, para capabilities e métricas numéricas agregadas,
+está em [`docs/32-context-bridge-publication-contract.md`](32-context-bridge-publication-contract.md).
+Seu schema e parser validam formato e limites; não implementam publicação, leitura cruzada,
+autorização, audiência ou entrega pelo Office.
+
 ### Fronteiras de autoridade
 
 - CEO/Office Owner pode coordenar e consultar somente os dados e capacidades explicitamente
