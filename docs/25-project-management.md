@@ -13,7 +13,7 @@ incremento que altera status, dependências ou critérios de aceite.
 
 ## Status atual
 
-**Fase:** P4 — gates, revisão, verificação local de skills e catálogo proposto de conectores.
+**Fase:** P4 — gates, revisão, verificação local de skills, catálogo proposto de conectores e profiles lógicos de roteamento.
 
 | Fatia | Estado | Evidência |
 |---|---|---|
@@ -22,6 +22,7 @@ incremento que altera status, dependências ou critérios de aceite.
 | GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados |
 | GUB-011 registry de skills | Metadata e verificação local implementados | `gubern skill list/validate/verify`, pin, hash comparado ao diretório canônico e escopo por workspace |
 | GUB-012 Connector Manager | Catálogo local proposto implementado | `gubern connector list/validate`, metadados por workspace sem autenticação ou grants |
+| GUB-014 Model Router | Catálogo lógico local implementado | `gubern route list/validate`, regras e capabilities sem candidates selecionados ou dispatch |
 | Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |
 | Worker de provider | Pendente | Requer spike de compatibilidade, autenticação suportada e egress mediado |
 

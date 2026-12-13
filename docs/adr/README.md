@@ -18,3 +18,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0014 — Protocolo local de revisão independente](ADR-0014-local-independent-review-protocol.md)
 - [ADR-0015 — Registry local de metadados de skills](ADR-0015-local-skill-metadata-registry.md)
 - [ADR-0016 — Catálogo local metadata-only de conectores](ADR-0016-local-connector-metadata-catalog.md)
+- [ADR-0017 — Catálogo local de perfis lógicos de roteamento](ADR-0017-local-logical-routing-catalog.md)
