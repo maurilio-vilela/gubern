@@ -14,6 +14,7 @@ import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { authorizeContextBridgeRead, loadContextBridgeAccess } from './context-bridge-access.js';
 import { readPublishedCapabilities } from './context-bridge.js';
+import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
@@ -87,6 +88,7 @@ const HELP = [
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  runtime list             List recent Runtime Session metadata',
+  '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -99,7 +101,9 @@ const HELP = [
   '  --depends-on <task-id>  Task dependency (repeatable; same workspace only)',
   '  --profile <id>          Fixed local profile (runner/runtime run only)',
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
-  '  --limit <number>        Maximum events returned by ledger list (default: 20; max: 200)',
+  '  --limit <number>        Max rows: histories default 200, ledger default 20 (max: 200)',
+  '  --task <task-id>        Filter runtime/runner/gate/review histories by task ID',
+  '  --status <status>       Filter those histories by exact domain status',
   '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
@@ -113,7 +117,7 @@ const HELP = [
   '  gubern ledger freshness --stale-after 3600',
   '  gubern bridge capabilities dialogix --workspace mundo-das-dunas',
   '  gubern ledger verify',
-  '  gubern worktree create task_<uuid>',
+  '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list',
   '  gubern task list',
   '  gubern task scheduler',
@@ -127,6 +131,8 @@ const HELP = [
   '  gubern review history',
   '  gubern runtime status <session-id>',
   '  gubern runtime list',
+  '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
+  '  gubern recovery plan',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
@@ -170,6 +176,7 @@ interface ParsedArgs {
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
+  'task', 'status',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -212,6 +219,34 @@ function parseNumber(value: string | undefined, fallback: number, name: string):
   const number = Number(value);
   if (!Number.isFinite(number)) throw new GubernError('--' + name + ' precisa ser numérico.');
   return number;
+}
+interface HistoryFilters {
+  readonly task_id?: string;
+  readonly status?: string;
+  readonly limit: number;
+}
+function parseHistoryFilters(args: ParsedArgs, statuses: readonly string[], command: string): HistoryFilters {
+  for (const key of args.options.keys()) {
+    if (!['config', 'task', 'status', 'limit'].includes(key)) throw new GubernError(command + ' aceita somente --config, --task, --status e --limit.');
+  }
+  const taskId = option(args, 'task');
+  if (taskId !== undefined && !/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
+    throw new GubernError('--task precisa ser um Task ID válido.');
+  }
+  const status = option(args, 'status');
+  if (status !== undefined && !statuses.includes(status)) {
+    throw new GubernError('--status inválido para ' + command + ': ' + statuses.join(', ') + '.');
+  }
+  const limit = parseNumber(option(args, 'limit'), 200, 'limit');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new GubernError('--limit precisa ser inteiro entre 1 e 200.');
+  return { ...(taskId ? { task_id: taskId } : {}), ...(status ? { status } : {}), limit };
+}
+function selectHistory<T extends { readonly task_id: string; readonly status: string }>(
+  records: readonly T[], filters: HistoryFilters,
+): { readonly rows: readonly T[]; readonly matching: number } {
+  const selected = records.filter((record) => (!filters.task_id || record.task_id === filters.task_id)
+    && (!filters.status || record.status === filters.status));
+  return { rows: selected.slice(0, filters.limit), matching: selected.length };
 }
 function validateRisk(value: string | undefined): 'L0' | 'L1' | 'L2' | 'L3' | 'L4' {
   if (!value || !['L0', 'L1', 'L2', 'L3', 'L4'].includes(value)) {
@@ -351,6 +386,28 @@ async function ensureStateInsideProject(project: ProjectConfig): Promise<void> {
     throw new GubernError('state_dir resolve para fora da raiz do projeto; gravação bloqueada.');
   }
 }
+async function assertStateInsideProjectReadOnly(project: ProjectConfig): Promise<void> {
+  const rootReal = await realpath(project.projectRoot);
+  const lexicalRelative = relative(rootReal, project.stateDirectory);
+  if (!lexicalRelative || lexicalRelative === '..' || lexicalRelative.startsWith('..' + sep) || isAbsolute(lexicalRelative)) {
+    throw new GubernError('state_dir deve ser um diretório dedicado dentro da raiz do projeto.');
+  }
+  let existingAncestor = project.stateDirectory;
+  while (true) {
+    try { await lstat(existingAncestor); break; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const parent = dirname(existingAncestor);
+      if (parent === existingAncestor) throw new GubernError('Não foi possível localizar a raiz do state_dir.');
+      existingAncestor = parent;
+    }
+  }
+  const ancestorReal = await realpath(existingAncestor);
+  const ancestorRelative = relative(rootReal, ancestorReal);
+  if (ancestorRelative === '..' || ancestorRelative.startsWith('..' + sep) || isAbsolute(ancestorRelative)) {
+    throw new GubernError('state_dir resolve para fora da raiz do projeto; leitura bloqueada.');
+  }
+}
 async function initialize(directory: string, io: CliIO): Promise<void> {
   const root = resolve(directory);
   await mkdir(root, { recursive: true });
@@ -421,13 +478,106 @@ async function doctor(configArg: string | undefined, io: CliIO): Promise<void> {
   }
   const project = await loadProject(io.cwd, configArg);
   const workspaces = await loadWorkspaces(project);
+  await assertStateInsideProjectReadOnly(project);
   io.stdout('Node.js: ' + process.versions.node + ' OK\n');
   io.stdout('Configuração: válida\nRegistry: ' + workspaces.length + ' workspace(s)\n');
   for (const workspace of workspaces.filter((item) => item.enabled)) {
     const status = await workspaceStatus(workspace, io.env);
     io.stdout((status === 'ready' ? 'OK ' : 'WARN ') + workspace.id + ': ' + status + '\n');
   }
+  await printRecoveryDiagnosis(project, io);
   io.stdout('Doctor concluído. Nenhum agente ou comando externo foi executado.\n');
+}
+
+type RecoveryEntry = { readonly kind: string; readonly id: string; readonly task_id: string; readonly status: string };
+function pendingRecoveryEntries(state: RecoveryInspection): readonly RecoveryEntry[] {
+  const runtimeNonterminal = new Set(['starting', 'running', 'waiting']);
+  return [
+    ...state.runtime.filter((record) => runtimeNonterminal.has(record.status))
+      .map((record) => ({ kind: 'runtime', id: record.session_id, task_id: record.task_id, status: record.status })),
+    ...state.runner.filter((record) => record.status === 'running')
+      .map((record) => ({ kind: 'runner', id: record.run_id, task_id: record.task_id, status: record.status })),
+    ...state.gates.filter((record) => record.status === 'running')
+      .map((record) => ({ kind: 'gate', id: record.check_id, task_id: record.task_id, status: record.status })),
+    ...state.reviews.filter((record) => record.status === 'running')
+      .map((record) => ({ kind: 'review', id: record.review_id, task_id: record.task_id, status: record.status })),
+  ];
+}
+
+async function loadRecoveryDiagnosis(stateDirectory: string): Promise<RecoveryInspection | undefined> {
+  try { return await inspectRecoveryState(stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+async function printRecoveryDiagnosis(project: ProjectConfig, io: CliIO): Promise<void> {
+  let state: RecoveryInspection | undefined;
+  try { state = await loadRecoveryDiagnosis(project.stateDirectory); }
+  catch {
+    io.stdout('WARN recuperação local: não foi possível inspecionar registros/locks; verifique permissões e integridade local.\n');
+    return;
+  }
+  io.stdout('\nRecuperação local (somente leitura):\n');
+  if (!state) { io.stdout('  Sem estado local inicializado.\n'); return; }
+  const pending = pendingRecoveryEntries(state);
+  io.stdout('  Registros não finais: runtime ' + state.runtime.filter((item) => ['starting', 'running', 'waiting'].includes(item.status)).length
+    + ', runner ' + state.runner.filter((item) => item.status === 'running').length
+    + ', gates ' + state.gates.filter((item) => item.status === 'running').length
+    + ', revisões ' + state.reviews.filter((item) => item.status === 'running').length + '.\n');
+  if (pending.length > 0) {
+    io.stdout('  Os estados abaixo podem estar ativos ou ter sido interrompidos; confirme antes de agir:\n');
+    for (const entry of pending.slice(0, 30)) {
+      io.stdout('  ' + entry.kind.padEnd(8) + entry.status.padEnd(16) + entry.id + ' | ' + entry.task_id + '\n');
+    }
+    if (pending.length > 30) io.stdout('  Exibindo 30 de ' + pending.length + ' registros não finais.\n');
+  }
+  const nearCapacity = [
+    ['runtime-sessions', state.runtime.length], ['runs', state.runner.length],
+    ['gate-checks', state.gates.length], ['reviews', state.reviews.length],
+  ].filter(([, count]) => Number(count) >= 8_000);
+  for (const [directory, count] of nearCapacity) {
+    io.stdout('  WARN ' + directory + ' contém ' + count + ' registros; aproxime-se do limite de inspeção (10.000).\n');
+  }
+  io.stdout('  Locks encontrados: ' + state.locks.length + ' (podem ser ativos ou residuais).\n');
+  for (const lock of state.locks.slice(0, 20)) io.stdout('  lock ' + lock.kind + ' ' + (lock.task_id ?? lock.name)
+    + (lock.workspace_id ? ' | ' + lock.workspace_id : '')
+    + (lock.pid ? ' | pid ' + lock.pid : '') + ' | metadados ' + lock.metadata + '\n');
+  if (state.locks.length > 20) io.stdout('  Exibindo 20 de ' + state.locks.length + ' locks encontrados.\n');
+  if (pending.length === 0 && state.locks.length === 0) io.stdout('  Nenhum registro não final ou lock encontrado.\n');
+  io.stdout('  Doctor não verifica se um PID está vivo nem altera/remove registros ou locks.\n');
+}
+
+async function recoveryCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 1 || args.positionals[0] !== 'plan'
+    || [...args.options.keys()].some((key) => key !== 'config')) {
+    throw new GubernError('Uso inválido. Execute gubern recovery plan [--config <path>].');
+  }
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const state = await loadRecoveryDiagnosis(project.stateDirectory);
+  io.stdout('Plano de reconciliação manual (somente leitura):\n');
+  if (!state) { io.stdout('Nenhum estado local inicializado; nenhuma ação recomendada.\n'); return; }
+  const pending = pendingRecoveryEntries(state);
+  if (pending.length === 0 && state.locks.length === 0) {
+    io.stdout('Nenhum registro não final ou lock encontrado; nenhuma ação recomendada.\n');
+    return;
+  }
+  io.stdout('1. Confirme no host se cada execução/processo ainda está ativo; status persistido não comprova interrupção.\n');
+  pending.slice(0, 30).forEach((entry, index) => io.stdout((index + 2) + '. ' + entry.kind + ' ' + entry.id
+    + ' (' + entry.status + ', tarefa ' + entry.task_id
+    + '): compare o registro, o estado da tarefa e as evidências antes de decidir o próximo passo.\n'));
+  if (pending.length > 30) io.stdout('Exibindo 30 de ' + pending.length + ' registros; use os filtros dos históricos para consultar outros.\n');
+  for (const lock of state.locks.slice(0, 20)) {
+    const owner = lock.pid ? 'pid ' + lock.pid + (lock.started_at ? ', iniciado ' + lock.started_at : '') : 'sem PID verificável';
+    const guidance = lock.kind === 'task-transition'
+      ? 'confirme que nenhuma transição local ainda está em andamento antes de considerar limpeza manual.'
+      : 'confirme o processo e a tarefa; PID isolado não é prova de identidade nem de lock residual.';
+    io.stdout('  Lock ' + lock.name + ' (' + owner + '): ' + guidance + '\n');
+  }
+  if (state.locks.length > 20) io.stdout('Exibindo 20 de ' + state.locks.length + ' locks encontrados.\n');
+  io.stdout('Este comando não altera estado, não remove locks e não marca tarefas como concluídas.\n');
 }
 async function workspaceStatus(workspace: Workspace, env: NodeJS.ProcessEnv): Promise<string> {
   const root = env[workspace.root_path_env];
@@ -556,14 +706,14 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
 
   if (operation === 'runs' && args.positionals.length === 1) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('runner runs aceita somente --config.');
+    const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'], 'runner runs');
     const all = await listRunnerRunRecords(project.stateDirectory);
-    const records = all.slice(0, 200);
+    const { rows: records, matching } = selectHistory(all, filters);
     if (records.length === 0) { io.stdout('Nenhuma execução runner registrada.\n'); return; }
     io.stdout('RUN                                  TASK                              WORKSPACE       PROFILE          STATUS       STARTED\n');
     for (const record of records) io.stdout(record.run_id.padEnd(37) + record.task_id.padEnd(34)
       + record.workspace_id.padEnd(16) + record.profile_id.padEnd(17) + record.status.padEnd(13) + record.started_at + '\n');
-    if (all.length > 200) io.stdout('Exibindo as 200 execuções mais recentes.\n');
+    if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' execuções correspondentes.\n');
     return;
   }
 
@@ -713,14 +863,14 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   await ensureStateInsideProject(project);
   const operation = args.positionals[0];
   if (operation === 'checks' && args.positionals.length === 1) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate checks aceita somente --config.');
+    const filters = parseHistoryFilters(args, ['running', 'passed', 'failed'], 'gate checks');
     const all = await listGateCheckRecords(project.stateDirectory);
-    const records = all.slice(0, 200);
+    const { rows: records, matching } = selectHistory(all, filters);
     if (records.length === 0) { io.stdout('Nenhum gate check registrado.\n'); return; }
     io.stdout('CHECK                                TASK                              WORKSPACE       STATUS   STARTED\n');
     for (const record of records) io.stdout(record.check_id.padEnd(37) + record.task_id.padEnd(34)
       + record.workspace_id.padEnd(16) + record.status.padEnd(9) + record.started_at + '\n');
-    if (all.length > 200) io.stdout('Exibindo os 200 checks mais recentes.\n');
+    if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' checks correspondentes.\n');
     io.stdout('Checks em running podem ter sido interrompidos; nenhuma recuperação automática é executada.\n');
     return;
   }
@@ -960,14 +1110,14 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
   if (operation === 'history' && args.positionals.length === 1) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('review history aceita somente --config.');
+    const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'protocol_error'], 'review history');
     const all = await listReviewRecords(project.stateDirectory);
-    const records = all.slice(0, 200);
+    const { rows: records, matching } = selectHistory(all, filters);
     if (records.length === 0) { io.stdout('Nenhuma revisão registrada.\n'); return; }
     io.stdout('REVIEW                               TASK                              WORKSPACE       REVIEWER         STATUS       STARTED\n');
     for (const record of records) io.stdout(record.review_id.padEnd(37) + record.task_id.padEnd(34)
       + record.workspace_id.padEnd(16) + record.reviewer_id.padEnd(17) + record.status.padEnd(13) + record.started_at + '\n');
-    if (all.length > 200) io.stdout('Exibindo as 200 revisões mais recentes.\n');
+    if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' revisões correspondentes.\n');
     io.stdout('Revisões em running podem ter sido interrompidas; nenhuma recuperação automática é executada.\n');
     return;
   }
@@ -1308,14 +1458,17 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const operation = args.positionals[0];
 
   if (operation === 'list' && args.positionals.length === 1) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('runtime list aceita somente --config.');
+    const filters = parseHistoryFilters(args, [
+      'starting', 'running', 'waiting', 'succeeded', 'failed', 'blocked', 'needs_approval',
+      'cancelled', 'timed_out', 'output_limit', 'spawn_error', 'protocol_error',
+    ], 'runtime list');
     const all = await listRuntimeSessionRecords(project.stateDirectory);
-    const records = all.slice(0, 200);
+    const { rows: records, matching } = selectHistory(all, filters);
     if (records.length === 0) { io.stdout('Nenhuma Runtime Session registrada.\n'); return; }
     io.stdout('SESSION                              TASK                              WORKSPACE       STATUS          STARTED\n');
     for (const record of records) io.stdout(record.session_id.padEnd(37) + record.task_id.padEnd(34)
       + record.workspace_id.padEnd(16) + record.status.padEnd(16) + record.started_at + '\n');
-    if (all.length > 200) io.stdout('Exibindo as 200 sessões mais recentes.\n');
+    if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' sessões correspondentes.\n');
     io.stdout('Sessões não finais podem ter sido interrompidas; nenhuma recuperação automática é executada.\n');
     return;
   }
@@ -1816,7 +1969,13 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     const command = argv[0];
     const args = parseArgs(argv.slice(1));
     if (command === 'init') { await initialize(option(args, 'directory') ?? io.cwd, io); return 0; }
-    if (command === 'doctor') { await doctor(option(args, 'config'), io); return 0; }
+    if (command === 'doctor') {
+      if (args.positionals.length || [...args.options.keys()].some((key) => key !== 'config')) {
+        throw new GubernError('doctor aceita somente --config.');
+      }
+      await doctor(option(args, 'config'), io);
+      return 0;
+    }
     if (command === 'workspace' && args.positionals.join(' ') === 'list') { await listWorkspaces(option(args, 'config'), io); return 0; }
     if (command === 'workspace' && args.positionals[0] === 'inspect' && args.positionals.length === 2) {
       await inspectWorkspace(args.positionals[1]!, option(args, 'config'), io);
@@ -1838,6 +1997,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
+    if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {

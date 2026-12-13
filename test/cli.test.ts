@@ -110,6 +110,114 @@ test('recovery history commands are read-only and report empty local state clean
   }
 });
 
+test('doctor inspects absent local state without creating it', async (t) => {
+  const root = await setup(t);
+  const result = capture(root);
+  assert.equal(await runCli(['doctor'], result.io), 0);
+  assert.match(result.output().stdout, /Sem estado local inicializado/);
+  await assert.rejects(stat(join(root, '.gubern')));
+});
+
+test('doctor refuses to inspect local state through an escaping symlink', async (t) => {
+  const root = await setup(t);
+  const outside = await mkdtemp(join(tmpdir(), 'gubern-doctor-outside-'));
+  t.after(async () => rm(outside, { recursive: true, force: true }));
+  await mkdir(join(outside, '.gubern'), { mode: 0o700 });
+  await symlink(join(outside, '.gubern'), join(root, '.gubern'));
+  const result = capture(root);
+  assert.equal(await runCli(['doctor'], result.io), 1);
+  assert.match(result.output().stderr, /state_dir resolve para fora da raiz/);
+});
+
+test('doctor and recovery plan inspect local execution state without modifying it; history filters select matching records', async (t) => {
+  const root = await setup(t);
+  const state = join(root, '.gubern');
+  const taskA = 'task_11111111-1111-4111-8111-111111111111';
+  const taskB = 'task_22222222-2222-4222-8222-222222222222';
+  const runtimeA = '31111111-1111-4111-8111-111111111111';
+  const runtimeB = '32222222-2222-4222-8222-222222222222';
+  const runA = '41111111-1111-4111-8111-111111111111';
+  const runB = '42222222-2222-4222-8222-222222222222';
+  const gateA = '51111111-1111-4111-8111-111111111111';
+  const gateB = '52222222-2222-4222-8222-222222222222';
+  const reviewA = '61111111-1111-4111-8111-111111111111';
+  const reviewB = '62222222-2222-4222-8222-222222222222';
+  const started = '2026-12-12T12:00:00.000Z';
+  const jsonDir = async (name: string) => { const path = join(state, name); await mkdir(path, { recursive: true, mode: 0o700 }); return path; };
+  const put = async (directory: string, id: string, value: unknown) =>
+    writeFile(join(directory, id + '.json'), JSON.stringify(value), { mode: 0o600 });
+  const runtime = await jsonDir('runtime-sessions');
+  const runner = await jsonDir('runs');
+  const gates = await jsonDir('gate-checks');
+  const reviews = await jsonDir('reviews');
+  for (const [id, task, status] of [[runtimeA, taskA, 'running'], [runtimeB, taskB, 'succeeded']] as const) {
+    await put(runtime, id, {
+      schema_version: 1, protocol: 'gubern.runtime.v1', session_id: id, task_id: task,
+      workspace_id: 'firmvs', profile_id: 'worker', command_sha256: 'a'.repeat(64), status, started_at: started,
+    });
+  }
+  for (const [id, task, status] of [[runA, taskA, 'running'], [runB, taskB, 'completed']] as const) {
+    await put(runner, id, {
+      schema_version: 1, run_id: id, task_id: task, workspace_id: 'firmvs', profile_id: 'checks',
+      command_sha256: 'b'.repeat(64), status, started_at: started,
+    });
+  }
+  for (const [id, task, status] of [[gateA, taskA, 'running'], [gateB, taskB, 'passed']] as const) {
+    await put(gates, id, {
+      schema_version: 1, check_id: id, task_id: task, workspace_id: 'firmvs', status,
+      started_at: started, gates: [],
+    });
+  }
+  const reviewRecord = (id: string, task: string, status: 'running' | 'completed') => ({
+    schema_version: 1, protocol: 'gubern.review.v1', review_id: id, task_id: task, workspace_id: 'firmvs',
+    report_id: '71111111-1111-4111-8111-111111111111', reviewer_id: 'reviewer', profile_id: 'worker',
+    command_sha256: 'c'.repeat(64), status, runner_status: status === 'running' ? 'not_started' : 'completed',
+    exit_code: status === 'running' ? null : 0, duration_ms: status === 'running' ? 0 : 1,
+    started_at: started, ...(status === 'completed' ? { finished_at: started } : {}), findings: [],
+  });
+  await put(reviews, reviewA, reviewRecord(reviewA, taskA, 'running'));
+  await put(reviews, reviewB, reviewRecord(reviewB, taskB, 'completed'));
+  const runnerLocks = await jsonDir('runner-locks');
+  await writeFile(join(runnerLocks, 'firmvs-' + taskA + '.lock'), JSON.stringify({
+    workspace_id: 'firmvs', task_id: taskA, pid: 12345, started_at: started,
+  }), { mode: 0o600 });
+  const planDirectory = await jsonDir('plans');
+  const planLock = join(planDirectory, '.' + taskA + '.lock');
+  await writeFile(planLock, '', { mode: 0o600 });
+
+  const cases = [
+    [['runtime', 'list', '--task', taskA, '--status', 'running'], runtimeA, runtimeB],
+    [['runner', 'runs', '--task', taskA, '--status', 'running', '--limit', '1'], runA, runB],
+    [['gate', 'checks', '--task', taskA, '--status', 'running'], gateA, gateB],
+    [['review', 'history', '--task', taskA, '--status', 'running'], reviewA, reviewB],
+  ] as const;
+  for (const [command, included, excluded] of cases) {
+    const result = capture(root);
+    assert.equal(await runCli([...command], result.io), 0);
+    assert.match(result.output().stdout, new RegExp(included));
+    assert.doesNotMatch(result.output().stdout, new RegExp(excluded));
+  }
+
+  const doctor = capture(root);
+  assert.equal(await runCli(['doctor'], doctor.io), 0);
+  assert.match(doctor.output().stdout, /Registros não finais: runtime 1, runner 1, gates 1, revisões 1/);
+  assert.match(doctor.output().stdout, /Locks encontrados: 2/);
+  assert.match(doctor.output().stdout, /podem estar ativos ou ter sido interrompidos/);
+  const plan = capture(root);
+  assert.equal(await runCli(['recovery', 'plan'], plan.io), 0);
+  assert.match(plan.output().stdout, /PID isolado não é prova/);
+  assert.match(plan.output().stdout, /não altera estado, não remove locks/);
+  assert.equal((await readdir(join(state, 'runner-locks'))).length, 1);
+  assert.equal(await readFile(planLock, 'utf8'), '');
+
+  const invalid = capture(root);
+  assert.equal(await runCli(['runner', 'runs', '--status', 'unknown'], invalid.io), 1);
+  assert.match(invalid.output().stderr, /--status inválido/);
+  const badLimit = capture(root);
+  assert.equal(await runCli(['runtime', 'list', '--limit', '201'], badLimit.io), 1);
+  assert.match(badLimit.output().stderr, /inteiro entre 1 e 200/);
+});
+
 test('doctor and workspace list report local readiness without exposing the path', async (t) => {
   const root = await setup(t);
   const localRoot = join(root, 'firmvs');

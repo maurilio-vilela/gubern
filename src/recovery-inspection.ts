@@ -1,0 +1,130 @@
+import { constants as fsConstants } from 'node:fs';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { listGateCheckRecords, type GateCheckRecord } from './gate-registry.js';
+import { listReviewRecords, type ReviewRecord } from './review-adapter.js';
+import { listRuntimeSessionRecords, type RuntimeSessionRecord } from './runtime-adapter.js';
+import { listRunnerRunRecords, type RunnerRunRecord } from './sandbox-runner.js';
+import { MAX_LOCAL_RECORDS } from './local-records.js';
+
+const MAX_LOCK_BYTES = 16 * 1024;
+const TASK_ID = 'task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const RUNNER_LOCK_NAME = new RegExp('^([a-z0-9][a-z0-9-]{0,62})-(' + TASK_ID + ')\\.lock$', 'i');
+const PLAN_LOCK_NAME = new RegExp('^\\.(' + TASK_ID + ')\\.lock$', 'i');
+
+export interface LocalLockDiagnostic {
+  readonly kind: 'execution' | 'task-transition';
+  readonly name: string;
+  readonly task_id?: string;
+  readonly workspace_id?: string;
+  readonly pid?: number;
+  readonly operation?: string;
+  readonly started_at?: string;
+  readonly metadata: 'available' | 'empty' | 'invalid';
+}
+
+export interface RecoveryInspection {
+  readonly runtime: readonly RuntimeSessionRecord[];
+  readonly runner: readonly RunnerRunRecord[];
+  readonly gates: readonly GateCheckRecord[];
+  readonly reviews: readonly ReviewRecord[];
+  readonly locks: readonly LocalLockDiagnostic[];
+}
+
+async function readLockFile(directory: string, name: string, kind: LocalLockDiagnostic['kind']): Promise<LocalLockDiagnostic> {
+  const path = join(directory, name);
+  const before = await lstat(path);
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
+    || before.size > MAX_LOCK_BYTES || (before.mode & 0o077) !== 0) {
+    throw new Error('Arquivo de lock inválido ou com permissões amplas: ' + name + '.');
+  }
+  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let content: string;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1
+      || opened.size > MAX_LOCK_BYTES || (opened.mode & 0o077) !== 0) throw new Error('Lock mudou durante a leitura: ' + name + '.');
+    const buffer = Buffer.alloc(MAX_LOCK_BYTES + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const after = await handle.stat();
+    if (bytesRead > MAX_LOCK_BYTES || !after.isFile() || after.dev !== before.dev || after.ino !== before.ino
+      || after.nlink !== 1 || after.size > MAX_LOCK_BYTES || (after.mode & 0o077) !== 0) {
+      throw new Error('Lock mudou durante a leitura ou excedeu o limite: ' + name + '.');
+    }
+    content = buffer.subarray(0, bytesRead).toString('utf8');
+  } finally { await handle.close(); }
+
+  let value: unknown;
+  try { value = content.trim() ? JSON.parse(content) : null; }
+  catch { value = undefined; }
+  const base: LocalLockDiagnostic = { kind, name, metadata: content.trim() ? 'invalid' : 'empty' };
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return base;
+  const candidate = value as Record<string, unknown>;
+  const task = typeof candidate.task_id === 'string' && new RegExp('^' + TASK_ID + '$', 'i').test(candidate.task_id)
+    ? candidate.task_id : undefined;
+  const workspace = typeof candidate.workspace_id === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/i.test(candidate.workspace_id)
+    ? candidate.workspace_id : undefined;
+  const pid = typeof candidate.pid === 'number' && Number.isSafeInteger(candidate.pid) && candidate.pid > 0
+    ? candidate.pid : undefined;
+  const operation = typeof candidate.operation === 'string' && /^[a-z-]{1,40}$/.test(candidate.operation)
+    ? candidate.operation : undefined;
+  const started = typeof candidate.started_at === 'string' && Number.isFinite(Date.parse(candidate.started_at))
+    ? candidate.started_at : undefined;
+  if (!task || !workspace || (kind === 'execution' && (!pid || !started))) {
+    return { ...base, metadata: 'invalid' };
+  }
+  return {
+    ...base,
+    metadata: 'available',
+    ...(task ? { task_id: task } : {}),
+    ...(workspace ? { workspace_id: workspace } : {}),
+    ...(pid ? { pid } : {}),
+    ...(operation ? { operation } : {}),
+    ...(started ? { started_at: started } : {}),
+  };
+}
+
+async function scanLockDirectory(
+  stateRoot: string,
+  child: 'runner-locks' | 'plans',
+): Promise<readonly LocalLockDiagnostic[]> {
+  const directory = join(stateRoot, child);
+  let info;
+  try { info = await lstat(directory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório local de locks inválido ou com permissões amplas: ' + child + '.');
+  }
+  const canonical = await realpath(directory);
+  if (canonical !== directory) throw new Error('Diretório de locks resolve para outro caminho: ' + child + '.');
+  const names = await readdir(canonical);
+  if (names.length > MAX_LOCAL_RECORDS) throw new Error('Diretório local excede o limite de inspeção de locks.');
+  const output: LocalLockDiagnostic[] = [];
+  let totalLockBytes = 0;
+  for (const name of names) {
+    const pattern = child === 'runner-locks' ? RUNNER_LOCK_NAME : PLAN_LOCK_NAME;
+    if (!pattern.test(name)) continue;
+    const metadata = await lstat(join(canonical, name));
+    totalLockBytes += metadata.size;
+    if (totalLockBytes > 16 * 1024 * 1024) throw new Error('Leitura de locks excedeu o limite agregado de 16 MiB.');
+    output.push(await readLockFile(canonical, name, child === 'plans' ? 'task-transition' : 'execution'));
+  }
+  return output;
+}
+
+export async function inspectRecoveryState(stateDirectory: string): Promise<RecoveryInspection> {
+  const stateInfo = await lstat(stateDirectory);
+  if (!stateInfo.isDirectory() || stateInfo.isSymbolicLink() || (stateInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório de estado local inválido ou com permissões amplas.');
+  }
+  const root = await realpath(stateDirectory);
+  if (root !== stateDirectory) throw new Error('Diretório de estado local resolve para outro caminho.');
+  const [runtime, runner, gates, reviews, runnerLocks, taskLocks] = await Promise.all([
+    listRuntimeSessionRecords(root), listRunnerRunRecords(root), listGateCheckRecords(root), listReviewRecords(root),
+    scanLockDirectory(root, 'runner-locks'), scanLockDirectory(root, 'plans'),
+  ]);
+  return { runtime, runner, gates, reviews, locks: [...runnerLocks, ...taskLocks] };
+}
