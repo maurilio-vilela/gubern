@@ -295,6 +295,13 @@ test('ledger records safe plan metadata, lists events and detects tampering', as
   assert.match(summaryOutput, /"workspace_id": "firmvs"/);
   assert.equal(summaryOutput.includes('records'), false);
   assert.equal(summaryOutput.includes('risk_level'), false);
+  const freshnessWithoutThreshold = capture(root);
+  assert.equal(await runCli(['ledger', 'freshness'], freshnessWithoutThreshold.io), 1);
+  assert.match(freshnessWithoutThreshold.output().stderr, /--stale-after precisa ser um inteiro/);
+  const freshness = capture(root);
+  assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600'], freshness.io), 0);
+  assert.match(freshness.output().stdout, /"stale_after_seconds": 3600/);
+  assert.match(freshness.output().stdout, /"sources": \[\]/);
   const invalidSummary = capture(root);
   assert.equal(await runCli(['ledger', 'summary', '--workspace', 'unknown'], invalidSummary.io), 1);
   assert.match(invalidSummary.output().stderr, /não consta no registry/);
