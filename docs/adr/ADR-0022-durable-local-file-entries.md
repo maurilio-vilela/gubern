@@ -1,6 +1,6 @@
 # ADR-0022 — Persistência durável de arquivos locais
 
-**Estado:** Accepted  
+**Estado:** Accepted
 **Data:** 2026-12-13
 
 ## Contexto
