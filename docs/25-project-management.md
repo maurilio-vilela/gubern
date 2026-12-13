@@ -23,6 +23,7 @@ incremento que altera status, dependências ou critérios de aceite.
 | GUB-011 registry de skills | Metadata e verificação local implementados | `gubern skill list/validate/verify`, pin, hash comparado ao diretório canônico e escopo por workspace |
 | GUB-012 Connector Manager | Catálogo local proposto implementado | `gubern connector list/validate`, metadados por workspace sem autenticação ou grants |
 | GUB-014 Model Router | Catálogo lógico local implementado | `gubern route list/validate`, regras e capabilities sem candidates selecionados ou dispatch |
+| GUB-015 Office Context Bridge | Contrato local implementado | `parsePublishedProjectContext` valida metadados de capacidade e métricas numéricas agregadas; sem leitura entre workspaces, publicação, grants ou work requests |
 | GUB-017 Observability and audit | Parcial local | `gubern ledger summary` e `ledger freshness --stale-after <s>`; metadados de proveniência validados, sem produtor/consulta de origem |
 | Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |
 | Worker de provider | Pendente | Requer spike de compatibilidade, autenticação suportada e egress mediado |

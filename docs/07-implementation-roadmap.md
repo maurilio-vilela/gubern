@@ -63,6 +63,7 @@ estão suportadas pelo backend.
 **Saída:** control plane suporta restart e workers remotos autenticados.
 
 ## Fase 6 — Office Foundation
+- [x] Contrato local validado para publicação de capabilities e métricas agregadas; consumo autenticado entre workspaces permanece pendente.
 - CEO virtual como interface executiva conversacional.
 - Gestores de departamento e líderes de projeto como agentes delegados.
 - Três frentes de negócio separadas: Mundo das Dunas, Dialogix SaaS e FIRMVS SaaS.

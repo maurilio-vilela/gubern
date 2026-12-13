@@ -111,6 +111,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Local Event Ledger](docs/18-event-ledger.md)
 - [Event Ledger summary](docs/30-event-ledger-summary.md)
 - [Event source provenance and freshness](docs/31-event-source-freshness.md)
+- [Context Bridge publication contract](docs/32-context-bridge-publication-contract.md)
 - [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
 - [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
 - [Runtime adapter protocol](docs/22-runtime-adapter-protocol.md)
@@ -129,7 +130,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 
 **Phase:** P4 — local gates, review, skills, connector and logical routing catalogs; authenticated integrations and dispatch pending.
 **Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
-Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, and a proposed connector catalog. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Worktrees use dedicated branches,
+Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, a proposed connector catalog, and a strict local Context Bridge publication contract for aggregate numeric metrics. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. The Context Bridge contract does not grant access or transfer data between workspaces. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.
 **Not implemented:** audited reviewer worker/provider identity, vendor-specific runtime workers, remote workers, durable multi-process dispatch, task transition/branch integration gates, CEO runtime, Office UI and production integrations.
 **Repository:** private GitHub repository; license remains intentionally undecided.
