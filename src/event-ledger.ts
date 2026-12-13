@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { syncDirectory } from './durable-fs.js';
 
 export type LedgerActorType = 'cli' | 'owner' | 'agent' | 'connector' | 'system';
 export type LedgerScalar = string | number | boolean | null;
@@ -421,6 +422,7 @@ export async function appendLedgerEvent(
     } finally {
       if (ledgerHandle) await ledgerHandle.close().catch(() => undefined);
     }
+    await syncDirectory(eventsReal);
     return { record, duplicate: false };
   } finally {
     if (lockHandle) await lockHandle.close().catch(() => undefined);
