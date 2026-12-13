@@ -14,6 +14,10 @@ workspaces cadastrados e materializar planos revisáveis. Esta fase não despach
 | `gubern workspace list` | Lista workspaces habilitados e status da variável de caminho | Somente leitura; não exibe caminhos absolutos |
 | `gubern plan <objective>` | Valida workspace, risco, critérios e orçamento e salva um Task Envelope | Escreve somente em `.gubern/plans/`; estado inicial `draft` |
 | `gubern runtime list`, `runner runs`, `gate checks`, `review history` | Inspeciona registros locais recentes | Somente leitura; metadados limitados, até 200 itens exibidos |
+| `gubern doctor`, `gubern recovery plan` | Diagnostica registros/locks locais e orienta conferência manual | Somente leitura; não tenta inferir processo morto nem reconcilia estado |
+
+Históricos aceitam `--task`, `--status` e `--limit` (1–200, padrão 200); consulte
+[diagnóstico e retenção local](35-local-recovery-and-retention.md) para status e limites.
 
 `gubern init` sincroniza os diretórios da configuração inicial após as gravações. As
 listagens ajudam a localizar registros `running` após uma interrupção; não removem locks

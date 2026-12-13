@@ -20,6 +20,8 @@ entrada em filesystems que suportam `fsync` de diretório; consulte ADR-0022.
 
 `gubern runtime list`, `runner runs`, `gate checks` e `review history` oferecem inspeção
 local pós-interrupção, sem recuperação automática ou alteração de estado (ADR-0023).
+`doctor` agrega estados não finais e locks encontrados; `recovery plan` mostra passos de
+conferência manual. Retenção é indefinida e não há expurgo automático (ADR-0024).
 
 | Fatia | Estado | Evidência |
 |---|---|---|

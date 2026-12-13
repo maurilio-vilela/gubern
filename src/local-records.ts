@@ -2,7 +2,8 @@ import { constants as fsConstants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const MAX_RECORDS = 10_000;
+export const MAX_LOCAL_RECORDS = 10_000;
+export const MAX_LOCAL_RECORD_SCAN_BYTES = 16 * 1024 * 1024;
 
 /** Read bounded private JSON records from a fixed child directory of local state. */
 export async function readPrivateJsonRecords(
@@ -25,8 +26,9 @@ export async function readPrivateJsonRecords(
   const canonical = await realpath(directory);
   if (canonical !== directory) throw new Error('Diretório de registros locais resolve para outro caminho.');
   const names = await readdir(canonical);
-  if (names.length > MAX_RECORDS) throw new Error('Diretório de registros excede o limite de inspeção.');
+  if (names.length > MAX_LOCAL_RECORDS) throw new Error('Diretório de registros excede o limite de inspeção.');
   const output: { id: string; value: unknown }[] = [];
+  let totalBytes = 0;
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
     const id = name.slice(0, -5);
@@ -40,10 +42,18 @@ export async function readPrivateJsonRecords(
     const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
     let content: string;
     try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1
+        || opened.size > maxBytes || (opened.mode & 0o077) !== 0) throw new Error('Arquivo mudou durante a leitura: ' + name + '.');
+      const buffer = Buffer.alloc(maxBytes + 1);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      if (bytesRead > maxBytes) throw new Error('Registro excedeu o limite de leitura: ' + name + '.');
       const after = await handle.stat();
       if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || after.nlink !== 1
         || after.size > maxBytes || (after.mode & 0o077) !== 0) throw new Error('Arquivo mudou durante a leitura: ' + name + '.');
-      content = await handle.readFile('utf8');
+      totalBytes += Math.max(opened.size, after.size, bytesRead);
+      if (totalBytes > MAX_LOCAL_RECORD_SCAN_BYTES) throw new Error('Leitura de registros excedeu o limite agregado de 16 MiB.');
+      content = buffer.subarray(0, bytesRead).toString('utf8');
     } finally { await handle.close(); }
     let value: unknown;
     try { value = JSON.parse(content); }
