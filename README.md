@@ -81,6 +81,8 @@ gubern connector list
 gubern connector validate
 gubern route list
 gubern route validate
+gubern bridge capabilities <producer> --workspace <consumer>
+gubern bridge metrics <producer> --workspace <consumer>
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime list
@@ -118,6 +120,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Event source provenance and freshness](docs/31-event-source-freshness.md)
 - [Context Bridge publication and local read contracts](docs/32-context-bridge-publication-contract.md)
 - [Context Bridge local capabilities read](docs/33-context-bridge-local-capabilities-read.md)
+- [Context Bridge local metrics read](docs/36-context-bridge-local-metrics-read.md)
 - [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
 - [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
 - [Runtime adapter protocol](docs/22-runtime-adapter-protocol.md)
@@ -138,7 +141,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 
 **Phase:** P4 — local gates, review, skills, connector and logical routing catalogs; authenticated integrations and dispatch pending.
 **Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
-Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, a proposed connector catalog, a strict local Context Bridge publication contract and an allowlist-gated local read for published capabilities. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Context Bridge grants are empty by default; this local CLI check is not an authenticated multi-user gateway. Worktrees use dedicated branches,
+Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, a proposed connector catalog, a strict local Context Bridge publication contract and an allowlist-gated local read for published capabilities and aggregate metrics. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Context Bridge grants are empty by default; this local CLI check is not an authenticated multi-user gateway. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.
 **Not implemented:** audited reviewer worker/provider identity, vendor-specific runtime workers, remote workers, durable multi-process dispatch, task transition/branch integration gates, CEO runtime, Office UI and production integrations.
 **Repository:** private GitHub repository; license remains intentionally undecided.

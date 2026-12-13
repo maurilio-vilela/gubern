@@ -18,13 +18,17 @@ e o schema JSON em
 
 A leitura local específica de capabilities usa um artefato separado e mais estreito; veja
 [`docs/33-context-bridge-local-capabilities-read.md`](33-context-bridge-local-capabilities-read.md).
+A leitura local de métricas agregadas reutiliza a mesma validação estrita e as mesmas
+proteções de arquivo; veja
+[`docs/36-context-bridge-local-metrics-read.md`](36-context-bridge-local-metrics-read.md).
 
 ## Limites
 
-- Não há produtor, persistência ou consulta de outro workspace.
+- Este contrato não implementa produtor nem persistência. As consultas locais específicas estão
+  nos documentos 33 e 36; não há consumo remoto autenticado.
 - Nenhum grant, autorização ou audiência é inferido de `workspace_id`, capabilities ou
   classificação.
 - Dados fora do formato agregado numérico continuam exigindo outro contrato e análise de
   privacidade antes de qualquer publicação.
-- A futura entrega read-only depende do Authorization Gateway, grants explícitos e testes
-  de negação cruzada descritos em [08 — Modelo de autoridade](08-authority-and-mcp-access.md).
+- O futuro consumo remoto read-only depende do Authorization Gateway, grants explícitos e
+  testes de negação cruzada descritos em [08 — Modelo de autoridade](08-authority-and-mcp-access.md).

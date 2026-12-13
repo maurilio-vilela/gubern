@@ -86,7 +86,8 @@ O core local já cobre planejamento, lifecycle de tarefas, worktrees, runner san
 de runtime, gates, relatórios, revisão independente, catálogos locais, Context Bridge local e
 Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `gate checks`,
 `review history`) são somente leitura; workers de provider, gateway autenticado e dispatch
-durável seguem pendentes.
+durável seguem pendentes. O Context Bridge lê capabilities e métricas agregadas locais somente
+com grants exatos e separados por workspace/permissão; isso não é um gateway autenticado.
 
 Use o backlog como fonte de seleção, não esta lista como autorização. A idempotência local de
 transições de tarefas está implementada (ADR-0025), mas a retomada geral não: GUB-005 segue

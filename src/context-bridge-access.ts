@@ -7,10 +7,14 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_POLICY_BYTES = 256 * 1024;
 const MAX_GRANTS = 512;
 
+export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read';
+
+const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read'];
+
 export interface ContextBridgeGrant {
   readonly consumer_workspace_id: string;
   readonly producer_workspace_id: string;
-  readonly permission: 'project.capabilities.read';
+  readonly permission: ContextBridgePermission;
   readonly status: 'approved' | 'revoked';
 }
 
@@ -32,7 +36,7 @@ export function parseContextBridgeAccess(value: unknown): readonly ContextBridge
       || typeof item.consumer_workspace_id !== 'string' || !ID.test(item.consumer_workspace_id)
       || typeof item.producer_workspace_id !== 'string' || !ID.test(item.producer_workspace_id)
       || item.consumer_workspace_id === item.producer_workspace_id
-      || item.permission !== 'project.capabilities.read'
+      || !PERMISSIONS.includes(item.permission as ContextBridgePermission)
       || !['approved', 'revoked'].includes(String(item.status))) {
       throw new Error('Grant ' + index + ' do Context Bridge inválido.');
     }
@@ -42,7 +46,7 @@ export function parseContextBridgeAccess(value: unknown): readonly ContextBridge
     return {
       consumer_workspace_id: item.consumer_workspace_id,
       producer_workspace_id: item.producer_workspace_id,
-      permission: item.permission,
+      permission: item.permission as ContextBridgePermission,
       status: item.status as ContextBridgeGrant['status'],
     };
   });
@@ -50,11 +54,16 @@ export function parseContextBridgeAccess(value: unknown): readonly ContextBridge
 
 export function authorizeContextBridgeRead(
   grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
+  permission: ContextBridgePermission = 'project.capabilities.read',
 ): void {
   const allowed = grants.some((grant) => grant.consumer_workspace_id === consumerWorkspaceId
-    && grant.producer_workspace_id === producerWorkspaceId && grant.permission === 'project.capabilities.read'
+    && grant.producer_workspace_id === producerWorkspaceId && grant.permission === permission
     && grant.status === 'approved');
-  if (!allowed) throw new Error('Acesso ao pacote de capabilities negado.');
+  if (!allowed) {
+    throw new Error(permission === 'project.metrics.read'
+      ? 'Acesso às métricas do Context Bridge negado.'
+      : 'Acesso ao pacote de capabilities negado.');
+  }
 }
 
 export async function loadContextBridgeAccess(stateDirectory: string): Promise<readonly ContextBridgeGrant[]> {

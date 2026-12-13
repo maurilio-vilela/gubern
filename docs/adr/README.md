@@ -27,3 +27,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0023 — Inspeção local de registros de execução](ADR-0023-local-execution-record-inspection.md)
 - [ADR-0024 — Reconciliação local assistida e retenção](ADR-0024-read-only-recovery-and-retention.md)
 - [ADR-0025 — Idempotência de transições locais de tarefas](ADR-0025-local-task-transition-idempotency.md)
+- [ADR-0026 — Leitura local allowlist de métricas do Context Bridge](ADR-0026-local-context-bridge-metrics-read.md)

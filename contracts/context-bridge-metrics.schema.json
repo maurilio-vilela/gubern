@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gubern.local/contracts/context-bridge-metrics.schema.json",
+  "title": "GUBERN published project metrics",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "workspace_id", "published_at", "source_system", "source_updated_at", "classification", "metrics"],
+  "properties": {
+    "version": { "const": 1 },
+    "workspace_id": { "$ref": "#/$defs/id" },
+    "published_at": { "$ref": "#/$defs/timestamp" },
+    "source_system": { "$ref": "#/$defs/id" },
+    "source_updated_at": { "$ref": "#/$defs/timestamp" },
+    "classification": { "enum": ["public", "internal"] },
+    "metrics": {
+      "type": "array",
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/metric" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$" },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "value", "status"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "value": { "type": ["number", "null"] },
+        "unit": { "$ref": "#/$defs/id" },
+        "period_start": { "$ref": "#/$defs/timestamp" },
+        "period_end": { "$ref": "#/$defs/timestamp" },
+        "status": { "enum": ["observed", "estimated", "unavailable"] }
+      },
+      "oneOf": [
+        { "properties": { "status": { "const": "unavailable" }, "value": { "const": null } } },
+        { "properties": { "status": { "enum": ["observed", "estimated"] }, "value": { "type": "number" } } }
+      ]
+    }
+  }
+}

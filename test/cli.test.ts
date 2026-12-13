@@ -507,6 +507,70 @@ test('Context Bridge reads only published capabilities after an exact local gran
   assert.match(revoked.output().stderr, /Acesso ao pacote de capabilities negado/);
 });
 
+test('Context Bridge reads only published metrics after an exact metrics grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const publicationDirectory = join(producerRoot, '.gubern', 'bridge');
+  await mkdir(publicationDirectory, { recursive: true, mode: 0o700 });
+  const published = await readFile(join(process.cwd(), 'config', 'published-metrics.example.json'), 'utf8');
+  await writeFile(join(publicationDirectory, 'metrics.json'), published, { mode: 0o600 });
+  const stateDirectory = join(root, '.gubern');
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+
+  const denied = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'], denied.io), 1);
+  assert.match(denied.output().stderr, /Acesso às métricas do Context Bridge negado/);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.capabilities.read', '    status: approved', '',
+  ].join('\n'), { mode: 0o600 });
+  const capabilitiesOnly = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'], capabilitiesOnly.io), 1);
+  assert.match(capabilitiesOnly.output().stderr, /Acesso às métricas do Context Bridge negado/);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.metrics.read', '    status: approved', '',
+  ].join('\n'), { mode: 0o600 });
+  const allowed = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'], allowed.io), 0, allowed.output().stderr);
+  assert.equal(allowed.output().stderr, '');
+  const output = allowed.output().stdout;
+  assert.match(output, /"metrics": \[/);
+  assert.match(output, /open-issues/);
+  assert.equal(output.includes('capabilities'), false);
+  assert.equal(output.includes(producerRoot), false);
+
+  const capabilitiesBlocked = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], capabilitiesBlocked.io), 1);
+  assert.match(capabilitiesBlocked.output().stderr, /Acesso ao pacote de capabilities negado/);
+
+  const reversed = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'firmvs', '--workspace', 'dialogix'], reversed.io), 1);
+  assert.match(reversed.output().stderr, /Acesso às métricas do Context Bridge negado/);
+
+  const ledger = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /contextbridge\.metrics\.read/);
+  assert.match(ledger, /"metric_count":2/);
+  assert.match(ledger, /dialogix-project/);
+  assert.match(ledger, /2026-12-13T11:55:00\.000Z/);
+  assert.equal(ledger.includes('open-issues'), false);
+  assert.equal(ledger.includes('release-readiness'), false);
+  assert.equal(ledger.includes('"value"'), false);
+
+  const verify = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0, verify.output().stderr);
+  assert.match(verify.output().stdout, /Integridade OK: 1 evento/);
+});
+
 
 test('worktree create isolates a plan in its own branch and remove keeps the branch', async (t) => {
   const root = await setup(t);
