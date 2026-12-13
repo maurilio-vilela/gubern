@@ -15,7 +15,7 @@ import { loadModelRoutingConfig } from './model-routing.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
-import { appendLedgerEvent, readEventLedger, summarizeEventRecords, verifyEventLedger } from './event-ledger.js';
+import { appendLedgerEvent, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
 import {
   acquireRunnerLock,
@@ -47,6 +47,7 @@ const HELP = [
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
   '  ledger list              List recent local audit events',
   '  ledger summary           Summarize local audit events without payloads',
+  '  ledger freshness         Show source observation age against a supplied threshold',
   '  ledger verify            Verify the local hash-chained event ledger',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN',
@@ -89,6 +90,7 @@ const HELP = [
   '  --profile <id>          Fixed local profile (runner/runtime run only)',
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --limit <number>        Maximum events returned by ledger list (default: 20; max: 200)',
+  '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
@@ -98,6 +100,7 @@ const HELP = [
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
   '  gubern ledger list --limit 20',
   '  gubern ledger summary --workspace firmvs',
+  '  gubern ledger freshness --stale-after 3600',
   '  gubern ledger verify',
   '  gubern worktree create task_<uuid>',
   '  gubern worktree list',
@@ -151,7 +154,7 @@ interface ParsedArgs {
 
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
-  'max-cost', 'currency', 'timeout', 'file', 'limit', 'profile', 'report', 'reviewer',
+  'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -466,7 +469,24 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     io.stdout(JSON.stringify(summarizeEventRecords(records, workspaceId), null, 2) + '\n');
     return;
   }
-  throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary ou gubern ledger verify.');
+  if (operation === 'freshness' && args.positionals.length === 1) {
+    const threshold = parseNumber(option(args, 'stale-after'), Number.NaN, 'stale-after');
+    if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
+      throw new GubernError('--stale-after precisa ser um inteiro entre 1 e 31536000 segundos.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const records = await readEventLedger(project.stateDirectory);
+    const sources = summarizeSourceFreshness(records, new Date(), threshold, workspaceId);
+    io.stdout(JSON.stringify({ stale_after_seconds: threshold, sources }, null, 2) + '\n');
+    return;
+  }
+  throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary, gubern ledger freshness ou gubern ledger verify.');
 }
 
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

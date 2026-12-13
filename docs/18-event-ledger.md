@@ -19,6 +19,7 @@ Comandos:
 gubern ledger list --limit 20
 gubern ledger summary
 gubern ledger summary --workspace firmvs
+gubern ledger freshness --stale-after 3600
 gubern ledger verify
 ```
 
@@ -30,6 +31,12 @@ o primeiro/último horário registrado. O filtro aceita somente IDs presentes no
 local de workspaces. A saída nunca inclui registros, payloads, IDs de evento ou hashes.
 O resumo é uma projeção local do ledger e não representa sincronização ou frescor de
 sistemas externos.
+
+Eventos que carregam proveniência de uma fonte preservam sistema, ID opaco do evento,
+workspace, conexão, horário observado na origem e horário local de recebimento. O comando
+`freshness` mostra a observação mais recente por fonte/workspace/conexão, sua idade, idade
+de recebimento e estado em relação ao limite explícito `--stale-after`. Sem eventos de
+snapshot, a lista é vazia e não há evidência de frescor; o comando não consulta a fonte.
 
 ## Formato e integridade
 

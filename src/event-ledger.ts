@@ -16,6 +16,10 @@ export interface LedgerEventInput {
   readonly idempotency_key?: string;
   readonly payload?: Readonly<Record<string, LedgerPayloadValue>>;
   readonly occurred_at?: string;
+  readonly source_system?: string;
+  readonly source_event_id?: string;
+  readonly source_observed_at?: string;
+  readonly connection_id?: string;
 }
 
 export interface LedgerEvent {
@@ -24,6 +28,11 @@ export interface LedgerEvent {
   readonly occurred_at: string;
   readonly recorded_at: string;
   readonly source: 'gubern-cli';
+  readonly source_system?: string;
+  readonly source_event_id?: string;
+  readonly source_observed_at?: string;
+  readonly source_received_at?: string;
+  readonly connection_id?: string;
   readonly workspace_id?: string;
   readonly actor: { readonly type: LedgerActorType; readonly id: string };
   readonly correlation_id?: string;
@@ -51,6 +60,59 @@ export interface EventLedgerSummary {
   readonly last_recorded_at: string | null;
   readonly by_event_type: Readonly<Record<string, number>>;
   readonly by_workspace: Readonly<Record<string, number>>;
+}
+
+export interface SourceFreshnessEntry {
+  readonly workspace_id: string | null;
+  readonly source_system: string;
+  readonly connection_id: string;
+  readonly observed_at: string;
+  readonly received_at: string;
+  readonly observed_age_seconds: number;
+  readonly received_age_seconds: number;
+  readonly status: 'fresh' | 'stale' | 'future-dated';
+}
+
+export function summarizeSourceFreshness(
+  records: readonly LedgerRecord[],
+  now: Date,
+  staleAfterSeconds: number,
+  workspaceId?: string,
+): readonly SourceFreshnessEntry[] {
+  if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(staleAfterSeconds)
+    || staleAfterSeconds < 1 || staleAfterSeconds > 31_536_000) {
+    throw new Error('Referência temporal ou limite de frescor inválido.');
+  }
+  const latestBySource = new Map<string, LedgerEvent>();
+  for (const record of records) {
+    const event = record.event;
+    if (workspaceId !== undefined && event.workspace_id !== workspaceId) continue;
+    if (!event.source_system || !event.connection_id || !event.source_observed_at || !event.source_received_at) continue;
+    const key = JSON.stringify([event.workspace_id ?? null, event.source_system, event.connection_id]);
+    const current = latestBySource.get(key);
+    if (!current || Date.parse(event.source_received_at) > Date.parse(current.source_received_at!)) {
+      latestBySource.set(key, event);
+    }
+  }
+  const nowMs = now.getTime();
+  return [...latestBySource.values()].map((event) => {
+    const observedMs = Date.parse(event.source_observed_at!);
+    const receivedMs = Date.parse(event.source_received_at!);
+    const observedAge = Math.floor((nowMs - observedMs) / 1000);
+    const receivedAge = Math.floor((nowMs - receivedMs) / 1000);
+    return {
+      workspace_id: event.workspace_id ?? null,
+      source_system: event.source_system!,
+      connection_id: event.connection_id!,
+      observed_at: event.source_observed_at!,
+      received_at: event.source_received_at!,
+      observed_age_seconds: observedAge,
+      received_age_seconds: receivedAge,
+      status: observedAge < 0 || receivedAge < 0 ? 'future-dated' as const
+        : observedAge > staleAfterSeconds ? 'stale' as const : 'fresh' as const,
+    };
+  }).sort((a, b) => (a.workspace_id ?? '').localeCompare(b.workspace_id ?? '')
+    || a.source_system.localeCompare(b.source_system) || a.connection_id.localeCompare(b.connection_id));
 }
 
 export function summarizeEventRecords(
@@ -167,6 +229,16 @@ function validateAndVerifyRecords(content: string): LedgerRecord[] {
       throw new Error('Quebra na cadeia do Event Ledger na sequência ' + (index + 1) + '.');
     }
     const event = parsed.event as unknown as LedgerEvent;
+    const sourceFields = [event.source_system, event.source_event_id, event.source_observed_at, event.source_received_at, event.connection_id];
+    if (sourceFields.some((value) => value !== undefined)
+      && (sourceFields.some((value) => typeof value !== 'string')
+        || !/^[a-z][a-z0-9-]{0,63}$/.test(event.source_system!)
+        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(event.source_event_id!)
+        || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(event.connection_id!)
+        || !Number.isFinite(Date.parse(event.source_observed_at!))
+        || !Number.isFinite(Date.parse(event.source_received_at!)))) {
+      throw new Error('Proveniência de fonte inválida na sequência ' + (index + 1) + '.');
+    }
     const expectedHash = hashRecord(index + 1, previousHash, event);
     if (parsed.record_hash !== expectedHash) {
       throw new Error('Hash inválido no Event Ledger na sequência ' + (index + 1) + '.');
@@ -251,6 +323,17 @@ export async function appendLedgerEvent(
   if (input.idempotency_key !== undefined) validateIdentifier(input.idempotency_key, 'Idempotency key');
   const occurredAt = input.occurred_at ?? new Date().toISOString();
   if (!Number.isFinite(Date.parse(occurredAt))) throw new Error('Timestamp do evento inválido.');
+  const provenanceFields = [input.source_system, input.source_event_id, input.source_observed_at, input.connection_id];
+  if (provenanceFields.some((value) => value !== undefined) && provenanceFields.some((value) => value === undefined)) {
+    throw new Error('Proveniência de fonte exige system, event ID, observed_at e connection ID.');
+  }
+  if (input.source_system !== undefined && !/^[a-z][a-z0-9-]{0,63}$/.test(input.source_system)) throw new Error('Sistema de origem inválido.');
+  if (input.source_event_id !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.source_event_id)) throw new Error('ID de evento de origem inválido.');
+  if (input.connection_id !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.connection_id)) throw new Error('Connection ID inválido.');
+  if (input.source_observed_at !== undefined && !Number.isFinite(Date.parse(input.source_observed_at))) {
+    throw new Error('Timestamp observado na origem inválido.');
+  }
+  const sourceReceivedAt = new Date().toISOString();
 
   const event: LedgerEvent = {
     event_id: randomUUID(),
@@ -258,6 +341,11 @@ export async function appendLedgerEvent(
     occurred_at: occurredAt,
     recorded_at: new Date().toISOString(),
     source: 'gubern-cli',
+    ...(input.source_system ? { source_system: input.source_system } : {}),
+    ...(input.source_event_id ? { source_event_id: input.source_event_id } : {}),
+    ...(input.source_observed_at ? { source_observed_at: input.source_observed_at } : {}),
+    ...(input.source_system ? { source_received_at: sourceReceivedAt } : {}),
+    ...(input.connection_id ? { connection_id: input.connection_id } : {}),
     ...(workspaceId ? { workspace_id: workspaceId } : {}),
     actor: { type: actorType, id: actorId },
     ...(input.correlation_id ? { correlation_id: input.correlation_id } : {}),
@@ -291,6 +379,10 @@ export async function appendLedgerEvent(
       if (duplicate) {
         const same = duplicate.event.event_type === event.event_type
           && duplicate.event.workspace_id === event.workspace_id
+          && duplicate.event.source_system === event.source_system
+          && duplicate.event.source_event_id === event.source_event_id
+          && duplicate.event.source_observed_at === event.source_observed_at
+          && duplicate.event.connection_id === event.connection_id
           && JSON.stringify(duplicate.event.payload) === JSON.stringify(event.payload);
         if (!same) throw new Error('Idempotency key já utilizada com conteúdo diferente.');
         return { record: duplicate, duplicate: true };

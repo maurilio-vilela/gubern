@@ -23,7 +23,7 @@ critérios de aceite e revisão de segurança.
 | GUB-014 | Model router and budget | [x] perfis lógicos e regras locais validadas sem dispatch; capability resolution, quota, reserva e teto efetivos continuam pendentes | policy local validada; nenhum provider/model ID selecionado |
 | GUB-015 | Office Context Bridge | resumos e work requests entre workspaces | Office só vê dados publicados/permitidos |
 | GUB-016 | Remote worker/control plane | worker enrollment, lease, heartbeat e reconnect | tarefa distribuída retoma com segurança |
-| GUB-017 | Observability and audit | [parcial] Event Ledger encadeado, correlation IDs, resumo agregado payload-free; tracing, auditoria integrada e frescor das fontes permanecem pendentes | atividade local consultável sem expor payloads; eventos externos exigem proveniência e frescor |
+| GUB-017 | Observability and audit | [parcial] Event Ledger encadeado, resumo payload-free e proveniência/frescor local de snapshots; tracing distribuído e produtores externos permanecem pendentes | atividade local consultável sem payload; fontes só indicam frescor após produtor autenticado e autorizado |
 | GUB-018 | Office CEO | CEO conversacional, briefings, delegação e coordenação de gestores | owner pergunta e delega através de um único ponto |
 | GUB-019 | Department agents | gestores e especialistas, filas, skills e orçamento | departamentos operam com fronteiras explícitas |
 | GUB-020 | Organization View | mapa visual ligado ao event ledger e frescor das fontes | UI reflete operação real com drill-down |
