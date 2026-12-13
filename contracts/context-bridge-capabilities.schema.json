@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gubern.local/contracts/context-bridge-capabilities.schema.json",
+  "title": "GUBERN published project capabilities",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "workspace_id", "published_at", "source_system", "source_updated_at", "classification", "capabilities"],
+  "properties": {
+    "version": { "const": 1 },
+    "workspace_id": { "$ref": "#/$defs/id" },
+    "published_at": { "$ref": "#/$defs/timestamp" },
+    "source_system": { "$ref": "#/$defs/id" },
+    "source_updated_at": { "$ref": "#/$defs/timestamp" },
+    "classification": { "enum": ["public", "internal"] },
+    "capabilities": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/id" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$" }
+  }
+}

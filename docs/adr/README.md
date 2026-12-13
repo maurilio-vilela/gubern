@@ -22,3 +22,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0018 — Resumo local agregado do Event Ledger](ADR-0018-local-event-ledger-summary.md)
 - [ADR-0019 — Proveniência local e avaliação de frescor do Event Ledger](ADR-0019-local-event-source-freshness.md)
 - [ADR-0020 — Contrato local de publicação do Context Bridge](ADR-0020-local-context-bridge-publication-contract.md)
+- [ADR-0021 — Leitura local allowlist de capabilities do Context Bridge](ADR-0021-local-context-bridge-capabilities-read.md)

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { parsePublishedProjectContext } from '../src/context-bridge.js';
+import { authorizeContextBridgeRead, parseContextBridgeAccess } from '../src/context-bridge-access.js';
 
 const valid = {
   version: 1,
@@ -34,4 +35,22 @@ test('published project context rejects authority, sensitive classifications and
   assert.throws(() => parsePublishedProjectContext({ ...valid, metrics: [{ id: 'secret', value: 1, status: 'observed', token: 'nope' }] }), /não reconhecidos/);
   assert.throws(() => parsePublishedProjectContext({ ...valid, published_at: '2026-02-31T12:00:00Z' }), /horário/);
   assert.throws(() => parsePublishedProjectContext(Object.assign(Object.create({ inherited: true }), valid)), /objeto/);
+});
+
+test('Context Bridge access policy is exact, workspace-scoped and deny-by-default', () => {
+  const grants = parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.capabilities.read', status: 'approved',
+  }] });
+  assert.doesNotThrow(() => authorizeContextBridgeRead(grants, 'firmvs', 'dialogix'));
+  assert.throws(() => authorizeContextBridgeRead(grants, 'dialogix', 'firmvs'), /negado/);
+  assert.throws(() => authorizeContextBridgeRead([], 'firmvs', 'dialogix'), /negado/);
+  assert.throws(() => parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.summary.read', status: 'approved',
+  }] }), /Grant 0/);
+  assert.throws(() => parseContextBridgeAccess({ version: 1, grants: [
+    { consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix', permission: 'project.capabilities.read', status: 'approved' },
+    { consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix', permission: 'project.capabilities.read', status: 'revoked' },
+  ] }), /duplicado/);
 });

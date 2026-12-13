@@ -16,6 +16,9 @@ O parser `parsePublishedProjectContext` valida objetos em memória. O exemplo es
 e o schema JSON em
 [`contracts/context-bridge-publication.schema.json`](../contracts/context-bridge-publication.schema.json).
 
+A leitura local específica de capabilities usa um artefato separado e mais estreito; veja
+[`docs/33-context-bridge-local-capabilities-read.md`](33-context-bridge-local-capabilities-read.md).
+
 ## Limites
 
 - Não há produtor, persistência ou consulta de outro workspace.

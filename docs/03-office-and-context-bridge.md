@@ -279,6 +279,11 @@ está em [`docs/32-context-bridge-publication-contract.md`](32-context-bridge-pu
 Seu schema e parser validam formato e limites; não implementam publicação, leitura cruzada,
 autorização, audiência ou entrega pelo Office.
 
+Uma fatia local separada permite ler somente capabilities de um pacote publicado após grant
+exato consumer→producer em `.gubern/bridge-access.yaml`; sem grant, a leitura falha. Isso
+não é gateway autenticado multiusuário e não habilita métricas, work requests ou leitura
+arbitrária. Consulte [`docs/33-context-bridge-local-capabilities-read.md`](33-context-bridge-local-capabilities-read.md).
+
 ### Fronteiras de autoridade
 
 - CEO/Office Owner pode coordenar e consultar somente os dados e capacidades explicitamente

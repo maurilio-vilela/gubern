@@ -75,6 +75,9 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const connectorsPath = join(root, '.gubern', 'connectors.yaml');
   assert.equal(await readFile(connectorsPath, 'utf8'), 'version: 1\nconnectors: []\n');
   assert.equal((await stat(connectorsPath)).mode & 0o777, 0o600);
+  const bridgeAccessPath = join(root, '.gubern', 'bridge-access.yaml');
+  assert.equal(await readFile(bridgeAccessPath, 'utf8'), 'version: 1\ngrants: []\n');
+  assert.equal((await stat(bridgeAccessPath)).mode & 0o777, 0o600);
   const routingPath = join(root, 'config', 'model-routing.yaml');
   assert.match(await readFile(routingPath, 'utf8'), /architecture-planning/);
   assert.equal((await stat(routingPath)).mode & 0o777, 0o600);
@@ -328,6 +331,54 @@ test('ledger stores only allowlisted plan metadata', async (t) => {
   assert.equal(initial.includes('objective'), false);
   assert.equal(initial.includes('acceptance_criteria'), false);
   assert.equal(initial.includes('No side effects'), false);
+});
+
+test('Context Bridge reads only published capabilities after an exact local grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const publicationDirectory = join(producerRoot, '.gubern', 'bridge');
+  await mkdir(publicationDirectory, { recursive: true, mode: 0o700 });
+  const published = await readFile(join(process.cwd(), 'config', 'published-capabilities.example.json'), 'utf8');
+  await writeFile(join(publicationDirectory, 'capabilities.json'), published, { mode: 0o600 });
+  const stateDirectory = join(root, '.gubern');
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+
+  const denied = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], denied.io), 1);
+  assert.match(denied.output().stderr, /Acesso ao pacote de capabilities negado/);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.capabilities.read', '    status: approved', '',
+  ].join('\n'), { mode: 0o600 });
+  const allowed = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], allowed.io), 0, allowed.output().stderr);
+  assert.equal(allowed.output().stderr, '');
+  const output = allowed.output().stdout;
+  assert.match(output, /"capabilities": \[/);
+  assert.match(output, /ticketing/);
+  assert.equal(output.includes('metrics'), false);
+  assert.equal(output.includes(producerRoot), false);
+  const ledger = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /contextbridge\.capabilities\.read/);
+  assert.match(ledger, /dialogix-project/);
+  assert.match(ledger, /2026-12-13T11:55:00\.000Z/);
+  assert.equal(ledger.includes('ticketing'), false);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.capabilities.read', '    status: revoked', '',
+  ].join('\n'), { mode: 0o600 });
+  const revoked = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], revoked.io), 1);
+  assert.match(revoked.output().stderr, /Acesso ao pacote de capabilities negado/);
 });
 
 
