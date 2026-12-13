@@ -37,6 +37,7 @@ generated worktree path (for example, `.gubern/` in `.gitignore`).
 - Checkout hooks are disabled for worktree creation/removal.
 - Creation refuses an existing task directory, stale task metadata, or an existing managed branch.
 - Metadata is written with restricted permissions and an atomic rename.
+- The metadata directory is synced after rename so the new registration survives a filesystem crash where directory `fsync` is supported.
 - Removal checks that the path is the registered worktree and that it points to the expected repository and branch.
 - Removal refuses tracked modifications and untracked files. It never uses `--force`.
 - Removing a worktree leaves its branch intact.

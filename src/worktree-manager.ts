@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { syncDirectory } from './durable-fs.js';
 
 const execFileAsync = promisify(execFile);
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -128,6 +129,7 @@ async function writeMetadata(stateRoot: string, metadata: ManagedWorktree): Prom
     const targetInfo = await lstat(directory);
     if (!targetInfo.isDirectory() || targetInfo.isSymbolicLink()) throw new Error('Diretório de metadados mudou durante a gravação.');
     await rename(temporary, target);
+    await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
