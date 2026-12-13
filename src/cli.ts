@@ -10,6 +10,7 @@ import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecor
 import { loadReviewerProfiles } from './review-registry.js';
 import { loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
+import { loadConnectorRegistry } from './connector-registry.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
@@ -67,6 +68,8 @@ const HELP = [
   '  skill list               List approved and proposed workspace skill metadata',
   '  skill validate           Validate the private local skill registry',
   '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
+  '  connector list          List proposed workspace-scoped connector definitions',
+  '  connector validate      Validate the private local connector catalog',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -354,6 +357,9 @@ async function initialize(directory: string, io: CliIO): Promise<void> {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const skillsPath = join(stateDir, 'skills.yaml');
   try { await writeFile(skillsPath, 'version: 1\nskills: []\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  const connectorsPath = join(stateDir, 'connectors.yaml');
+  try { await writeFile(connectorsPath, 'version: 1\nconnectors: []\n', { flag: 'wx', mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   io.stdout('GUBERN inicializado em ' + root + '\n');
   io.stdout('Configuração: gubern.yaml\nEstado local: .gubern/\n');
@@ -1085,6 +1091,40 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout('Listagem exibe metadados; não instala, carrega ou executa skills.\n');
 }
 
+async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await ensureStateInsideProject(project);
+  const operation = args.positionals[0];
+  if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
+    || args.options.size > (args.options.has('config') ? 1 : 0)) {
+    throw new GubernError('Uso inválido. Execute gubern connector list ou connector validate.');
+  }
+  const connectors = await loadConnectorRegistry(project.stateDirectory);
+  const workspaces = await loadWorkspaces(project);
+  for (const connector of connectors) {
+    const workspace = workspaces.find((item) => item.id === connector.workspace_id && item.enabled);
+    if (!workspace) throw new GubernError('Conector ' + connector.id + ' referencia workspace inexistente ou desabilitado.');
+    if (workspace.authority_domain !== connector.authority_domain) {
+      throw new GubernError('Domínio de autoridade do conector ' + connector.id + ' diverge do workspace configurado.');
+    }
+  }
+  if (operation === 'validate') {
+    io.stdout('Catálogo local de conectores válido: ' + connectors.length + ' definição(ões) proposta(s). Nenhuma conexão, autenticação ou grant foi testado.\n');
+    return;
+  }
+  if (connectors.length === 0) {
+    io.stdout('Nenhum conector catalogado. Edite .gubern/connectors.yaml após validar o contrato do sistema de destino.\n');
+    return;
+  }
+  io.stdout('ID                 WORKSPACE       INTERFACE  AUTHORITY          RISK  STATUS\n');
+  for (const connector of connectors) {
+    io.stdout(connector.id.padEnd(19) + ' ' + connector.workspace_id.padEnd(15) + ' '
+      + connector.interface.padEnd(10) + ' ' + connector.authority_domain.padEnd(18) + ' '
+      + connector.risk_level.padEnd(5) + ' ' + connector.status + '\n');
+  }
+  io.stdout('Ações declaradas são metadados; catálogo não concede grants nem indica conexão disponível.\n');
+}
+
 async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
@@ -1604,6 +1644,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'report') { await reportCommand(args, io); return 0; }
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
+    if (command === 'connector') { await connectorCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');

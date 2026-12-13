@@ -46,6 +46,7 @@ estão suportadas pelo backend.
 **Saída:** entrega só integra quando os gates obrigatórios passam e findings impeditivas são resolvidas.
 
 ## Fase 4 — Connectors e Model Router
+- [x] Catálogo local metadata-only de conectores propostos, sem autenticação ou grants.
 - Connector Manager com OAuth, MCP e API oficial.
 - Vault cifrado, grants por departamento/workspace e revogação.
 - Scopes, allowlists, rate limits, SSRF defense e redaction.

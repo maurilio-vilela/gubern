@@ -1,0 +1,5 @@
+version: 1
+connectors: []
+# Cada definição é proposta e descritiva. Não configure URLs, scopes efetivos,
+# identidades, referências de segredo ou tokens neste registry.
+# Copie para .gubern/connectors.yaml com permissões 0600.
