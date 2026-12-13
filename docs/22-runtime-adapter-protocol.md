@@ -75,6 +75,14 @@ informadas pelo próprio worker. O sandbox não tem rede, então providers remot
 usados até existir egress mediado pelo Connector Manager. Os registros não contêm objetivo,
 summary, texto, diffs, arquivos, tool arguments ou conteúdo do worker.
 
+`gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
+de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre
+`input_tokens`, `output_tokens`, `estimated_cost`, `currency` e `runtime_seconds`, no formato
+`key=value` separado por ` | `. Sessão sem métricas não gera linha nem zeros. Esses valores são
+exatamente o que o próprio worker reportou: `estimated_cost` é uma estimativa informada, não
+billing oficial nem controle de quota, e `runtime_seconds` é a duração reportada pelo worker,
+não a duração medida pelo GUBERN. A CLI não soma, não calcula preço e não converte moeda.
+
 ## Request enviado ao worker
 
 O processo recebe uma linha JSON no stdin e o canal é fechado logo depois:
