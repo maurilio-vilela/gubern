@@ -39,6 +39,7 @@ O check grava `.gubern/gate-checks/<check-id>.json` com IDs, status, hash do com
 duração, exit code e contagens de bytes. Nenhum stdout/stderr bruto é persistido. A saída
 limitada dos processos pode ser exibida no terminal local. O Event Ledger recebe eventos de
 início e resultado agregado com metadados allowlisted.
+O registro é renomeado atomicamente e o diretório recebe `fsync` para persistir sua entrada.
 
 Gates obrigatórios que não terminam com código zero resultam em check `failed` e exit code
 não-zero da CLI. Gates opcionais também são executados e registrados, mas não bloqueiam o

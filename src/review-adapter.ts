@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { ExecutionReport } from './execution-report.js';
 import type { RunnerResult, RunnerResultStatus } from './sandbox-runner.js';
+import { syncDirectory } from './durable-fs.js';
 
 export const GUBERN_REVIEW_PROTOCOL = 'gubern.review.v1';
 const MAX_REVIEW_REQUEST_BYTES = 256 * 1024;
@@ -308,6 +309,7 @@ export async function saveReviewRecord(stateDirectory: string, record: ReviewRec
     await handle.close();
     handle = undefined;
     await rename(temporary, target);
+    await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);

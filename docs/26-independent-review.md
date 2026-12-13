@@ -12,6 +12,8 @@ credenciais de host. O worktree é montado como `/workspace` somente para leitur
 recebe por stdin o Task Envelope e os metadados do relatório, e pode ler o código do próprio
 workspace. A saída precisa respeitar `gubern.review.v1`; findings só podem citar paths
 presentes no relatório selecionado.
+Findings estruturados são salvos por rename atômico e `fsync` do diretório pai; a CLI só
+apresenta o registro como persistido após essa sincronização.
 
 ## Configuração e independência
 
