@@ -13,6 +13,10 @@ O worker precisa ser explicitamente cadastrado em `.gubern/runner-profiles.yaml`
 
 ## Limites de segurança
 
+Runtime Session records são persistidos com `fsync` do conteúdo, rename atômico e `fsync`
+do diretório pai para proteger a entrada após falha abrupta em filesystems que suportam
+essa operação.
+
 - O adapter valida que o caminho corresponde ao worktree gerenciado exato da tarefa e possui
   metadados do Worktree Manager; diretórios arbitrários do host são recusados.
 - O adapter recarrega o registry privado, verifica executável/args e impede ampliar qualquer

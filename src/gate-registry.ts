@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { parse } from 'yaml';
+import { syncDirectory } from './durable-fs.js';
 import type { RunnerResultStatus } from './sandbox-runner.js';
 
 const REGISTRY_FILE = 'gates.yaml';
@@ -129,6 +130,7 @@ export async function saveGateCheckRecord(stateDirectory: string, record: GateCh
     await handle.close();
     handle = undefined;
     await rename(temporary, target);
+    await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);

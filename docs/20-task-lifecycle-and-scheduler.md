@@ -59,7 +59,8 @@ worker, concorrência, lease, retry nem wave execution nesta versão.
 O estado atual permanece no arquivo `.gubern/plans/<task-id>.json`, preservando o Task
 Envelope original. Transições são gravadas com arquivo temporário, `fsync` e rename
 atômico, com permissões `0600`. Um lock exclusivo por tarefa impede duas transições
-simultâneas; lock remanescente após encerramento abrupto exige inspeção manual, sem
+simultâneas. Após o rename, o diretório de planos também recebe `fsync` para persistir a
+entrada do arquivo em filesystems que honram essa operação. Lock remanescente após encerramento abrupto exige inspeção manual, sem
 remoção automática.
 
 O Event Ledger registra apenas workspace, correlation/idempotency IDs, estado anterior e

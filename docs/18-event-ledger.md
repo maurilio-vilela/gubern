@@ -50,7 +50,8 @@ contém:
 
 A cadeia detecta truncamento, alteração acidental, remoção e reordenação de registros.
 O arquivo é append-only pela API da CLI, com lock exclusivo local durante a gravação,
-permissão restrita e `fsync` após append.
+permissão restrita, `fsync` após append e `fsync` do diretório para persistir a entrada do
+ledger em filesystems que honram sincronização de diretório.
 
 **Limite de segurança:** SHA-256 encadeado oferece evidência de integridade, não assinatura
 digital nem imutabilidade contra alguém com permissão para alterar o arquivo e recalcular

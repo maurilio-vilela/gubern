@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { parse } from 'yaml';
+import { syncDirectory } from './durable-fs.js';
 
 const execFileAsync = promisify(execFile);
 const PROFILE_FILE = 'runner-profiles.yaml';
@@ -592,6 +593,7 @@ export async function saveRunnerRunRecord(stateDirectory: string, record: Runner
     await handle.close();
     handle = undefined;
     await rename(temporary, target);
+    await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { syncDirectory } from './durable-fs.js';
 import { listManagedWorktrees } from './worktree-manager.js';
 import { StringDecoder } from 'node:string_decoder';
 import {
@@ -481,6 +482,7 @@ async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeS
     await handle.close();
     handle = undefined;
     await rename(temporary, target);
+    await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
