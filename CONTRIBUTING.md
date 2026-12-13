@@ -23,6 +23,11 @@ documents. The project does not currently define a separate formatter or linter 
 
 ## Change workflow
 
+For a new CLI or agent session, start with [the agent handoff](docs/34-agent-handoff.md),
+then read the source-of-truth docs and inspect the remote branch/PR state before selecting a
+backlog item. Shared policy lives in tracked files; do not assume another tool's private
+memory or `.Codex/` contents are available.
+
 - Start from the accepted product/architecture documents and the relevant ADR. Add an ADR
   when a change introduces a new security boundary, protocol, persistence contract or major
   dependency.
