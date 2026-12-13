@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { ExecutionReport } from './execution-report.js';
 import type { RunnerResult, RunnerResultStatus } from './sandbox-runner.js';
 import { syncDirectory } from './durable-fs.js';
+import { readPrivateJsonRecords } from './local-records.js';
 
 export const GUBERN_REVIEW_PROTOCOL = 'gubern.review.v1';
 const MAX_REVIEW_REQUEST_BYTES = 256 * 1024;
@@ -347,4 +348,10 @@ export async function readReviewRecord(stateDirectory: string, reviewId: string)
   try { parsed = JSON.parse(content); }
   catch { throw new Error('Arquivo de review contém JSON inválido.'); }
   return validateReviewRecord(parsed);
+}
+
+export async function listReviewRecords(stateDirectory: string): Promise<readonly ReviewRecord[]> {
+  const entries = await readPrivateJsonRecords(stateDirectory, 'reviews', REVIEW_ID_PATTERN, MAX_REVIEW_RECORD_BYTES);
+  return entries.map(({ value }) => validateReviewRecord(value))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }

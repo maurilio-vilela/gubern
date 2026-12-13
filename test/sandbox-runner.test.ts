@@ -14,6 +14,7 @@ import {
   runSandboxedCommand,
   runnerCommandFingerprint,
   saveRunnerRunRecord,
+  listRunnerRunRecords,
   type RunnerProfile,
 } from '../src/sandbox-runner.js';
 
@@ -241,6 +242,7 @@ test('runner run records are atomically persisted with private permissions and n
   const info = await stat(path);
   assert.equal(info.mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), record);
+  assert.deepEqual(await listRunnerRunRecords(root), [record]);
 });
 
 test('sandbox runner can send one bounded protocol request on stdin and forward stdout chunks', async (t) => {

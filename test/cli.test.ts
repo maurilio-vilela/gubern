@@ -93,6 +93,23 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   assert.match(second.output().stderr, /não foi sobrescrita/);
 });
 
+test('recovery history commands are read-only and report empty local state cleanly', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-recovery-history-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  assert.equal(await runCli(['init'], capture(root).io), 0);
+  for (const [command, expected] of [
+    [['runtime', 'list'], /Nenhuma Runtime Session/],
+    [['runner', 'runs'], /Nenhuma execução runner/],
+    [['gate', 'checks'], /Nenhum gate check/],
+    [['review', 'history'], /Nenhuma revisão/],
+  ] as const) {
+    const result = capture(root);
+    assert.equal(await runCli([...command], result.io), 0);
+    assert.match(result.output().stdout, expected);
+    assert.equal(result.output().stderr, '');
+  }
+});
+
 test('doctor and workspace list report local readiness without exposing the path', async (t) => {
   const root = await setup(t);
   const localRoot = join(root, 'firmvs');

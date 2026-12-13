@@ -4,9 +4,9 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writ
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
-import { createGateCheckId, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
+import { createGateCheckId, listGateCheckRecords, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
 import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, readExecutionReport, saveExecutionReport } from './execution-report.js';
-import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
+import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, listReviewRecords, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
 import { loadReviewerProfiles } from './review-registry.js';
 import { loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
@@ -14,6 +14,7 @@ import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { authorizeContextBridgeRead, loadContextBridgeAccess } from './context-bridge-access.js';
 import { readPublishedCapabilities } from './context-bridge.js';
+import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
@@ -22,6 +23,7 @@ import { getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validate
 import {
   acquireRunnerLock,
   createRunnerRunId,
+  listRunnerRunRecords,
   loadRunnerProfiles,
   probeSandboxTools,
   runnerCommandFingerprint,
@@ -31,6 +33,7 @@ import {
 } from './sandbox-runner.js';
 import {
   SandboxedNdjsonRuntimeAdapter,
+  listRuntimeSessionRecords,
   readRuntimeSessionRecord,
   type RuntimeAgentTask,
 } from './runtime-adapter.js';
@@ -63,13 +66,16 @@ const HELP = [
   '  runner doctor            Verify Linux sandbox and resource-limit prerequisites',
   '  runner profiles          List locally authorized static command profiles',
   '  runner run <task>        Run a fixed command profile in the task worktree',
+  '  runner runs              List recent runner execution metadata',
   '  gate list                List configured deterministic quality gates',
   '  gate check <task>        Run workspace gates in the managed task worktree',
+  '  gate checks              List recent quality gate check metadata',
   '  report <task>            Create a metadata-only worktree change report',
   '  report show <report-id>  Show a stored change report',
   '  review list              List configured independent reviewers',
   '  review run <task>        Run a read-only reviewer for a specific report',
   '  review show <review-id>  Show a stored review and findings',
+  '  review history           List recent review metadata',
   '  skill list               List approved and proposed workspace skill metadata',
   '  skill validate           Validate the private local skill registry',
   '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
@@ -80,6 +86,7 @@ const HELP = [
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
+  '  runtime list             List recent Runtime Session metadata',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  help                    Show this help',
   '',
@@ -112,10 +119,14 @@ const HELP = [
   '  gubern task scheduler',
   '  gubern runner doctor',
   '  gubern runner profiles',
+  '  gubern runner runs',
   '  gubern gate list',
+  '  gubern gate checks',
   '  gubern report <task-id>',
   '  gubern review list',
+  '  gubern review history',
   '  gubern runtime status <session-id>',
+  '  gubern runtime list',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
@@ -395,6 +406,10 @@ async function initialize(directory: string, io: CliIO): Promise<void> {
   ].join('\n');
   try { await writeFile(routingPath, routingText, { flag: 'wx', mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  await syncDirectory(join(stateDir, 'plans'));
+  await syncDirectory(stateDir);
+  await syncDirectory(join(root, 'config'));
+  await syncDirectory(root);
   io.stdout('GUBERN inicializado em ' + root + '\n');
   io.stdout('Configuração: gubern.yaml\nEstado local: .gubern/\n');
   io.stdout('Configure os caminhos GUBERN_WORKSPACE_* e execute gubern doctor.\n');
@@ -540,6 +555,18 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
+  if (operation === 'runs' && args.positionals.length === 1) {
+    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('runner runs aceita somente --config.');
+    const all = await listRunnerRunRecords(project.stateDirectory);
+    const records = all.slice(0, 200);
+    if (records.length === 0) { io.stdout('Nenhuma execução runner registrada.\n'); return; }
+    io.stdout('RUN                                  TASK                              WORKSPACE       PROFILE          STATUS       STARTED\n');
+    for (const record of records) io.stdout(record.run_id.padEnd(37) + record.task_id.padEnd(34)
+      + record.workspace_id.padEnd(16) + record.profile_id.padEnd(17) + record.status.padEnd(13) + record.started_at + '\n');
+    if (all.length > 200) io.stdout('Exibindo as 200 execuções mais recentes.\n');
+    return;
+  }
+
   if (operation === 'profiles' && args.positionals.length === 1) {
     const profiles = await loadRunnerProfiles(project.stateDirectory);
     if (profiles.length === 0) {
@@ -678,13 +705,25 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  throw new GubernError('Uso inválido. Execute gubern runner doctor, profiles ou run <task-id> --profile <id>.');
+  throw new GubernError('Uso inválido. Execute gubern runner doctor, profiles, runs ou run <task-id> --profile <id>.');
 }
 
 async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+  if (operation === 'checks' && args.positionals.length === 1) {
+    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate checks aceita somente --config.');
+    const all = await listGateCheckRecords(project.stateDirectory);
+    const records = all.slice(0, 200);
+    if (records.length === 0) { io.stdout('Nenhum gate check registrado.\n'); return; }
+    io.stdout('CHECK                                TASK                              WORKSPACE       STATUS   STARTED\n');
+    for (const record of records) io.stdout(record.check_id.padEnd(37) + record.task_id.padEnd(34)
+      + record.workspace_id.padEnd(16) + record.status.padEnd(9) + record.started_at + '\n');
+    if (all.length > 200) io.stdout('Exibindo os 200 checks mais recentes.\n');
+    io.stdout('Checks em running podem ter sido interrompidos; nenhuma recuperação automática é executada.\n');
+    return;
+  }
   const gates = await loadQualityGates(project.stateDirectory);
 
   if (operation === 'list' && args.positionals.length === 1) {
@@ -700,7 +739,6 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     return;
   }
-
   if (operation === 'check' && args.positionals.length === 2) {
     if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate check aceita somente --config.');
     const taskId = args.positionals[1]!;
@@ -919,6 +957,18 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     for (const reviewer of reviewers) {
       io.stdout(reviewer.id.padEnd(29) + ' ' + reviewer.workspace_id.padEnd(15) + ' ' + reviewer.profile_id + '\n');
     }
+    return;
+  }
+  if (operation === 'history' && args.positionals.length === 1) {
+    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('review history aceita somente --config.');
+    const all = await listReviewRecords(project.stateDirectory);
+    const records = all.slice(0, 200);
+    if (records.length === 0) { io.stdout('Nenhuma revisão registrada.\n'); return; }
+    io.stdout('REVIEW                               TASK                              WORKSPACE       REVIEWER         STATUS       STARTED\n');
+    for (const record of records) io.stdout(record.review_id.padEnd(37) + record.task_id.padEnd(34)
+      + record.workspace_id.padEnd(16) + record.reviewer_id.padEnd(17) + record.status.padEnd(13) + record.started_at + '\n');
+    if (all.length > 200) io.stdout('Exibindo as 200 revisões mais recentes.\n');
+    io.stdout('Revisões em running podem ter sido interrompidas; nenhuma recuperação automática é executada.\n');
     return;
   }
   if (operation === 'show' && args.positionals.length === 2) {
@@ -1256,6 +1306,19 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+
+  if (operation === 'list' && args.positionals.length === 1) {
+    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('runtime list aceita somente --config.');
+    const all = await listRuntimeSessionRecords(project.stateDirectory);
+    const records = all.slice(0, 200);
+    if (records.length === 0) { io.stdout('Nenhuma Runtime Session registrada.\n'); return; }
+    io.stdout('SESSION                              TASK                              WORKSPACE       STATUS          STARTED\n');
+    for (const record of records) io.stdout(record.session_id.padEnd(37) + record.task_id.padEnd(34)
+      + record.workspace_id.padEnd(16) + record.status.padEnd(16) + record.started_at + '\n');
+    if (all.length > 200) io.stdout('Exibindo as 200 sessões mais recentes.\n');
+    io.stdout('Sessões não finais podem ter sido interrompidas; nenhuma recuperação automática é executada.\n');
+    return;
+  }
 
   if (operation === 'status' && args.positionals.length === 2) {
     if (args.options.size > (args.options.has('config') ? 1 : 0)) {

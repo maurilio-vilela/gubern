@@ -10,6 +10,7 @@ import {
   createReviewRecord,
   parseReviewResult,
   readReviewRecord,
+  listReviewRecords,
   saveReviewRecord,
   type ReviewRequest,
 } from '../src/review-adapter.js';
@@ -122,4 +123,5 @@ test('review findings persist privately without raw process output or authority 
   assert.equal(content.includes('worker-output-secret'), false);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.equal((await readReviewRecord(state, reviewId)).findings.length, 1);
+  assert.equal((await listReviewRecords(state))[0]?.review_id, reviewId);
 });

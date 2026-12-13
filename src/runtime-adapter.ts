@@ -3,6 +3,7 @@ import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
+import { readPrivateJsonRecords } from './local-records.js';
 import { listManagedWorktrees } from './worktree-manager.js';
 import { StringDecoder } from 'node:string_decoder';
 import {
@@ -460,6 +461,12 @@ export async function readRuntimeSessionRecord(stateDirectory: string, sessionId
   try { parsed = JSON.parse(content); }
   catch { throw new Error('Arquivo de Runtime Session contém JSON inválido.'); }
   return sessionRecordFromUnknown(parsed, sessionId);
+}
+
+export async function listRuntimeSessionRecords(stateDirectory: string): Promise<readonly RuntimeSessionRecord[]> {
+  const entries = await readPrivateJsonRecords(stateDirectory, 'runtime-sessions', SESSION_ID_PATTERN, MAX_SESSION_RECORD_BYTES);
+  return entries.map(({ id, value }) => sessionRecordFromUnknown(value, id))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
 async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {

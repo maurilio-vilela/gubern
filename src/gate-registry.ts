@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { parse } from 'yaml';
 import { syncDirectory } from './durable-fs.js';
 import type { RunnerResultStatus } from './sandbox-runner.js';
+import { readPrivateJsonRecords } from './local-records.js';
 
 const REGISTRY_FILE = 'gates.yaml';
 const MAX_REGISTRY_BYTES = 128 * 1024;
@@ -137,4 +138,18 @@ export async function saveGateCheckRecord(stateDirectory: string, record: GateCh
     throw error;
   }
   return target;
+}
+
+export async function listGateCheckRecords(stateDirectory: string): Promise<readonly GateCheckRecord[]> {
+  const entries = await readPrivateJsonRecords(stateDirectory, 'gate-checks', /^[a-z0-9][a-z0-9-]{0,47}$/i, 256 * 1024);
+  const statuses = new Set(['running', 'passed', 'failed']);
+  return entries.map(({ id, value }) => {
+    if (!isRecord(value) || value.schema_version !== 1 || value.check_id !== id
+      || typeof value.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(value.task_id)
+      || typeof value.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.workspace_id)
+      || typeof value.status !== 'string' || !statuses.has(value.status)
+      || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))
+      || !Array.isArray(value.gates)) throw new Error('Registro de gate check inválido: ' + id + '.');
+    return value as unknown as GateCheckRecord;
+  }).sort((a, b) => b.started_at.localeCompare(a.started_at));
 }

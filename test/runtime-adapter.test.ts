@@ -7,6 +7,7 @@ import {
   GUBERN_RUNTIME_PROTOCOL,
   SandboxedNdjsonRuntimeAdapter,
   readRuntimeSessionRecord,
+  listRuntimeSessionRecords,
   type RuntimeAgentTask,
   type RuntimeExecutionHost,
   type RuntimeExecutionOptions,
@@ -183,6 +184,7 @@ test('runtime adapter speaks gubern.runtime.v1, streams safe events, validates r
   assert.equal(record.currency, undefined);
   const persisted = await readRuntimeSessionRecord(root, handle.session_id);
   assert.equal(persisted.status, 'succeeded');
+  assert.equal((await listRuntimeSessionRecords(root))[0]?.session_id, handle.session_id);
   const stored = await readFile(join(root, 'runtime-sessions', handle.session_id + '.json'), 'utf8');
   assert.equal(stored.includes(targetTask.objective), false);
   assert.equal(stored.includes('Implemented and validated'), false);
