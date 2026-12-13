@@ -87,7 +87,8 @@ passarem e as findings impeditivas estiverem resolvidas.
 - [ ] Proveniência assinada, revisão semântica de scripts e instalação controlada de skills.
 - [x] Catálogo local metadata-only por workspace para conectores propostos, classificação e risco; não concede acesso.
 - [ ] Integrações autenticadas, grants, vault e validação de scopes com contratos oficiais.
-- Aliases lógicos de modelo e perfis de runtime.
+- [x] Catálogo e validação local de perfis lógicos de roteamento sem IDs de modelo concretos.
+- [ ] Adapter/provider capability resolution e dispatch testado com contratos oficiais.
 - Budget reservations, circuit breaker e telemetry separada de cobrança oficial.
 
 **Aceite:** cada tarefa seleciona somente runtimes/modelos/tools permitidos e respeita limites.

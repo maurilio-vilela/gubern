@@ -76,6 +76,8 @@ gubern skill validate
 gubern skill verify firmvs golang-pro
 gubern connector list
 gubern connector validate
+gubern route list
+gubern route validate
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern report show <report-id>
@@ -86,7 +88,7 @@ gubern audit <run-id>
 ```
 
 Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), deterministic quality gates (`gate list/check`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
+`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), deterministic quality gates (`gate list/check`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`), and logical model routing metadata validation (`route list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. The route catalog validates logical profiles and policy rules without selecting or invoking a provider. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
 
 ## Documentation map
 
@@ -115,6 +117,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Independent review](docs/26-independent-review.md)
 - [Local skill registry](docs/27-skill-registry.md)
 - [Local connector catalog](docs/28-local-connector-catalog.md)
+- [Logical model routing catalog](docs/29-logical-model-routing-catalog.md)
 - [Project management](docs/25-project-management.md)
 - [Contribution guide](CONTRIBUTING.md)
 - [Initial backlog](docs/11-initial-backlog.md)
@@ -122,7 +125,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 
 ## Current status
 
-**Phase:** P4 — local gates, review, skills and connector metadata catalogs; authenticated integrations pending.
+**Phase:** P4 — local gates, review, skills, connector and logical routing catalogs; authenticated integrations and dispatch pending.
 **Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
 Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, and a proposed connector catalog. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.

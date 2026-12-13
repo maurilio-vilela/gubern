@@ -75,6 +75,12 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const connectorsPath = join(root, '.gubern', 'connectors.yaml');
   assert.equal(await readFile(connectorsPath, 'utf8'), 'version: 1\nconnectors: []\n');
   assert.equal((await stat(connectorsPath)).mode & 0o777, 0o600);
+  const routingPath = join(root, 'config', 'model-routing.yaml');
+  assert.match(await readFile(routingPath, 'utf8'), /architecture-planning/);
+  assert.equal((await stat(routingPath)).mode & 0o777, 0o600);
+  const routing = capture(root);
+  assert.equal(await runCli(['route', 'validate'], routing.io), 0);
+  assert.match(routing.output().stdout, /dispatch não está implementado/);
   const runnerProfiles = capture(root);
   assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
   assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);

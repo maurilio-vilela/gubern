@@ -20,7 +20,7 @@ critérios de aceite e revisão de segurança.
 | GUB-011 | Skill registry | [x] registry metadata-only local e comparação de checksum com conteúdo instalado; proveniência assinada, revisão semântica e instalação continuam pendentes | metadata estrita e verificação local limitada; nenhuma skill é instalada ou executada |
 | GUB-012 | Connector Manager | [x] catálogo local metadata-only com isolamento de workspace/autoridade; OAuth/MCP/API, grants, vault, health e revogação permanecem pendentes | definições propostas validadas sem conexão ou acesso externo |
 | GUB-013 | Authorization gateway | separação Tenant/Master/GUBERN Owner e confirmação humana | testes de negação cruzada passam |
-| GUB-014 | Model router and budget | profiles, capabilities, quota e teto interno | dispatch respeita política e orçamento |
+| GUB-014 | Model router and budget | [x] perfis lógicos e regras locais validadas sem dispatch; capability resolution, quota, reserva e teto efetivos continuam pendentes | policy local validada; nenhum provider/model ID selecionado |
 | GUB-015 | Office Context Bridge | resumos e work requests entre workspaces | Office só vê dados publicados/permitidos |
 | GUB-016 | Remote worker/control plane | worker enrollment, lease, heartbeat e reconnect | tarefa distribuída retoma com segurança |
 | GUB-017 | Observability and audit | Event Ledger encadeado, correlation IDs, tracing, auditoria, redaction e frescor das fontes | atividade reconstruível com proveniência sem expor dados sensíveis |

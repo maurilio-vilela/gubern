@@ -11,6 +11,7 @@ import { loadReviewerProfiles } from './review-registry.js';
 import { loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
+import { loadModelRoutingConfig } from './model-routing.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
@@ -70,6 +71,8 @@ const HELP = [
   '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
   '  connector list          List proposed workspace-scoped connector definitions',
   '  connector validate      Validate the private local connector catalog',
+  '  route list              List logical model routes without candidate IDs',
+  '  route validate          Validate routing policy metadata; does not dispatch',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -360,6 +363,25 @@ async function initialize(directory: string, io: CliIO): Promise<void> {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   const connectorsPath = join(stateDir, 'connectors.yaml');
   try { await writeFile(connectorsPath, 'version: 1\nconnectors: []\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  const routingPath = join(root, 'config', 'model-routing.yaml');
+  const routingText = [
+    'version: 1', '# Logical profiles only. Add opaque candidate references only after provider verification.',
+    'routes:', '  architecture-planning:', '    capability: high_reasoning', '    candidates: []',
+    '    require_independent_review: true', '  complex-engineering:', '    capability: coding_and_tool_use',
+    '    candidates: []', '    require_independent_review: true', '  routine-engineering:',
+    '    capability: coding_and_tool_use', '    candidates: []', '  tests-and-documentation:',
+    '    capability: coding_and_validation', '    candidates: []', '  independent-review:',
+    '    capability: code_review_and_security_analysis', '    candidates: []',
+    '    require_different_runtime_or_model: true', 'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled', '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data', '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials', '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason', '',
+  ].join('\n');
+  try { await writeFile(routingPath, routingText, { flag: 'wx', mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   io.stdout('GUBERN inicializado em ' + root + '\n');
   io.stdout('Configuração: gubern.yaml\nEstado local: .gubern/\n');
@@ -1125,6 +1147,29 @@ async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout('Ações declaradas são metadados; catálogo não concede grants nem indica conexão disponível.\n');
 }
 
+async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  const operation = args.positionals[0];
+  if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
+    || args.options.size > (args.options.has('config') ? 1 : 0)) {
+    throw new GubernError('Uso inválido. Execute gubern route list ou route validate.');
+  }
+  const routes = await loadModelRoutingConfig(project.projectRoot);
+  if (operation === 'validate') {
+    const candidates = routes.reduce((total, route) => total + route.candidates.length, 0);
+    io.stdout('Policy de roteamento válida: ' + routes.length + ' perfil(is), ' + candidates
+      + ' candidate(s). Nenhum provider/modelo foi contatado ou validado; dispatch não está implementado.\n');
+    return;
+  }
+  io.stdout('PROFILE                 CAPABILITY                       CANDIDATES  REVIEW\n');
+  for (const route of routes) {
+    const review = route.require_independent_review || route.require_different_runtime_or_model ? 'required' : 'optional';
+    io.stdout(route.profile.padEnd(24) + ' ' + route.capability.padEnd(32) + ' '
+      + String(route.candidates.length).padEnd(11) + ' ' + review + '\n');
+  }
+  io.stdout('Candidate IDs são omitidos; nenhum provider é selecionado ou invocado.\n');
+}
+
 async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
@@ -1645,6 +1690,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
+    if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
     if (command === 'plan') { await makePlan(args, io); return 0; }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
