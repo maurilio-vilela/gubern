@@ -18,7 +18,7 @@ critérios de aceite e revisão de segurança.
 | GUB-009 | Quality gate registry | [x] registry local de workspace → perfil estático, execução sandboxed e evidência metadata-only; reviewer/integração seguem separados | gates reproduzíveis com evidência |
 | GUB-010 | Independent review | [x] adapter local, processo separado, sandbox read-only e findings estruturados; worker auditado, identidade autenticada e enforcement de integração continuam pendentes | protocolo validado; integração aguarda reviewer/provider configurado e política de aprovação |
 | GUB-011 | Skill registry | [x] registry metadata-only local e comparação de checksum com conteúdo instalado; proveniência assinada, revisão semântica e instalação continuam pendentes | metadata estrita e verificação local limitada; nenhuma skill é instalada ou executada |
-| GUB-012 | Connector Manager | catálogo, OAuth/MCP/API, grants, vault, health e revogação | conexões testáveis, auditáveis e revogáveis |
+| GUB-012 | Connector Manager | [x] catálogo local metadata-only com isolamento de workspace/autoridade; OAuth/MCP/API, grants, vault, health e revogação permanecem pendentes | definições propostas validadas sem conexão ou acesso externo |
 | GUB-013 | Authorization gateway | separação Tenant/Master/GUBERN Owner e confirmação humana | testes de negação cruzada passam |
 | GUB-014 | Model router and budget | profiles, capabilities, quota e teto interno | dispatch respeita política e orçamento |
 | GUB-015 | Office Context Bridge | resumos e work requests entre workspaces | Office só vê dados publicados/permitidos |

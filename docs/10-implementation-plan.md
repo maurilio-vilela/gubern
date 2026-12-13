@@ -85,7 +85,8 @@ passarem e as findings impeditivas estiverem resolvidas.
 - [x] Registry local metadata-only de skills com pin, checksum declarado, licença, runtimes, dependências, conflitos e aprovação registrada.
 - [x] Verificação local do checksum declarado sobre a árvore instalada, com limites e rejeição de caminhos sensíveis/symlinks.
 - [ ] Proveniência assinada, revisão semântica de scripts e instalação controlada de skills.
-- Catálogo de MCP servers/tools com owner, scopes, classificação e risco.
+- [x] Catálogo local metadata-only por workspace para conectores propostos, classificação e risco; não concede acesso.
+- [ ] Integrações autenticadas, grants, vault e validação de scopes com contratos oficiais.
 - Aliases lógicos de modelo e perfis de runtime.
 - Budget reservations, circuit breaker e telemetry separada de cobrança oficial.
 

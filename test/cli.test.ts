@@ -72,6 +72,9 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const skillsPath = join(root, '.gubern', 'skills.yaml');
   assert.equal(await readFile(skillsPath, 'utf8'), 'version: 1\nskills: []\n');
   assert.equal((await stat(skillsPath)).mode & 0o777, 0o600);
+  const connectorsPath = join(root, '.gubern', 'connectors.yaml');
+  assert.equal(await readFile(connectorsPath, 'utf8'), 'version: 1\nconnectors: []\n');
+  assert.equal((await stat(connectorsPath)).mode & 0o777, 0o600);
   const runnerProfiles = capture(root);
   assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
   assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);
@@ -713,6 +716,33 @@ test('skill verify checks canonical workspace content and records metadata-only 
   const mismatch = capture(root, env);
   assert.equal(await runCli(['skill', 'verify', 'firmvs', 'local-review'], mismatch.io), 1);
   assert.match(mismatch.output().stderr, /não corresponde ao checksum/);
+});
+
+
+test('connector commands validate workspace authority and never claim a live grant', async (t) => {
+  const root = await setup(t);
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  const path = join(root, '.gubern', 'connectors.yaml');
+  const definition = [
+    'version: 1', 'connectors:', '  - id: firmvs-projects', '    workspace_id: firmvs',
+    '    system_id: firmvs', '    display_name: FIRMVS project metadata', '    interface: mcp',
+    '    authority_domain: product_workspace', '    data_classification: internal', '    risk_level: L1',
+    '    declared_read_actions: [projects.list]', '    declared_write_actions: [project.work_request.create]',
+    '    requires_human_approval: true', '    status: proposed', '',
+  ].join('\n');
+  await writeFile(path, definition, { mode: 0o600 });
+  const list = capture(root);
+  assert.equal(await runCli(['connector', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /firmvs-projects\s+firmvs\s+mcp/);
+  assert.match(list.output().stdout, /não concede grants/);
+  const validate = capture(root);
+  assert.equal(await runCli(['connector', 'validate'], validate.io), 0);
+  assert.match(validate.output().stdout, /Nenhuma conexão, autenticação ou grant foi testado/);
+
+  await writeFile(path, definition.replace('authority_domain: product_workspace', 'authority_domain: gubern_owner'), { mode: 0o600 });
+  const mismatch = capture(root);
+  assert.equal(await runCli(['connector', 'validate'], mismatch.io), 1);
+  assert.match(mismatch.output().stderr, /diverge do workspace/);
 });
 
 
