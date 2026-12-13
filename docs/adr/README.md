@@ -24,3 +24,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0020 — Contrato local de publicação do Context Bridge](ADR-0020-local-context-bridge-publication-contract.md)
 - [ADR-0021 — Leitura local allowlist de capabilities do Context Bridge](ADR-0021-local-context-bridge-capabilities-read.md)
 - [ADR-0022 — Persistência durável de arquivos locais](ADR-0022-durable-local-file-entries.md)
+- [ADR-0023 — Inspeção local de registros de execução](ADR-0023-local-execution-record-inspection.md)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, chmod, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadQualityGates, parseQualityGates, saveGateCheckRecord, type GateCheckRecord } from '../src/gate-registry.js';
+import { listGateCheckRecords, loadQualityGates, parseQualityGates, saveGateCheckRecord, type GateCheckRecord } from '../src/gate-registry.js';
 
 test('quality gate parser accepts workspace-scoped static profiles and rejects malformed entries', () => {
   assert.deepEqual(parseQualityGates({ version: 1, gates: [
@@ -53,4 +53,5 @@ test('gate check evidence is atomically written with private permissions and bou
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.equal(contents.includes('stdout'), true);
   assert.equal(contents.includes('text_delta'), false);
+  assert.deepEqual(await listGateCheckRecords(state), [record]);
 });

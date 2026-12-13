@@ -18,6 +18,9 @@ incremento que altera status, dependências ou critérios de aceite.
 Os registros locais essenciais sincronizam o diretório após rename/append para persistir a
 entrada em filesystems que suportam `fsync` de diretório; consulte ADR-0022.
 
+`gubern runtime list`, `runner runs`, `gate checks` e `review history` oferecem inspeção
+local pós-interrupção, sem recuperação automática ou alteração de estado (ADR-0023).
+
 | Fatia | Estado | Evidência |
 |---|---|---|
 | GUB-009 quality gate registry | Implementado localmente | `gubern gate list/check`, perfis estáticos, lock compartilhado e registros metadata-only |

@@ -65,11 +65,14 @@ gubern task queue <task-id>
 gubern task scheduler
 gubern runner doctor
 gubern runner profiles
+gubern runner runs
 gubern runner run <task-id> --profile <id>
 gubern gate list
+gubern gate checks
 gubern gate check <task-id>
 gubern report <task-id>
 gubern review list
+gubern review history
 gubern review run <task-id> --reviewer <id> --report <report-id>
 gubern skill list
 gubern skill validate
@@ -80,6 +83,7 @@ gubern route list
 gubern route validate
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
+gubern runtime list
 gubern report show <report-id>
 gubern review show <review-id>
 gubern run <plan-or-task>
@@ -88,7 +92,7 @@ gubern audit <run-id>
 ```
 
 Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), deterministic quality gates (`gate list/check`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`), and logical model routing metadata validation (`route list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. The route catalog validates logical profiles and policy rules without selecting or invoking a provider. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
+`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run/runs`), deterministic quality gates (`gate list/check/checks`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show/history`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`), and logical model routing metadata validation (`route list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. The route catalog validates logical profiles and policy rules without selecting or invoking a provider. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status/list`) also requires a separately installed worker. Commands such as `run` and `wave` remain planned, not implemented.
 
 ## Documentation map
 
