@@ -12,8 +12,8 @@ import { loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
-import { authorizeContextBridgeRead, loadContextBridgeAccess } from './context-bridge-access.js';
-import { readPublishedCapabilities } from './context-bridge.js';
+import { authorizeContextBridgeRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
+import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
 import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
@@ -85,6 +85,7 @@ const HELP = [
   '  route list              List logical model routes without candidate IDs',
   '  route validate          Validate routing policy metadata; does not dispatch',
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
+  '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
   '  runtime list             List recent Runtime Session metadata',
@@ -116,6 +117,7 @@ const HELP = [
   '  gubern ledger summary --workspace firmvs',
   '  gubern ledger freshness --stale-after 3600',
   '  gubern bridge capabilities dialogix --workspace mundo-das-dunas',
+  '  gubern bridge metrics dialogix --workspace mundo-das-dunas',
   '  gubern ledger verify',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list',
@@ -1412,9 +1414,13 @@ async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 }
 
 async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
-  if (args.positionals[0] !== 'capabilities' || args.positionals.length !== 2) {
-    throw new GubernError('Uso inválido. Execute gubern bridge capabilities <producer> --workspace <consumer>.');
+  const operation = args.positionals[0];
+  if ((operation !== 'capabilities' && operation !== 'metrics') || args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern bridge capabilities <producer> --workspace <consumer>'
+      + ' ou gubern bridge metrics <producer> --workspace <consumer>.');
   }
+  const permission: ContextBridgePermission = operation === 'metrics' ? 'project.metrics.read' : 'project.capabilities.read';
+  const denied = operation === 'metrics' ? 'Acesso às métricas do Context Bridge negado.' : 'Acesso ao pacote de capabilities negado.';
   const consumerId = option(args, 'workspace');
   if (!consumerId) throw new GubernError('Informe --workspace com o workspace consumidor.');
   const project = await loadProject(io.cwd, option(args, 'config'));
@@ -1422,11 +1428,37 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
   const workspaces = await loadWorkspaces(project);
   const consumer = workspaces.find((workspace) => workspace.id === consumerId && workspace.enabled);
   const producer = workspaces.find((workspace) => workspace.id === args.positionals[1] && workspace.enabled);
-  if (!consumer || !producer) throw new GubernError('Acesso ao pacote de capabilities negado.');
+  if (!consumer || !producer) throw new GubernError(denied);
   const grants = await loadContextBridgeAccess(project.stateDirectory);
-  try { authorizeContextBridgeRead(grants, consumer.id, producer.id); }
-  catch { throw new GubernError('Acesso ao pacote de capabilities negado.'); }
+  try { authorizeContextBridgeRead(grants, consumer.id, producer.id, permission); }
+  catch { throw new GubernError(denied); }
   const producerRoot = await resolveWorkspace(producer, io.env);
+  if (operation === 'metrics') {
+    const published = await readPublishedMetrics(producerRoot, producer.id);
+    await ensureStateInsideProject(project);
+    await appendLedgerEvent(project.stateDirectory, {
+      event_type: 'contextbridge.metrics.read',
+      workspace_id: consumer.id,
+      payload: {
+        producer_workspace_id: producer.id,
+        metric_count: published.metrics.length,
+        classification: published.classification,
+        source_system: published.source_system,
+        source_updated_at: published.source_updated_at,
+        publication_time: published.published_at,
+      },
+    });
+    io.stdout(JSON.stringify({
+      consumer_workspace_id: consumer.id,
+      producer_workspace_id: producer.id,
+      published_at: published.published_at,
+      source_system: published.source_system,
+      source_updated_at: published.source_updated_at,
+      classification: published.classification,
+      metrics: published.metrics,
+    }, null, 2) + '\n');
+    return;
+  }
   const published = await readPublishedCapabilities(producerRoot, producer.id);
   await ensureStateInsideProject(project);
   await appendLedgerEvent(project.stateDirectory, {

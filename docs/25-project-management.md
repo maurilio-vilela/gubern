@@ -31,7 +31,7 @@ conferência manual. Retenção é indefinida e não há expurgo automático (AD
 | GUB-011 registry de skills | Metadata e verificação local implementados | `gubern skill list/validate/verify`, pin, hash comparado ao diretório canônico e escopo por workspace |
 | GUB-012 Connector Manager | Catálogo local proposto implementado | `gubern connector list/validate`, metadados por workspace sem autenticação ou grants |
 | GUB-014 Model Router | Catálogo lógico local implementado | `gubern route list/validate`, regras e capabilities sem candidates selecionados ou dispatch |
-| GUB-015 Office Context Bridge | Parcial local | `gubern bridge capabilities <producer> --workspace <consumer>` lê pacote de capabilities após allowlist; grants iniciam vazios, sem gateway autenticado, métricas ou work requests |
+| GUB-015 Office Context Bridge | Parcial local | `gubern bridge capabilities/metrics <producer> --workspace <consumer>` lê somente o artefato permitido por grant exato e separado; grants iniciam vazios, sem gateway autenticado, briefs ou work requests |
 | GUB-017 Observability and audit | Parcial local | `gubern ledger summary` e `ledger freshness --stale-after <s>`; metadados de proveniência validados, sem produtor/consulta de origem |
 | GUB-005 idempotência de transições locais | Parcial local | replay de ready/queue/cancel com metadado `last_transition` validado fail-closed e reparo do evento no ledger (ADR-0025); durable dispatch e restart de workers permanecem pendentes |
 | Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |
