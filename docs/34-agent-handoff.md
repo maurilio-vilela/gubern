@@ -237,3 +237,19 @@ sandbox. Não introduza retry automático/backoff, reconnect, provider worker, g
 execução remota ou mudança de autoridade. GUB-008, GUB-013 e GUB-016 permanecem frentes separadas.
 Não declare GUB-005 completo. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check`, faça commit/PR e pare ao concluir essa única frente.
+
+### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
+
+Registrada pelo operador ao fim da Frente 5/13; vale somente enquanto a janela de 5h do OpenCode Go
+estiver estourada e deve ser reavaliada quando ela for restabelecida:
+
+- **Agente principal (`plan`/`build`):** arquitetura, git e auditoria de QA — desenho,
+  integrações multi-arquivo, worktrees/branches/PRs, revisão final de segurança, tipagem,
+  contratos e gates.
+- **Leitura/exploração (`explore`, modelo `opencode/deepseek-v4.1-flash-free`):** leitura de
+  docs, ADRs e diffs extensos. Fixar esse modelo free na delegação; a delegação padrão ao
+  `explore` falhou por limite do Go na Frente 5, enquanto o modelo free explícito concluiu.
+- **Módulos isolados, scripts e testes unitários (< 400K tokens):** reserva free
+  `opencode/mimo-v2.6-flash-free` (não usar o pool Go para essa frente enquanto o limite durar).
+- Toda entrega de subagente continua sujeita à auditoria do agente principal antes de commit, e a
+  barreira de segredos permanece: nunca enviar `.env`, tokens ou estado sensível de `.gubern/`.
