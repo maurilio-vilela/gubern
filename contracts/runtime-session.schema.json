@@ -1,11 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gubern:schema:runtime-session:v2",
-  "title": "GUBERN Runtime Session local record (leitura v1 e persistência v2/v3)",
+  "title": "GUBERN Runtime Session local record (leitura v1 e persistência v2/v3/v4)",
   "oneOf": [
     { "$ref": "#/$defs/sessionV1" },
     { "$ref": "#/$defs/sessionV2" },
-    { "$ref": "#/$defs/sessionV3" }
+    { "$ref": "#/$defs/sessionV3" },
+    { "$ref": "#/$defs/sessionV4" },
+    { "$ref": "#/$defs/sessionV4Retry" }
   ],
   "$defs": {
     "taskId": {
@@ -194,6 +196,238 @@
           },
           "then": {
             "required": ["finished_at", "duration_ms", "exit_code", "runner_status"]
+          }
+        }
+      ]
+    },
+    "reconciliationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "completed_count", "failed_count", "unknown_count", "reconciliation_sha256", "reconciled_at"
+      ],
+      "properties": {
+        "completed_count": { "type": "integer", "minimum": 0 },
+        "failed_count": { "type": "integer", "minimum": 0 },
+        "unknown_count": { "type": "integer", "minimum": 0 },
+        "reconciliation_sha256": { "$ref": "#/$defs/sha256" },
+        "reconciled_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "sessionV4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version", "protocol", "session_id", "task_id", "workspace_id", "profile_id",
+        "command_sha256", "dispatch_id", "request_sha256", "limits", "status", "started_at",
+        "protocol_version", "effect_scope", "effect_attestation"
+      ],
+      "properties": {
+        "schema_version": { "const": 4 },
+        "protocol": { "const": "gubern.runtime.v1" },
+        "protocol_version": { "const": 2 },
+        "effect_scope": { "$ref": "#/$defs/sha256" },
+        "effect_attestation": { "enum": ["none"] },
+        "session_id": { "$ref": "#/$defs/sessionId" },
+        "task_id": { "$ref": "#/$defs/taskId" },
+        "workspace_id": { "$ref": "#/$defs/workspaceId" },
+        "profile_id": { "$ref": "#/$defs/profileId" },
+        "command_sha256": { "$ref": "#/$defs/sha256" },
+        "dispatch_id": { "$ref": "#/$defs/sha256" },
+        "request_sha256": { "$ref": "#/$defs/sha256" },
+        "limits": { "$ref": "#/$defs/limits" },
+        "status": { "$ref": "#/$defs/status" },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "finished_at": { "$ref": "#/$defs/timestamp" },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "exit_code": { "type": ["integer", "null"] },
+        "runner_status": { "$ref": "#/$defs/runnerStatus" },
+        "result_status": { "$ref": "#/$defs/resultStatus" },
+        "recovered_at": { "$ref": "#/$defs/timestamp" },
+        "recovery_reason": { "const": "operator_confirmed_process_stopped" },
+        "input_tokens": { "$ref": "#/$defs/usageProperties/input_tokens" },
+        "output_tokens": { "$ref": "#/$defs/usageProperties/output_tokens" },
+        "estimated_cost": { "$ref": "#/$defs/usageProperties/estimated_cost" },
+        "currency": { "$ref": "#/$defs/usageProperties/currency" },
+        "runtime_seconds": { "$ref": "#/$defs/usageProperties/runtime_seconds" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "status": { "enum": ["starting", "running", "waiting"] } },
+            "required": ["status"]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["finished_at"] },
+                { "required": ["duration_ms"] },
+                { "required": ["exit_code"] },
+                { "required": ["runner_status"] },
+                { "required": ["result_status"] },
+                { "required": ["recovered_at"] },
+                { "required": ["recovery_reason"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "status": { "const": "interrupted" } },
+            "required": ["status"]
+          },
+          "then": {
+            "required": ["recovered_at", "recovery_reason"],
+            "not": {
+              "anyOf": [
+                { "required": ["finished_at"] },
+                { "required": ["duration_ms"] },
+                { "required": ["exit_code"] },
+                { "required": ["runner_status"] },
+                { "required": ["result_status"] }
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                { "required": ["recovered_at"] },
+                { "required": ["recovery_reason"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "succeeded", "failed", "blocked", "needs_approval", "cancelled", "timed_out",
+                  "output_limit", "spawn_error", "protocol_error"
+                ]
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "required": ["finished_at", "duration_ms", "exit_code", "runner_status"]
+          }
+        }
+      ]
+    },
+    "sessionV4Retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version", "protocol", "session_id", "task_id", "workspace_id", "profile_id",
+        "command_sha256", "dispatch_id", "request_sha256", "limits", "status", "started_at",
+        "protocol_version", "effect_scope", "effect_attestation",
+        "attempt_id", "attempt_number", "retry_of_session_id"
+      ],
+      "properties": {
+        "schema_version": { "const": 4 },
+        "protocol": { "const": "gubern.runtime.v1" },
+        "protocol_version": { "const": 2 },
+        "effect_scope": { "$ref": "#/$defs/sha256" },
+        "effect_attestation": { "enum": ["none", "contract worker"] },
+        "reconciliation_summary": { "$ref": "#/$defs/reconciliationSummary" },
+        "session_id": { "$ref": "#/$defs/sessionId" },
+        "task_id": { "$ref": "#/$defs/taskId" },
+        "workspace_id": { "$ref": "#/$defs/workspaceId" },
+        "profile_id": { "$ref": "#/$defs/profileId" },
+        "command_sha256": { "$ref": "#/$defs/sha256" },
+        "dispatch_id": { "$ref": "#/$defs/sha256" },
+        "request_sha256": { "$ref": "#/$defs/sha256" },
+        "limits": { "$ref": "#/$defs/limits" },
+        "attempt_id": { "$ref": "#/$defs/sha256" },
+        "attempt_number": { "type": "integer", "minimum": 2 },
+        "retry_of_session_id": { "$ref": "#/$defs/sessionId" },
+        "status": { "$ref": "#/$defs/status" },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "finished_at": { "$ref": "#/$defs/timestamp" },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "exit_code": { "type": ["integer", "null"] },
+        "runner_status": { "$ref": "#/$defs/runnerStatus" },
+        "result_status": { "$ref": "#/$defs/resultStatus" },
+        "recovered_at": { "$ref": "#/$defs/timestamp" },
+        "recovery_reason": { "const": "operator_confirmed_process_stopped" },
+        "input_tokens": { "$ref": "#/$defs/usageProperties/input_tokens" },
+        "output_tokens": { "$ref": "#/$defs/usageProperties/output_tokens" },
+        "estimated_cost": { "$ref": "#/$defs/usageProperties/estimated_cost" },
+        "currency": { "$ref": "#/$defs/usageProperties/currency" },
+        "runtime_seconds": { "$ref": "#/$defs/usageProperties/runtime_seconds" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "status": { "enum": ["starting", "running", "waiting"] } },
+            "required": ["status"]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["finished_at"] },
+                { "required": ["duration_ms"] },
+                { "required": ["exit_code"] },
+                { "required": ["runner_status"] },
+                { "required": ["result_status"] },
+                { "required": ["recovered_at"] },
+                { "required": ["recovery_reason"] },
+                { "required": ["reconciliation_summary"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "status": { "const": "interrupted" } },
+            "required": ["status"]
+          },
+          "then": {
+            "required": ["recovered_at", "recovery_reason"],
+            "not": {
+              "anyOf": [
+                { "required": ["finished_at"] },
+                { "required": ["duration_ms"] },
+                { "required": ["exit_code"] },
+                { "required": ["runner_status"] },
+                { "required": ["result_status"] },
+                { "required": ["reconciliation_summary"] }
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                { "required": ["recovered_at"] },
+                { "required": ["recovery_reason"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "succeeded", "failed", "blocked", "needs_approval", "cancelled", "timed_out",
+                  "output_limit", "spawn_error", "protocol_error"
+                ]
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "required": ["finished_at", "duration_ms", "exit_code", "runner_status"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "effect_attestation": { "const": "contract worker" } },
+            "required": ["effect_attestation"]
+          },
+          "then": {
+            "required": ["reconciliation_summary"]
           }
         }
       ]

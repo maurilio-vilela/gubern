@@ -8,6 +8,7 @@ import { readPrivateJsonRecords } from './local-records.js';
 import { runnerCommandFingerprint, type RunnerProfile, type RunnerResultStatus } from './sandbox-runner.js';
 
 export const GUBERN_RUNTIME_PROTOCOL = 'gubern.runtime.v1' as const;
+export const GUBERN_RUNTIME_PROTOCOL_V2 = 'gubern.runtime.v2' as const;
 export const RUNTIME_WORKING_DIRECTORY = '/workspace' as const;
 const MAX_SESSION_RECORD_BYTES = 64 * 1024;
 const MAX_MUTATION_LOCK_BYTES = 16 * 1024;
@@ -95,10 +96,73 @@ export interface RuntimeSessionRecordV3 extends RuntimeSessionRecordBase {
   readonly retry_of_session_id: string;
 }
 
-export type RuntimeSessionRecord = RuntimeSessionRecordV1 | RuntimeSessionRecordV2 | RuntimeSessionRecordV3;
+export type RuntimeEffectAttestation = 'none' | 'contract worker';
 
-/** Sessões duráveis v2/v3: mesmas invariantes de dispatch, fencing e recuperação (ADR-0027/0028). */
-export type DurableRuntimeSessionRecord = RuntimeSessionRecordV2 | RuntimeSessionRecordV3;
+export type RuntimeEffectOutcome = 'completed' | 'failed' | 'unknown';
+
+export interface RuntimeReconciledEffect {
+  readonly effect_key: string;
+  readonly outcome: RuntimeEffectOutcome;
+}
+
+/** Resumo metadata-only da reconciliação de uma tentativa v4 de retry (docs/39 seção 4.4). */
+export interface RuntimeReconciliationSummary {
+  readonly completed_count: number;
+  readonly failed_count: number;
+  readonly unknown_count: number;
+  readonly reconciliation_sha256: string;
+  readonly reconciled_at: string;
+}
+
+interface RuntimeSessionRecordV4Fields extends RuntimeSessionRecordBase {
+  readonly protocol_version: 2;
+  readonly effect_scope: string;
+  readonly effect_attestation: RuntimeEffectAttestation;
+}
+
+/** Sessão base despachada sob perfil v2: tentativa implícita 1, sem linhagem de retry (docs/39 seção 5.2). */
+export interface RuntimeSessionRecordV4 extends RuntimeSessionRecordV4Fields {
+  readonly schema_version: 4;
+  readonly dispatch_id: string;
+  readonly request_sha256: string;
+  readonly limits: RuntimeSessionLimits;
+  readonly status: RuntimeSessionStatus;
+  readonly recovered_at?: string;
+  readonly recovery_reason?: 'operator_confirmed_process_stopped';
+}
+
+/** Retry despachado sob perfil v2: forma v3 acrescida de protocolo v2/escopo (docs/39 seção 5.2). */
+export interface RuntimeSessionRecordV4Retry extends RuntimeSessionRecordV4Fields {
+  readonly schema_version: 4;
+  readonly dispatch_id: string;
+  readonly request_sha256: string;
+  readonly limits: RuntimeSessionLimits;
+  readonly status: RuntimeSessionStatus;
+  readonly recovered_at?: string;
+  readonly recovery_reason?: 'operator_confirmed_process_stopped';
+  readonly attempt_id: string;
+  readonly attempt_number: number;
+  readonly retry_of_session_id: string;
+  readonly reconciliation_summary?: RuntimeReconciliationSummary;
+}
+
+export type RuntimeSessionRecord = RuntimeSessionRecordV1 | RuntimeSessionRecordV2 | RuntimeSessionRecordV3
+  | RuntimeSessionRecordV4 | RuntimeSessionRecordV4Retry;
+
+/** Sessões duráveis v2/v3/v4: mesmas invariantes de dispatch, fencing e recuperação (ADR-0027/0028/0029). */
+export type DurableRuntimeSessionRecord = RuntimeSessionRecordV2 | RuntimeSessionRecordV3
+  | RuntimeSessionRecordV4 | RuntimeSessionRecordV4Retry;
+
+/** Sessões com linhagem de retry: v3 ou retry v4. */
+export type AttemptLineageRuntimeSessionRecord = RuntimeSessionRecordV3 | RuntimeSessionRecordV4Retry;
+
+export function hasAttemptLineage(record: DurableRuntimeSessionRecord): record is AttemptLineageRuntimeSessionRecord {
+  return record.schema_version === 3 || (record.schema_version === 4 && 'attempt_id' in record);
+}
+
+export function isRuntimeSessionV4(record: DurableRuntimeSessionRecord): record is RuntimeSessionRecordV4 | RuntimeSessionRecordV4Retry {
+  return record.schema_version === 4;
+}
 
 export interface RuntimeDispatchIdentity {
   readonly dispatch_id: string;
@@ -193,8 +257,39 @@ export function createRuntimeAttemptId(input: {
   });
 }
 
+/**
+ * Escopo de efeitos estável do dispatch (docs/39 seção 4.1): deriva apenas de
+ * `dispatch_id` + `request_sha256`, constantes em toda a cadeia de tentativas.
+ * Não é segredo nem autoridade; é um nome estável para deduplicação do worker.
+ */
+export function createRuntimeEffectScope(input: {
+  readonly dispatch_id: string;
+  readonly request_sha256: string;
+}): string {
+  return sha256({
+    domain: 'gubern.runtime.effect-scope.v1',
+    dispatch_id: input.dispatch_id,
+    request_sha256: input.request_sha256,
+  });
+}
+
+/** Hash agregado e determinístico do resumo de reconciliação (docs/39 seção 4.4). */
+export function createRuntimeReconciliationHash(input: {
+  readonly dispatch_id: string;
+  readonly effect_scope: string;
+  readonly effects: readonly RuntimeReconciledEffect[];
+}): string {
+  const effects = [...input.effects].sort((a, b) => a.effect_key.localeCompare(b.effect_key));
+  return sha256({
+    domain: 'gubern.runtime.reconciliation.v1',
+    dispatch_id: input.dispatch_id,
+    effect_scope: input.effect_scope,
+    effects: effects.map((effect) => ({ effect_key: effect.effect_key, outcome: effect.outcome })),
+  });
+}
+
 export function runtimeAttemptNumber(record: DurableRuntimeSessionRecord): number {
-  return record.schema_version === 3 ? record.attempt_number : 1;
+  return hasAttemptLineage(record) ? record.attempt_number : 1;
 }
 
 export function isRuntimeSessionTerminal(record: RuntimeSessionRecord): boolean {
@@ -236,10 +331,14 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
   ];
   const v2Keys = ['dispatch_id', 'request_sha256', 'limits', 'recovered_at', 'recovery_reason'];
   const v3Keys = ['attempt_id', 'attempt_number', 'retry_of_session_id'];
-  if (!isRecord(value) || (value.schema_version !== 1 && value.schema_version !== 2 && value.schema_version !== 3)
-    || Object.keys(value).some((key) => ![...commonKeys, ...v2Keys, ...v3Keys].includes(key))
-    || (value.schema_version === 1 && [...v2Keys, ...v3Keys].some((key) => Object.hasOwn(value, key)))
-    || (value.schema_version === 2 && v3Keys.some((key) => Object.hasOwn(value, key)))
+  const v4Keys = ['protocol_version', 'effect_scope', 'effect_attestation', 'reconciliation_summary'];
+  const attemptKeysPresent = isRecord(value) ? v3Keys.filter((key) => Object.hasOwn(value, key)).length : 0;
+  if (!isRecord(value) || (value.schema_version !== 1 && value.schema_version !== 2 && value.schema_version !== 3 && value.schema_version !== 4)
+    || Object.keys(value).some((key) => ![...commonKeys, ...v2Keys, ...v3Keys, ...v4Keys].includes(key))
+    || (value.schema_version === 1 && [...v2Keys, ...v3Keys, ...v4Keys].some((key) => Object.hasOwn(value, key)))
+    || (value.schema_version === 2 && [...v3Keys, ...v4Keys].some((key) => Object.hasOwn(value, key)))
+    || (value.schema_version === 3 && v4Keys.some((key) => Object.hasOwn(value, key)))
+    || (value.schema_version === 4 && attemptKeysPresent !== 0 && attemptKeysPresent !== v3Keys.length)
     || value.protocol !== GUBERN_RUNTIME_PROTOCOL
     || value.session_id !== sessionId || !SESSION_ID_PATTERN.test(sessionId)
     || !TASK_ID_PATTERN.test(String(value.task_id))
@@ -253,12 +352,34 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
     || !validTimestamp(value.started_at)) {
     throw new Error('Registro de Runtime Session inválido.');
   }
-  if ((value.schema_version === 2 || value.schema_version === 3)
+  if (value.schema_version !== 1
     && (typeof value.dispatch_id !== 'string' || !SHA256_PATTERN.test(value.dispatch_id)
       || typeof value.request_sha256 !== 'string' || !SHA256_PATTERN.test(value.request_sha256))) {
     throw new Error('Identidade de dispatch inválida no Runtime Session v2/v3.');
   }
-  if (value.schema_version === 3
+  if (value.schema_version === 4
+    && (value.protocol_version !== 2
+      || typeof value.effect_scope !== 'string' || !SHA256_PATTERN.test(value.effect_scope)
+      || (value.effect_attestation !== 'none' && value.effect_attestation !== 'contract worker'))) {
+    throw new Error('Campos de protocolo v2 inválidos no Runtime Session v4.');
+  }
+  if (value.schema_version === 4 && value.reconciliation_summary !== undefined) {
+    const summary: unknown = value.reconciliation_summary;
+    const summaryKeys = ['completed_count', 'failed_count', 'unknown_count', 'reconciliation_sha256', 'reconciled_at'];
+    if (attemptKeysPresent !== v3Keys.length || !isRecord(summary)
+      || Object.keys(summary).length !== summaryKeys.length
+      || summaryKeys.some((key) => !Object.hasOwn(summary, key))
+      || ['completed_count', 'failed_count', 'unknown_count'].some((key) => {
+        const count: unknown = summary[key];
+        return typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0;
+      })
+      || typeof summary.reconciliation_sha256 !== 'string' || !SHA256_PATTERN.test(summary.reconciliation_sha256)
+      || !validTimestamp(summary.reconciled_at)
+      || Date.parse(summary.reconciled_at as string) < Date.parse(value.started_at as string)) {
+      throw new Error('Resumo de reconciliação inválido no Runtime Session v4.');
+    }
+  }
+  if ((value.schema_version === 3 || (value.schema_version === 4 && attemptKeysPresent === v3Keys.length))
     && (typeof value.attempt_id !== 'string' || !SHA256_PATTERN.test(value.attempt_id)
       || !Number.isSafeInteger(value.attempt_number) || (value.attempt_number as number) < 2
       || typeof value.retry_of_session_id !== 'string' || !SESSION_ID_PATTERN.test(value.retry_of_session_id)
@@ -298,7 +419,7 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
     throw new Error('currency inválida no Runtime Session.');
   }
 
-  if (value.schema_version === 2 || value.schema_version === 3) {
+  if (value.schema_version !== 1) {
     parseLimits(value.limits);
     const interrupted = value.status === 'interrupted';
     const nonterminal = NONTERMINAL_STATUSES.has(value.status);
@@ -321,6 +442,16 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
         || (value.exit_code !== null && !Number.isSafeInteger(value.exit_code))
         || value.runner_status === undefined)) {
       throw new Error('Sessão v2/v3 terminal conhecida está incompleta.');
+    }
+    if (value.schema_version === 4 && value.effect_attestation === 'contract worker'
+      && (attemptKeysPresent !== v3Keys.length || value.reconciliation_summary === undefined
+        || nonterminal || interrupted)) {
+      throw new Error('Atestado de efeitos inválido no Runtime Session v4.');
+    }
+    if (value.schema_version === 4 && value.reconciliation_summary !== undefined && (nonterminal || interrupted)) {
+      // Resumo só é persistido no save terminal conhecido; uma sessão interrupted
+      // recuperada nunca o carrega (a reconciliação morreu com o processo).
+      throw new Error('Resumo de reconciliação inválido no Runtime Session v4.');
     }
   }
   return value as unknown as RuntimeSessionRecord;
@@ -387,11 +518,18 @@ export function resolveRuntimeAttemptChain(
   const invalid = (): never => {
     throw new Error('Cadeia de tentativas de Runtime Session inválida para este dispatch; nenhuma nova sessão foi criada.');
   };
-  const bases = matches.filter((record) => record.schema_version === 2);
+  const bases = matches.filter((record) => record.schema_version === 2 || !hasAttemptLineage(record));
   if (bases.length !== 1) invalid();
   const base = bases[0]!;
-  const attempts = matches.filter((record) => record.schema_version === 3);
-  const byRetryOf = new Map<string, RuntimeSessionRecordV3>();
+  const expectedEffectScope = createRuntimeEffectScope({
+    dispatch_id: base.dispatch_id,
+    request_sha256: base.request_sha256,
+  });
+  for (const record of matches) {
+    if (record.schema_version === 4 && record.effect_scope !== expectedEffectScope) invalid();
+  }
+  const attempts = matches.filter(hasAttemptLineage);
+  const byRetryOf = new Map<string, AttemptLineageRuntimeSessionRecord>();
   const attemptNumbers = new Set<number>();
   const attemptIds = new Set<string>();
   for (const attempt of attempts) {
@@ -458,7 +596,7 @@ export async function saveRuntimeSessionRecord(stateDirectory: string, record: R
 }
 
 function attemptPayload(record: DurableRuntimeSessionRecord): Record<string, LedgerPayloadValue> {
-  if (record.schema_version !== 3) return {};
+  if (!hasAttemptLineage(record)) return {};
   return {
     attempt_id: record.attempt_id,
     attempt_number: record.attempt_number,
@@ -478,10 +616,11 @@ function startedEvent(record: DurableRuntimeSessionRecord): Parameters<typeof ap
       dispatch_id: record.dispatch_id,
       request_sha256: record.request_sha256,
       profile_id: record.profile_id,
-      protocol_version: 1,
+      protocol_version: record.schema_version === 4 ? 2 : 1,
       command_sha256: record.command_sha256,
       timeout_seconds: record.limits.timeout_seconds,
       ...attemptPayload(record),
+      ...(record.schema_version === 4 ? { effect_scope: record.effect_scope } : {}),
     },
   };
 }
@@ -506,6 +645,18 @@ function finishedEvent(record: DurableRuntimeSessionRecord): Parameters<typeof a
   if (record.estimated_cost !== undefined) payload.estimated_cost = record.estimated_cost;
   if (record.currency !== undefined) payload.currency = record.currency;
   Object.assign(payload, attemptPayload(record));
+  if (record.schema_version === 4) {
+    payload.protocol_version = 2;
+    payload.effect_scope = record.effect_scope;
+    payload.effect_attestation = record.effect_attestation;
+  }
+  if (record.schema_version === 4 && 'reconciliation_summary' in record && record.reconciliation_summary !== undefined) {
+    payload.reconciled_completed_count = record.reconciliation_summary.completed_count;
+    payload.reconciled_failed_count = record.reconciliation_summary.failed_count;
+    payload.reconciled_unknown_count = record.reconciliation_summary.unknown_count;
+    payload.reconciliation_sha256 = record.reconciliation_summary.reconciliation_sha256;
+    payload.reconciled_at = record.reconciliation_summary.reconciled_at;
+  }
   return {
     event_type: 'task.runtime.session.finished',
     workspace_id: record.workspace_id,
@@ -534,6 +685,34 @@ function recoveredEvent(record: DurableRuntimeSessionRecord): Parameters<typeof 
       runtime_status: record.status,
       recovery_reason: record.recovery_reason,
       ...attemptPayload(record),
+      ...(record.schema_version === 4 ? { protocol_version: 2, effect_scope: record.effect_scope } : {}),
+    },
+  };
+}
+
+function reconciledEvent(record: DurableRuntimeSessionRecord): Parameters<typeof appendLedgerEvent>[1] {
+  if (record.schema_version !== 4 || !hasAttemptLineage(record) || record.reconciliation_summary === undefined) {
+    throw new Error('Sessão não possui uma reconciliação válida para auditar.');
+  }
+  const summary = record.reconciliation_summary;
+  return {
+    event_type: 'task.runtime.session.reconciled',
+    workspace_id: record.workspace_id,
+    correlation_id: record.task_id,
+    idempotency_key: 'runtime:v4:reconciled:' + record.session_id,
+    occurred_at: summary.reconciled_at,
+    payload: {
+      session_id: record.session_id,
+      dispatch_id: record.dispatch_id,
+      request_sha256: record.request_sha256,
+      profile_id: record.profile_id,
+      protocol_version: 2,
+      effect_scope: record.effect_scope,
+      reconciled_completed_count: summary.completed_count,
+      reconciled_failed_count: summary.failed_count,
+      reconciled_unknown_count: summary.unknown_count,
+      reconciliation_sha256: summary.reconciliation_sha256,
+      ...attemptPayload(record),
     },
   };
 }
@@ -550,11 +729,20 @@ export async function appendRuntimeSessionRecovered(stateDirectory: string, reco
   await appendLedgerEvent(stateDirectory, recoveredEvent(record));
 }
 
+export async function appendRuntimeSessionReconciled(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
+  await appendLedgerEvent(stateDirectory, reconciledEvent(record));
+}
+
 export async function auditRuntimeSessionReplay(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
   if (record.schema_version === 1) return;
   await appendRuntimeSessionStarted(stateDirectory, record);
   if (record.status === 'interrupted') await appendRuntimeSessionRecovered(stateDirectory, record);
-  else if (isRuntimeSessionTerminal(record)) await appendRuntimeSessionFinished(stateDirectory, record);
+  else if (isRuntimeSessionTerminal(record)) {
+    if (record.schema_version === 4 && hasAttemptLineage(record) && record.reconciliation_summary !== undefined) {
+      await appendRuntimeSessionReconciled(stateDirectory, record);
+    }
+    await appendRuntimeSessionFinished(stateDirectory, record);
+  }
 }
 
 function parseMutationLock(value: unknown): RuntimeSessionMutationLock {
