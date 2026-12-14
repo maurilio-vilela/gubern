@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+import { parsePublishedProjectContext, parsePublishedMetrics, readPublishedCapabilities, readPublishedMetrics } from '../src/context-bridge.js';
+import { authorizeContextBridgeRead, parseContextBridgeAccess } from '../src/context-bridge-access.js';
+
+const valid = {
+  version: 1,
+  workspace_id: 'dialogix',
+  published_at: '2026-12-13T12:00:00.000Z',
+  source_system: 'dialogix-project',
+  source_updated_at: '2026-12-13T11:55:00.000Z',
+  classification: 'public',
+  capabilities: ['ticketing', 'public-api'],
+  metrics: [
+    { id: 'open-issues', value: 12, unit: 'count', status: 'observed' },
+    { id: 'readiness', value: null, status: 'unavailable' },
+  ],
+};
+
+test('published project context accepts bounded metadata and aggregate numeric metrics', async () => {
+  assert.deepEqual(parsePublishedProjectContext(valid), valid);
+  const example = parse(await readFile(join(process.cwd(), 'config/context-bridge-publication.example.json'), 'utf8'));
+  assert.equal(parsePublishedProjectContext(example).workspace_id, 'dialogix');
+});
+
+test('published project context rejects authority, sensitive classifications and unknown content fields', () => {
+  assert.throws(() => parsePublishedProjectContext({ ...valid, classification: 'restricted' }), /classificação inválida/);
+  assert.throws(() => parsePublishedProjectContext({ ...valid, grant: true }), /campos ausentes ou não reconhecidos/);
+  assert.throws(() => parsePublishedProjectContext({ ...valid, metrics: [{ id: 'open-issues', value: 'customer@example.test', status: 'observed' }] }), /Métrica 0/);
+  assert.throws(() => parsePublishedProjectContext({ ...valid, metrics: [{ id: 'open-issues', value: null, status: 'observed' }] }), /Métrica 0/);
+  assert.throws(() => parsePublishedProjectContext({ ...valid, capabilities: ['ticketing', 'ticketing'] }), /duplicadas/);
+  assert.throws(() => parsePublishedProjectContext({ ...valid, metrics: [{ id: 'secret', value: 1, status: 'observed', token: 'nope' }] }), /não reconhecidos/);
+  assert.throws(() => parsePublishedProjectContext({ ...valid, published_at: '2026-02-31T12:00:00Z' }), /horário/);
+  assert.throws(() => parsePublishedProjectContext(Object.assign(Object.create({ inherited: true }), valid)), /objeto/);
+});
+
+test('Context Bridge access policy is exact, workspace-scoped and deny-by-default', () => {
+  const grants = parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.capabilities.read', status: 'approved',
+  }] });
+  assert.doesNotThrow(() => authorizeContextBridgeRead(grants, 'firmvs', 'dialogix'));
+  assert.throws(() => authorizeContextBridgeRead(grants, 'dialogix', 'firmvs'), /negado/);
+  assert.throws(() => authorizeContextBridgeRead([], 'firmvs', 'dialogix'), /negado/);
+  assert.throws(() => parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.summary.read', status: 'approved',
+  }] }), /Grant 0/);
+  assert.throws(() => parseContextBridgeAccess({ version: 1, grants: [
+    { consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix', permission: 'project.capabilities.read', status: 'approved' },
+    { consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix', permission: 'project.capabilities.read', status: 'revoked' },
+  ] }), /duplicado/);
+});
+
+test('Context Bridge permissions are exact: capabilities grants never authorize metrics', () => {
+  const capabilitiesGrant = parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.capabilities.read', status: 'approved',
+  }] });
+  const metricsGrant = parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.metrics.read', status: 'approved',
+  }] });
+  assert.doesNotThrow(() => authorizeContextBridgeRead(metricsGrant, 'firmvs', 'dialogix', 'project.metrics.read'));
+  assert.doesNotThrow(() => authorizeContextBridgeRead(capabilitiesGrant, 'firmvs', 'dialogix', 'project.capabilities.read'));
+  assert.throws(() => authorizeContextBridgeRead(capabilitiesGrant, 'firmvs', 'dialogix', 'project.metrics.read'), /métricas/);
+  assert.throws(() => authorizeContextBridgeRead(metricsGrant, 'firmvs', 'dialogix', 'project.capabilities.read'), /capabilities/);
+  assert.throws(() => parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.summary.read', status: 'approved',
+  }] }), /Grant 0/);
+});
+
+const validMetrics = {
+  version: 1,
+  workspace_id: 'dialogix',
+  published_at: '2026-12-13T12:00:00.000Z',
+  source_system: 'dialogix-project',
+  source_updated_at: '2026-12-13T11:55:00.000Z',
+  classification: 'public',
+  metrics: [
+    { id: 'open-issues', value: 12, unit: 'count', status: 'observed' },
+    { id: 'readiness', value: null, status: 'unavailable' },
+  ],
+};
+
+test('published metrics package accepts the strict metric contract without capabilities', async () => {
+  assert.deepEqual(parsePublishedMetrics(validMetrics), validMetrics);
+  assert.equal('capabilities' in parsePublishedMetrics(validMetrics), false);
+  const example = parse(await readFile(join(process.cwd(), 'config/published-metrics.example.json'), 'utf8'));
+  assert.equal(parsePublishedMetrics(example).workspace_id, 'dialogix');
+});
+
+test('published metrics package rejects capabilities, mismatches and free-form content', () => {
+  assert.throws(() => parsePublishedMetrics({ ...validMetrics, capabilities: ['ticketing'] }), /não reconhecidos/);
+  assert.throws(() => parsePublishedMetrics(validMetrics, 'mundo-das-dunas'), /Identidade, proveniência/);
+  assert.throws(() => parsePublishedMetrics({ ...validMetrics, workspace_id: 'firmvs' }, 'dialogix'), /Identidade, proveniência/);
+  assert.throws(() => parsePublishedMetrics({ ...validMetrics, metrics: [{ id: 'leak', value: 'https://example.test/x', status: 'observed' }] }), /Métrica 0/);
+  assert.throws(() => parsePublishedMetrics({ ...validMetrics, metrics: [{ id: 'a', value: 1, status: 'observed', records: [] }] }), /não reconhecidos/);
+  assert.throws(() => parsePublishedMetrics({ ...validMetrics, metrics: [{ id: 'b', value: 1, status: 'observed', contact: 'someone' }] }), /não reconhecidos/);
+  assert.throws(() => parsePublishedMetrics(null), /objeto/);
+  assert.throws(() => parsePublishedMetrics({ ...validMetrics, version: 2 }), /Identidade, proveniência/);
+});
+
+test('Context Bridge readers only open their own fixed private artifact name', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-read-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const bridge = join(root, '.gubern', 'bridge');
+  await mkdir(bridge, { recursive: true, mode: 0o700 });
+  const capabilitiesPackage = {
+    version: 1, workspace_id: 'dialogix', published_at: '2026-12-13T12:00:00.000Z',
+    source_system: 'dialogix-project', source_updated_at: '2026-12-13T11:55:00.000Z',
+    classification: 'public', capabilities: ['ticketing'],
+  };
+  await writeFile(join(bridge, 'metrics.json'), JSON.stringify(validMetrics), { mode: 0o600 });
+  const metrics = await readPublishedMetrics(root, 'dialogix');
+  assert.equal(metrics.metrics.length, 2);
+  await assert.rejects(readPublishedMetrics(root, 'mundo-das-dunas'), /Identidade, proveniência/);
+  await assert.rejects(readPublishedCapabilities(root, 'dialogix'), { code: 'ENOENT' });
+  await rm(join(bridge, 'metrics.json'));
+  await writeFile(join(bridge, 'capabilities.json'), JSON.stringify(capabilitiesPackage), { mode: 0o600 });
+  const capabilities = await readPublishedCapabilities(root, 'dialogix');
+  assert.equal(capabilities.capabilities.length, 1);
+  await assert.rejects(readPublishedMetrics(root, 'dialogix'), { code: 'ENOENT' });
+});
+
+test('published metrics artifact stays a private regular file without links', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-guard-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const outside = await mkdtemp(join(tmpdir(), 'gubern-bridge-out-'));
+  t.after(async () => rm(outside, { recursive: true, force: true }));
+  const bridge = join(root, '.gubern', 'bridge');
+  await mkdir(bridge, { recursive: true, mode: 0o700 });
+  const metricsPath = join(bridge, 'metrics.json');
+  await writeFile(metricsPath, JSON.stringify(validMetrics), { mode: 0o600 });
+  await chmod(metricsPath, 0o644);
+  await assert.rejects(readPublishedMetrics(root, 'dialogix'), /arquivo regular privado/);
+  await chmod(metricsPath, 0o600);
+  await rm(metricsPath);
+  await symlink(join(outside, 'metrics.json'), metricsPath);
+  await assert.rejects(readPublishedMetrics(root, 'dialogix'), /arquivo regular privado/);
+  await rm(metricsPath);
+  await writeFile(join(outside, 'metrics.json'), JSON.stringify(validMetrics), { mode: 0o600 });
+  await link(join(outside, 'metrics.json'), metricsPath);
+  await assert.rejects(readPublishedMetrics(root, 'dialogix'), /arquivo regular privado/);
+});

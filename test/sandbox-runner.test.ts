@@ -14,6 +14,7 @@ import {
   runSandboxedCommand,
   runnerCommandFingerprint,
   saveRunnerRunRecord,
+  listRunnerRunRecords,
   type RunnerProfile,
 } from '../src/sandbox-runner.js';
 
@@ -69,6 +70,16 @@ test('sandbox arguments disable network, keep system files read-only and bind on
   assert.ok(args.includes('--chdir'));
   assert.equal(args.at(-2), '/usr/bin/node');
   assert.equal(args.at(-1), '--version');
+});
+
+test('reviewer sandbox mounts the task worktree read-only', () => {
+  const args = buildSandboxArguments('/state/worktrees/firmvs/task_example', profile(), 'read-only');
+  assert.ok(args.some((value, index) => value === '--ro-bind'
+    && args[index + 1] === '/state/worktrees/firmvs/task_example'
+    && args[index + 2] === '/workspace'));
+  assert.equal(args.some((value, index) => value === '--bind'
+    && args[index + 1] === '/state/worktrees/firmvs/task_example'), false);
+  assert.ok(args.includes('--unshare-net'));
 });
 
 test('runner security scan allows example env templates but blocks real environment files and key material', async (t) => {
@@ -231,6 +242,7 @@ test('runner run records are atomically persisted with private permissions and n
   const info = await stat(path);
   assert.equal(info.mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), record);
+  assert.deepEqual(await listRunnerRunRecords(root), [record]);
 });
 
 test('sandbox runner can send one bounded protocol request on stdin and forward stdout chunks', async (t) => {

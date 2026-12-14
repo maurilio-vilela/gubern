@@ -25,6 +25,8 @@ compatíveis tenham o mesmo comportamento ou qualidade.
 IDs reais de modelos vivem na configuração do provider/runtime, não neste documento nem
 em prompts permanentes. Mudanças de nome ou versão exigem validação na interface suportada.
 
+O catálogo de profiles é validado localmente por `gubern route list/validate`; isso não testa candidates nem habilita dispatch. Consulte [docs/29-logical-model-routing-catalog.md](29-logical-model-routing-catalog.md).
+
 ## Avaliação interna
 
 Criar benchmark privado de tarefas representativas e anonimizadas:

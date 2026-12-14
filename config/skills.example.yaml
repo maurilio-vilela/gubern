@@ -1,0 +1,8 @@
+version: 1
+skills: []
+# Registre apenas skills revisadas. Cada entrada deve declarar:
+# name, workspace_id, version ou commit, sha256, license, source,
+# runtimes, dependencies, conflicts, risk, scripts, status,
+# approved_by e approved_at.
+# Copie o conteúdo para .gubern/skills.yaml com permissões 0600.
+# O registro não baixa, instala, carrega nem executa skills.

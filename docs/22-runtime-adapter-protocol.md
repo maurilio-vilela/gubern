@@ -13,6 +13,10 @@ O worker precisa ser explicitamente cadastrado em `.gubern/runner-profiles.yaml`
 
 ## Limites de segurança
 
+Runtime Session records são persistidos com `fsync` do conteúdo, rename atômico e `fsync`
+do diretório pai para proteger a entrada após falha abrupta em filesystems que suportam
+essa operação.
+
 - O adapter valida que o caminho corresponde ao worktree gerenciado exato da tarefa e possui
   metadados do Worktree Manager; diretórios arbitrários do host são recusados.
 - O adapter recarrega o registry privado, verifica executável/args e impede ampliar qualquer
@@ -70,6 +74,14 @@ interceptação de billing nem verificação independente de custo neste slice; 
 informadas pelo próprio worker. O sandbox não tem rede, então providers remotos não podem ser
 usados até existir egress mediado pelo Connector Manager. Os registros não contêm objetivo,
 summary, texto, diffs, arquivos, tool arguments ou conteúdo do worker.
+
+`gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
+de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre
+`input_tokens`, `output_tokens`, `estimated_cost`, `currency` e `runtime_seconds`, no formato
+`key=value` separado por ` | `. Sessão sem métricas não gera linha nem zeros. Esses valores são
+exatamente o que o próprio worker reportou: `estimated_cost` é uma estimativa informada, não
+billing oficial nem controle de quota, e `runtime_seconds` é a duração reportada pelo worker,
+não a duração medida pelo GUBERN. A CLI não soma, não calcula preço e não converte moeda.
 
 ## Request enviado ao worker
 
@@ -142,7 +154,9 @@ code e uso reportado. O registro de sessão local usa permissão `0600`.
 - Connector Manager, vault, grants, egress proxy/allowlist, credenciais de serviço e budget
   real por provider.
 - Worker/daemon durável capaz de reconectar a sessões após reinício do processo CLI.
-- Coleta e verificação independente de diff, gates determinísticos, reviewer e transição
-  formal da tarefa para `completed`.
+- Verificação de conteúdo/diff por reviewer independente e transição formal da tarefa para
+  `completed`. Relatórios metadata-only de mudanças estão descritos em
+  [`docs/24-execution-reports.md`](24-execution-reports.md). Gates determinísticos locais estão descritos em
+  [`docs/23-quality-gates.md`](23-quality-gates.md).
 
 Este adapter é uma fundação de protocolo local, não uma alegação de suporte a um vendor.

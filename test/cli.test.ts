@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
@@ -6,6 +7,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, readdir, stat } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
+import { computeSkillDigest } from '../src/skill-integrity.js';
+import { transitionTask } from '../src/task-scheduler.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -61,6 +64,27 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const runnerProfilesPath = join(root, '.gubern', 'runner-profiles.yaml');
   assert.equal(await readFile(runnerProfilesPath, 'utf8'), 'version: 1\nprofiles: []\n');
   assert.equal((await stat(runnerProfilesPath)).mode & 0o777, 0o600);
+  const gatesPath = join(root, '.gubern', 'gates.yaml');
+  assert.equal(await readFile(gatesPath, 'utf8'), 'version: 1\ngates: []\n');
+  assert.equal((await stat(gatesPath)).mode & 0o777, 0o600);
+  const reviewersPath = join(root, '.gubern', 'reviewers.yaml');
+  assert.equal(await readFile(reviewersPath, 'utf8'), 'version: 1\nreviewers: []\n');
+  assert.equal((await stat(reviewersPath)).mode & 0o777, 0o600);
+  const skillsPath = join(root, '.gubern', 'skills.yaml');
+  assert.equal(await readFile(skillsPath, 'utf8'), 'version: 1\nskills: []\n');
+  assert.equal((await stat(skillsPath)).mode & 0o777, 0o600);
+  const connectorsPath = join(root, '.gubern', 'connectors.yaml');
+  assert.equal(await readFile(connectorsPath, 'utf8'), 'version: 1\nconnectors: []\n');
+  assert.equal((await stat(connectorsPath)).mode & 0o777, 0o600);
+  const bridgeAccessPath = join(root, '.gubern', 'bridge-access.yaml');
+  assert.equal(await readFile(bridgeAccessPath, 'utf8'), 'version: 1\ngrants: []\n');
+  assert.equal((await stat(bridgeAccessPath)).mode & 0o777, 0o600);
+  const routingPath = join(root, 'config', 'model-routing.yaml');
+  assert.match(await readFile(routingPath, 'utf8'), /architecture-planning/);
+  assert.equal((await stat(routingPath)).mode & 0o777, 0o600);
+  const routing = capture(root);
+  assert.equal(await runCli(['route', 'validate'], routing.io), 0);
+  assert.match(routing.output().stdout, /dispatch não está implementado/);
   const runnerProfiles = capture(root);
   assert.equal(await runCli(['runner', 'profiles'], runnerProfiles.io), 0);
   assert.match(runnerProfiles.output().stdout, /Nenhum perfil autorizado/);
@@ -68,6 +92,146 @@ test('init creates configuration and refuses to overwrite it', async (t) => {
   const second = capture(root);
   assert.equal(await runCli(['init'], second.io), 1);
   assert.match(second.output().stderr, /não foi sobrescrita/);
+});
+
+test('recovery history commands are read-only and report empty local state cleanly', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-recovery-history-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  assert.equal(await runCli(['init'], capture(root).io), 0);
+  for (const [command, expected] of [
+    [['runtime', 'list'], /Nenhuma Runtime Session/],
+    [['runner', 'runs'], /Nenhuma execução runner/],
+    [['gate', 'checks'], /Nenhum gate check/],
+    [['review', 'history'], /Nenhuma revisão/],
+  ] as const) {
+    const result = capture(root);
+    assert.equal(await runCli([...command], result.io), 0);
+    assert.match(result.output().stdout, expected);
+    assert.equal(result.output().stderr, '');
+  }
+});
+
+test('doctor inspects absent local state without creating it', async (t) => {
+  const root = await setup(t);
+  const result = capture(root);
+  assert.equal(await runCli(['doctor'], result.io), 0);
+  assert.match(result.output().stdout, /Sem estado local inicializado/);
+  await assert.rejects(stat(join(root, '.gubern')));
+});
+
+test('doctor refuses to inspect local state through an escaping symlink', async (t) => {
+  const root = await setup(t);
+  const outside = await mkdtemp(join(tmpdir(), 'gubern-doctor-outside-'));
+  t.after(async () => rm(outside, { recursive: true, force: true }));
+  await mkdir(join(outside, '.gubern'), { mode: 0o700 });
+  await symlink(join(outside, '.gubern'), join(root, '.gubern'));
+  const result = capture(root);
+  assert.equal(await runCli(['doctor'], result.io), 1);
+  assert.match(result.output().stderr, /state_dir resolve para fora da raiz/);
+});
+
+test('doctor and recovery plan inspect local execution state without modifying it; history filters select matching records', async (t) => {
+  const root = await setup(t);
+  const state = join(root, '.gubern');
+  const taskA = 'task_11111111-1111-4111-8111-111111111111';
+  const taskB = 'task_22222222-2222-4222-8222-222222222222';
+  const runtimeA = '31111111-1111-4111-8111-111111111111';
+  const runtimeB = '32222222-2222-4222-8222-222222222222';
+  const runA = '41111111-1111-4111-8111-111111111111';
+  const runB = '42222222-2222-4222-8222-222222222222';
+  const gateA = '51111111-1111-4111-8111-111111111111';
+  const gateB = '52222222-2222-4222-8222-222222222222';
+  const reviewA = '61111111-1111-4111-8111-111111111111';
+  const reviewB = '62222222-2222-4222-8222-222222222222';
+  const started = '2026-12-12T12:00:00.000Z';
+  const jsonDir = async (name: string) => { const path = join(state, name); await mkdir(path, { recursive: true, mode: 0o700 }); return path; };
+  const put = async (directory: string, id: string, value: unknown) =>
+    writeFile(join(directory, id + '.json'), JSON.stringify(value), { mode: 0o600 });
+  const runtime = await jsonDir('runtime-sessions');
+  const runner = await jsonDir('runs');
+  const gates = await jsonDir('gate-checks');
+  const reviews = await jsonDir('reviews');
+  const usage = { input_tokens: 10, output_tokens: 20, estimated_cost: 0.25, currency: 'USD', runtime_seconds: 3 };
+  for (const [id, task, status] of [[runtimeA, taskA, 'running'], [runtimeB, taskB, 'succeeded']] as const) {
+    await put(runtime, id, {
+      schema_version: 1, protocol: 'gubern.runtime.v1', session_id: id, task_id: task,
+      workspace_id: 'firmvs', profile_id: 'worker', command_sha256: 'a'.repeat(64), status, started_at: started,
+      ...(id === runtimeA ? usage : {}),
+    });
+  }
+  for (const [id, task, status] of [[runA, taskA, 'running'], [runB, taskB, 'completed']] as const) {
+    await put(runner, id, {
+      schema_version: 1, run_id: id, task_id: task, workspace_id: 'firmvs', profile_id: 'checks',
+      command_sha256: 'b'.repeat(64), status, started_at: started,
+    });
+  }
+  for (const [id, task, status] of [[gateA, taskA, 'running'], [gateB, taskB, 'passed']] as const) {
+    await put(gates, id, {
+      schema_version: 1, check_id: id, task_id: task, workspace_id: 'firmvs', status,
+      started_at: started, gates: [],
+    });
+  }
+  const reviewRecord = (id: string, task: string, status: 'running' | 'completed') => ({
+    schema_version: 1, protocol: 'gubern.review.v1', review_id: id, task_id: task, workspace_id: 'firmvs',
+    report_id: '71111111-1111-4111-8111-111111111111', reviewer_id: 'reviewer', profile_id: 'worker',
+    command_sha256: 'c'.repeat(64), status, runner_status: status === 'running' ? 'not_started' : 'completed',
+    exit_code: status === 'running' ? null : 0, duration_ms: status === 'running' ? 0 : 1,
+    started_at: started, ...(status === 'completed' ? { finished_at: started } : {}), findings: [],
+  });
+  await put(reviews, reviewA, reviewRecord(reviewA, taskA, 'running'));
+  await put(reviews, reviewB, reviewRecord(reviewB, taskB, 'completed'));
+  const runnerLocks = await jsonDir('runner-locks');
+  await writeFile(join(runnerLocks, 'firmvs-' + taskA + '.lock'), JSON.stringify({
+    workspace_id: 'firmvs', task_id: taskA, pid: 12345, started_at: started,
+  }), { mode: 0o600 });
+  const planDirectory = await jsonDir('plans');
+  const planLock = join(planDirectory, '.' + taskA + '.lock');
+  await writeFile(planLock, '', { mode: 0o600 });
+
+  const cases = [
+    [['runtime', 'list', '--task', taskA, '--status', 'running'], runtimeA, runtimeB],
+    [['runner', 'runs', '--task', taskA, '--status', 'running', '--limit', '1'], runA, runB],
+    [['gate', 'checks', '--task', taskA, '--status', 'running'], gateA, gateB],
+    [['review', 'history', '--task', taskA, '--status', 'running'], reviewA, reviewB],
+  ] as const;
+  for (const [command, included, excluded] of cases) {
+    const result = capture(root);
+    assert.equal(await runCli([...command], result.io), 0);
+    assert.match(result.output().stdout, new RegExp(included));
+    assert.doesNotMatch(result.output().stdout, new RegExp(excluded));
+  }
+
+  const usageList = capture(root);
+  assert.equal(await runCli(['runtime', 'list', '--task', taskA, '--status', 'running'], usageList.io), 0);
+  assert.match(usageList.output().stdout, new RegExp(runtimeA));
+  assert.match(usageList.output().stdout,
+    /Uso reportado pelo worker: input_tokens=10 \| output_tokens=20 \| estimated_cost=0\.25 \| currency=USD \| runtime_seconds=3/);
+  assert.doesNotMatch(usageList.output().stdout, new RegExp(runtimeB));
+
+  const noUsage = capture(root);
+  assert.equal(await runCli(['runtime', 'list', '--task', taskB, '--status', 'succeeded'], noUsage.io), 0);
+  assert.match(noUsage.output().stdout, new RegExp(runtimeB));
+  assert.doesNotMatch(noUsage.output().stdout, /Uso reportado pelo worker/);
+  assert.doesNotMatch(noUsage.output().stdout, /input_tokens|estimated_cost|currency=|runtime_seconds=/);
+
+  const doctor = capture(root);
+  assert.equal(await runCli(['doctor'], doctor.io), 0);
+  assert.match(doctor.output().stdout, /Registros não finais: runtime 1, runner 1, gates 1, revisões 1/);
+  assert.match(doctor.output().stdout, /Locks encontrados: 2/);
+  assert.match(doctor.output().stdout, /podem estar ativos ou ter sido interrompidos/);
+  const plan = capture(root);
+  assert.equal(await runCli(['recovery', 'plan'], plan.io), 0);
+  assert.match(plan.output().stdout, /PID isolado não é prova/);
+  assert.match(plan.output().stdout, /não altera estado, não remove locks/);
+  assert.equal((await readdir(join(state, 'runner-locks'))).length, 1);
+  assert.equal(await readFile(planLock, 'utf8'), '');
+
+  const invalid = capture(root);
+  assert.equal(await runCli(['runner', 'runs', '--status', 'unknown'], invalid.io), 1);
+  assert.match(invalid.output().stderr, /--status inválido/);
+  const badLimit = capture(root);
+  assert.equal(await runCli(['runtime', 'list', '--limit', '201'], badLimit.io), 1);
+  assert.match(badLimit.output().stderr, /inteiro entre 1 e 200/);
 });
 
 test('doctor and workspace list report local readiness without exposing the path', async (t) => {
@@ -101,6 +265,42 @@ test('plan requires risk and acceptance, then saves only a draft', async (t) => 
   assert.equal(plan.status, 'draft');
   assert.equal(plan.workspace_id, 'firmvs');
   assert.deepEqual(plan.acceptance_criteria, ['Search results are company-scoped']);
+});
+
+test('plan --output json prints only the persisted envelope and rejects other values', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const json = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope with JSON stdout only', '--workspace', 'firmvs', '--risk', 'L0',
+    '--accept', 'Stdout is exactly the persisted envelope', '--output', 'json',
+  ], json.io), 0);
+  const stdout = json.output().stdout;
+  const plan = JSON.parse(stdout) as { task_id: string; status: string };
+  assert.equal(plan.status, 'draft');
+  const persisted = await readFile(join(root, '.gubern', 'plans', plan.task_id + '.json'), 'utf8');
+  assert.equal(stdout, persisted);
+  assert.deepEqual(plan, JSON.parse(persisted));
+  assert.ok(!stdout.includes(root));
+  assert.ok(!stdout.includes('Plano criado'));
+  assert.ok(!stdout.includes('Arquivo:'));
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.ok(!ledger.includes('Envelope with JSON stdout only'));
+  assert.ok(!ledger.includes('Stdout is exactly the persisted envelope'));
+  const verify = capture(root);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0);
+  const invalid = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Rejected output value', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'x', '--output', 'text',
+  ], invalid.io), 1);
+  assert.match(invalid.output().stderr, /--output/);
+  const duplicate = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Duplicated output option', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'x',
+    '--output', 'json', '--output', 'json',
+  ], duplicate.io), 1);
+  assert.match(duplicate.output().stderr, /uma vez/);
+  assert.deepEqual(await readdir(join(root, '.gubern', 'plans')), [plan.task_id + '.json']);
 });
 
 test('plan refuses a workspace without a configured root', async (t) => {
@@ -267,6 +467,24 @@ test('ledger records safe plan metadata, lists events and detects tampering', as
   const list = capture(root);
   assert.equal(await runCli(['ledger', 'list', '--limit', '1'], list.io), 0);
   assert.ok(list.output().stdout.includes('task.plan.created'));
+  const summary = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--workspace', 'firmvs'], summary.io), 0);
+  const summaryOutput = summary.output().stdout;
+  assert.match(summaryOutput, /"total_events": 1/);
+  assert.match(summaryOutput, /"task\.plan\.created": 1/);
+  assert.match(summaryOutput, /"workspace_id": "firmvs"/);
+  assert.equal(summaryOutput.includes('records'), false);
+  assert.equal(summaryOutput.includes('risk_level'), false);
+  const freshnessWithoutThreshold = capture(root);
+  assert.equal(await runCli(['ledger', 'freshness'], freshnessWithoutThreshold.io), 1);
+  assert.match(freshnessWithoutThreshold.output().stderr, /--stale-after precisa ser um inteiro/);
+  const freshness = capture(root);
+  assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600'], freshness.io), 0);
+  assert.match(freshness.output().stdout, /"stale_after_seconds": 3600/);
+  assert.match(freshness.output().stdout, /"sources": \[\]/);
+  const invalidSummary = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--workspace', 'unknown'], invalidSummary.io), 1);
+  assert.match(invalidSummary.output().stderr, /não consta no registry/);
   const verify = capture(root);
   assert.equal(await runCli(['ledger', 'verify'], verify.io), 0);
   assert.match(verify.output().stdout, /Integridade OK: 1 evento/);
@@ -290,6 +508,118 @@ test('ledger stores only allowlisted plan metadata', async (t) => {
   assert.equal(initial.includes('objective'), false);
   assert.equal(initial.includes('acceptance_criteria'), false);
   assert.equal(initial.includes('No side effects'), false);
+});
+
+test('Context Bridge reads only published capabilities after an exact local grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const publicationDirectory = join(producerRoot, '.gubern', 'bridge');
+  await mkdir(publicationDirectory, { recursive: true, mode: 0o700 });
+  const published = await readFile(join(process.cwd(), 'config', 'published-capabilities.example.json'), 'utf8');
+  await writeFile(join(publicationDirectory, 'capabilities.json'), published, { mode: 0o600 });
+  const stateDirectory = join(root, '.gubern');
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+
+  const denied = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], denied.io), 1);
+  assert.match(denied.output().stderr, /Acesso ao pacote de capabilities negado/);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.capabilities.read', '    status: approved', '',
+  ].join('\n'), { mode: 0o600 });
+  const allowed = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], allowed.io), 0, allowed.output().stderr);
+  assert.equal(allowed.output().stderr, '');
+  const output = allowed.output().stdout;
+  assert.match(output, /"capabilities": \[/);
+  assert.match(output, /ticketing/);
+  assert.equal(output.includes('metrics'), false);
+  assert.equal(output.includes(producerRoot), false);
+  const ledger = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /contextbridge\.capabilities\.read/);
+  assert.match(ledger, /dialogix-project/);
+  assert.match(ledger, /2026-12-13T11:55:00\.000Z/);
+  assert.equal(ledger.includes('ticketing'), false);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.capabilities.read', '    status: revoked', '',
+  ].join('\n'), { mode: 0o600 });
+  const revoked = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], revoked.io), 1);
+  assert.match(revoked.output().stderr, /Acesso ao pacote de capabilities negado/);
+});
+
+test('Context Bridge reads only published metrics after an exact metrics grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const publicationDirectory = join(producerRoot, '.gubern', 'bridge');
+  await mkdir(publicationDirectory, { recursive: true, mode: 0o700 });
+  const published = await readFile(join(process.cwd(), 'config', 'published-metrics.example.json'), 'utf8');
+  await writeFile(join(publicationDirectory, 'metrics.json'), published, { mode: 0o600 });
+  const stateDirectory = join(root, '.gubern');
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+
+  const denied = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'], denied.io), 1);
+  assert.match(denied.output().stderr, /Acesso às métricas do Context Bridge negado/);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.capabilities.read', '    status: approved', '',
+  ].join('\n'), { mode: 0o600 });
+  const capabilitiesOnly = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'], capabilitiesOnly.io), 1);
+  assert.match(capabilitiesOnly.output().stderr, /Acesso às métricas do Context Bridge negado/);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:', '  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+    '    permission: project.metrics.read', '    status: approved', '',
+  ].join('\n'), { mode: 0o600 });
+  const allowed = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'], allowed.io), 0, allowed.output().stderr);
+  assert.equal(allowed.output().stderr, '');
+  const output = allowed.output().stdout;
+  assert.match(output, /"metrics": \[/);
+  assert.match(output, /open-issues/);
+  assert.equal(output.includes('capabilities'), false);
+  assert.equal(output.includes(producerRoot), false);
+
+  const capabilitiesBlocked = capture(root, env);
+  assert.equal(await runCli(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], capabilitiesBlocked.io), 1);
+  assert.match(capabilitiesBlocked.output().stderr, /Acesso ao pacote de capabilities negado/);
+
+  const reversed = capture(root, env);
+  assert.equal(await runCli(['bridge', 'metrics', 'firmvs', '--workspace', 'dialogix'], reversed.io), 1);
+  assert.match(reversed.output().stderr, /Acesso às métricas do Context Bridge negado/);
+
+  const ledger = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /contextbridge\.metrics\.read/);
+  assert.match(ledger, /"metric_count":2/);
+  assert.match(ledger, /dialogix-project/);
+  assert.match(ledger, /2026-12-13T11:55:00\.000Z/);
+  assert.equal(ledger.includes('open-issues'), false);
+  assert.equal(ledger.includes('release-readiness'), false);
+  assert.equal(ledger.includes('"value"'), false);
+
+  const verify = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0, verify.output().stderr);
+  assert.match(verify.output().stdout, /Integridade OK: 1 evento/);
 });
 
 
@@ -354,6 +684,76 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   assert.match(ledger, /task.worktree.removed/);
 });
 
+test('report inventories managed worktree changes with hashes without persisting source contents', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Report isolated changes', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Report paths and hashes only',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const created = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], created.io), 0, created.output().stderr);
+  const worktreePath = created.output().stdout.split('\n').find((line) => line.startsWith('Diretório isolado: '))?.slice('Diretório isolado: '.length);
+  assert.ok(worktreePath);
+  const source = 'private source payload must not be copied';
+  await writeFile(join(worktreePath, 'README.md'), source);
+  await writeFile(join(worktreePath, 'result.txt'), 'reportable artifact metadata');
+
+  const reportRun = capture(root, env);
+  assert.equal(await runCli(['report', taskId], reportRun.io), 0, reportRun.output().stderr);
+  assert.match(reportRun.output().stdout, /Arquivos alterados: 2/);
+  const reportId = reportRun.output().stdout.match(/Relatório criado: ([0-9a-f-]+)/)?.[1];
+  assert.ok(reportId);
+  const recordPath = join(root, '.gubern', 'reports', reportId + '.json');
+  const raw = await readFile(recordPath, 'utf8');
+  const record = JSON.parse(raw) as {
+    files: Array<{path: string; kind: string; size_bytes: number; sha256: string | null}>;
+  };
+  assert.equal(raw.includes(source), false);
+  assert.deepEqual(record.files.map((item) => item.path).sort(), ['README.md', 'result.txt']);
+  const readme = record.files.find((item) => item.path === 'README.md');
+  assert.equal(readme?.sha256, createHash('sha256').update(source).digest('hex'));
+  assert.equal(readme?.size_bytes, Buffer.byteLength(source));
+  assert.equal((await stat(recordPath)).mode & 0o777, 0o600);
+
+  const show = capture(root, env);
+  assert.equal(await runCli(['report', 'show', reportId], show.io), 0, show.output().stderr);
+  assert.match(show.output().stdout, /"path": "result.txt"/);
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /task.report.created/);
+  assert.equal(ledger.includes('result.txt'), false);
+  assert.equal(ledger.includes(source), false);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
+});
+
+test('report blocks worktrees containing sensitive files and releases its task lock', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Block sensitive report', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Secrets are never inventoried',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const created = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], created.io), 0, created.output().stderr);
+  const worktreePath = created.output().stdout.split('\n').find((line) => line.startsWith('Diretório isolado: '))?.slice('Diretório isolado: '.length);
+  assert.ok(worktreePath);
+  await writeFile(join(worktreePath, '.env'), 'API_TOKEN=do-not-read');
+
+  const reportRun = capture(root, env);
+  assert.equal(await runCli(['report', taskId], reportRun.io), 1);
+  assert.match(reportRun.output().stderr, /potencialmente sensíveis/);
+  assert.equal(reportRun.output().stdout.includes('API_TOKEN'), false);
+  await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
+});
+
 test('worktree creation rejects plans whose configured workspace is not a Git repository', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
@@ -369,6 +769,150 @@ test('worktree creation rejects plans whose configured workspace is not a Git re
   const create = capture(root, env);
   assert.equal(await runCli(['worktree', 'create', taskId], create.io), 1);
   assert.match(create.output().stderr, /Git não conseguiu identificar a raiz do repositório/);
+});
+
+const firmvsWorkspace = {
+  id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+  default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+  authority_domain: 'product_workspace', enabled: true,
+};
+const mundodunasWorkspace = {
+  id: 'mundodunas', display_name: 'Mundo das Dunas', kind: 'business_operations', root_path_env: 'GUBERN_WORKSPACE_MUNDODUNAS',
+  default_branch: 'main', context_sources: [], policy: 'dunas-operations',
+  authority_domain: 'product_workspace', enabled: true,
+};
+test('workspace validate reports software readiness without exposing paths or writing state', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const io = capture(root, env);
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 0, io.output().stderr);
+  const out = io.output().stdout;
+  assert.match(out, /workspace: ok/);
+  assert.match(out, /root: ok/);
+  assert.match(out, /git repository: ok/);
+  assert.match(out, /default branch: ok/);
+  assert.match(out, /state ignore: not-required/);
+  assert.equal(out.includes(workspaceRoot), false);
+  assert.equal(io.output().stderr, '');
+  assert.equal((await readdir(root)).includes('.gubern'), false);
+  const status = await execFileAsync('git', ['status', '--porcelain'], { cwd: workspaceRoot, encoding: 'utf8' });
+  assert.equal(status.stdout, '');
+});
+test('workspace validate fails for unknown, disabled workspaces and missing environment', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await mkdir(workspaceRoot, { recursive: true });
+  const unknown = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'dialogix'], unknown.io), 1);
+  assert.match(unknown.output().stderr, /não encontrado ou desabilitado/);
+  assert.equal(unknown.output().stdout, '');
+  const missingEnv = capture(root, {});
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], missingEnv.io), 1);
+  assert.match(missingEnv.output().stderr, /não configurado/);
+  assert.equal(missingEnv.output().stdout, '');
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [{ ...firmvsWorkspace, enabled: false }],
+  }));
+  const disabled = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], disabled.io), 1);
+  assert.match(disabled.output().stderr, /não encontrado ou desabilitado/);
+  assert.equal(disabled.output().stdout, '');
+});
+test('workspace validate rejects an escaping state symlink without writing', async (t) => {
+  const root = await setup(t);
+  const outside = await mkdtemp(join(tmpdir(), 'gubern-workspace-validate-outside-'));
+  t.after(async () => rm(outside, { recursive: true, force: true }));
+  await mkdir(join(outside, '.gubern'), { mode: 0o700 });
+  await symlink(join(outside, '.gubern'), join(root, '.gubern'));
+  const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /state_dir resolve para fora da raiz/);
+  assert.equal(io.output().stdout, '');
+  assert.equal(io.output().stderr.includes(root), false);
+});
+
+test('workspace validate fails for a software workspace that is not a Git repository', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const io = capture(root, env);
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /não está em um repositório Git/);
+  assert.equal(io.output().stdout, '');
+  assert.equal(io.output().stderr.includes(join(root, 'firmvs')), false);
+  assert.equal((await readdir(root)).includes('.gubern'), false);
+});
+test('workspace validate fails when the configured default branch does not exist locally', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [{ ...firmvsWorkspace, default_branch: 'missing-branch' }],
+  }));
+  const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /branch base.*não existe localmente como commit/);
+  assert.equal(io.output().stdout, '');
+});
+test('workspace validate reports business operations as not-required without Git', async (t) => {
+  const root = await setup(t);
+  const businessRoot = join(root, 'mundodunas');
+  await mkdir(businessRoot, { recursive: true });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [firmvsWorkspace, mundodunasWorkspace],
+  }));
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_MUNDODUNAS: businessRoot };
+  const io = capture(root, env);
+  assert.equal(await runCli(['workspace', 'validate', 'mundodunas'], io.io), 0, io.output().stderr);
+  const out = io.output().stdout;
+  assert.match(out, /workspace: ok/);
+  assert.match(out, /root: ok/);
+  assert.match(out, /git repository: not-required/);
+  assert.match(out, /default branch: not-required/);
+  assert.match(out, /state ignore: not-required/);
+  assert.equal(out.includes('git repository: ok'), false);
+  assert.equal(out.includes(businessRoot), false);
+  assert.equal(io.output().stderr, '');
+});
+test('workspace validate fails when the state directory sits inside the repository and Git does not ignore it', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  await writeFile(join(workspaceRoot, 'gubern.yaml'), rootConfig);
+  await mkdir(join(workspaceRoot, 'config'), { recursive: true });
+  await writeFile(join(workspaceRoot, 'config', 'workspaces.yaml'), registry);
+  const io = capture(workspaceRoot, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /o Git não o ignora/);
+  assert.equal(io.output().stdout, '');
+  assert.equal(io.output().stderr.includes(workspaceRoot), false);
+  assert.equal((await readdir(workspaceRoot)).includes('.gubern'), false);
+});
+test('workspace validate passes when the state directory inside the repository is ignored by Git', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  await writeFile(join(workspaceRoot, '.gitignore'), '.gubern/\n');
+  await execFileAsync('git', ['add', '.gitignore'], { cwd: workspaceRoot, encoding: 'utf8' });
+  await execFileAsync('git', ['commit', '-m', 'ignore gubern state'], { cwd: workspaceRoot, encoding: 'utf8' });
+  await writeFile(join(workspaceRoot, 'gubern.yaml'), rootConfig);
+  await mkdir(join(workspaceRoot, 'config'), { recursive: true });
+  await writeFile(join(workspaceRoot, 'config', 'workspaces.yaml'), registry);
+  await mkdir(join(workspaceRoot, '.gubern'), { recursive: true });
+  const stateBefore = await readdir(join(workspaceRoot, '.gubern'));
+  const statusBefore = await execFileAsync('git', ['status', '--porcelain'], { cwd: workspaceRoot, encoding: 'utf8' });
+  const io = capture(workspaceRoot, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 0, io.output().stderr);
+  const out = io.output().stdout;
+  assert.match(out, /git repository: ok/);
+  assert.match(out, /default branch: ok/);
+  assert.match(out, /state ignore: ok/);
+  assert.equal(out.includes(workspaceRoot), false);
+  assert.equal(io.output().stderr, '');
+  assert.deepEqual(await readdir(join(workspaceRoot, '.gubern')), stateBefore);
+  const statusAfter = await execFileAsync('git', ['status', '--porcelain'], { cwd: workspaceRoot, encoding: 'utf8' });
+  assert.equal(statusAfter.stdout, statusBefore.stdout);
 });
 
 
@@ -462,6 +1006,163 @@ test('task lifecycle persists reviewed and queued states and scheduler reports d
   assert.equal(ledger.includes('Private parent objective'), false);
   assert.equal(ledger.includes('Parent accepted'), false);
 });
+test('task transitions replay idempotently, repair a missing ledger event and stay metadata-only', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private replay objective', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Replay accepted',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  const readPlan = async () => JSON.parse(await readFile(planFile, 'utf8')) as {
+    status: string;
+    updated_at: string;
+    last_transition: { from: string; to: string; at: string };
+  };
+  const transitionedEvents = async () => (await readFile(ledgerPath, 'utf8')).split('\n')
+    .filter((line) => line.includes('task.lifecycle.transitioned') && line.includes(taskId)).length;
+
+  // Simulated interruption: the plan transition is persisted without the ledger append.
+  await transitionTask(join(root, '.gubern'), taskId, 'ready');
+  const crashed = await readPlan();
+  assert.equal(crashed.status, 'ready');
+  assert.deepEqual(crashed.last_transition, { from: 'draft', to: 'ready', at: crashed.updated_at });
+  assert.equal(await transitionedEvents(), 0);
+  const bytesAfterCrash = await readFile(planFile, 'utf8');
+
+  // First repeat repairs the missing ledger event without rewriting the plan.
+  const repair = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], repair.io), 0);
+  assert.match(repair.output().stdout, /draft → ready \(replay\)/);
+  assert.match(repair.output().stdout, /estado inalterado/);
+  assert.equal(await transitionedEvents(), 1);
+  assert.equal(await readFile(planFile, 'utf8'), bytesAfterCrash);
+
+  // Repeating again dedupes: one event only, plan bytes and timestamps untouched.
+  const repeat = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], repeat.io), 0);
+  assert.equal(await transitionedEvents(), 1);
+  assert.equal(await readFile(planFile, 'utf8'), bytesAfterCrash);
+
+  // queue and cancel follow the same contract.
+  const queueTransition = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queueTransition.io), 0);
+  const queuedBytes = await readFile(planFile, 'utf8');
+  const queued = await readPlan();
+  assert.deepEqual(queued.last_transition, { from: 'ready', to: 'queued', at: queued.updated_at });
+  const queueReplay = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queueReplay.io), 0);
+  assert.match(queueReplay.output().stdout, /ready → queued \(replay\)/);
+  assert.equal(await transitionedEvents(), 2);
+  assert.equal(await readFile(planFile, 'utf8'), queuedBytes);
+
+  const cancelTransition = capture(root, env);
+  assert.equal(await runCli(['task', 'cancel', taskId], cancelTransition.io), 0);
+  assert.match(cancelTransition.output().stdout, /queued → cancelled\./);
+  const cancelledBytes = await readFile(planFile, 'utf8');
+  const cancelledReplay = capture(root, env);
+  assert.equal(await runCli(['task', 'cancel', taskId], cancelledReplay.io), 0);
+  assert.match(cancelledReplay.output().stdout, /queued → cancelled \(replay\)/);
+  assert.equal(await transitionedEvents(), 3);
+  assert.equal(await readFile(planFile, 'utf8'), cancelledBytes);
+
+  // Ledger stays verifiable, keyed on task/status/updated_at and metadata-only.
+  const records = (await readFile(ledgerPath, 'utf8')).split('\n').filter(Boolean)
+    .map((line) => JSON.parse(line) as {
+      event: { event_type: string; correlation_id: string; idempotency_key: string; payload: Record<string, string | number> };
+    })
+    .filter((record) => record.event.event_type === 'task.lifecycle.transitioned' && record.event.correlation_id === taskId);
+  assert.deepEqual(records.map((record) => ({ key: record.event.idempotency_key, payload: record.event.payload })), [
+    {
+      key: 'task-transition:' + taskId + ':ready:' + crashed.updated_at,
+      payload: { previous_status: 'draft', next_status: 'ready', dependency_count: 0 },
+    },
+    {
+      key: 'task-transition:' + taskId + ':queued:' + queued.updated_at,
+      payload: { previous_status: 'ready', next_status: 'queued', dependency_count: 0 },
+    },
+    {
+      key: 'task-transition:' + taskId + ':cancelled:' + (await readPlan()).updated_at,
+      payload: { previous_status: 'queued', next_status: 'cancelled', dependency_count: 0 },
+    },
+  ]);
+  const ledger = await readFile(ledgerPath, 'utf8');
+  assert.equal(ledger.includes('Private replay objective'), false);
+  assert.equal(ledger.includes('Replay accepted'), false);
+  const verify = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0);
+  assert.match(verify.output().stdout, /Integridade OK: \d+ evento\(s\) verificado\(s\)\./);
+});
+test('task transitions accept legacy replay without writing or inventing ledger events', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private legacy objective', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Legacy accepted',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  const legacy = JSON.parse(await readFile(planFile, 'utf8')) as Record<string, unknown>;
+  legacy.status = 'queued';
+  legacy.updated_at = '2026-01-01T00:00:00.000Z';
+  await writeFile(planFile, JSON.stringify(legacy, null, 2) + '\n');
+  const legacyBytes = await readFile(planFile, 'utf8');
+
+  const replay = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], replay.io), 0);
+  assert.match(replay.output().stdout, /já está queued \(replay legado\)/);
+  assert.match(replay.output().stdout, /estado inalterado/);
+  assert.match(replay.output().stdout, /auditoria histórica não é reconstruída/);
+  assert.equal(await readFile(planFile, 'utf8'), legacyBytes);
+
+  const different = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], different.io), 1);
+  assert.match(different.output().stderr, /Transição não permitida/);
+  assert.equal(await readFile(planFile, 'utf8'), legacyBytes);
+
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  const invented = ledger.split('\n')
+    .filter((line) => line.includes('task.lifecycle.transitioned') && line.includes(taskId));
+  assert.equal(invented.length, 0);
+});
+test('malformed last_transition fails closed and never authorizes replay', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Private malformed objective', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Malformed accepted',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  await transitionTask(join(root, '.gubern'), taskId, 'ready');
+  const corrupt = async (mutate: (meta: Record<string, unknown>) => void) => {
+    const parsed = JSON.parse(await readFile(planFile, 'utf8')) as { last_transition: Record<string, unknown> };
+    const meta = { ...parsed.last_transition };
+    mutate(meta);
+    parsed.last_transition = meta;
+    await writeFile(planFile, JSON.stringify(parsed, null, 2) + '\n');
+  };
+  await corrupt((meta) => { meta.to = 'queued'; });
+  const mismatch = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], mismatch.io), 1);
+  assert.match(mismatch.output().stderr, /metadado de transição inconsistente/);
+  await corrupt((meta) => { meta.to = 'ready'; meta.actor = 'someone'; });
+  const extra = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], extra.io), 1);
+  assert.match(extra.output().stderr, /metadado de transição inconsistente/);
+  await corrupt((meta) => { delete meta.actor; meta.at = '2020-01-01T00:00:00.000Z'; });
+  const forged = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], forged.io), 1);
+  assert.match(forged.output().stderr, /metadado de transição inconsistente/);
+  const show = capture(root, env);
+  assert.equal(await runCli(['task', 'show', taskId], show.io), 1);
+  assert.match(show.output().stderr, /metadado de transição inconsistente/);
+});
 
 test('task list validates the dependency graph and rejects cycles', async (t) => {
   const root = await setup(t);
@@ -515,6 +1216,152 @@ test('runner refuses an unapproved profile before invoking any sandbox or worker
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });
 
+test('gate list shows workspace-scoped deterministic checks and gate check fails closed on unapproved runner profiles', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Run required quality checks', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'All required checks pass',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queued = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queued.io), 0);
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  await writeFile(join(root, '.gubern', 'gates.yaml'), [
+    'version: 1', 'gates:', '  - id: typecheck', '    workspace_id: firmvs',
+    '    profile_id: unapproved-profile', '    required: true', '',
+  ].join('\n'), { mode: 0o600 });
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['gate', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /typecheck\s+firmvs\s+unapproved-profile\s+yes/);
+  const check = capture(root, env);
+  assert.equal(await runCli(['gate', 'check', taskId], check.io), 1);
+  assert.match(check.output().stderr, /perfil runner não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'gate-checks')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('review list is local and review run fails closed when reviewer profile is not authorized', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Run isolated review', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Review does not edit the worktree',
+  ], plan.io), 0);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0);
+  const queued = capture(root, env);
+  assert.equal(await runCli(['task', 'queue', taskId], queued.io), 0);
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  await writeFile(join(root, '.gubern', 'reviewers.yaml'), [
+    'version: 1', 'reviewers:', '  - id: independent-reviewer', '    workspace_id: firmvs',
+    '    profile_id: unauthorized-reviewer', '',
+  ].join('\n'), { mode: 0o600 });
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['review', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /independent-reviewer\s+firmvs\s+unauthorized-reviewer/);
+  const review = capture(root, env);
+  assert.equal(await runCli([
+    'review', 'run', taskId, '--reviewer', 'independent-reviewer',
+    '--report', '123e4567-e89b-42d3-a456-426614174111',
+  ], review.io), 1);
+  assert.match(review.output().stderr, /Perfil runner do reviewer não autorizado/);
+  await assert.rejects(readdir(join(root, '.gubern', 'reviews')));
+  await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('skill list and validate read the private metadata registry without installing or running skills', async (t) => {
+  const root = await setup(t);
+  const registryPath = join(root, '.gubern', 'skills.yaml');
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(registryPath, [
+    'version: 1', 'skills:', '  - name: typescript-pro', '    workspace_id: firmvs',
+    '    version: 1.0.0', '    commit: null', '    sha256: ' + 'a'.repeat(64),
+    '    license: MIT', '    source: https://example.invalid/skill', '    runtimes: [claude-code]',
+    '    dependencies: []', '    conflicts: []', '    risk: low', '    scripts: false',
+    '    status: proposed', '    approved_by: null', '    approved_at: null', '',
+  ].join('\n'), { mode: 0o600 });
+  const list = capture(root);
+  assert.equal(await runCli(['skill', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /typescript-pro\s+firmvs\s+proposed/);
+  assert.match(list.output().stdout, /não instala, carrega ou executa/);
+  const validate = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], validate.io), 0);
+  assert.match(validate.output().stdout, /1 entrada/);
+  const unknownWorkspaceConfig = (await readFile(registryPath, 'utf8')).replace('workspace_id: firmvs', 'workspace_id: unconfigured');
+  await writeFile(registryPath, unknownWorkspaceConfig, { mode: 0o600 });
+  const unknownWorkspace = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /workspace não configurado/);
+});
+
+test('skill verify checks canonical workspace content and records metadata-only evidence', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  const skillDir = join(workspaceRoot, '.agents', 'skills', 'local-review');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(join(skillDir, 'SKILL.md'), '# Local review\nRead source carefully.\n');
+  const digest = await computeSkillDigest(skillDir);
+  const registryPath = join(root, '.gubern', 'skills.yaml');
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  await writeFile(registryPath, [
+    'version: 1', 'skills:', '  - name: local-review', '    workspace_id: firmvs',
+    '    version: 1.0.0', '    commit: null', '    sha256: ' + digest.sha256,
+    '    license: MIT', '    source: local:reviewed', '    runtimes: [claude-code]',
+    '    dependencies: []', '    conflicts: []', '    risk: low', '    scripts: false',
+    '    status: pinned', '    approved_by: operator', '    approved_at: 2026-12-12T00:00:00Z', '',
+  ].join('\n'), { mode: 0o600 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const verify = capture(root, env);
+  assert.equal(await runCli(['skill', 'verify', 'firmvs', 'local-review'], verify.io), 0);
+  assert.match(verify.output().stdout, /SHA-256 confere/);
+  const ledger = JSON.parse((await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8')).trim());
+  assert.equal(ledger.event.event_type, 'skill.integrity.checked');
+  assert.equal(ledger.event.payload.matches, true);
+  assert.equal(ledger.event.payload.computed_sha256, digest.sha256);
+  assert.equal(JSON.stringify(ledger).includes('Read source carefully'), false);
+
+  await writeFile(join(skillDir, 'SKILL.md'), '# Changed content\n');
+  const mismatch = capture(root, env);
+  assert.equal(await runCli(['skill', 'verify', 'firmvs', 'local-review'], mismatch.io), 1);
+  assert.match(mismatch.output().stderr, /não corresponde ao checksum/);
+});
+
+
+test('connector commands validate workspace authority and never claim a live grant', async (t) => {
+  const root = await setup(t);
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  const path = join(root, '.gubern', 'connectors.yaml');
+  const definition = [
+    'version: 1', 'connectors:', '  - id: firmvs-projects', '    workspace_id: firmvs',
+    '    system_id: firmvs', '    display_name: FIRMVS project metadata', '    interface: mcp',
+    '    authority_domain: product_workspace', '    data_classification: internal', '    risk_level: L1',
+    '    declared_read_actions: [projects.list]', '    declared_write_actions: [project.work_request.create]',
+    '    requires_human_approval: true', '    status: proposed', '',
+  ].join('\n');
+  await writeFile(path, definition, { mode: 0o600 });
+  const list = capture(root);
+  assert.equal(await runCli(['connector', 'list'], list.io), 0);
+  assert.match(list.output().stdout, /firmvs-projects\s+firmvs\s+mcp/);
+  assert.match(list.output().stdout, /não concede grants/);
+  const validate = capture(root);
+  assert.equal(await runCli(['connector', 'validate'], validate.io), 0);
+  assert.match(validate.output().stdout, /Nenhuma conexão, autenticação ou grant foi testado/);
+
+  await writeFile(path, definition.replace('authority_domain: product_workspace', 'authority_domain: gubern_owner'), { mode: 0o600 });
+  const mismatch = capture(root);
+  assert.equal(await runCli(['connector', 'validate'], mismatch.io), 1);
+  assert.match(mismatch.output().stderr, /diverge do workspace/);
+});
+
 
 test('runtime run refuses an unapproved worker profile before probing or starting a session', async (t) => {
   const root = await setup(t);
@@ -539,4 +1386,118 @@ test('runtime run refuses an unapproved worker profile before probing or startin
   assert.match(runtime.output().stderr, /Perfil runtime não autorizado/);
   await assert.rejects(readdir(join(root, '.gubern', 'runtime-sessions')));
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
+});
+
+test('plan show and plan list print validated envelopes byte-coherent with the persisted files', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const first = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'First envelope task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'First is shown',
+  ], first.io), 0, first.output().stderr);
+  const firstId = first.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(firstId);
+  const second = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Second envelope task', '--workspace', 'firmvs', '--risk', 'L0',
+    '--accept', 'Second is listed', '--depends-on', firstId,
+  ], second.io), 0, second.output().stderr);
+  const secondId = second.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(secondId);
+  // Objetivos que não são as formas exatas de leitura continuam criando planos.
+  const objective = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'list workspaces', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'Objective starting with list still creates a plan',
+  ], objective.io), 0, objective.output().stderr);
+  assert.match(objective.output().stdout, /Plano criado/);
+
+  const show = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', secondId!], show.io), 0);
+  assert.equal(show.output().stderr, '');
+  const persistedSecond = await readFile(join(root, '.gubern', 'plans', secondId + '.json'), 'utf8');
+  assert.equal(show.output().stdout, persistedSecond);
+  const shown = JSON.parse(show.output().stdout) as Record<string, unknown>;
+  assert.equal(shown.task_id, secondId);
+  assert.equal(shown.status, 'draft');
+  assert.deepEqual(shown.dependencies, [firstId]);
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], list.io), 0);
+  assert.equal(list.output().stderr, '');
+  const envelopes = JSON.parse(list.output().stdout) as Array<Record<string, unknown>>;
+  const persistedFirst = await readFile(join(root, '.gubern', 'plans', firstId + '.json'), 'utf8');
+  const objectiveId = objective.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(objectiveId);
+  const persistedObjective = await readFile(join(root, '.gubern', 'plans', objectiveId + '.json'), 'utf8');
+  const expected = [JSON.parse(persistedFirst), JSON.parse(persistedSecond), JSON.parse(persistedObjective)]
+    .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at))
+      || String(left.task_id).localeCompare(String(right.task_id)));
+  assert.deepEqual(envelopes, expected);
+  assert.ok(envelopes.some((envelope) => envelope.task_id === secondId));
+  assert.ok(!list.output().stdout.includes(root));
+});
+
+test('plan list is read-only on empty state and plan show fails closed without creating plans', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const list = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], list.io), 0);
+  assert.equal(list.output().stdout, '[]\n');
+  assert.equal(list.output().stderr, '');
+  await assert.rejects(stat(join(root, '.gubern')));
+  const show = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', 'task_11111111-1111-4111-8111-111111111111'], show.io), 1);
+  assert.match(show.output().stderr, /Plano não encontrado/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  const malformed = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', 'not-a-task-id'], malformed.io), 1);
+  assert.match(malformed.output().stderr, /Task ID inválido/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  await assert.rejects(readdir(join(root, '.gubern', 'plans')));
+  const extraOption = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--output', 'json'], extraOption.io), 1);
+  assert.match(extraOption.output().stderr, /plan list aceita somente --config/);
+  const extraShow = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', 'task_11111111-1111-4111-8111-111111111111', '--limit', '5'], extraShow.io), 1);
+  assert.match(extraShow.output().stderr, /plan show aceita somente --config/);
+  await assert.rejects(stat(join(root, '.gubern')));
+});
+
+test('plan reads fail closed on corrupted envelopes and recover after manual correction', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Corruptible envelope', '--workspace', 'firmvs', '--risk', 'L2', '--accept', 'Corruption is rejected',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  const mutate = async (change: (plan: Record<string, unknown>) => void) => {
+    const parsed = JSON.parse(await readFile(planFile, 'utf8')) as Record<string, unknown>;
+    change(parsed);
+    await writeFile(planFile, JSON.stringify(parsed, null, 2) + '\n', { mode: 0o600 });
+  };
+  await mutate((plan) => { plan.agent_hint = 'bypass'; });
+  const unknownField = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', taskId!], unknownField.io), 1);
+  assert.match(unknownField.output().stderr, /campo desconhecido/);
+  const unknownList = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], unknownList.io), 1);
+  assert.match(unknownList.output().stderr, /campo desconhecido/);
+  await mutate((plan) => { delete plan.agent_hint; plan.status = 'approved'; });
+  const legacyStatus = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', taskId!], legacyStatus.io), 1);
+  assert.match(legacyStatus.output().stderr, /identidade, estado ou dependências/);
+  await mutate((plan) => {
+    plan.status = 'draft';
+    plan.budget = { ...(plan.budget as Record<string, unknown>), max_estimated_cost: -5 };
+  });
+  const badBudget = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], badBudget.io), 1);
+  assert.match(badBudget.output().stderr, /max_estimated_cost/);
+  await mutate((plan) => { (plan.budget as Record<string, unknown>).max_estimated_cost = 0; });
+  const recovered = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], recovered.io), 0);
+  assert.ok(recovered.output().stdout.includes(taskId!));
 });

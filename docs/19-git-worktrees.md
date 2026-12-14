@@ -10,6 +10,7 @@ plan. The main working directory is not switched or modified by the create opera
 
 ```bash
 gubern plan "Implement a feature" --workspace dialogix --risk L1 --accept "Tests pass"
+gubern workspace validate <workspace-id>
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>
@@ -37,6 +38,7 @@ generated worktree path (for example, `.gubern/` in `.gitignore`).
 - Checkout hooks are disabled for worktree creation/removal.
 - Creation refuses an existing task directory, stale task metadata, or an existing managed branch.
 - Metadata is written with restricted permissions and an atomic rename.
+- The metadata directory is synced after rename so the new registration survives a filesystem crash where directory `fsync` is supported.
 - Removal checks that the path is the registered worktree and that it points to the expected repository and branch.
 - Removal refuses tracked modifications and untracked files. It never uses `--force`.
 - Removing a worktree leaves its branch intact.
@@ -44,6 +46,8 @@ generated worktree path (for example, `.gubern/` in `.gitignore`).
 
 The Worktree Manager only prepares checkouts. It does not run an agent, shell command,
 project script, build, test, or runtime. It is not a process/network/filesystem sandbox.
+Use `gubern report <task-id>` to record a bounded, metadata-only inventory of changes since
+the managed base commit; see [local execution reports](24-execution-reports.md).
 
 ## Recovery and cleanup
 

@@ -87,6 +87,8 @@ MCP/automação de QA:
 
 ## Registro, integridade e ciclo de vida
 
+O registry local mantém metadados em `.gubern/skills.yaml`. `gubern skill verify <workspace> <name>` compara o SHA-256 registrado com a árvore local em `.agents/skills/<name>` sem executar seu conteúdo. A verificação não autentica origem/aprovador e não instala skills. Veja [docs/27-skill-registry.md](27-skill-registry.md).
+
 Cada skill no registry precisa de:
 - `name`, `scope`, `version`, `source`, `commit` ou tag;
 - `sha256` do conteúdo fixado;

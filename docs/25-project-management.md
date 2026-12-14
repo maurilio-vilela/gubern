@@ -1,0 +1,76 @@
+# 25 — Gestão local do projeto
+
+## Fontes de verdade
+
+- `docs/00-product-charter.md` define missão e fronteiras do produto.
+- `docs/01-architecture.md` e os ADRs aceitos definem contratos e decisões técnicas.
+- `docs/07-implementation-roadmap.md` define fases e critérios de passagem.
+- `docs/11-initial-backlog.md` define épicos, outputs verificáveis e Definition of Ready/Done.
+- `AGENTS.md` e `CONTRIBUTING.md` definem as regras de execução e validação no repositório.
+
+Não mantenha um segundo backlog concorrente. Atualize esses documentos junto com cada
+incremento que altera status, dependências ou critérios de aceite.
+
+## Status atual
+
+**Fase:** P4 — gates, revisão, verificação local de skills, catálogo proposto de conectores, profiles lógicos de roteamento e resumo agregado do ledger.
+
+Os registros locais essenciais sincronizam o diretório após rename/append para persistir a
+entrada em filesystems que suportam `fsync` de diretório; consulte ADR-0022.
+
+`gubern runtime list`, `runner runs`, `gate checks` e `review history` oferecem inspeção
+local pós-interrupção, sem recuperação automática ou alteração de estado (ADR-0023).
+`doctor` agrega estados não finais e locks encontrados; `recovery plan` mostra passos de
+conferência manual. Retenção é indefinida e não há expurgo automático (ADR-0024).
+
+| Fatia | Estado | Evidência |
+|---|---|---|
+| GUB-002 workspace readiness | Implementado localmente | `gubern workspace validate <id>` verifica raiz/state e, para software, Git/branch/ignore sem escrita; Git é `not-required` para business operations |
+| GUB-009 quality gate registry | Implementado localmente | `gubern gate list/check`, perfis estáticos, lock compartilhado e registros metadata-only |
+| Relatório do worktree | Implementado localmente | `gubern report/show`, caminhos, status Git, tamanhos e SHA-256 sem copiar conteúdo |
+| GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados |
+| GUB-011 registry de skills | Metadata e verificação local implementados | `gubern skill list/validate/verify`, pin, hash comparado ao diretório canônico e escopo por workspace |
+| GUB-012 Connector Manager | Catálogo local proposto implementado | `gubern connector list/validate`, metadados por workspace sem autenticação ou grants |
+| GUB-014 Model Router | Catálogo lógico local implementado | `gubern route list/validate`, regras e capabilities sem candidates selecionados ou dispatch |
+| GUB-015 Office Context Bridge | Parcial local | `gubern bridge capabilities/metrics <producer> --workspace <consumer>` lê somente o artefato permitido por grant exato e separado; grants iniciam vazios, sem gateway autenticado, briefs ou work requests |
+| GUB-017 Observability and audit | Parcial local | `gubern ledger summary` e `ledger freshness --stale-after <s>`; `runtime list` exibe o uso reportado pelo worker (tokens, custo estimado, moeda, runtime) quando presente; metadados de proveniência validados, sem produtor/consulta de origem |
+| GUB-005 idempotência de transições locais | Parcial local | replay de ready/queue/cancel com metadado `last_transition` validado fail-closed e reparo do evento no ledger (ADR-0025); durable dispatch e restart de workers permanecem pendentes |
+| GUB-003 Task Envelope | Implementado localmente | Schema formal, exemplo e validador runtime em conformidade; `plan show/list` lê envelopes completos sem criar estado |
+| GUB-004 Planner | Pendente | Decomposição real em DAG e proposta de runtime continuam fora do escopo de GUB-003 |
+| Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |
+| Worker de provider | Pendente | Requer spike de compatibilidade, autenticação suportada e egress mediado |
+
+Os resultados de gates, relatórios e revisão não autorizam merge e não mudam o estado da
+tarefa. O adapter de GUB-010 está implementado, mas ainda não há worker reviewer auditado
+nem identidade de provider autenticada. O limite é: processo separado do executor, acesso
+somente de leitura ao worktree, findings estruturados e nenhuma permissão de edição,
+aprovação de integração ou transição de tarefa.
+
+## Planejamento de cada fatia
+
+Antes de implementar:
+
+1. Selecione o item do backlog e escreva o resultado observável e os critérios de aceite.
+2. Confirme workspace, autoridade, caminhos permitidos, dependências, risco e necessidade de
+   aprovação.
+3. Inspecione o código, testes, contrato e ADR aplicáveis; escolha um write set pequeno.
+4. Registre ou atualize o ADR quando alterar limites de autoridade, protocolo, persistência
+   ou dependências.
+
+Ao concluir:
+
+1. Rode os checks correspondentes à implementação e à documentação.
+2. Atualize backlog/roadmap/status e documentação de configuração, sem marcar trabalho
+   apenas planejado como entregue.
+3. Revise isolamento, permissões, dados persistidos e efeitos externos.
+4. Faça commit verificado e reporte hash, arquivos, comandos/resultados, autorização,
+   impacto multi-workspace, uso/custo e riscos restantes.
+
+## Estado local e dados
+
+`.Codex/` e `.gubern/` são ignorados pelo Git. `.Codex/worktrees/` guarda worktrees locais
+persistentes; `.Codex/skills/` e `.Codex/agents/` guardam material local do projeto. Nunca
+use `/tmp` para worktrees. `.gubern/` pode conter planos, locks, resultados e relatórios locais.
+Não inclua sua configuração privada em commits. Os exemplos versionados em `config/` não
+devem conter paths pessoais, credenciais ou dados de clientes. A ausência de um arquivo
+local de configuração deve falhar de forma clara; não invente caminhos de workspace.

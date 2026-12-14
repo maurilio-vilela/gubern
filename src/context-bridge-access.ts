@@ -1,0 +1,96 @@
+import { constants as fsConstants } from 'node:fs';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+
+const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_POLICY_BYTES = 256 * 1024;
+const MAX_GRANTS = 512;
+
+export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read';
+
+const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read'];
+
+export interface ContextBridgeGrant {
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly permission: ContextBridgePermission;
+  readonly status: 'approved' | 'revoked';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function parseContextBridgeAccess(value: unknown): readonly ContextBridgeGrant[] {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.grants) || value.grants.length > MAX_GRANTS
+    || Object.keys(value).some((key) => key !== 'version' && key !== 'grants')) {
+    throw new Error('Policy local do Context Bridge inválida.');
+  }
+  const pairs = new Set<string>();
+  return value.grants.map((item, index): ContextBridgeGrant => {
+    if (!isRecord(item) || Object.keys(item).length !== 4
+      || Object.keys(item).some((key) => !['consumer_workspace_id', 'producer_workspace_id', 'permission', 'status'].includes(key))
+      || typeof item.consumer_workspace_id !== 'string' || !ID.test(item.consumer_workspace_id)
+      || typeof item.producer_workspace_id !== 'string' || !ID.test(item.producer_workspace_id)
+      || item.consumer_workspace_id === item.producer_workspace_id
+      || !PERMISSIONS.includes(item.permission as ContextBridgePermission)
+      || !['approved', 'revoked'].includes(String(item.status))) {
+      throw new Error('Grant ' + index + ' do Context Bridge inválido.');
+    }
+    const key = item.consumer_workspace_id + ':' + item.producer_workspace_id + ':' + item.permission;
+    if (pairs.has(key)) throw new Error('Grant duplicado no Context Bridge.');
+    pairs.add(key);
+    return {
+      consumer_workspace_id: item.consumer_workspace_id,
+      producer_workspace_id: item.producer_workspace_id,
+      permission: item.permission as ContextBridgePermission,
+      status: item.status as ContextBridgeGrant['status'],
+    };
+  });
+}
+
+export function authorizeContextBridgeRead(
+  grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
+  permission: ContextBridgePermission = 'project.capabilities.read',
+): void {
+  const allowed = grants.some((grant) => grant.consumer_workspace_id === consumerWorkspaceId
+    && grant.producer_workspace_id === producerWorkspaceId && grant.permission === permission
+    && grant.status === 'approved');
+  if (!allowed) {
+    throw new Error(permission === 'project.metrics.read'
+      ? 'Acesso às métricas do Context Bridge negado.'
+      : 'Acesso ao pacote de capabilities negado.');
+  }
+}
+
+export async function loadContextBridgeAccess(stateDirectory: string): Promise<readonly ContextBridgeGrant[]> {
+  const root = await realpath(stateDirectory);
+  const path = join(root, 'bridge-access.yaml');
+  let before;
+  try { before = await lstat(path); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
+    || before.size > MAX_POLICY_BYTES || (before.mode & 0o077) !== 0) {
+    throw new Error('Policy do Context Bridge inválida; use arquivo regular privado de até 256 KiB.');
+  }
+  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let content: string;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1
+      || opened.size > MAX_POLICY_BYTES || (opened.mode & 0o077) !== 0) {
+      throw new Error('Policy do Context Bridge mudou durante a leitura.');
+    }
+    content = await handle.readFile('utf8');
+  } finally { await handle.close(); }
+  let value: unknown;
+  try { value = parse(content, { uniqueKeys: true }); }
+  catch { throw new Error('YAML inválido na policy do Context Bridge.'); }
+  return parseContextBridgeAccess(value);
+}

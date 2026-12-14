@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { syncDirectory } from './durable-fs.js';
+import { readPrivateJsonRecords } from './local-records.js';
 import { listManagedWorktrees } from './worktree-manager.js';
 import { StringDecoder } from 'node:string_decoder';
 import {
@@ -461,6 +463,12 @@ export async function readRuntimeSessionRecord(stateDirectory: string, sessionId
   return sessionRecordFromUnknown(parsed, sessionId);
 }
 
+export async function listRuntimeSessionRecords(stateDirectory: string): Promise<readonly RuntimeSessionRecord[]> {
+  const entries = await readPrivateJsonRecords(stateDirectory, 'runtime-sessions', SESSION_ID_PATTERN, MAX_SESSION_RECORD_BYTES);
+  return entries.map(({ id, value }) => sessionRecordFromUnknown(value, id))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
 async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
   const root = await realpath(stateDirectory);
   const directory = join(root, 'runtime-sessions');
@@ -481,6 +489,7 @@ async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeS
     await handle.close();
     handle = undefined;
     await rename(temporary, target);
+    await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);

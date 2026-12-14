@@ -49,6 +49,23 @@ O output informa tecnologias detectadas, quantidade de arquivos selecionados, it
 ignorados, truncamento e caminho relativo do manifesto. Qualquer falha de configuração ou
 workspace desconhecido resulta em erro sem fallback para varredura ampla.
 
+## Validação local de prontidão
+
+```bash
+gubern workspace validate <workspace-id>
+```
+
+A validação exige workspace habilitado, `state_dir` dedicado dentro da raiz do projeto sem
+escape por symlink e uma raiz configurada por variável de ambiente, absoluta e existente. Ela
+não imprime caminhos, não cria `.gubern`, não grava ledger/manifests/locks e não executa projeto,
+hooks ou comandos de shell.
+
+Para `software`, também valida repositório Git, `default_branch` local como commit e, quando o
+state dir estiver dentro do repositório, sua exclusão pelo Git. As chamadas Git são fixas e
+read-only, como no Worktree Manager. Para `business_operations`, esses três requisitos são
+`not-required`; somente a raiz e a configuração são exigidas. Isso não altera `worktree create`,
+que continua exigindo Git quando for invocado.
+
 ## Limites desta etapa
 
 O comando não envia contexto a modelos, não executa MCP, não modifica workspaces, não

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "workspace_id": "dialogix",
+  "published_at": "2026-12-13T12:00:00.000Z",
+  "source_system": "dialogix-project",
+  "source_updated_at": "2026-12-13T11:55:00.000Z",
+  "classification": "public",
+  "metrics": [
+    { "id": "open-issues", "value": 12, "unit": "count", "status": "observed" },
+    { "id": "release-readiness", "value": null, "status": "unavailable" }
+  ]
+}

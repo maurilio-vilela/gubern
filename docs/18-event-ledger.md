@@ -17,11 +17,26 @@ Comandos:
 
 ```bash
 gubern ledger list --limit 20
+gubern ledger summary
+gubern ledger summary --workspace firmvs
+gubern ledger freshness --stale-after 3600
 gubern ledger verify
 ```
 
 A listagem retorna os eventos mais recentes em JSON. A verificação percorre a cadeia
 completa e valida sequência, hash anterior e hash de cada registro.
+
+`summary` também verifica a cadeia e retorna contagem total, contagens por tipo/workspace e
+o primeiro/último horário registrado. O filtro aceita somente IDs presentes no registry
+local de workspaces. A saída nunca inclui registros, payloads, IDs de evento ou hashes.
+O resumo é uma projeção local do ledger e não representa sincronização ou frescor de
+sistemas externos.
+
+Eventos que carregam proveniência de uma fonte preservam sistema, ID opaco do evento,
+workspace, conexão, horário observado na origem e horário local de recebimento. O comando
+`freshness` mostra a observação mais recente por fonte/workspace/conexão, sua idade, idade
+de recebimento e estado em relação ao limite explícito `--stale-after`. Sem eventos de
+snapshot, a lista é vazia e não há evidência de frescor; o comando não consulta a fonte.
 
 ## Formato e integridade
 
@@ -35,7 +50,8 @@ contém:
 
 A cadeia detecta truncamento, alteração acidental, remoção e reordenação de registros.
 O arquivo é append-only pela API da CLI, com lock exclusivo local durante a gravação,
-permissão restrita e `fsync` após append.
+permissão restrita, `fsync` após append e `fsync` do diretório para persistir a entrada do
+ledger em filesystems que honram sincronização de diretório.
 
 **Limite de segurança:** SHA-256 encadeado oferece evidência de integridade, não assinatura
 digital nem imutabilidade contra alguém com permissão para alterar o arquivo e recalcular

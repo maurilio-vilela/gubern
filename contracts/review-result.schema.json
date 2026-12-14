@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gubern:schema:review-result:v1",
+  "title": "GUBERN Independent Review Result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "type", "review_id", "task_id", "reviewer_id", "findings"],
+  "properties": {
+    "protocol": { "const": "gubern.review.v1" },
+    "type": { "const": "result" },
+    "review_id": { "type": "string", "format": "uuid" },
+    "task_id": { "type": "string", "pattern": "^task_[0-9a-fA-F-]{36}$" },
+    "reviewer_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+    "findings": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding_id", "severity", "title", "path", "line", "summary", "blocking"],
+        "properties": {
+          "finding_id": { "type": "string", "pattern": "^F-[A-Z0-9][A-Z0-9-]{0,31}$" },
+          "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+          "line": { "type": ["integer", "null"], "minimum": 1 },
+          "summary": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "blocking": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

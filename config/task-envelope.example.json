@@ -1,0 +1,19 @@
+{
+  "task_id": "task_3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+  "workspace_id": "firmvs",
+  "objective": "Implement contact search",
+  "status": "draft",
+  "dependencies": [],
+  "context_refs": ["docs/13-cli-bootstrap.md"],
+  "constraints": ["Preserve public API compatibility"],
+  "acceptance_criteria": ["Search results are company-scoped"],
+  "risk_level": "L1",
+  "budget": {
+    "max_estimated_cost": 0,
+    "currency": "BRL",
+    "max_runtime_seconds": 1800,
+    "max_model_calls": 50
+  },
+  "created_at": "2026-12-14T12:00:00.000Z",
+  "requested_by": "local-user"
+}

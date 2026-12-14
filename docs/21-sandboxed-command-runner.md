@@ -8,6 +8,9 @@ Não despacha agentes, não recebe texto de comando do plano e não muda o estad
 `completed`. Um resultado `completed` significa somente que o processo do perfil terminou
 com código zero.
 
+Run records usam `fsync` do conteúdo, rename atômico e `fsync` do diretório para persistir a
+entrada após falha abrupta em filesystems que honram sincronização de diretório.
+
 ## Pré-requisitos
 
 - Linux com namespaces de usuário habilitados.

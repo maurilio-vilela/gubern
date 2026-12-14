@@ -1,0 +1,8 @@
+version: 1
+# Copie para .gubern/reviewers.yaml com permissões 0600.
+# Instale/audite um worker gubern.review.v1 em perfil estático antes de autorizar.
+# Use uma identidade/credencial separada do executor; não configure tokens no arquivo.
+reviewers:
+  - id: independent-code-reviewer
+    workspace_id: firmvs
+    profile_id: firmvs-review-worker

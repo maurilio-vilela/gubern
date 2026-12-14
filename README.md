@@ -1,6 +1,6 @@
 # GUBERN
 
-**Governing work across engineering and business operations**  
+**Governing work across engineering and business operations**
 **Tagline:** Governed execution. Connected operations.
 
 GUBERN combines an engineering control plane with an executive operating Office. The owner
@@ -53,9 +53,12 @@ business systems under explicit permissions and audit.
 gubern init
 gubern doctor
 gubern workspace list
+gubern workspace validate <workspace-id>
 gubern ledger list --limit 20
 gubern ledger verify
-gubern plan <objective>
+gubern plan <objective> [--output json]
+gubern plan show <task-id>
+gubern plan list
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>
@@ -65,18 +68,37 @@ gubern task queue <task-id>
 gubern task scheduler
 gubern runner doctor
 gubern runner profiles
+gubern runner runs
 gubern runner run <task-id> --profile <id>
+gubern gate list
+gubern gate checks
+gubern gate check <task-id>
+gubern report <task-id>
+gubern review list
+gubern review history
+gubern review run <task-id> --reviewer <id> --report <report-id>
+gubern skill list
+gubern skill validate
+gubern skill verify firmvs golang-pro
+gubern connector list
+gubern connector validate
+gubern route list
+gubern route validate
+gubern bridge capabilities <producer> --workspace <consumer>
+gubern bridge metrics <producer> --workspace <consumer>
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
+gubern runtime list
+gubern recovery plan
+gubern report show <report-id>
+gubern review show <review-id>
 gubern run <plan-or-task>
 gubern wave status
-gubern gate check
 gubern audit <run-id>
 ```
 
-Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
-`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`) and a Linux sandboxed static-profile command runner (`runner doctor/profiles/run`), plus the provider-neutral `gubern.runtime.v1` NDJSON session adapter (`runtime run/status`). The adapter invokes only a fixed local profile and requires an installed worker implementing the protocol; no vendor worker is bundled. It does not complete or approve the task. Commands such as `run`, `wave` and
-`gate` remain planned, not implemented.
+Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `plan` with `plan show/list`,
+`ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run/runs`), deterministic quality gates (`gate list/check/checks`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show/history`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`), and logical model routing metadata validation (`route list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. The route catalog validates logical profiles and policy rules without selecting or invoking a provider. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status/list`) also requires a separately installed worker. Recovery inspection through doctor/recovery plan and history filters are read-only; see the [local recovery and retention guide](docs/35-local-recovery-and-retention.md). Commands such as `run` and `wave` remain planned, not implemented.
 
 ## Documentation map
 
@@ -98,19 +120,34 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 - [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
 - [Local Event Ledger](docs/18-event-ledger.md)
+- [Event Ledger summary](docs/30-event-ledger-summary.md)
+- [Event source provenance and freshness](docs/31-event-source-freshness.md)
+- [Context Bridge publication and local read contracts](docs/32-context-bridge-publication-contract.md)
+- [Context Bridge local capabilities read](docs/33-context-bridge-local-capabilities-read.md)
+- [Context Bridge local metrics read](docs/36-context-bridge-local-metrics-read.md)
 - [Task lifecycle and local scheduler](docs/20-task-lifecycle-and-scheduler.md)
 - [Sandboxed command runner](docs/21-sandboxed-command-runner.md)
 - [Runtime adapter protocol](docs/22-runtime-adapter-protocol.md)
+- [Local quality gates](docs/23-quality-gates.md)
+- [Local execution reports](docs/24-execution-reports.md)
+- [Independent review](docs/26-independent-review.md)
+- [Local skill registry](docs/27-skill-registry.md)
+- [Local connector catalog](docs/28-local-connector-catalog.md)
+- [Logical model routing catalog](docs/29-logical-model-routing-catalog.md)
+- [Project management](docs/25-project-management.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Cross-tool agent handoff](docs/34-agent-handoff.md)
+- [Local recovery and retention](docs/35-local-recovery-and-retention.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
 ## Current status
 
-**Phase:** P2 — isolated execution (sandbox runner and generic runtime protocol delivered; vendor worker pending).  
-**Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
-Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, and the provider-neutral `gubern.runtime.v1` process adapter with start/stream/status/cancel, validated NDJSON events and metadata-only session records. A separately installed local worker is still required; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task states remain controlled by independent review; a worker result does not complete the task. Worktrees use dedicated branches,
-are listed and can only be removed when clean; branch history is preserved.  
-**Not implemented:** vendor-specific workers/provider integrations, remote workers, independent quality-gate/reviewer registry, durable multi-process dispatch, CEO runtime, Office UI and production integrations.  
+**Phase:** P4 — local gates, review, skills, connector and logical routing catalogs; authenticated integrations and dispatch pending.
+**Implemented:** `init`, `doctor`, workspace discovery/context/readiness validation, persisted plans, metadata-only
+Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, a proposed connector catalog, a strict local Context Bridge publication contract and an allowlist-gated local read for published capabilities and aggregate metrics. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Context Bridge grants are empty by default; this local CLI check is not an authenticated multi-user gateway. Worktrees use dedicated branches,
+are listed and can only be removed when clean; branch history is preserved.
+**Not implemented:** audited reviewer worker/provider identity, vendor-specific runtime workers, remote workers, durable multi-process dispatch, task transition/branch integration gates, CEO runtime, Office UI and production integrations.
 **Repository:** private GitHub repository; license remains intentionally undecided.
 
 ## Local CLI development
@@ -126,13 +163,13 @@ npm link
 
 After linking, run `gubern init` in a project root. Configure workspace roots through
 `GUBERN_WORKSPACE_*`, then run `gubern doctor` and `gubern workspace list`. `gubern plan`
-creates a local draft only; it does not dispatch an agent or execute commands.
+creates a local draft only; it does not dispatch an agent or execute commands. With `--output json`, it prints only the persisted task envelope as JSON on stdout (identical to `.gubern/plans/<task-id>.json`); the only accepted value is `json`.
 
 ## Validation
 
 ```bash
 npm run check
-./scripts/validate-blueprint.sh
+bash ./scripts/validate-blueprint.sh
 ```
 
 No production credentials, private CLI sessions or customer data belong in this repository.

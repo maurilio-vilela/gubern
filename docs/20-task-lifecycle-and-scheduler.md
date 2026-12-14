@@ -30,6 +30,25 @@ A CLI não permite simular estados de execução, aprovação, sucesso ou falha.
 são definidos para compatibilidade do contrato e só poderão ser escritos por componentes
 de runtime/gateway autorizados em fatias futuras. Estados finais não podem ser reabertos
 pela CLI atual.
+Repetir o comando com a tarefa já no estado alvo é replay idempotente (ADR-0025), não erro.
+Com `last_transition` válida correspondente ao estado atual, o plano não é regravado, nenhum
+timestamp muda e o evento do ledger é reenviado com a mesma idempotency key — o ledger
+deduplica o evento existente ou preenche o evento ausente da janela entre a gravação do plano
+e o append. Planos legados sem `last_transition` aceitam a repetição sem escrita e sem
+inventar evento; auditoria histórica não é reconstruída.
+
+## Envelope formal e leitura
+
+`contracts/task-envelope.schema.json` descreve o contrato completo persistido, com os mesmos
+campos e estados aplicados por `validateTaskEnvelope` em toda leitura. O exemplo versionado em
+`config/task-envelope.example.json` e testes estruturais verificam required, propriedades,
+status, orçamento, dependências e metadados de transição. Não há validador JSON Schema genérico
+ou dependência adicional: a conformidade é entre schema, validador runtime e fixtures.
+
+Campos ausentes ou desconhecidos, valores inválidos e estados legados fora do lifecycle atual
+falham fechados. `gubern plan show <task-id>` retorna um envelope completo e `gubern plan list`
+retorna um array JSON ordenado. Ambos são read-only e não criam `.gubern`; somente as formas
+posicionais exatas são subcomandos. O planner GUB-004 e qualquer dispatch continuam separados.
 
 ## Dependências e integridade do DAG
 
@@ -59,17 +78,25 @@ worker, concorrência, lease, retry nem wave execution nesta versão.
 O estado atual permanece no arquivo `.gubern/plans/<task-id>.json`, preservando o Task
 Envelope original. Transições são gravadas com arquivo temporário, `fsync` e rename
 atômico, com permissões `0600`. Um lock exclusivo por tarefa impede duas transições
-simultâneas; lock remanescente após encerramento abrupto exige inspeção manual, sem
+simultâneas. Após o rename, o diretório de planos também recebe `fsync` para persistir a
+entrada do arquivo em filesystems que honram essa operação. Lock remanescente após encerramento abrupto exige inspeção manual, sem
 remoção automática.
 
 O Event Ledger registra apenas workspace, correlation/idempotency IDs, estado anterior e
 seguinte e quantidade de dependências. Objetivo, critérios de aceite, contexto e conteúdo
 do plano não são copiados para o ledger. Arquivo de estado e Event Ledger são dois recursos
 locais: cada escrita é atômica isoladamente, mas ainda não existe transação ACID entre eles.
+Cada transição real grava atomicamente no plano `updated_at` e o metadado estrito
+`last_transition` (`from`, `to`, `at`, com `at === updated_at`). A leitura valida esse
+metadado de forma fail-closed: campos exatos, estados e timestamps válidos, `to` igual ao
+estado atual e apenas os pares permitidos; metadado malformado bloqueia a leitura até correção
+manual e nunca autoriza replay (ADR-0025).
 
 ## Comandos
 
 ```bash
+gubern plan show <task-id>
+gubern plan list
 gubern task list
 gubern task show <task-id>
 gubern task ready <task-id>
@@ -86,3 +113,5 @@ gubern task scheduler
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.
 - Eventos são metadata-only e não incluem objetivos ou critérios.
+- Repetir ready/queue/cancel no estado alvo é replay idempotente e repara evento ausente no
+  ledger sem duplicar nem alterar timestamps do plano (ADR-0025).

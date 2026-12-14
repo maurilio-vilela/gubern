@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { parse } from 'yaml';
+import { syncDirectory } from './durable-fs.js';
+import { readPrivateJsonRecords } from './local-records.js';
 
 const execFileAsync = promisify(execFile);
 const PROFILE_FILE = 'runner-profiles.yaml';
@@ -85,6 +87,7 @@ export interface RunnerSpawnDependencies {
   readonly stdin_data?: string;
   readonly on_stdout?: (chunk: Buffer) => void;
   readonly abort_signal?: AbortSignal;
+  readonly workspace_access?: 'read-write' | 'read-only';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -255,7 +258,7 @@ export async function getCurrentRealUidProcessCount(): Promise<number> {
   return count;
 }
 
-function baseSandboxArguments(worktreePath: string): string[] {
+function baseSandboxArguments(worktreePath: string, workspaceAccess: 'read-write' | 'read-only' = 'read-write'): string[] {
   return [
     '--die-with-parent',
     '--new-session',
@@ -282,7 +285,7 @@ function baseSandboxArguments(worktreePath: string): string[] {
     '--size', '134217728',
     '--tmpfs', '/tmp',
     '--dir', '/workspace',
-    '--bind', worktreePath, '/workspace',
+    workspaceAccess === 'read-only' ? '--ro-bind' : '--bind', worktreePath, '/workspace',
     '--chdir', '/workspace',
     '--setenv', 'HOME', '/tmp',
     '--setenv', 'TMPDIR', '/tmp',
@@ -291,10 +294,17 @@ function baseSandboxArguments(worktreePath: string): string[] {
   ];
 }
 
-export function buildSandboxArguments(worktreePath: string, profile: RunnerProfile): readonly string[] {
+export function buildSandboxArguments(
+  worktreePath: string,
+  profile: RunnerProfile,
+  workspaceAccess: 'read-write' | 'read-only' = 'read-write',
+): readonly string[] {
   if (!isAbsolute(worktreePath)) throw new Error('Worktree precisa ser um caminho absoluto.');
+  if (workspaceAccess !== 'read-write' && workspaceAccess !== 'read-only') {
+    throw new Error('Modo de acesso ao worktree inválido.');
+  }
   return [
-    ...baseSandboxArguments(worktreePath),
+    ...baseSandboxArguments(worktreePath, workspaceAccess),
     '--',
     profile.executable,
     ...profile.args,
@@ -443,7 +453,7 @@ export async function runSandboxedCommand(
     throw new Error('Worktree precisa ser um diretório real, sem link simbólico.');
   }
   await assertRunnerWorkspaceSafe(canonicalWorktree);
-  const sandboxArguments = buildSandboxArguments(canonicalWorktree, profile);
+  const sandboxArguments = buildSandboxArguments(canonicalWorktree, profile, dependencies.workspace_access);
   const processCountBaseline = await getCurrentRealUidProcessCount();
   const spawnProcess = dependencies.spawn_process ?? spawn;
   const child = spawnProcess(tools.prlimit_path, buildPrlimitArguments(
@@ -584,12 +594,32 @@ export async function saveRunnerRunRecord(stateDirectory: string, record: Runner
     await handle.close();
     handle = undefined;
     await rename(temporary, target);
+    await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
   return target;
+}
+
+export async function listRunnerRunRecords(stateDirectory: string): Promise<readonly RunnerRunRecord[]> {
+  const entries = await readPrivateJsonRecords(stateDirectory, 'runs', /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, 64 * 1024);
+  const statuses = new Set(['running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error']);
+  return entries.map(({ id, value }) => {
+    if (!isRecord(value) || value.schema_version !== 1 || value.run_id !== id
+      || typeof value.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(value.task_id)
+      || typeof value.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.workspace_id)
+      || typeof value.profile_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(value.profile_id)
+      || typeof value.command_sha256 !== 'string'
+      || !/^[0-9a-f]{64}$/.test(value.command_sha256) || typeof value.status !== 'string'
+      || !statuses.has(value.status) || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))
+      || (value.finished_at !== undefined && (typeof value.finished_at !== 'string' || !Number.isFinite(Date.parse(value.finished_at))))
+      || (value.duration_ms !== undefined && (!Number.isSafeInteger(value.duration_ms) || (value.duration_ms as number) < 0))) {
+      throw new Error('Registro de execução runner inválido: ' + id + '.');
+    }
+    return value as unknown as RunnerRunRecord;
+  }).sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
 export async function acquireRunnerLock(

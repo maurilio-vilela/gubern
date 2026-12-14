@@ -1,0 +1,30 @@
+# 31 — Proveniência e frescor das fontes no Event Ledger
+
+Eventos recebidos de produtores futuros podem registrar campos estruturados para sistema
+de origem, ID opaco do evento, ID da conexão e `source_observed_at`. O próprio GUBERN gera
+`source_received_at` no momento em que constrói o evento. Esses campos são parte do evento
+encadeado, fora do payload genérico, e participam de sua hash.
+
+`gubern ledger freshness --stale-after <segundos>` seleciona o registro mais recentemente
+recebido por combinação de workspace, sistema de origem e conexão. A saída inclui horários
+observado/recebido, idade de ambos e estado `fresh`, `stale` ou `future-dated`. O limite é
+obrigatório e explícito (1 segundo a 1 ano); a classificação usa a idade do dado observado
+na origem. Com `--workspace`, o ID precisa existir no registry local.
+
+```bash
+gubern ledger freshness --stale-after 3600
+gubern ledger freshness --stale-after 300 --workspace firmvs
+```
+
+## Limites
+
+- A CLI não consulta sistemas de origem nem possui produtores externos autenticados. Uma
+  lista vazia significa “sem observações registradas”, não “fonte fresca”.
+- O limite passado na consulta é uma escolha operacional, não uma política persistida nem
+  um SLA por sistema.
+- IDs de sistema, evento e conexão são limitados a caracteres de identificador; o ID do
+  evento não é incluído no resumo.
+- `source_received_at` é gerado localmente; o horário upstream `source_observed_at` depende
+  da confiança e validação do futuro produtor.
+- A idade é relativa ao relógio local. Desvio de relógio pode produzir estado futuro ou
+  idade inexata.

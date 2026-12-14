@@ -6,24 +6,24 @@ critérios de aceite e revisão de segurança.
 | ID | Épico | Escopo principal | Saída verificável |
 |---|---|---|---|
 | GUB-001 | CLI bootstrap | binário `gubern`, `init`, `doctor`, config loader | CLI instala, inicia e reporta diagnóstico |
-| GUB-002 | Workspace discovery and retrieval | inventário local e recuperação explícita de arquivos allowlisted, com limites e proveniência | contexto verificável sem alterar workspace |
+| GUB-002 | Workspace discovery and retrieval | [parcial] inventário/recuperação allowlisted e validação read-only de prontidão local por tipo de workspace; gateways e fontes remotas seguem pendentes | contexto e prerequisitos verificáveis sem alterar workspace |
 | GUB-024 | Tourism business workspace | operação Mundo das Dunas; modelo de cliente/participante, catálogo/pacote/serviço, orçamento versionado, venda, reserva/item, fornecedores e financeiro; contrato de eventos Dialogix ↔ FIRMVS, idempotência e cutover por domínio | workspace empresarial com autoridade por domínio, reservas compostas rastreáveis e migração auditável |
 | GUB-025 | Dual SaaS commercial operations | separar operação comercial Dialogix SaaS e FIRMVS SaaS dos workspaces técnicos dos produtos | funis, clientes, receitas, metas e agentes comerciais segregados por produto |
-| GUB-003 | Task envelope | schemas, constraints, acceptance criteria, dependencies | plano validado e versionado |
+| GUB-003 | Task envelope | [x] schema formal alinhado ao validador runtime, exemplo e leitura completa por `plan show/list`; criação também aceita `--output json` | plano validado, versionado e consultável localmente |
 | GUB-004 | Planner | decomposição, dependências, risco e proposta de runtime | DAG legível e revisável antes do dispatch |
-| GUB-005 | Durable execution state | estados, transições, cancelamento, retomada e idempotência | run consistente após restart |
+| GUB-005 | Durable execution state | [parcial] idempotência local de transições implementada: replay de ready/queue/cancel com reparo do evento no ledger (ADR-0025); retomada durable de dispatch/workers continua pendente | replay local consistente; run consistente após restart aguarda dispatch durável |
 | GUB-006 | Git worktree manager | criar/listar/remover worktrees por plano; branches gerenciadas; remoção bloqueada se dirty | cada tarefa de escrita possui checkout isolado e rastreável |
 | GUB-007 | Runtime adapter contract | start, events, status, cancel, usage e artifacts | contrato `gubern.runtime.v1` e adapter local NDJSON com testes de lifecycle |
 | GUB-008 | First supported vendor runtime | bridge/provider específico após spike de compatibilidade, auth e política de egress | tarefa de teste conclui por runtime suportado sem expor credenciais |
-| GUB-009 | Quality gate registry | comandos declarativos, condições, resultados e políticas | gates reproduzíveis com evidência |
-| GUB-010 | Independent review | reviewer separado do executor e findings estruturados | entrega bloqueada por finding crítica |
-| GUB-011 | Skill registry | pin, checksum, licença, compatibilidade e aprovação | skills não são instaladas sem aprovação |
-| GUB-012 | Connector Manager | catálogo, OAuth/MCP/API, grants, vault, health e revogação | conexões testáveis, auditáveis e revogáveis |
+| GUB-009 | Quality gate registry | [x] registry local de workspace → perfil estático, execução sandboxed e evidência metadata-only; reviewer/integração seguem separados | gates reproduzíveis com evidência |
+| GUB-010 | Independent review | [x] adapter local, processo separado, sandbox read-only e findings estruturados; worker auditado, identidade autenticada e enforcement de integração continuam pendentes | protocolo validado; integração aguarda reviewer/provider configurado e política de aprovação |
+| GUB-011 | Skill registry | [x] registry metadata-only local e comparação de checksum com conteúdo instalado; proveniência assinada, revisão semântica e instalação continuam pendentes | metadata estrita e verificação local limitada; nenhuma skill é instalada ou executada |
+| GUB-012 | Connector Manager | [x] catálogo local metadata-only com isolamento de workspace/autoridade; OAuth/MCP/API, grants, vault, health e revogação permanecem pendentes | definições propostas validadas sem conexão ou acesso externo |
 | GUB-013 | Authorization gateway | separação Tenant/Master/GUBERN Owner e confirmação humana | testes de negação cruzada passam |
-| GUB-014 | Model router and budget | profiles, capabilities, quota e teto interno | dispatch respeita política e orçamento |
-| GUB-015 | Office Context Bridge | resumos e work requests entre workspaces | Office só vê dados publicados/permitidos |
+| GUB-014 | Model router and budget | [x] perfis lógicos e regras locais validadas sem dispatch; capability resolution, quota, reserva e teto efetivos continuam pendentes | policy local validada; nenhum provider/model ID selecionado |
+| GUB-015 | Office Context Bridge | [parcial] contrato e leitura local allowlist de capabilities e métricas agregadas publicadas; gateway multiusuário, briefs e work requests seguem pendentes | leitura somente após grant exato por workspace e por permissão, negação por padrão e trilha metadata-only |
 | GUB-016 | Remote worker/control plane | worker enrollment, lease, heartbeat e reconnect | tarefa distribuída retoma com segurança |
-| GUB-017 | Observability and audit | Event Ledger encadeado, correlation IDs, tracing, auditoria, redaction e frescor das fontes | atividade reconstruível com proveniência sem expor dados sensíveis |
+| GUB-017 | Observability and audit | [parcial] Event Ledger encadeado, resumo payload-free, proveniência/frescor local de snapshots e visibilidade local de uso reportado em `runtime list`; tracing distribuído e produtores externos permanecem pendentes | atividade local consultável sem payload; uso exibido é dado reportado pelo worker, sem billing oficial; fontes só indicam frescor após produtor autenticado e autorizado |
 | GUB-018 | Office CEO | CEO conversacional, briefings, delegação e coordenação de gestores | owner pergunta e delega através de um único ponto |
 | GUB-019 | Department agents | gestores e especialistas, filas, skills e orçamento | departamentos operam com fronteiras explícitas |
 | GUB-020 | Organization View | mapa visual ligado ao event ledger e frescor das fontes | UI reflete operação real com drill-down |

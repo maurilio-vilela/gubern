@@ -1,5 +1,10 @@
 # GUBERN — repository instructions
 
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the verified local development commands and
+[project management](docs/25-project-management.md) for roadmap, backlog and task sequencing.
+For a clean session in another CLI or agent, follow the tool-neutral
+[agent handoff](docs/34-agent-handoff.md); repository policy must not depend on ignored local files.
+
 ## Mission
 Build a reliable engineering execution control plane. Do not reduce the product to a
 chat UI or an LLM wrapper. Read `README.md`, the product charter, relevant architecture
@@ -27,6 +32,15 @@ documents and accepted ADRs before changing design or code.
 - Agents cannot change their own permissions, budgets or governing policies.
 - Every implementation step must end with a commit and a concise report of files,
   tests, decisions and residual risks. Do not commit unverified changes.
+
+## Repository map and validation
+- `src/` contains the TypeScript CLI and local control-plane modules; `test/` contains Node's built-in `node:test` suites.
+- `docs/` contains product/architecture contracts, roadmap, backlog and accepted ADRs; update the relevant contract when behavior or a boundary changes.
+- `config/` contains safe examples and workspace registries. `.gubern/` contains ignored local runtime state and must not be committed.
+- Create all project Git worktrees under `.Codex/worktrees/`; never place them in `/tmp` or other volatile temporary storage. `.Codex/` is local and ignored; its `skills/` and `agents/` directories hold machine-local material.
+- Install dependencies from the repository root with `npm install`.
+- Before handoff, run `npm run check` and `bash ./scripts/validate-blueprint.sh` from the repository root. The latter is invoked through Bash because the tracked script is not executable.
+- Do not claim a provider, sandbox or integration path is verified unless its relevant command was actually run in the supported environment.
 
 ## Completion report
 Include summary, changed files, commit, commands/tests with results, authorization and

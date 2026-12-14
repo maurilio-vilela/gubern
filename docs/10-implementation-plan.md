@@ -63,7 +63,7 @@ permite consultá-los após reinício. Dispatch, shell e escrita em workspaces s
 - [x] Contrato de Runtime Adapter e adapter de processo `gubern.runtime.v1` com start/stream/status/cancel, NDJSON estrito e registro de sessão metadata-only.
 - [ ] Worker/vendor específico após spike de compatibilidade e autenticação; não há adapter Claude/OpenCode/Antigravity neste slice.
 - [x] Eventos normalizados, timeouts, cancelamento e captura de usage reportado pelo worker.
-- [ ] Relatório de execução com diff e artefatos.
+- [x] Relatório metadata-only de caminhos alterados, tamanhos e hashes de artefatos do worktree.
 
 O scheduler local apenas inspeciona a fila. O runner executa perfis estáticos; o adapter inicia um worker local instalado que implementa `gubern.runtime.v1`. Nenhum prompt, texto de saída ou argumento do worker é persistido no ledger/sessão. A tarefa permanece `queued`: resultado do worker não substitui gates nem revisão independente. Provider-specific runtime, egress controlado e dispatch multi-processo continuam pendentes.
 
@@ -71,18 +71,24 @@ O scheduler local apenas inspeciona a fila. O runner executa perfis estáticos; 
 resultado auditável sem tocar no checkout principal.
 
 ### P3 — Quality Gates e integração Git
-- Gate registry: lint, tests, typecheck, build, security e checks específicos do workspace.
-- Revisor independente e registro de findings.
+- [x] Gate registry local: lint, tests, typecheck, build, security e checks específicos do workspace por perfil fixo.
+- [x] Adapter local de reviewer e registro privado de findings estruturados, em processo separado e sandbox somente leitura.
+- [ ] Worker reviewer auditado com identidade/provider independente e enforcement de findings na integração.
 - Aprovação de merge/PR conforme policy; nenhum auto-merge em branch protegida sem regra.
-- Coleta de diff, testes e artefatos por tarefa.
+- [x] Inventário metadata-only de caminhos alterados, status Git, tamanhos e hashes por tarefa.
+- [x] Protocolo local para revisão de conteúdo e findings estruturados por reviewer independente.
 
 **Aceite:** uma entrega só é elegível para integração quando todos os gates obrigatórios
 passarem e as findings impeditivas estiverem resolvidas.
 
 ### P4 — Registry de skills, tools e Model Router
-- Catálogo de skills com pin de versão/commit e checksum.
-- Catálogo de MCP servers/tools com owner, scopes, classificação e risco.
-- Aliases lógicos de modelo e perfis de runtime.
+- [x] Registry local metadata-only de skills com pin, checksum declarado, licença, runtimes, dependências, conflitos e aprovação registrada.
+- [x] Verificação local do checksum declarado sobre a árvore instalada, com limites e rejeição de caminhos sensíveis/symlinks.
+- [ ] Proveniência assinada, revisão semântica de scripts e instalação controlada de skills.
+- [x] Catálogo local metadata-only por workspace para conectores propostos, classificação e risco; não concede acesso.
+- [ ] Integrações autenticadas, grants, vault e validação de scopes com contratos oficiais.
+- [x] Catálogo e validação local de perfis lógicos de roteamento sem IDs de modelo concretos.
+- [ ] Adapter/provider capability resolution e dispatch testado com contratos oficiais.
 - Budget reservations, circuit breaker e telemetry separada de cobrança oficial.
 
 **Aceite:** cada tarefa seleciona somente runtimes/modelos/tools permitidos e respeita limites.
