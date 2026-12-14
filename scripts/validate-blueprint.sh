@@ -28,6 +28,7 @@ required = [
     "docs/adr/ADR-0027-durable-local-dispatch-recovery.md",
     "docs/36-context-bridge-local-metrics-read.md", "contracts/context-bridge-metrics.schema.json", "config/published-metrics.example.json",
     "docs/37-durable-local-dispatch-recovery.md",
+    "docs/adr/ADR-0028-runtime-retry-after-interrupted.md", "docs/38-runtime-retry-after-interrupted.md",
     "config/task-envelope.example.json", "test/task-envelope.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]

@@ -29,3 +29,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0025 — Idempotência de transições locais de tarefas](ADR-0025-local-task-transition-idempotency.md)
 - [ADR-0026 — Leitura local allowlist de métricas do Context Bridge](ADR-0026-local-context-bridge-metrics-read.md)
 - [ADR-0027 — Recuperação durable de dispatch local após reinício](ADR-0027-durable-local-dispatch-recovery.md)
+- [ADR-0028 — Nova tentativa explícita após `interrupted`](ADR-0028-runtime-retry-after-interrupted.md)

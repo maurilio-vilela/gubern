@@ -140,6 +140,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Cross-tool agent handoff](docs/34-agent-handoff.md)
 - [Local recovery and retention](docs/35-local-recovery-and-retention.md)
 - [Durable local dispatch recovery — design and Definition of Ready](docs/37-durable-local-dispatch-recovery.md)
+- [Explicit retry after interrupted — ADR-0028 design and Definition of Ready](docs/38-runtime-retry-after-interrupted.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 

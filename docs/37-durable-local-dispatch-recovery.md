@@ -292,6 +292,12 @@ política explícita de retry e tratamento de locks. Daemon, leases e heartbeats
 pertencem a GUB-016. Nenhum desses itens é pré-requisito para a menor fatia, mas nenhum poderá ser
 introduzido implicitamente por ela.
 
+A política de nova tentativa foi desenhada na Frente 5/13 pela ADR-0028 e por
+[`docs/38`](38-runtime-retry-after-interrupted.md): operação explícita e singular por sessão
+`interrupted`, identidade de tentativa v3, duas confirmações literais do operador, locks residuais
+fail-closed e limite honesto de que efeitos do worker não têm exactly-once nesta fatia. A
+implementação é a frente seguinte e não foi iniciada pelo desenho.
+
 ## 10. Registro da implementação local
 
 - O contrato persistido está em `contracts/runtime-session.schema.json`; o leitor aceita v1 sem
