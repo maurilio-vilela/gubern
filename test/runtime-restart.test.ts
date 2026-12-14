@@ -223,3 +223,83 @@ test('R5/R3: encerramento abrupto após sessão e antes do efeito permite recupe
   await assert.rejects(readFile(join(worktree, 'effects.ndjson'), 'utf8'));
   assert.equal((await listRuntimeSessionRecords(join(root, '.gubern'))).length, 1);
 });
+
+test('GUB-005: retry via CLI após interrupted de processo real cria uma v3, sem duplicar sessão ou efeito', { timeout: 30_000 }, async (t) => {
+  const { root, taskId, worktree, env } = await setupProject(t);
+  const running = await startDetached(root, taskId, env);
+  t.after(async () => killController(running.child));
+  await waitForFile(join(worktree, 'host-started'));
+  await killController(running.child);
+  await running.closed;
+  await waitForFile(join(worktree, 'worker-done'));
+
+  const session = await recoveredSession(root);
+  assert.equal(['starting', 'running', 'waiting'].includes(session.status), true);
+  const recovered = await cli(root, ['runtime', 'recover', session.session_id, '--confirm-process-stopped', 'yes'], env);
+  assert.equal(recovered.code, 0, recovered.stderr + recovered.stdout);
+  const afterRecovery = await recoveredSession(root);
+  assert.equal(afterRecovery.schema_version, 2);
+  assert.equal(afterRecovery.status, 'interrupted');
+  const v2Path = join(root, '.gubern', 'runtime-sessions', session.session_id + '.json');
+  const v2Bytes = await readFile(v2Path, 'utf8');
+  const effectLines = async (): Promise<string[]> => (await readFile(join(worktree, 'effects.ndjson'), 'utf8')).trim().split('\n');
+  const effectsBefore = await effectLines();
+  assert.equal(effectsBefore.length, 1);
+  assert.equal(JSON.parse(effectsBefore[0]!).session_id, session.session_id);
+
+  // (a) Sem as duas confirmações: falha fechada, nenhuma sessão nova.
+  const denied = await cli(root, ['runtime', 'retry', session.session_id, '--profile', PROFILE], env);
+  assert.notEqual(denied.code, 0);
+  assert.match(denied.stdout + denied.stderr, /confirm-.*yes/);
+  assert.equal((await listRuntimeSessionRecords(join(root, '.gubern'))).length, 1);
+  assert.equal((await effectLines()).length, 1);
+
+  // O worker terminou (worker-done); o operador remove manualmente o lock de execução
+  // residual deixado pelo processo morto (docs/23) — o retry nunca o remove sozinho (N8).
+  const residualRunnerLock = join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock');
+  assert.equal(typeof await readFile(residualRunnerLock, 'utf8'), 'string');
+  await rm(residualRunnerLock, { force: true });
+
+  // (b) Com as duas confirmações: exatamente uma sessão nova v3 succeeded.
+  const retryArgs = [
+    'runtime', 'retry', session.session_id, '--profile', PROFILE,
+    '--confirm-process-stopped', 'yes', '--confirm-unknown-effects', 'yes',
+  ] as const;
+  const retried = await cli(root, [...retryArgs], env);
+  assert.equal(retried.code, 0, retried.stderr + retried.stdout);
+  const records = await listRuntimeSessionRecords(join(root, '.gubern'));
+  assert.equal(records.length, 2);
+  const v3 = records.find((record) => record.schema_version === 3);
+  assert.ok(v3);
+  if (v3!.schema_version !== 3) throw new Error('esperado registro v3 via CLI');
+  assert.equal(v3!.status, 'succeeded');
+  assert.equal(v3!.attempt_number, 2);
+  assert.equal(v3!.retry_of_session_id, session.session_id);
+  const v3Path = join(root, '.gubern', 'runtime-sessions', v3!.session_id + '.json');
+  const v3Bytes = await readFile(v3Path, 'utf8');
+  assert.equal(await readFile(v2Path, 'utf8'), v2Bytes);
+  const effectsAfterRetry = await effectLines();
+  assert.equal(effectsAfterRetry.length, 2);
+  assert.equal(effectsAfterRetry.filter((line) => JSON.parse(line).session_id === session.session_id).length, 1);
+  assert.equal(effectsAfterRetry.filter((line) => JSON.parse(line).session_id === v3!.session_id).length, 1);
+  const runtimeEvents = (ledger: Awaited<ReturnType<typeof readEventLedger>>): number =>
+    ledger.filter((record) => record.event.event_type.startsWith('task.runtime.session.')).length;
+  const ledgerAfterRetry = await readEventLedger(join(root, '.gubern'));
+  assert.equal(runtimeEvents(ledgerAfterRetry), 4);
+  assert.equal(ledgerAfterRetry.filter((record) => record.event.idempotency_key === 'runtime:v3:start:' + v3!.session_id).length, 1);
+  assert.equal(ledgerAfterRetry.filter((record) => record.event.idempotency_key === 'runtime:v3:finish:' + v3!.session_id).length, 1);
+  assert.equal(ledgerAfterRetry.filter((record) => record.event.event_type === 'task.runtime.session.finished').length, 1);
+
+  // (c) Repetir o mesmo retry via CLI: replay, sem sessão nem efeito novos.
+  const replayedRetry = await cli(root, [...retryArgs], env);
+  assert.equal(replayedRetry.code, 0, replayedRetry.stderr + replayedRetry.stdout);
+  assert.equal((await listRuntimeSessionRecords(join(root, '.gubern'))).length, 2);
+  assert.equal(await readFile(v3Path, 'utf8'), v3Bytes);
+  assert.equal(await readFile(v2Path, 'utf8'), v2Bytes);
+  const effectsAfterReplay = await effectLines();
+  assert.equal(effectsAfterReplay.length, 2);
+  assert.equal(effectsAfterReplay.filter((line) => JSON.parse(line).session_id === v3!.session_id).length, 1);
+  assert.equal(runtimeEvents(await readEventLedger(join(root, '.gubern'))), 4);
+  assert.equal((await readEventLedger(join(root, '.gubern')))
+    .filter((record) => record.event.event_type === 'task.runtime.session.finished').length, 1);
+});

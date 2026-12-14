@@ -1,9 +1,10 @@
 # 38 — Nova tentativa local após `interrupted`
 
-> **Estado:** desenho e Definition of Ready fechados na Frente 5/13 pela ADR-0028. Nenhum código
-> foi alterado nesta frente; a menor fatia de implementação é a Frente 6/13. GUB-005 permanece
-> parcial: reconnect/resume, retry automático, idempotência de efeitos do worker e dispatch
-> distribuído continuam fora do escopo.
+> **Estado:** desenho e Definition of Ready fechados na Frente 5/13 pela ADR-0028; menor fatia
+> implementada na Frente 6/13 sobre a base empilhada das PRs #29 (ADR-0027) e #30 (este desenho),
+> sem integração automática dessas PRs. GUB-005 permanece parcial: reconnect/resume, retry
+> automático, idempotência de efeitos do worker e dispatch distribuído continuam fora do escopo.
+> Registro da implementação na seção 12.
 
 ## 1. Resultado da menor fatia
 
@@ -274,5 +275,37 @@ observada por instrumentação do host fake e arquivos de fixture, não só pela
 Retry automático/scheduler, backoff e orçamento de tentativas pertencem a outra decisão (com
 GUB-014/GUB-022 quando existirem). Idempotência de efeitos do worker exige revisão do protocolo
 NDJSON ou contrato equivalente com identidade durable e reconciliação de resultado. Reconnect/resume,
-leases, heartbeats e dispatch distribuído são GUB-016. Nenhum desses itens pode ser introduzido
+leases, heartbeats e dispatch distribuído são GUB-016. Nenhum desses itens foi introduzido
 implicitamente pela Frente 6.
+
+## 12. Registro da implementação (Frente 6/13)
+
+- `gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes
+  --confirm-unknown-effects yes` cria no máximo uma sessão v3 por sessão anterior `interrupted`
+  v2/v3 válida, com mesmo `dispatch_id`/`request_sha256`, `attempt_number = anterior + 1` e
+  `attempt_id` determinístico (vetor fixo em teste). Repetir o comando é replay da tentativa:
+  sem probe, sessão, spawn ou evento duplicado, reparando somente eventos dela.
+- A cadeia é resolvida dos registros persistidos (`resolveRuntimeAttemptChain`): exatamente uma
+  v2 base, elos `interrupted`, fingerprint constante e `attempt_id` recomputado por elo;
+  duplicidade, ausência, ciclo ou divergência falham fechados antes de probe/host.
+  `runtime run` resolve a cadeia e relata/repara somente a tentativa mais recente; com ela
+  `interrupted`, aponta o `runtime retry` correto com as duas confirmações.
+- Ordem fail-closed: confirmações literais e validações de plano/perfil/worktree → cadeia →
+  replay → ledger → lock de mutação residual da anterior (somente leitura) → lock de execução →
+  releitura sob o lock → probe → sessão v3 `starting` + `runtime:v3:start:*` duráveis → host →
+  `finish`/`recover` sob lock de mutação da sessão com o fence da ADR-0027. Nenhum lock é
+  removido automaticamente; resíduo exige inspeção/remoção manual do operador após confirmar o
+  término (os testes N4/N10/restart exercem essa remoção manual com o host fake ainda pendente
+  para exercitar a corrida tardia contra o fence).
+- Auditoria `runtime:v3:start|finish|recover:<session-id>` com payload metadata-only de
+  linhagem e comparação estrita no ledger; chaves históricas e ADR-0025 intactas. Contrato em
+  `contracts/runtime-session.schema.json` (`sessionV3`); NDJSON, Task Envelope, transições,
+  perfis e sandbox inalterados. `doctor`/`recovery plan` seguem somente leitura e passam a ler
+  v3 sem alteração em `recovery-inspection.ts`.
+- Matriz N1–N12 coberta em `test/runtime-recovery.test.ts`, com cenário de processo CLI
+  separado em `test/runtime-restart.test.ts` (worker fake local sem rede; o fixture injeta host
+  fake no `runCli` e **não exercita Bubblewrap**, como na Frente 4) e comparação estrita `v3` em
+  `test/event-ledger.test.ts`. Validação local da frente: 129/129 testes, typecheck, build,
+  blueprint e `git diff --check` verdes.
+- GUB-005 permanece parcial: efeitos de worker arbitrário continuam sem exactly-once; a garantia
+  é somente singularidade do dispatch de controle por retry explícito.

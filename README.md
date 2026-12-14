@@ -89,6 +89,7 @@ gubern bridge metrics <producer> --workspace <consumer>
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
+gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes
 gubern runtime list
 gubern recovery plan
 gubern report show <report-id>
@@ -140,17 +141,17 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Cross-tool agent handoff](docs/34-agent-handoff.md)
 - [Local recovery and retention](docs/35-local-recovery-and-retention.md)
 - [Durable local dispatch recovery — design and Definition of Ready](docs/37-durable-local-dispatch-recovery.md)
-- [Explicit retry after interrupted — ADR-0028 design and Definition of Ready](docs/38-runtime-retry-after-interrupted.md)
+- [Explicit retry after interrupted — ADR-0028 design, Definition of Ready and implementation](docs/38-runtime-retry-after-interrupted.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
 ## Current status
 
-**Phase:** P4 — local gates, review, skills, connector and logical routing catalogs, plus the first durable local dispatch-recovery slice; authenticated integrations, retry/reconnect and provider workers pending.
+**Phase:** P4 — local gates, review, skills, connector and logical routing catalogs, plus the first durable local dispatch-recovery slice and explicit single retry after `interrupted`; authenticated integrations, reconnect and provider workers pending.
 **Implemented:** `init`, `doctor`, workspace discovery/context/readiness validation, persisted plans, metadata-only
-Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, a proposed connector catalog, a strict local Context Bridge publication contract, an allowlist-gated local read for published capabilities and aggregate metrics, and local Runtime Session v2 replay/recovery with fencing. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Context Bridge grants are empty by default; this local CLI check is not an authenticated multi-user gateway. Worktrees use dedicated branches,
+Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, a proposed connector catalog, a strict local Context Bridge publication contract, an allowlist-gated local read for published capabilities and aggregate metrics, and local Runtime Session v2 replay/recovery with fencing, plus explicit single retry creating chained v3 attempts after `interrupted`. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Context Bridge grants are empty by default; this local CLI check is not an authenticated multi-user gateway. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.
-**Not implemented:** audited reviewer worker/provider identity, vendor-specific runtime workers, remote workers, retry/reconnect after `interrupted`, task transition/branch integration gates, CEO runtime, Office UI and production integrations.
+**Not implemented:** audited reviewer worker/provider identity, vendor-specific runtime workers, remote workers, reconnect/resume after `interrupted`, automatic retry, task transition/branch integration gates, CEO runtime, Office UI and production integrations.
 **Repository:** private GitHub repository; license remains intentionally undecided.
 
 ## Local CLI development

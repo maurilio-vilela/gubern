@@ -378,7 +378,7 @@ export async function appendLedgerEvent(
     if (input.idempotency_key) {
       const duplicate = existing.find((record) => record.event.idempotency_key === input.idempotency_key);
       if (duplicate) {
-        const runtimeV2Key = /^runtime:v2:(?:start|finish|recover):/.test(input.idempotency_key);
+        const runtimeV2Key = /^runtime:v[23]:(?:start|finish|recover):/.test(input.idempotency_key);
         const same = duplicate.event.event_type === event.event_type
           && duplicate.event.workspace_id === event.workspace_id
           && duplicate.event.source_system === event.source_system

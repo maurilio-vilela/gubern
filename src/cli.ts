@@ -41,6 +41,7 @@ import {
   recoverRuntimeSession,
   type RuntimeAgentTask,
   type RuntimeAdapter,
+  type RuntimeSessionHandle,
 } from './runtime-adapter.js';
 
 const VERSION = '0.1.0';
@@ -93,7 +94,8 @@ const HELP = [
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
-  '  runtime recover <session> Mark a v2 session interrupted after explicit operator confirmation',
+  '  runtime recover <session> Mark a v2/v3 session interrupted after explicit operator confirmation',
+  '  runtime retry <session>  Dispatch one new attempt from an interrupted v2/v3 session (explicit confirmations)',
   '  runtime list             List recent Runtime Session metadata',
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -108,12 +110,13 @@ const HELP = [
   '  --constraint <text>     Constraint for the plan (repeatable)',
   '  --context-ref <ref>     Allowed context reference (repeatable)',
   '  --depends-on <task-id>  Task dependency (repeatable; same workspace only)',
-  '  --profile <id>          Fixed local profile (runner/runtime run only)',
+  '  --profile <id>          Fixed local profile (runner/runtime run/runtime retry only)',
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --limit <number>        Max rows: histories default 200, ledger default 20 (max: 200)',
   '  --task <task-id>        Filter runtime/runner/gate/review histories by task ID',
   '  --status <status>       Filter those histories by exact domain status',
-  '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover only)',
+  '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
+  '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
   '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
@@ -146,6 +149,7 @@ const HELP = [
   '  gubern review history',
   '  gubern runtime status <session-id>',
   '  gubern runtime recover <session-id> --confirm-process-stopped yes',
+  '  gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes',
   '  gubern runtime list',
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
   '  gubern recovery plan',
@@ -194,7 +198,7 @@ interface ParsedArgs {
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
-  'task', 'status', 'output', 'confirm-process-stopped',
+  'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1538,6 +1542,90 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
   }, null, 2) + '\n');
 }
 
+interface PreparedRuntimeStart {
+  readonly runtimeTask: RuntimeAgentTask;
+  readonly profile: Awaited<ReturnType<typeof loadRunnerProfiles>>[number];
+  readonly worktreePath: string;
+  readonly planRevision: string;
+}
+
+/** Validações somente leitura de plano/DAG/perfil/worktree compartilhadas por `runtime run` e `runtime retry` (docs/38 seção 5.2 passo 1). */
+async function prepareRuntimeStart(
+  project: ProjectConfig,
+  taskId: string,
+  profileId: string,
+): Promise<PreparedRuntimeStart> {
+  const plan = await getTaskPlan(project.stateDirectory, taskId);
+  if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de iniciar um runtime de agente.');
+  const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
+  if (!scheduled?.eligible) {
+    throw new GubernError('Tarefa bloqueada por dependências: ' + (scheduled?.blocked_by.join(', ') ?? 'não elegível') + '.');
+  }
+
+  const runtimeTask: RuntimeAgentTask = {
+    task_id: plan.task_id,
+    workspace_id: plan.workspace_id,
+    objective: plan.objective,
+    constraints: [...plan.constraints],
+    context_refs: [...plan.context_refs],
+    acceptance_criteria: [...plan.acceptance_criteria],
+    risk_level: plan.risk_level as RuntimeAgentTask['risk_level'],
+    budget: {
+      max_estimated_cost: plan.budget.max_estimated_cost,
+      currency: plan.budget.currency,
+      max_runtime_seconds: Math.min(plan.budget.max_runtime_seconds, 3600),
+    },
+  };
+
+  const profiles = await loadRunnerProfiles(project.stateDirectory);
+  const configuredProfile = profiles.find((item) => item.id === profileId);
+  if (!configuredProfile) throw new GubernError('Perfil runtime não autorizado: ' + profileId + '. Consulte gubern runner profiles.');
+  const timeout = Math.min(configuredProfile.timeout_seconds, runtimeTask.budget.max_runtime_seconds);
+  const profile = {
+    ...configuredProfile,
+    timeout_seconds: timeout,
+    cpu_seconds: Math.min(configuredProfile.cpu_seconds, timeout),
+  };
+
+  const stateRoot = await realpath(project.stateDirectory);
+  const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
+    item.task_id === taskId && item.workspace_id === plan.workspace_id);
+  if (!managed) throw new GubernError('Worktree gerenciado não encontrado. Execute gubern worktree create ' + taskId + '.');
+  const expectedPath = join(stateRoot, 'worktrees', plan.workspace_id, taskId);
+  const worktreeInfo = await lstat(expectedPath);
+  if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink() || managed.worktree_path !== expectedPath) {
+    throw new GubernError('Worktree não corresponde ao diretório gerenciado esperado; runtime bloqueado.');
+  }
+  const worktreeReal = await realpath(expectedPath);
+  const worktreeRelative = relative(stateRoot, worktreeReal);
+  if (worktreeReal !== expectedPath || worktreeRelative === '..'
+    || worktreeRelative.startsWith('..' + sep) || isAbsolute(worktreeRelative)) {
+    throw new GubernError('Worktree resolve para fora do estado local; runtime bloqueado.');
+  }
+
+  const planRevision = plan.updated_at ?? (plan.last_transition === undefined ? plan.created_at : undefined);
+  if (!planRevision) throw new GubernError('Não foi possível determinar a revisão enfileirada do plano.');
+  return { runtimeTask, profile, worktreePath: worktreeReal, planRevision };
+}
+
+async function streamRuntimeEvents(adapter: RuntimeAdapter, handle: RuntimeSessionHandle, io: CliIO): Promise<void> {
+  for await (const event of adapter.stream(handle)) {
+    if (event.type === 'text_delta') io.stdout(event.text);
+    else if (event.type === 'tool') io.stderr('[tool] ' + event.name + ' — ' + event.status + '\n');
+    else if (event.type === 'result') {
+      io.stdout('\nResultado do agente: ' + event.result.status + '\n');
+      io.stdout(event.result.summary + '\n');
+      if (event.result.files_changed?.length) {
+        io.stdout('Arquivos informados: ' + event.result.files_changed.length + '\n');
+      }
+      if (event.result.checks.length) {
+        io.stdout('Checks reportados: ' + event.result.checks.length
+          + ' | aprovados: ' + event.result.checks.filter((item) => item.status === 'passed').length + '\n');
+      }
+    }
+  }
+}
+
 async function runtimeCommand(
   args: ParsedArgs,
   io: CliIO,
@@ -1595,72 +1683,86 @@ async function runtimeCommand(
     return;
   }
 
+  if (operation === 'retry' && args.positionals.length === 2) {
+    for (const key of args.options.keys()) {
+      if (!['config', 'profile', 'confirm-process-stopped', 'confirm-unknown-effects'].includes(key)) {
+        throw new GubernError('A opção --' + key + ' não é permitida em runtime retry.');
+      }
+    }
+    const confirmProcessStopped = option(args, 'confirm-process-stopped');
+    if (confirmProcessStopped !== 'yes') {
+      throw new GubernError('Retry exige --confirm-process-stopped yes após confirmar que o processo anterior terminou.');
+    }
+    const confirmUnknownEffects = option(args, 'confirm-unknown-effects');
+    if (confirmUnknownEffects !== 'yes') {
+      throw new GubernError('Retry exige --confirm-unknown-effects yes para aceitar a repetição de efeitos anteriores desconhecidos.');
+    }
+    const previousSessionId = args.positionals[1]!;
+    const profileId = requireText(option(args, 'profile'), '--profile');
+    const previous = await readRuntimeSessionRecord(project.stateDirectory, previousSessionId);
+    const prepared = await prepareRuntimeStart(project, previous.task_id, profileId);
+    const adapter = createAdapter();
+    const handle = await adapter.retry(previousSessionId, {
+      state_directory: project.stateDirectory,
+      worktree_path: prepared.worktreePath,
+      profile: prepared.profile,
+      task: prepared.runtimeTask,
+      plan_revision: prepared.planRevision,
+      confirm_process_stopped: confirmProcessStopped,
+      confirm_unknown_effects: confirmUnknownEffects,
+    });
+    io.stdout((handle.replayed ? 'Replay de Runtime Session: ' : 'Nova tentativa de Runtime Session: ')
+      + handle.session_id + ' | sessão anterior: ' + previousSessionId + '\n');
+    io.stdout('Protocolo: gubern.runtime.v1 | perfil: ' + prepared.profile.id + '\n');
+
+    const replayedRecord = handle.replayed ? await adapter.status(handle) : undefined;
+    if (replayedRecord && !isRuntimeSessionTerminal(replayedRecord)) {
+      io.stdout('A tentativa existente permanece não final; nenhum probe, sessão ou worker foi iniciado.\n');
+      io.stdout('Após confirmar que o processo terminou, use gubern runtime recover ' + handle.session_id
+        + ' --confirm-process-stopped yes.\n');
+      throw new GubernError('Runtime Session não final requer reconciliação explícita.');
+    }
+
+    await streamRuntimeEvents(adapter, handle, io);
+
+    const record = await adapter.status(handle);
+    await auditRuntimeSessionReplay(project.stateDirectory, record);
+    io.stdout('\nSessão: ' + record.status + ' | duração: ' + (record.duration_ms ?? 0) + ' ms\n');
+    io.stdout('Registro: .gubern/runtime-sessions/' + handle.session_id + '.json\n');
+    io.stdout('A tarefa permanece queued; resultado do agente não substitui gates nem revisão independente.\n');
+    if (record.status === 'interrupted') {
+      io.stdout('A incerteza foi preservada; nenhum novo dispatch foi iniciado por esta chamada.\n');
+      io.stdout('Após confirmar que o processo terminou e aceitar efeitos desconhecidos, use gubern runtime retry '
+        + record.session_id + ' --profile ' + prepared.profile.id
+        + ' --confirm-process-stopped yes --confirm-unknown-effects yes.\n');
+      throw new GubernError('Runtime Session interrupted; recupere a tentativa mais recente antes de um novo retry explícito.');
+    }
+    if (!isRuntimeSessionTerminal(record)) {
+      throw new GubernError('Persistência do terminal não confirmada; recupere a sessão explicitamente após inspecionar o processo.');
+    }
+    if (record.status !== 'succeeded') {
+      throw new GubernError('Runtime terminou com estado ' + record.status + '.');
+    }
+    return;
+  }
+
   if (operation === 'run' && args.positionals.length === 2) {
     for (const key of args.options.keys()) {
       if (!['config', 'profile'].includes(key)) throw new GubernError('A opção --' + key + ' não é permitida em runtime run.');
     }
     const taskId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
-    const plan = await getTaskPlan(project.stateDirectory, taskId);
-    if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de iniciar um runtime de agente.');
-    const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
-    if (!scheduled?.eligible) {
-      throw new GubernError('Tarefa bloqueada por dependências: ' + (scheduled?.blocked_by.join(', ') ?? 'não elegível') + '.');
-    }
-
-    const runtimeTask: RuntimeAgentTask = {
-      task_id: plan.task_id,
-      workspace_id: plan.workspace_id,
-      objective: plan.objective,
-      constraints: [...plan.constraints],
-      context_refs: [...plan.context_refs],
-      acceptance_criteria: [...plan.acceptance_criteria],
-      risk_level: plan.risk_level as RuntimeAgentTask['risk_level'],
-      budget: {
-        max_estimated_cost: plan.budget.max_estimated_cost,
-        currency: plan.budget.currency,
-        max_runtime_seconds: Math.min(plan.budget.max_runtime_seconds, 3600),
-      },
-    };
-
-    const profiles = await loadRunnerProfiles(project.stateDirectory);
-    const configuredProfile = profiles.find((item) => item.id === profileId);
-    if (!configuredProfile) throw new GubernError('Perfil runtime não autorizado: ' + profileId + '. Consulte gubern runner profiles.');
-    const timeout = Math.min(configuredProfile.timeout_seconds, runtimeTask.budget.max_runtime_seconds);
-    const profile = {
-      ...configuredProfile,
-      timeout_seconds: timeout,
-      cpu_seconds: Math.min(configuredProfile.cpu_seconds, timeout),
-    };
-
-    const stateRoot = await realpath(project.stateDirectory);
-    const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
-      item.task_id === taskId && item.workspace_id === plan.workspace_id);
-    if (!managed) throw new GubernError('Worktree gerenciado não encontrado. Execute gubern worktree create ' + taskId + '.');
-    const expectedPath = join(stateRoot, 'worktrees', plan.workspace_id, taskId);
-    const worktreeInfo = await lstat(expectedPath);
-    if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink() || managed.worktree_path !== expectedPath) {
-      throw new GubernError('Worktree não corresponde ao diretório gerenciado esperado; runtime bloqueado.');
-    }
-    const worktreeReal = await realpath(expectedPath);
-    const worktreeRelative = relative(stateRoot, worktreeReal);
-    if (worktreeReal !== expectedPath || worktreeRelative === '..'
-      || worktreeRelative.startsWith('..' + sep) || isAbsolute(worktreeRelative)) {
-      throw new GubernError('Worktree resolve para fora do estado local; runtime bloqueado.');
-    }
-
-    const planRevision = plan.updated_at ?? (plan.last_transition === undefined ? plan.created_at : undefined);
-    if (!planRevision) throw new GubernError('Não foi possível determinar a revisão enfileirada do plano.');
+    const prepared = await prepareRuntimeStart(project, taskId, profileId);
     const adapter = createAdapter();
     const handle = await adapter.start({
       state_directory: project.stateDirectory,
-      worktree_path: worktreeReal,
-      profile,
-      task: runtimeTask,
-      plan_revision: planRevision,
+      worktree_path: prepared.worktreePath,
+      profile: prepared.profile,
+      task: prepared.runtimeTask,
+      plan_revision: prepared.planRevision,
     });
     io.stdout((handle.replayed ? 'Replay de Runtime Session: ' : 'Runtime Session: ') + handle.session_id + ' | tarefa: ' + taskId + '\n');
-    io.stdout('Protocolo: gubern.runtime.v1 | perfil: ' + profile.id + '\n');
+    io.stdout('Protocolo: gubern.runtime.v1 | perfil: ' + prepared.profile.id + '\n');
 
     const replayedRecord = handle.replayed ? await adapter.status(handle) : undefined;
     if (replayedRecord && !isRuntimeSessionTerminal(replayedRecord)) {
@@ -1670,21 +1772,7 @@ async function runtimeCommand(
       throw new GubernError('Runtime Session não final requer reconciliação explícita.');
     }
 
-    for await (const event of adapter.stream(handle)) {
-      if (event.type === 'text_delta') io.stdout(event.text);
-      else if (event.type === 'tool') io.stderr('[tool] ' + event.name + ' — ' + event.status + '\n');
-      else if (event.type === 'result') {
-        io.stdout('\nResultado do agente: ' + event.result.status + '\n');
-        io.stdout(event.result.summary + '\n');
-        if (event.result.files_changed?.length) {
-          io.stdout('Arquivos informados: ' + event.result.files_changed.length + '\n');
-        }
-        if (event.result.checks.length) {
-          io.stdout('Checks reportados: ' + event.result.checks.length
-            + ' | aprovados: ' + event.result.checks.filter((item) => item.status === 'passed').length + '\n');
-        }
-      }
-    }
+    await streamRuntimeEvents(adapter, handle, io);
 
     const record = await adapter.status(handle);
     await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -1692,8 +1780,11 @@ async function runtimeCommand(
     io.stdout('Registro: .gubern/runtime-sessions/' + handle.session_id + '.json\n');
     io.stdout('A tarefa permanece queued; resultado do agente não substitui gates nem revisão independente.\n');
     if (record.status === 'interrupted') {
-      io.stdout('A incerteza foi preservada; retry e reconnect não pertencem a esta fatia.\n');
-      throw new GubernError('Runtime Session interrupted; nova tentativa não é permitida por este contrato.');
+      io.stdout('A incerteza foi preservada; nenhum novo dispatch foi iniciado por runtime run.\n');
+      io.stdout('Após confirmar que o processo terminou e aceitar efeitos desconhecidos, use gubern runtime retry '
+        + record.session_id + ' --profile ' + prepared.profile.id
+        + ' --confirm-process-stopped yes --confirm-unknown-effects yes.\n');
+      throw new GubernError('Runtime Session interrupted; retry exige o comando explícito runtime retry.');
     }
     if (!isRuntimeSessionTerminal(record)) {
       throw new GubernError('Persistência do terminal não confirmada; recupere a sessão explicitamente após inspecionar o processo.');
@@ -1705,7 +1796,7 @@ async function runtimeCommand(
     return;
   }
 
-  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id> ou recover <session-id> --confirm-process-stopped yes.');
+  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id>, recover <session-id> --confirm-process-stopped yes ou retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes.');
 }
 
 async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
