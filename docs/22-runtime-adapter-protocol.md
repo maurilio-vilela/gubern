@@ -132,6 +132,12 @@ O processo recebe uma linha JSON no stdin e o canal é fechado logo depois:
 O worker não deve tentar ler o stdin como shell, nem inferir permissões que não constam no
 envelope. O valor `working_directory` é o caminho dentro do sandbox, nunca o host path.
 
+Perfis que declaram `protocol_version: 2` em `.gubern/runner-profiles.yaml` (ausente = 1)
+recebem `gubern.runtime.v2`: o mesmo request acrescido de `dispatch_id`,
+`attempt_number`, `effect_scope` e, somente em retry, `attempt_id` (`docs/39` seções 4–5).
+O campo não entra no `request_sha256` e é comparado contra o registry aprovado;
+perfis v1 recebem o wire acima sem alteração.
+
 ## Eventos enviados pelo worker
 
 Cada evento é uma linha JSON terminada em newline. Frames aceitos:
@@ -152,6 +158,15 @@ Cada evento é uma linha JSON terminada em newline. Frames aceitos:
   do request. Caminhos de arquivos e artifacts devem ser relativos ao worktree e não podem
   conter segmentos `..`, caminhos absolutos ou separadores Windows.
 
+Somente sob `gubern.runtime.v2` (`docs/39` seção 4): um frame `tool` pode declarar um
+efeito externo com `effect_key` SHA-256 (exatamente um frame por execução; sem a chave, a
+ferramenta é interna e sem garantia de efeitos); o primeiro frame de uma tentativa de
+retry v2 deve ser `reconciliation` com o desfecho (`completed`/`failed`/`unknown`) de cada
+chave do journal cooperativo do worker, antes de qualquer `tool`/`result`; e o frame
+`result` ecoa `effect_scope` e `effect_keys`. Reexecução de efeito `completed` ou
+`unknown` reconciliado, chave duplicada/malformada, eco divergente e reconciliação tardia
+são `protocol_error`. Em sessão v1 qualquer campo v2 é rejeitado pelo parser estrito.
+
 O parser impõe 64 KiB por frame, limite de eventos, campos estritos e teto total de saída
 definido pelo perfil. Frame inválido, resultado duplicado, tarefa divergente ou ausência de
 resultado final tornam a sessão `protocol_error`/falha. O adapter não considera um código
@@ -161,7 +176,7 @@ zero sem evento `result` como sucesso.
 
 Estados da sessão: `starting`, `running`, `waiting`, `succeeded`, `failed`, `blocked`,
 `needs_approval`, `cancelled`, `timed_out`, `output_limit`, `spawn_error`, `protocol_error` e,
-somente em v2/v3, `interrupted`. Este último é terminal para a sessão, não para a tarefa, e não possui
+somente em v2/v3/v4, `interrupted`. Este último é terminal para a sessão, não para a tarefa, e não possui
 `finished_at` nem resultado inventado.
 
 O Event Ledger registra `task.runtime.session.started`, `task.runtime.session.finished` e
@@ -169,7 +184,11 @@ O Event Ledger registra `task.runtime.session.started`, `task.runtime.session.fi
 status, timestamps e metadados allowlisted. As chaves `runtime:v2:*`/`runtime:v3:*` (pelo
 `schema_version` da sessão) protegem também ocorrência, ator e correlação contra replay
 divergente; as v3 acrescem `attempt_id`, `attempt_number` e `retry_of_session_id` ao payload.
-Chaves históricas conservam o comportamento anterior.
+Chaves históricas conservam o comportamento anterior. Sessões despachadas sob perfil v2 usam
+`schema_version: 4` com `protocol_version: 2`, `effect_scope` e `effect_attestation`
+(`docs/39` seções 5–6); retries v4 registram ainda `task.runtime.session.reconciled`
+(`runtime:v4:reconciled:*`, antes do `finished`, com contagens por desfecho e hash agregado
+da reconciliação) e persistem o mesmo resumo no registro da sessão para reparo no replay.
 O registro de sessão local usa permissão `0600`. `runtime recover` exige a confirmação literal do
 operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock de execução;
 `runtime retry` exige as duas confirmações literais próprias e também não remove locks.
@@ -186,9 +205,11 @@ operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock
   ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md);
   a nova tentativa explícita singular (v3) está implementada conforme ADR-0028/`docs/38`, mas
   nenhuma das fatias prova exactly-once dos efeitos de um worker arbitrário nem conclui GUB-005.
-- Identidade durable de efeitos do worker sob o protocolo v2 (ADR-0029/`docs/39`): desenho
-  fechado, implementação pendente; até lá, nenhuma alegação de idempotência de efeitos para
-  qualquer worker.
+- Identidade durable de efeitos do worker sob o protocolo v2 (ADR-0029/`docs/39`):
+  implementada na Frente 8/13 somente para perfis v2 com worker contratual (journal +
+  reconciliação), provada com o fake local da matriz E1–E12; nenhum worker real foi
+  auditado sob o v2 e nenhuma alegação de idempotência de efeitos se aplica a workers
+  v1/arbitrários, que seguem sob o limite de `docs/38` seção 8.
 - Verificação de conteúdo/diff por reviewer independente e transição formal da tarefa para
   `completed`. Relatórios metadata-only de mudanças estão descritos em
   [`docs/24-execution-reports.md`](24-execution-reports.md). Gates determinísticos locais estão descritos em
