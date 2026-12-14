@@ -184,13 +184,56 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   delegada, mas não pôde concluir por limite de uso do pool Go; a auditoria final foi feita pelo
   agente principal a partir da ADR-0027, do diff e dos testes.
 
+### Registro da Frente 5/13
+
+- Branch: `docs/gub-005-retry-after-interrupted-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-retry-after-interrupted`. A branch empilha sobre
+  `feat/gub-005-runtime-session-v2-recovery` em `f207941` (Frente 4/PR #29), sem merge: a PR #29
+  foi confirmada aberta, `MERGEABLE`, com checks `validate (22)`, `validate (24)`, `validate (26)`
+  e GitGuardian verdes em 2026-12-14; integrá-la continua exigindo autorização explícita do
+  operador, não concedida nesta frente. A PR desta frente deve usar a branch da Frente 4 como base
+  até ela ser integrada.
+- Entrega exclusivamente documental (commit `d33f067`): ADR-0028 e
+  `docs/38-runtime-retry-after-interrupted.md` fecham o desenho e a Definition of Ready da menor
+  fatia de nova tentativa após `interrupted`. Ponteiros atualizados em `docs/37` (seção 9),
+  `docs/22`, `docs/11`, `docs/25`, `README.md`, índice de ADRs e lista exigida de
+  `scripts/validate-blueprint.sh`. Nenhum código de produção, contrato, protocolo NDJSON, lifecycle,
+  sandbox ou ledger foi alterado, e nenhum comando `runtime`/`retry` foi executado sobre estado
+  real: a operação desenhada ainda não existe.
+- Decisão central: retry é operação separada e singular por sessão anterior `interrupted` válida,
+  com o mesmo `request_sha256`, duas confirmações literais frescas
+  (`--confirm-process-stopped yes` e `--confirm-unknown-effects yes`), identidade de tentativa v3
+  (`attempt_id`/`attempt_number`/`retry_of_session_id`), locks residuais fail-closed sem limpeza e
+  auditoria `runtime:v3:*`. `runtime run` nunca retrya implicitamente e passa a relatar a tentativa
+  mais recente da cadeia.
+- Evidência de exploração: leitura somente leitura com `opencode/deepseek-v4.1-flash-free`
+  confirmou, com citações, que o worker recebe só envelope e novo `session_id` (sem `dispatch_id`
+  nem chave de efeitos), que `findRuntimeDispatch` é o único ponto de multiplicidade por
+  `dispatch_id`, e que os locks de execução/mutação são não bloqueantes e sem limpeza automática
+  (ADR-0022/ADR-0024). A primeira delegação ao `explore` falhou por limite da janela Go de 5h; a
+  leitura foi refeita pelo modelo free indicado pelo operador, sem leitura de segredos.
+- Validações locais: `npm run check` passou com 116/116 testes (typecheck e build incluídos);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` passaram sobre o desenho.
+- Impacto de segurança/autorização e multi-workspace: nenhum. Nenhum acesso cross-workspace,
+  grant, credencial, rede, provider ou estado real do usuário; nenhuma autoridade ampliada. O
+  desenho não autoriza implementação, merge da PR #29, retry automático ou reconnect.
+- Riscos residuais: efeitos de worker arbitrário continuam sem exactly-once (a tentativa anterior
+  pode ter produzido efeitos desconhecidos que a nova repete — por isso a confirmação separada);
+  locks residuais e cadeias inválidas continuam exigindo inspeção manual; a cadeia v3 e os vetores
+  de `attempt_id` ainda não têm implementação nem testes. GUB-005 permanece parcial.
+
 ### Próxima workstream exata
 
-Frente 5/13: em sessão limpa, confirmar a PR/CI da Frente 4 e selecionar **uma** próxima fatia,
-sem iniciar retry/reconnect implicitamente. Candidato natural a desenhar antes de implementar é a
-política de nova tentativa após `interrupted` descrita na seção 9 de `docs/37`: prova do término
-da tentativa anterior, tratamento de locks residuais e idempotência de efeitos do worker. Essa
-fatia exige decisão/ADR própria antes de código; GUB-008, GUB-013 e GUB-016 continuam separadas.
+Frente 6/13: implementar exclusivamente a menor fatia da ADR-0028 e de
+`docs/38-runtime-retry-after-interrupted.md`, após confirmar o estado/integração da PR #29 e usar
+seu conteúdo como base. O write set e os limites das seções 2, 9 e 10 de `docs/38` são obrigatórios:
+identidade v3 e cadeia de tentativas, `runtime retry` singular com replay, interação de
+`runtime run` com a tentativa mais recente, fencing, tratamento fail-closed de locks e auditoria
+`runtime:v3:*`, cobrindo toda a matriz N1–N12 com worker fake local sem rede e processo CLI
+separado em pelo menos um cenário.
 
+Não altere o Task Envelope, o protocolo NDJSON, transições do scheduler, perfis de runner ou
+sandbox. Não introduza retry automático/backoff, reconnect, provider worker, gateway autenticado,
+execução remota ou mudança de autoridade. GUB-008, GUB-013 e GUB-016 permanecem frentes separadas.
 Não declare GUB-005 completo. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check`, faça commit/PR da frente selecionada e pare ao concluí-la.
+`git diff --check`, faça commit/PR e pare ao concluir essa única frente.
