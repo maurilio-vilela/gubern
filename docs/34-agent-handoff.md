@@ -92,8 +92,9 @@ dispatch distribuído seguem pendentes. A primeira fatia da ADR-0027 foi impleme
 com `dispatch_id`/`request_sha256`/`limits`, replay sem novo probe/spawn, recuperação explícita
 para `interrupted`, fencing por lock de mutação e reparo auditável com chaves `runtime:v2:*`.
 A nova tentativa explícita singular após `interrupted` (ADR-0028/`docs/38`, sessão v3 em cadeia
-com duas confirmações literais) foi implementada na Frente 6/13 sobre as PRs empilhadas #29/#30,
-ainda não integradas à `main`.
+com duas confirmações literais) foi implementada na Frente 6/13 e integrada à `main` na
+Frente 9/13, junto com o protocolo de identidade de efeitos `gubern.runtime.v2`/sessão v4 da
+Frente 8/13 (ADR-0029/`docs/39`); ver Registro da Frente 9/13.
 `workspace validate <id>` inspeciona prontidão local sem escrita;
 software exige Git/branch/ignore e business operations não. GUB-003 está implementado
 localmente: schema formal, exemplo, validador runtime e `plan show/list` descrevem o mesmo
@@ -349,20 +350,61 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   RBAC/grants/credenciais/egress ou autoridade; nenhum provider worker, rede ou efeito
   externo. GUB-005 permanece parcial; exatamente-once vale somente para o fake contratual.
 
+### Registro da Frente 9/13
+
+- Branch: `docs/gub-005-front9-integration-handoff`; worktree:
+  `.Codex/worktrees/docs-gub-005-front9-integration-handoff`, a partir de `origin/main`
+  (`bc699e3`, já integrada). PR deste registro aberta contra a `main`; o merge dela não
+  foi autorizado nesta sessão.
+- Definição: nenhuma Frente 9/13 estava definida nos documentos versionados. O operador
+  definiu nesta sessão que a Frente 9/13 é a integração da pilha #29 → #30 → #31 → #32 →
+  #33, sem feature nova, a partir do tip empilhado (#33), com merges sequenciais
+  autorizados explicitamente para essas cinco ações exatas e parada imediata em falha ou
+  conflito. Nenhum outro merge, push ou apagamento de branch foi autorizado ou executado;
+  as branches de origem das PRs permanecem intactas.
+- Integração executada com merge commits travados no head exato de cada PR
+  (`--match-head-commit`): #29 `f207941` → merge `c5e666e`; #30 `6693bd5` → merge
+  `eeec08a`; #31 `eda1e83` → merge `d5421b5`; #32 `7703eab` → merge `cf09724`; #33
+  `672538c` → merge `bc699e3`. Cada PR foi retargetada para `main` após o merge da
+  anterior (via REST API, porque `gh pr edit` falha no campo depreciado do Projects
+  classic). A árvore final da `main` é idêntica à árvore do head da #33
+  (`git diff origin/main 672538c` vazio): a integração não alterou conteúdo.
+- Validação: antes dos merges, o tip #33 foi validado localmente com `npm run check`
+  (145 testes: 144 pass, 1 skip registrado do E12) e blueprint verdes. O workflow
+  `Documentation and CLI validation` rodou verde na `main` após cada merge, em Node
+  22/24/26 (runs `49421031173`, `49421138778`, `49421257908`, `49421402344`,
+  `49421529171`). Antes do retarget, as PRs empilhadas #30–#33 exibiam apenas o
+  GitGuardian no rollup (o workflow dispara em PR para `main` e em push para `main`, e
+  retarget não redispara); a revalidação completa ocorreu no push pós-merge de cada uma.
+- Orquestração: a leitura de handoff, estado git e PRs foi delegada ao `explore` free
+  (`opencode/deepseek-v4.1-flash-free`); o agente principal executou a auditoria e todas
+  as operações de git/GitHub desta frente. Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: nenhuma mudança de código, contrato, autorização,
+  multi-workspace, Task Envelope ou autoridade nesta frente — apenas os cinco merges
+  autorizados e este registro. GUB-005 permanece parcial e exactly-once vale somente
+  para o fake contratual; o E12 segue com skip neste host (probe real
+  `bwrap`/`prlimit` indisponível para o adapter), sem alegação de sandbox verificado.
+  Retry automático/backoff, reconnect/resume (GUB-016), provider worker (GUB-008) e
+  gateway autenticado (GUB-013) seguem fora de escopo e exigem definição própria do
+  operador. O checkout principal local estava atrasado em relação a `origin/main` e sujo
+  (`AGENTS.md` modificado e `AGENTS.mdOB` não rastreado); não foi tocado nesta frente e
+  deve ser reconciliado pelo operador antes de ser reutilizado.
+
 ### Próxima workstream exata
 
-Nenhuma Frente 9/13 está definida nos documentos versionados. Antes de implementar
-qualquer evolução posterior (`docs/39` §9: retry automático com decisão própria de
-orçamento/backoff e prova por worker real auditado; reconnect/resume e retomada de
-stdout são GUB-016), o operador deve definir objetivo, escopo, write set e critérios de
-aceite da próxima frente e confirmar a integração da pilha
-#29 → #30 → #31 → #32 → #33 (cada merge com autorização explícita para a ação exata) ou
-a base empilhada equivalente. Não introduza retry automático/backoff, reconnect/resume,
-provider worker, gateway autenticado, execução remota, consulta externa de idempotência
-ou mudança de autoridade sem essa definição. Não declare exactly-once fora do worker
-fake contratual nem GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes
-separadas. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check`, faça commit/PR e pare ao concluir essa única frente.
+A pilha #29 → #30 → #31 → #32 → #33 já está integrada à `main` (Frente 9/13), e nenhuma
+Frente 10/13 está definida nos documentos versionados. Antes de implementar qualquer
+evolução posterior (`docs/39` §9: retry automático com decisão própria de
+orçamento/backoff e prova por worker real auditado; promoção do protocolo
+`gubern.runtime.v2` a obrigatório; reconnect/resume e retomada de stdout são GUB-016), o
+operador deve definir objetivo, escopo, write set e critérios de aceite da próxima frente,
+a partir da `main` integrada (após o merge deste registro da Frente 9/13). Não introduza
+retry automático/backoff, reconnect/resume, provider worker, gateway autenticado,
+execução remota, consulta externa de idempotência ou mudança de autoridade sem essa
+definição. Não declare exactly-once fora do worker fake contratual nem GUB-005 completo.
+GUB-008, GUB-013 e GUB-016 continuam frentes separadas. Rode `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça commit/PR e pare ao
+concluir essa única frente.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -388,3 +430,8 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   set (entregou o plano de implementação por linha) e o agente principal free implementou
   e auditou os lotes restantes sequencialmente no worktree dedicado. Reavaliar esta regra
   quando a janela de 5h for restabelecida.
+- Registro da Frente 9/13: o `explore` free explícito concluiu a leitura do handoff e do
+  estado git/PRs; por ser uma frente de integração git, o agente principal executou
+  diretamente a validação local do tip, os retargets, os merges autorizados e a auditoria
+  de CI, sem delegar escritas ao `general`. Reavaliar esta regra quando a janela de 5h
+  for restabelecida.
