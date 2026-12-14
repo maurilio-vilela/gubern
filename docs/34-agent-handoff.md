@@ -89,8 +89,34 @@ Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `
 quando o registro tem métricas, como dado persistido e estimativa, sem billing manager nem
 verificação de custo. Workers de provider, gateway autenticado e dispatch
 durável seguem pendentes. `workspace validate <id>` inspeciona prontidão local sem escrita;
-software exige Git/branch/ignore e business operations não. `gubern plan --output json` imprime somente o Task Envelope persistido (fatia parcial de GUB-003); o planner completo segue pendente. O Context Bridge lê capabilities e métricas agregadas locais somente
+software exige Git/branch/ignore e business operations não. GUB-003 está implementado
+localmente: schema formal, exemplo, validador runtime e `plan show/list` descrevem o mesmo
+Task Envelope; `gubern plan --output json` continua imprimindo somente o envelope persistido.
+O planner completo (GUB-004) segue pendente. O Context Bridge lê capabilities e métricas agregadas locais somente
 com grants exatos e separados por workspace/permissão; isso não é um gateway autenticado.
+
+### Registro da frente GUB-003
+
+- Branch: `feat/gub-003-envelope-contract`; worktree:
+  `.Codex/worktrees/feat-gub-003-envelope-contract`.
+- PR: [#27](https://github.com/maurilio-vilela/gubern/pull/27). Os checks remotos do commit de
+  implementação passaram em Node.js 22, 24 e 26 e no GitGuardian antes do commit de handoff.
+  Confirme o estado atual da PR antes de integrar ou retomá-la.
+- A PR #9 (`docs/mundo-das-dunas-integration-model`) continua aberta e não foi alterada por
+  esta frente. Seus checks antigos são verdes, mas ela deve ser conferida contra o `main`
+  atual em uma workstream própria antes de qualquer merge.
+- Riscos residuais de GUB-003: envelopes locais malformados ou legados fora do contrato atual
+  falham fechados até correção manual; plano e Event Ledger continuam sem transação ACID única;
+  planner, dispatch durável, providers, gateway autenticado e control plane remoto seguem
+  pendentes.
+
+### Próxima workstream exata
+
+Frente 2: revisar a PR #9 contra o `main` atual, resolver apenas divergências documentais
+necessárias em `README.md`, `docs/11-initial-backlog.md` e
+`docs/23-mundo-das-dunas-domain-and-integration-contract.md`, executar os gates obrigatórios e
+integrar somente com checks verdes. Não alterar código de produto, contratos de runtime ou
+decisões de domínio da PR sem revisão separada.
 
 Use o backlog como fonte de seleção, não esta lista como autorização. A idempotência local de
 transições de tarefas está implementada (ADR-0025), mas a retomada geral não: GUB-005 segue
