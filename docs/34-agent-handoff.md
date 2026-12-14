@@ -310,23 +310,59 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   `validate` remoto no rollup atual; protocolo v2 sem worker real; retry automático
   continua proibido e GUB-005 permanece parcial.
 
+### Registro da Frente 8/13
+
+- Branch: `feat/gub-005-worker-effect-identity`; worktree:
+  `.Codex/worktrees/feat-gub-005-worker-effect-identity`, empilhada no tip da Frente 7
+  (`7703eab`, branch da PR #32, base empilhada equivalente confirmada). PR:
+  [#33](https://github.com/maurilio-vilela/gubern/pull/33), base
+  `docs/worker-effect-identity-design`. **Nenhum merge foi executado:** cada integração
+  da pilha (#29 → #30 → #31 → #32 → #33) exige autorização explícita do operador para a
+  ação exata; revalidar os checks de `validate` das PRs empilhadas no momento de cada merge.
+- Entrega: protocolo `gubern.runtime.v2` opt-in por perfil (`protocol_version` opcional,
+  ausente = 1, fora do `request_sha256`, comparado contra o registry), `effect_scope`
+  canônico estável por dispatch, `effect_key` validada pelo parser, journal cooperativo
+  do fake, reconciliação obrigatória como primeiro frame de retry v2 (completed nunca
+  reexecutado; failed uma vez; unknown bloqueado), sessão v4 base/retry com
+  `runtime:v4:*` incluindo evento próprio `reconciled` reparável a partir do resumo
+  persistido na sessão, e `effect_attestation` restrito a retry v4 reconciliado
+  terminado por result válido. Perfil v1 mantém o wire byte-idêntico. Decisões fixadas
+  em `docs/39` §§4–7 e registro em `docs/39` §10. Exceção mínima registrada: parsing
+  opcional de `protocol_version` em `src/sandbox-runner.ts` (sem mudança de execução
+  sandboxed) e impressão do protocolo derivado da sessão em `src/cli.ts`.
+- Matriz E1–E12 coberta em `test/runtime-effect-identity.test.ts` e no cenário E7/E3 de
+  restart real de processo CLI em `test/runtime-restart.test.ts`. Validação local:
+  `npm run check` com 145 testes (144 pass, 1 skip registrado do E12), blueprint e
+  `git diff --check` verdes. **E12 neste ambiente:** `bwrap`/`prlimit` presentes, mas
+  `probeSandboxTools` indisponível (criação de namespaces sob `RLIMIT_NPROC` falha
+  contra a contagem do kernel para o UID, invisível no `/proc` do container); o teste
+  registra o skip com o motivo, sem alegar suporte de sandbox pelo adapter. Em host com
+  probe disponível o mesmo teste executa o fake real atrás do sandbox.
+- Orquestração: leituras delegadas ao `explore` free
+  (`opencode/deepseek-v4.1-flash-free`, após falha do pool Go por limite de 5h) concluíram
+  o handoff e o mapa de código. O lote do adapter delegado ao `general`
+  (`opencode/mimo-v2.6-flash-free`) atingiu o limite de passos sem editar arquivos,
+  entregando plano preciso por linha; o agente principal implementou os lotes B/C a
+  partir dele e auditou cada diff antes de commitar. Nenhum segredo foi enviado a
+  subagentes.
+- Nenhuma mudança de Task Envelope, transições do scheduler, execução de sandbox,
+  RBAC/grants/credenciais/egress ou autoridade; nenhum provider worker, rede ou efeito
+  externo. GUB-005 permanece parcial; exatamente-once vale somente para o fake contratual.
+
 ### Próxima workstream exata
 
-Frente 8/13: implementar exclusivamente a menor fatia da ADR-0029 e de
-`docs/39-worker-effect-identity.md`, após integrar a pilha #29 → #30 → #31 na `main` (cada
-merge com autorização explícita do operador para a ação exata) ou confirmar base empilhada
-equivalente. O write set e os limites da seção 7 de `docs/39` são obrigatórios: protocolo
-v2 aditivo opt-in por perfil, sessão v4/`runtime:v4:*`, reconciliação fail-closed e prova
-com worker fake local sem rede cobrindo toda a matriz E1–E12, incluindo processo CLI
-separado e o cenário E12 de execução real pelo adapter atrás de Bubblewrap/`prlimit`.
-
-Não altere o Task Envelope, transições do scheduler, `src/sandbox-runner.ts` ou perfis de
-sandbox além do campo de versão de protocolo. Não introduza retry automático/backoff,
-reconnect/resume, provider worker, gateway autenticado, execução remota, consulta externa
-de idempotência ou mudança de autoridade. Não declare exactly-once fora do worker fake
-contratual nem GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes separadas.
-Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça
-commit/PR e pare ao concluir essa única frente.
+Nenhuma Frente 9/13 está definida nos documentos versionados. Antes de implementar
+qualquer evolução posterior (`docs/39` §9: retry automático com decisão própria de
+orçamento/backoff e prova por worker real auditado; reconnect/resume e retomada de
+stdout são GUB-016), o operador deve definir objetivo, escopo, write set e critérios de
+aceite da próxima frente e confirmar a integração da pilha
+#29 → #30 → #31 → #32 → #33 (cada merge com autorização explícita para a ação exata) ou
+a base empilhada equivalente. Não introduza retry automático/backoff, reconnect/resume,
+provider worker, gateway autenticado, execução remota, consulta externa de idempotência
+ou mudança de autoridade sem essa definição. Não declare exactly-once fora do worker
+fake contratual nem GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes
+separadas. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check`, faça commit/PR e pare ao concluir essa única frente.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -347,3 +383,8 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   e, sem fallback viável dentro do pool Go esgotado, o agente principal free executou a
   frente diretamente (leitura, desenho, gates, git/PR). Reavaliar esta regra quando a
   janela de 5h for restabelecida.
+- Registro da Frente 8/13: o `explore` free explícito concluiu leitura e mapa de código;
+  o `general` free `mimo-v2.6-flash-free` atingiu o limite de passos sem editar o write
+  set (entregou o plano de implementação por linha) e o agente principal free implementou
+  e auditou os lotes restantes sequencialmente no worktree dedicado. Reavaliar esta regra
+  quando a janela de 5h for restabelecida.
