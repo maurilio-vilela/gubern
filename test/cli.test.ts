@@ -267,6 +267,42 @@ test('plan requires risk and acceptance, then saves only a draft', async (t) => 
   assert.deepEqual(plan.acceptance_criteria, ['Search results are company-scoped']);
 });
 
+test('plan --output json prints only the persisted envelope and rejects other values', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const json = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope with JSON stdout only', '--workspace', 'firmvs', '--risk', 'L0',
+    '--accept', 'Stdout is exactly the persisted envelope', '--output', 'json',
+  ], json.io), 0);
+  const stdout = json.output().stdout;
+  const plan = JSON.parse(stdout) as { task_id: string; status: string };
+  assert.equal(plan.status, 'draft');
+  const persisted = await readFile(join(root, '.gubern', 'plans', plan.task_id + '.json'), 'utf8');
+  assert.equal(stdout, persisted);
+  assert.deepEqual(plan, JSON.parse(persisted));
+  assert.ok(!stdout.includes(root));
+  assert.ok(!stdout.includes('Plano criado'));
+  assert.ok(!stdout.includes('Arquivo:'));
+  const ledger = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  assert.ok(!ledger.includes('Envelope with JSON stdout only'));
+  assert.ok(!ledger.includes('Stdout is exactly the persisted envelope'));
+  const verify = capture(root);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0);
+  const invalid = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Rejected output value', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'x', '--output', 'text',
+  ], invalid.io), 1);
+  assert.match(invalid.output().stderr, /--output/);
+  const duplicate = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Duplicated output option', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'x',
+    '--output', 'json', '--output', 'json',
+  ], duplicate.io), 1);
+  assert.match(duplicate.output().stderr, /uma vez/);
+  assert.deepEqual(await readdir(join(root, '.gubern', 'plans')), [plan.task_id + '.json']);
+});
+
 test('plan refuses a workspace without a configured root', async (t) => {
   const root = await setup(t);
   const noRoot = capture(root, {});
