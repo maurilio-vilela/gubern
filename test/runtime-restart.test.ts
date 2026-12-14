@@ -39,7 +39,10 @@ async function git(cwd: string, args: readonly string[]): Promise<void> {
   await execFileAsync('git', [...args], { cwd, timeout: 20_000, maxBuffer: 1024 * 1024 });
 }
 
-async function setupProject(t: test.TestContext): Promise<{ root: string; taskId: string; worktree: string; env: NodeJS.ProcessEnv }> {
+async function setupProject(
+  t: test.TestContext,
+  options: { readonly protocolVersion?: 1 | 2 } = {},
+): Promise<{ root: string; taskId: string; worktree: string; env: NodeJS.ProcessEnv }> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-runtime-restart-'));
   t.after(async () => {
     await delay(750);
@@ -78,6 +81,7 @@ async function setupProject(t: test.TestContext): Promise<{ root: string; taskId
   }
   const worktree = join(root, '.gubern', 'worktrees', 'firmvs', taskId);
   await writeFile(join(worktree, 'fake-worker.py'), String.raw`
+import hashlib
 import json
 import os
 import sys
@@ -85,11 +89,6 @@ import time
 
 root = os.getcwd()
 request = json.loads(sys.stdin.read().strip())
-with open(os.path.join(root, 'effects.ndjson'), 'a', encoding='utf-8') as handle:
-    handle.write(json.dumps({'session_id': request['session_id']}) + '\n')
-with open(os.path.join(root, 'host-started'), 'w', encoding='utf-8') as handle:
-    handle.write(request['session_id'])
-time.sleep(0.4)
 result = {
     'task_id': request['task']['task_id'],
     'status': 'succeeded',
@@ -98,18 +97,69 @@ result = {
     'artifacts': [],
     'usage': {},
 }
-with open(os.path.join(root, 'worker-done'), 'w', encoding='utf-8') as handle:
-    handle.write('done')
-try:
-    sys.stdout.write(json.dumps({'type': 'result', 'result': result}) + '\n')
-    sys.stdout.flush()
-except BrokenPipeError:
-    pass
+if request.get('protocol') == 'gubern.runtime.v2':
+    scope = request['effect_scope']
+    key = hashlib.sha256((scope + ':charge').encode()).hexdigest()
+    journal_dir = os.path.join(root, '.gubern-worker')
+    os.makedirs(journal_dir, exist_ok=True)
+    journal_path = os.path.join(journal_dir, 'effect-journal.jsonl')
+    def journal(phase, attempt):
+        with open(journal_path, 'a', encoding='utf-8') as handle:
+            handle.write(json.dumps({'effect_key': key, 'attempt_id': attempt, 'phase': phase}) + '\n')
+            handle.flush()
+            os.fsync(handle.fileno())
+    if request.get('attempt_number', 1) == 1:
+        journal('started', request['session_id'])
+        with open(os.path.join(root, 'effects.ndjson'), 'a', encoding='utf-8') as handle:
+            handle.write(json.dumps({'session_id': request['session_id'], 'effect_key': key}) + '\n')
+        journal('completed', request['session_id'])
+        with open(os.path.join(root, 'host-started'), 'w', encoding='utf-8') as handle:
+            handle.write(request['session_id'])
+        time.sleep(0.4)
+        with open(os.path.join(root, 'worker-done'), 'w', encoding='utf-8') as handle:
+            handle.write('done')
+        frames = [
+            {'type': 'tool', 'name': 'charge', 'status': 'completed', 'effect_key': key},
+            {'type': 'result', 'result': result, 'effect_scope': scope, 'effect_keys': [key]},
+        ]
+    else:
+        outcomes = {}
+        with open(journal_path, encoding='utf-8') as handle:
+            for line in handle:
+                entry = json.loads(line)
+                outcomes[entry['effect_key']] = 'unknown' if entry['phase'] == 'started' else entry['phase']
+        effects = [{'effect_key': k, 'outcome': v} for k, v in sorted(outcomes.items())]
+        frames = [
+            {'type': 'reconciliation', 'effects': effects},
+            {'type': 'result', 'result': result, 'effect_scope': scope,
+             'effect_keys': [e['effect_key'] for e in effects if e['outcome'] == 'completed']},
+        ]
+    try:
+        for frame in frames:
+            sys.stdout.write(json.dumps(frame) + '\n')
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
+else:
+    with open(os.path.join(root, 'effects.ndjson'), 'a', encoding='utf-8') as handle:
+        handle.write(json.dumps({'session_id': request['session_id']}) + '\n')
+    with open(os.path.join(root, 'host-started'), 'w', encoding='utf-8') as handle:
+        handle.write(request['session_id'])
+    time.sleep(0.4)
+    with open(os.path.join(root, 'worker-done'), 'w', encoding='utf-8') as handle:
+        handle.write('done')
+    try:
+        sys.stdout.write(json.dumps({'type': 'result', 'result': result}) + '\n')
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
 `, { mode: 0o600 });
   await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
   await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), [
     'version: 1', 'profiles:', `  - id: ${PROFILE}`, '    executable: /usr/bin/python3',
-    '    args: ["/workspace/fake-worker.py"]', '    timeout_seconds: 30', '    cpu_seconds: 30',
+    '    args: ["/workspace/fake-worker.py"]',
+    ...(options.protocolVersion === 2 ? ['    protocol_version: 2'] : []),
+    '    timeout_seconds: 30', '    cpu_seconds: 30',
     '    memory_mb: 512', '    process_limit: 32', '    file_size_mb: 16',
     '    max_output_bytes: 65536', '',
   ].join('\n'), { mode: 0o600 });
@@ -302,4 +352,67 @@ test('GUB-005: retry via CLI após interrupted de processo real cria uma v3, sem
   assert.equal(runtimeEvents(await readEventLedger(join(root, '.gubern'))), 4);
   assert.equal((await readEventLedger(join(root, '.gubern')))
     .filter((record) => record.event.event_type === 'task.runtime.session.finished').length, 1);
+});
+
+test('E7/E3: restart real via CLI com perfil v2 reconcilia efeito completed sem repetir sessão/spawn/efeito', { timeout: 30_000 }, async (t) => {
+  const { root, taskId, worktree, env } = await setupProject(t, { protocolVersion: 2 });
+  const running = await startDetached(root, taskId, env);
+  t.after(async () => killController(running.child));
+  await waitForFile(join(worktree, 'host-started'));
+  await killController(running.child);
+  await running.closed;
+  await waitForFile(join(worktree, 'worker-done'));
+
+  const session = await recoveredSession(root);
+  assert.equal(session.schema_version, 4);
+  assert.equal(['starting', 'running', 'waiting'].includes(session.status), true);
+  const effectLines = async (): Promise<string[]> => (await readFile(join(worktree, 'effects.ndjson'), 'utf8')).trim().split('\n');
+  assert.equal((await effectLines()).length, 1);
+
+  const recovered = await cli(root, ['runtime', 'recover', session.session_id, '--confirm-process-stopped', 'yes'], env);
+  assert.equal(recovered.code, 0, recovered.stderr + recovered.stdout);
+  const afterRecovery = await recoveredSession(root);
+  assert.equal(afterRecovery.schema_version, 4);
+  assert.equal(afterRecovery.status, 'interrupted');
+  const v4Path = join(root, '.gubern', 'runtime-sessions', session.session_id + '.json');
+  const v4Bytes = await readFile(v4Path, 'utf8');
+
+  // Lock residual do processo morto é removido manualmente pelo operador (nunca pelo retry).
+  await rm(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock'), { force: true });
+
+  const retryArgs = [
+    'runtime', 'retry', session.session_id, '--profile', PROFILE,
+    '--confirm-process-stopped', 'yes', '--confirm-unknown-effects', 'yes',
+  ] as const;
+  const retried = await cli(root, [...retryArgs], env);
+  assert.equal(retried.code, 0, retried.stderr + retried.stdout);
+  assert.match(retried.stdout, /gubern\.runtime\.v2/);
+  const records = await listRuntimeSessionRecords(join(root, '.gubern'));
+  assert.equal(records.length, 2);
+  const retryRecord = records.find((record) => record.schema_version === 4 && record.session_id !== session.session_id);
+  assert.ok(retryRecord);
+  if (!retryRecord || retryRecord.schema_version !== 4 || !('attempt_number' in retryRecord)) {
+    throw new Error('esperado retry v4 via CLI');
+  }
+  assert.equal(retryRecord.status, 'succeeded');
+  assert.equal(retryRecord.attempt_number, 2);
+  assert.equal(retryRecord.effect_attestation, 'contract worker');
+  assert.equal(retryRecord.reconciliation_summary?.completed_count, 1);
+  assert.equal(retryRecord.reconciliation_summary?.unknown_count, 0);
+  assert.equal(await readFile(v4Path, 'utf8'), v4Bytes);
+  assert.equal((await effectLines()).length, 1);
+  const journal = await readFile(join(worktree, '.gubern-worker', 'effect-journal.jsonl'), 'utf8');
+  assert.match(journal, /"phase": "started"/);
+  assert.match(journal, /"phase": "completed"/);
+  const ledger = await readEventLedger(join(root, '.gubern'));
+  assert.equal(ledger.filter((record) => record.event.idempotency_key === 'runtime:v4:reconciled:' + retryRecord.session_id).length, 1);
+  assert.equal(ledger.filter((record) => record.event.event_type === 'task.runtime.session.reconciled').length, 1);
+  assert.equal(ledger.filter((record) => record.event.event_type === 'task.runtime.session.finished').length, 1);
+
+  const replayedRetry = await cli(root, [...retryArgs], env);
+  assert.equal(replayedRetry.code, 0, replayedRetry.stderr + replayedRetry.stdout);
+  assert.equal((await listRuntimeSessionRecords(join(root, '.gubern'))).length, 2);
+  assert.equal((await effectLines()).length, 1);
+  assert.equal((await readEventLedger(join(root, '.gubern')))
+    .filter((record) => record.event.event_type === 'task.runtime.session.reconciled').length, 1);
 });
