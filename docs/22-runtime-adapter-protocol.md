@@ -82,7 +82,10 @@ perfil, comando, limites e `/workspace`. A leitura continua aceitando v1 sem reg
 `runtime run` reutiliza a sessão v2 e repara eventos sem novo probe/spawn; uma sessão não final exige
 reconciliação explícita. O evento `started` é persistido antes do host. O contrato está em
 `contracts/runtime-session.schema.json` e a recuperação/fencing estão detalhados em
-[`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md).
+[`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md). A política de
+nova tentativa explícita após `interrupted` está desenhada — ainda não implementada — na ADR-0028 e
+em [`docs/38`](38-runtime-retry-after-interrupted.md); o protocolo NDJSON não expõe identidade de
+dispatch/tentativa nem chave de idempotência de efeitos ao worker.
 
 `gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
 de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre
