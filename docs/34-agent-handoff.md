@@ -88,7 +88,9 @@ Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `
 `review history`) são somente leitura; `runtime list` também exibe o uso reportado pelo worker
 quando o registro tem métricas, como dado persistido e estimativa, sem billing manager nem
 verificação de custo. Workers de provider, gateway autenticado e dispatch
-durável seguem pendentes. `workspace validate <id>` inspeciona prontidão local sem escrita;
+durável seguem pendentes. A ADR-0027 e `docs/37-durable-local-dispatch-recovery.md` já fecham o
+desenho e a Definition of Ready da primeira fatia de recuperação local, mas sua implementação
+continua pendente. `workspace validate <id>` inspeciona prontidão local sem escrita;
 software exige Git/branch/ignore e business operations não. GUB-003 está implementado
 localmente: schema formal, exemplo, validador runtime e `plan show/list` descrevem o mesmo
 Task Envelope; `gubern plan --output json` continua imprimindo somente o envelope persistido.
@@ -129,16 +131,39 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
 - Nenhuma outra PR aberta foi alterada. Não houve mudança de autorização, isolamento,
   credenciais, dados de clientes ou efeitos externos de negócio.
 
+### Registro da Frente 3/13
+
+- Branch: `feat/gub-005-durable-dispatch-recovery`; worktree:
+  `.Codex/worktrees/feat-gub-005-durable-dispatch-recovery`.
+- PR: [#28](https://github.com/maurilio-vilela/gubern/pull/28). O commit de desenho `e01e36d`
+  passou por typecheck, build, 104/104 testes, validação do blueprint e `git diff --check`.
+  Confirme os checks remotos do HEAD final desta PR antes de integrá-la.
+- A entrega é exclusivamente documental: ADR-0027 e `docs/37-durable-local-dispatch-recovery.md`
+  fecham o desenho e a Definition of Ready da menor fatia de recuperação local. A matriz R1–R12
+  exige restart real, replay, idempotência, recuperação explícita para `interrupted`, fencing,
+  reparo do ledger e prova de ausência de novos dispatches/efeitos.
+- Duas revisões independentes somente leitura foram incorporadas: evento `started` antes do host,
+  lock de mutação por sessão, `limits` persistidos, autoridade do registro sobre memória/eventos e
+  namespace `runtime:v2:*` para não alterar replays históricos da ADR-0025.
+- Nenhum código de produção, Task Envelope, protocolo NDJSON, lifecycle, sandbox, lock ou Event
+  Ledger foi alterado. Não houve provider worker, rede, credenciais, grants, efeitos externos,
+  mudança de autorização ou impacto multi-workspace. Nenhum runtime/provider GUBERN foi executado;
+  custo dos modelos do ambiente de desenvolvimento não é instrumentado.
+- Riscos residuais: locks residuais e corrupção externa do ledger exigem ação manual; sessões v1
+  não finais não recebem migração automática; terminais v1 não deduplicam uma nova chamada v2
+  explícita. GUB-005 permanece parcial; retry/reconnect após `interrupted` não pertencem à fatia.
+
 ### Próxima workstream exata
 
-Frente 3: revisar GUB-005 (retomada durable de dispatch/workers), a ADR-0025 e os contratos de
-lifecycle/runtime; fechar o desenho e a Definition of Ready antes de implementar a menor fatia
-que comprove recuperação consistente após restart. O aceite deve incluir testes de reinício e
-replay, idempotência, recuperação de estado interrompido e falha fechada sem duplicar dispatch
-ou efeitos. GUB-003 está entregue como dependência de envelope; dispatch durável não autoriza
-worker de provider, gateway autenticado ou control plane remoto. GUB-008, GUB-013 e GUB-016
-permanecem frentes separadas e exigem suas próprias revisões de autenticação, autoridade e egress.
+Frente 4/13: implementar exclusivamente a menor fatia definida pela ADR-0027 e por
+`docs/37-durable-local-dispatch-recovery.md`, após confirmar o estado da PR #28 e usar seu conteúdo
+integrado como base. O write set e os limites da seção 7 desse documento são obrigatórios. O aceite
+exige toda a matriz R1–R12, incluindo processo CLI separado, worker fake local sem rede, restart
+real, replay sem nova sessão/spawn/efeito, recuperação com `--confirm-process-stopped yes`, fencing
+de finalização tardia, reparo de eventos e compatibilidade com ADR-0025/chaves históricas.
 
-Use o backlog como fonte de seleção, não esta lista como autorização. Não introduza execução
-remota, integração ou mudança de lifecycle antes de revisar as ADRs e os limites de autoridade
-aplicáveis.
+Não altere o Task Envelope, o protocolo NDJSON, transições de tarefa, sandbox ou perfis de runner.
+Não introduza retry, reconnect, provider worker, gateway autenticado, execução remota ou mudança de
+autoridade. GUB-008, GUB-013 e GUB-016 permanecem frentes separadas. Rode `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça commit/PR e pare ao concluir essa
+única frente.
