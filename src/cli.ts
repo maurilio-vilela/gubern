@@ -1713,7 +1713,8 @@ async function runtimeCommand(
     });
     io.stdout((handle.replayed ? 'Replay de Runtime Session: ' : 'Nova tentativa de Runtime Session: ')
       + handle.session_id + ' | sessão anterior: ' + previousSessionId + '\n');
-    io.stdout('Protocolo: gubern.runtime.v1 | perfil: ' + prepared.profile.id + '\n');
+    const retryRecord = await adapter.status(handle);
+    io.stdout('Protocolo: gubern.runtime.v' + (retryRecord.schema_version === 4 ? 2 : 1) + ' | perfil: ' + prepared.profile.id + '\n');
 
     const replayedRecord = handle.replayed ? await adapter.status(handle) : undefined;
     if (replayedRecord && !isRuntimeSessionTerminal(replayedRecord)) {
@@ -1762,7 +1763,8 @@ async function runtimeCommand(
       plan_revision: prepared.planRevision,
     });
     io.stdout((handle.replayed ? 'Replay de Runtime Session: ' : 'Runtime Session: ') + handle.session_id + ' | tarefa: ' + taskId + '\n');
-    io.stdout('Protocolo: gubern.runtime.v1 | perfil: ' + prepared.profile.id + '\n');
+    const runRecord = await adapter.status(handle);
+    io.stdout('Protocolo: gubern.runtime.v' + (runRecord.schema_version === 4 ? 2 : 1) + ' | perfil: ' + prepared.profile.id + '\n');
 
     const replayedRecord = handle.replayed ? await adapter.status(handle) : undefined;
     if (replayedRecord && !isRuntimeSessionTerminal(replayedRecord)) {

@@ -31,6 +31,8 @@ export interface RunnerProfile {
   readonly id: string;
   readonly executable: string;
   readonly args: readonly string[];
+  /** Opt-in de protocolo NDJSON do runtime (ADR-0029); ausente significa a versão 1. */
+  readonly protocol_version?: 1 | 2;
   readonly timeout_seconds: number;
   readonly cpu_seconds: number;
   readonly memory_mb: number;
@@ -118,8 +120,13 @@ export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
       'id', 'executable', 'args', 'timeout_seconds', 'cpu_seconds', 'memory_mb',
       'process_limit', 'file_size_mb', 'max_output_bytes',
     ]);
-    if (Object.keys(item).some((key) => !allowed.has(key)) || Object.keys(item).length !== allowed.size) {
+    const optional = new Set(['protocol_version']);
+    if (Object.keys(item).some((key) => !allowed.has(key) && !optional.has(key))
+      || [...allowed].some((key) => !Object.hasOwn(item, key))) {
       throw new Error('Perfil runner ' + index + ' contém campos ausentes ou não reconhecidos.');
+    }
+    if (item.protocol_version !== undefined && item.protocol_version !== 1 && item.protocol_version !== 2) {
+      throw new Error('Versão de protocolo inválida no perfil runner ' + index + '.');
     }
     if (!validateProfileId(item.id) || ids.has(item.id)) throw new Error('ID de perfil runner inválido ou duplicado.');
     ids.add(item.id);
@@ -154,6 +161,7 @@ export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
       id: item.id,
       executable: item.executable,
       args: [...args],
+      ...(item.protocol_version !== undefined ? { protocol_version: item.protocol_version as 1 | 2 } : {}),
       timeout_seconds: item.timeout_seconds,
       cpu_seconds: item.cpu_seconds,
       memory_mb: item.memory_mb,

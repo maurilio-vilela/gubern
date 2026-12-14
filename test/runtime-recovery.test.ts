@@ -649,7 +649,10 @@ test('R12: vetores fixos, limites estritos e leitura v1/v2 não alteram NDJSON o
   await assert.rejects(readRuntimeSessionRecord(root, handle.session_id), /Recuperação inválida/);
   const protocolSchema = await readFile(join(process.cwd(), 'contracts/runtime-protocol.schema.json'), 'utf8');
   const taskSchema = await readFile(join(process.cwd(), 'contracts/task-envelope.schema.json'), 'utf8');
-  assert.equal(protocolSchema.includes('dispatch_id'), false);
+  // Frente 8: dispatch_id existe somente no ramo aditivo gubern.runtime.v2 do schema;
+  // o ramo v1 permanece sem dispatch_id/request_sha256 (wire inalterado para perfis v1).
+  assert.equal(protocolSchema.includes('"const": "gubern.runtime.v2"'), true);
+  assert.equal(protocolSchema.includes('dispatch_id'), true);
   assert.equal(protocolSchema.includes('request_sha256'), false);
   assert.equal(taskSchema.includes('dispatch_id'), false);
   assert.equal(taskSchema.includes('interrupted'), false);

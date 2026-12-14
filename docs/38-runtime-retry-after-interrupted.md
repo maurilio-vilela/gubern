@@ -309,3 +309,8 @@ implicitamente pela Frente 6.
   blueprint e `git diff --check` verdes.
 - GUB-005 permanece parcial: efeitos de worker arbitrário continuam sem exactly-once; a garantia
   é somente singularidade do dispatch de controle por retry explícito.
+- Atualização pela Frente 8/13 (`docs/39` seção 10): o contrato de identidade durable de
+  efeitos do worker (protocolo v2 opt-in, sessão v4, reconciliação fail-closed) foi
+  implementado somente para perfis v2 com worker contratual provado pelo fake local.
+  Para perfis v1 e workers não contratuais, o limite honesto desta seção 8 e da seção 12
+  permanece integralmente vigente; retry automático continua proibido.
