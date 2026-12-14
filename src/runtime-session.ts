@@ -82,7 +82,23 @@ export interface RuntimeSessionRecordV2 extends RuntimeSessionRecordBase {
   readonly recovery_reason?: 'operator_confirmed_process_stopped';
 }
 
-export type RuntimeSessionRecord = RuntimeSessionRecordV1 | RuntimeSessionRecordV2;
+export interface RuntimeSessionRecordV3 extends RuntimeSessionRecordBase {
+  readonly schema_version: 3;
+  readonly dispatch_id: string;
+  readonly request_sha256: string;
+  readonly limits: RuntimeSessionLimits;
+  readonly status: RuntimeSessionStatus;
+  readonly recovered_at?: string;
+  readonly recovery_reason?: 'operator_confirmed_process_stopped';
+  readonly attempt_id: string;
+  readonly attempt_number: number;
+  readonly retry_of_session_id: string;
+}
+
+export type RuntimeSessionRecord = RuntimeSessionRecordV1 | RuntimeSessionRecordV2 | RuntimeSessionRecordV3;
+
+/** Sessões duráveis v2/v3: mesmas invariantes de dispatch, fencing e recuperação (ADR-0027/0028). */
+export type DurableRuntimeSessionRecord = RuntimeSessionRecordV2 | RuntimeSessionRecordV3;
 
 export interface RuntimeDispatchIdentity {
   readonly dispatch_id: string;
@@ -164,6 +180,23 @@ export function createRuntimeDispatchIdentity(input: {
   };
 }
 
+export function createRuntimeAttemptId(input: {
+  readonly dispatch_id: string;
+  readonly retry_of_session_id: string;
+  readonly request_sha256: string;
+}): string {
+  return sha256({
+    domain: 'gubern.runtime.attempt.v1',
+    dispatch_id: input.dispatch_id,
+    retry_of_session_id: input.retry_of_session_id,
+    request_sha256: input.request_sha256,
+  });
+}
+
+export function runtimeAttemptNumber(record: DurableRuntimeSessionRecord): number {
+  return record.schema_version === 3 ? record.attempt_number : 1;
+}
+
 export function isRuntimeSessionTerminal(record: RuntimeSessionRecord): boolean {
   return !NONTERMINAL_STATUSES.has(record.status);
 }
@@ -172,7 +205,7 @@ function parseLimits(value: unknown): RuntimeSessionLimits {
   const keys = ['timeout_seconds', 'cpu_seconds', 'memory_mb', 'process_limit', 'file_size_mb', 'max_output_bytes'];
   if (!isRecord(value) || Object.keys(value).length !== keys.length
     || Object.keys(value).some((key) => !keys.includes(key))) {
-    throw new Error('Limites inválidos no Runtime Session v2.');
+    throw new Error('Limites inválidos no Runtime Session v2/v3.');
   }
   const integerBetween = (candidate: unknown, minimum: number, maximum: number): candidate is number =>
     typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= minimum && candidate <= maximum;
@@ -182,7 +215,7 @@ function parseLimits(value: unknown): RuntimeSessionLimits {
     || !integerBetween(value.process_limit, 1, 256)
     || !integerBetween(value.file_size_mb, 1, 1024)
     || !integerBetween(value.max_output_bytes, 1024, 1024 * 1024)) {
-    throw new Error('Limites inválidos no Runtime Session v2.');
+    throw new Error('Limites inválidos no Runtime Session v2/v3.');
   }
   return {
     timeout_seconds: value.timeout_seconds,
@@ -202,9 +235,11 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
     'currency', 'runtime_seconds',
   ];
   const v2Keys = ['dispatch_id', 'request_sha256', 'limits', 'recovered_at', 'recovery_reason'];
-  if (!isRecord(value) || (value.schema_version !== 1 && value.schema_version !== 2)
-    || Object.keys(value).some((key) => ![...commonKeys, ...v2Keys].includes(key))
-    || (value.schema_version === 1 && v2Keys.some((key) => Object.hasOwn(value, key)))
+  const v3Keys = ['attempt_id', 'attempt_number', 'retry_of_session_id'];
+  if (!isRecord(value) || (value.schema_version !== 1 && value.schema_version !== 2 && value.schema_version !== 3)
+    || Object.keys(value).some((key) => ![...commonKeys, ...v2Keys, ...v3Keys].includes(key))
+    || (value.schema_version === 1 && [...v2Keys, ...v3Keys].some((key) => Object.hasOwn(value, key)))
+    || (value.schema_version === 2 && v3Keys.some((key) => Object.hasOwn(value, key)))
     || value.protocol !== GUBERN_RUNTIME_PROTOCOL
     || value.session_id !== sessionId || !SESSION_ID_PATTERN.test(sessionId)
     || !TASK_ID_PATTERN.test(String(value.task_id))
@@ -218,10 +253,17 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
     || !validTimestamp(value.started_at)) {
     throw new Error('Registro de Runtime Session inválido.');
   }
-  if (value.schema_version === 2
+  if ((value.schema_version === 2 || value.schema_version === 3)
     && (typeof value.dispatch_id !== 'string' || !SHA256_PATTERN.test(value.dispatch_id)
       || typeof value.request_sha256 !== 'string' || !SHA256_PATTERN.test(value.request_sha256))) {
-    throw new Error('Identidade de dispatch inválida no Runtime Session v2.');
+    throw new Error('Identidade de dispatch inválida no Runtime Session v2/v3.');
+  }
+  if (value.schema_version === 3
+    && (typeof value.attempt_id !== 'string' || !SHA256_PATTERN.test(value.attempt_id)
+      || !Number.isSafeInteger(value.attempt_number) || (value.attempt_number as number) < 2
+      || typeof value.retry_of_session_id !== 'string' || !SESSION_ID_PATTERN.test(value.retry_of_session_id)
+      || value.retry_of_session_id === value.session_id)) {
+    throw new Error('Identidade de tentativa inválida no Runtime Session v3.');
   }
   if (value.finished_at !== undefined && !validTimestamp(value.finished_at)) {
     throw new Error('Timestamp final inválido no Runtime Session.');
@@ -256,7 +298,7 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
     throw new Error('currency inválida no Runtime Session.');
   }
 
-  if (value.schema_version === 2) {
+  if (value.schema_version === 2 || value.schema_version === 3) {
     parseLimits(value.limits);
     const interrupted = value.status === 'interrupted';
     const nonterminal = NONTERMINAL_STATUSES.has(value.status);
@@ -265,20 +307,20 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
         || value.recovery_reason !== 'operator_confirmed_process_stopped'
         || value.finished_at !== undefined || value.duration_ms !== undefined || value.exit_code !== undefined
         || value.runner_status !== undefined || value.result_status !== undefined) {
-        throw new Error('Recuperação inválida ou contraditória no Runtime Session v2.');
+        throw new Error('Recuperação inválida ou contraditória no Runtime Session v2/v3.');
       }
     } else if (value.recovered_at !== undefined || value.recovery_reason !== undefined) {
       throw new Error('Metadados de recuperação fora de uma sessão interrupted.');
     }
     if (nonterminal && (value.finished_at !== undefined || value.duration_ms !== undefined || value.exit_code !== undefined
       || value.runner_status !== undefined || value.result_status !== undefined)) {
-      throw new Error('Sessão v2 não final contém campos terminais.');
+      throw new Error('Sessão v2/v3 não final contém campos terminais.');
     }
     if (!nonterminal && !interrupted
       && (!validTimestamp(value.finished_at) || !Number.isSafeInteger(value.duration_ms)
         || (value.exit_code !== null && !Number.isSafeInteger(value.exit_code))
         || value.runner_status === undefined)) {
-      throw new Error('Sessão v2 terminal conhecida está incompleta.');
+      throw new Error('Sessão v2/v3 terminal conhecida está incompleta.');
     }
   }
   return value as unknown as RuntimeSessionRecord;
@@ -329,6 +371,63 @@ export async function listRuntimeSessionRecords(stateDirectory: string): Promise
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
+/**
+ * Resolve e valida a cadeia de tentativas de um dispatch (ADR-0028, docs/38 seção 4.2).
+ * Retorna os elos em ordem (v2 tentativa 1 primeiro) quando há ao menos uma sessão
+ * v2/v3 com o dispatch; qualquer linhagem ilegítima falha fechada.
+ */
+export function resolveRuntimeAttemptChain(
+  records: readonly RuntimeSessionRecord[],
+  dispatchId: string,
+): readonly DurableRuntimeSessionRecord[] | undefined {
+  const matches = records.filter(
+    (record): record is DurableRuntimeSessionRecord => record.schema_version !== 1 && record.dispatch_id === dispatchId,
+  );
+  if (matches.length === 0) return undefined;
+  const invalid = (): never => {
+    throw new Error('Cadeia de tentativas de Runtime Session inválida para este dispatch; nenhuma nova sessão foi criada.');
+  };
+  const bases = matches.filter((record) => record.schema_version === 2);
+  if (bases.length !== 1) invalid();
+  const base = bases[0]!;
+  const attempts = matches.filter((record) => record.schema_version === 3);
+  const byRetryOf = new Map<string, RuntimeSessionRecordV3>();
+  const attemptNumbers = new Set<number>();
+  const attemptIds = new Set<string>();
+  for (const attempt of attempts) {
+    if (attempt.request_sha256 !== base.request_sha256 || attempt.task_id !== base.task_id
+      || attempt.workspace_id !== base.workspace_id || byRetryOf.has(attempt.retry_of_session_id)
+      || attemptNumbers.has(attempt.attempt_number) || attemptIds.has(attempt.attempt_id)
+      || attempt.attempt_id !== createRuntimeAttemptId({
+        dispatch_id: attempt.dispatch_id,
+        retry_of_session_id: attempt.retry_of_session_id,
+        request_sha256: attempt.request_sha256,
+      })) {
+      invalid();
+    }
+    byRetryOf.set(attempt.retry_of_session_id, attempt);
+    attemptNumbers.add(attempt.attempt_number);
+    attemptIds.add(attempt.attempt_id);
+  }
+  const chain: DurableRuntimeSessionRecord[] = [base];
+  const visited = new Set<string>([base.session_id]);
+  let current: DurableRuntimeSessionRecord = base;
+  for (;;) {
+    const next = byRetryOf.get(current.session_id);
+    if (!next) break;
+    if (current.status !== 'interrupted' || visited.has(next.session_id)
+      || next.attempt_number !== runtimeAttemptNumber(current) + 1
+      || Date.parse(next.started_at) < Date.parse(current.started_at)) {
+      invalid();
+    }
+    chain.push(next);
+    visited.add(next.session_id);
+    current = next;
+  }
+  if (chain.length !== matches.length) invalid();
+  return chain;
+}
+
 export async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
   sessionRecordFromUnknown(JSON.parse(JSON.stringify(record)) as unknown, record.session_id);
   const root = await realpath(stateDirectory);
@@ -358,12 +457,21 @@ export async function saveRuntimeSessionRecord(stateDirectory: string, record: R
   }
 }
 
-function startedEvent(record: RuntimeSessionRecordV2): Parameters<typeof appendLedgerEvent>[1] {
+function attemptPayload(record: DurableRuntimeSessionRecord): Record<string, LedgerPayloadValue> {
+  if (record.schema_version !== 3) return {};
+  return {
+    attempt_id: record.attempt_id,
+    attempt_number: record.attempt_number,
+    retry_of_session_id: record.retry_of_session_id,
+  };
+}
+
+function startedEvent(record: DurableRuntimeSessionRecord): Parameters<typeof appendLedgerEvent>[1] {
   return {
     event_type: 'task.runtime.session.started',
     workspace_id: record.workspace_id,
     correlation_id: record.task_id,
-    idempotency_key: 'runtime:v2:start:' + record.session_id,
+    idempotency_key: 'runtime:v' + record.schema_version + ':start:' + record.session_id,
     occurred_at: record.started_at,
     payload: {
       session_id: record.session_id,
@@ -373,11 +481,12 @@ function startedEvent(record: RuntimeSessionRecordV2): Parameters<typeof appendL
       protocol_version: 1,
       command_sha256: record.command_sha256,
       timeout_seconds: record.limits.timeout_seconds,
+      ...attemptPayload(record),
     },
   };
 }
 
-function finishedEvent(record: RuntimeSessionRecordV2): Parameters<typeof appendLedgerEvent>[1] {
+function finishedEvent(record: DurableRuntimeSessionRecord): Parameters<typeof appendLedgerEvent>[1] {
   if (record.status === 'interrupted' || !isRuntimeSessionTerminal(record) || !record.finished_at) {
     throw new Error('Sessão não possui um término conhecido para auditar.');
   }
@@ -396,17 +505,18 @@ function finishedEvent(record: RuntimeSessionRecordV2): Parameters<typeof append
   if (record.output_tokens !== undefined) payload.output_units = record.output_tokens;
   if (record.estimated_cost !== undefined) payload.estimated_cost = record.estimated_cost;
   if (record.currency !== undefined) payload.currency = record.currency;
+  Object.assign(payload, attemptPayload(record));
   return {
     event_type: 'task.runtime.session.finished',
     workspace_id: record.workspace_id,
     correlation_id: record.task_id,
-    idempotency_key: 'runtime:v2:finish:' + record.session_id,
+    idempotency_key: 'runtime:v' + record.schema_version + ':finish:' + record.session_id,
     occurred_at: record.finished_at,
     payload,
   };
 }
 
-function recoveredEvent(record: RuntimeSessionRecordV2): Parameters<typeof appendLedgerEvent>[1] {
+function recoveredEvent(record: DurableRuntimeSessionRecord): Parameters<typeof appendLedgerEvent>[1] {
   if (record.status !== 'interrupted' || !record.recovered_at || !record.recovery_reason) {
     throw new Error('Sessão não possui uma recuperação válida para auditar.');
   }
@@ -414,7 +524,7 @@ function recoveredEvent(record: RuntimeSessionRecordV2): Parameters<typeof appen
     event_type: 'task.runtime.session.recovered',
     workspace_id: record.workspace_id,
     correlation_id: record.task_id,
-    idempotency_key: 'runtime:v2:recover:' + record.session_id,
+    idempotency_key: 'runtime:v' + record.schema_version + ':recover:' + record.session_id,
     occurred_at: record.recovered_at,
     payload: {
       session_id: record.session_id,
@@ -423,24 +533,25 @@ function recoveredEvent(record: RuntimeSessionRecordV2): Parameters<typeof appen
       profile_id: record.profile_id,
       runtime_status: record.status,
       recovery_reason: record.recovery_reason,
+      ...attemptPayload(record),
     },
   };
 }
 
-export async function appendRuntimeSessionStarted(stateDirectory: string, record: RuntimeSessionRecordV2): Promise<void> {
+export async function appendRuntimeSessionStarted(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
   await appendLedgerEvent(stateDirectory, startedEvent(record));
 }
 
-export async function appendRuntimeSessionFinished(stateDirectory: string, record: RuntimeSessionRecordV2): Promise<void> {
+export async function appendRuntimeSessionFinished(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
   await appendLedgerEvent(stateDirectory, finishedEvent(record));
 }
 
-export async function appendRuntimeSessionRecovered(stateDirectory: string, record: RuntimeSessionRecordV2): Promise<void> {
+export async function appendRuntimeSessionRecovered(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
   await appendLedgerEvent(stateDirectory, recoveredEvent(record));
 }
 
 export async function auditRuntimeSessionReplay(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
-  if (record.schema_version !== 2) return;
+  if (record.schema_version === 1) return;
   await appendRuntimeSessionStarted(stateDirectory, record);
   if (record.status === 'interrupted') await appendRuntimeSessionRecovered(stateDirectory, record);
   else if (isRuntimeSessionTerminal(record)) await appendRuntimeSessionFinished(stateDirectory, record);
@@ -481,9 +592,37 @@ async function readMutationLock(path: string): Promise<RuntimeSessionMutationLoc
   return parseMutationLock(value);
 }
 
+/** Existência somente leitura do lock de mutação de uma sessão (docs/38 seção 5.2 passo 5). */
+export async function runtimeSessionMutationLockExists(stateDirectory: string, sessionId: string): Promise<boolean> {
+  if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error('Session ID inválido.');
+  const root = await realpath(stateDirectory);
+  const directory = join(root, 'runtime-locks');
+  let info;
+  try { info = await lstat(directory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório de locks Runtime Session inválido ou com permissões amplas.');
+  }
+  const canonical = await realpath(directory);
+  if (canonical !== directory) throw new Error('Diretório de locks Runtime Session resolve para outro caminho.');
+  let lock: RuntimeSessionMutationLock;
+  try { lock = await readMutationLock(join(canonical, sessionId + '.lock')); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  if (lock.session_id !== sessionId) {
+    throw new Error('Lock de mutação Runtime Session inválido para esta sessão.');
+  }
+  return true;
+}
+
 export async function acquireRuntimeSessionMutationLock(
   stateDirectory: string,
-  record: RuntimeSessionRecordV2,
+  record: DurableRuntimeSessionRecord,
   operation: 'finish' | 'recover',
 ): Promise<() => Promise<void>> {
   const root = await realpath(stateDirectory);
@@ -538,7 +677,7 @@ export async function acquireRuntimeSessionMutationLock(
   };
 }
 
-function sameV2Identity(left: RuntimeSessionRecordV2, right: RuntimeSessionRecordV2): boolean {
+function sameDurableIdentity(left: DurableRuntimeSessionRecord, right: DurableRuntimeSessionRecord): boolean {
   return left.session_id === right.session_id && left.dispatch_id === right.dispatch_id
     && left.request_sha256 === right.request_sha256 && left.task_id === right.task_id
     && left.workspace_id === right.workspace_id;
@@ -548,19 +687,19 @@ export async function recoverRuntimeSession(
   stateDirectory: string,
   sessionId: string,
   confirmation: string | undefined,
-): Promise<RuntimeSessionRecordV2> {
+): Promise<DurableRuntimeSessionRecord> {
   if (confirmation !== 'yes') {
     throw new Error('Recuperação exige --confirm-process-stopped yes após confirmar que o processo anterior terminou.');
   }
   const initial = await readRuntimeSessionRecord(stateDirectory, sessionId);
-  if (initial.schema_version !== 2) throw new Error('Somente Runtime Sessions v2 podem ser recuperadas por este comando.');
+  if (initial.schema_version === 1) throw new Error('Somente Runtime Sessions v2/v3 podem ser recuperadas por este comando.');
   if (isRuntimeSessionTerminal(initial) && initial.status !== 'interrupted') {
     throw new Error('Runtime Session já possui terminal conhecido: ' + initial.status + '.');
   }
   const release = await acquireRuntimeSessionMutationLock(stateDirectory, initial, 'recover');
   try {
     let current = await readRuntimeSessionRecord(stateDirectory, sessionId);
-    if (current.schema_version !== 2 || !sameV2Identity(initial, current)) {
+    if (current.schema_version === 1 || !sameDurableIdentity(initial, current)) {
       throw new Error('Runtime Session mudou de identidade durante a recuperação.');
     }
     if (current.status !== 'interrupted') {
@@ -576,17 +715,17 @@ export async function recoverRuntimeSession(
         result_status: _resultStatus,
         ...preserved
       } = current;
-      const recovered: RuntimeSessionRecordV2 = {
+      const recovered = {
         ...preserved,
-        status: 'interrupted',
+        status: 'interrupted' as const,
         recovered_at: new Date().toISOString(),
-        recovery_reason: 'operator_confirmed_process_stopped',
-      };
+        recovery_reason: 'operator_confirmed_process_stopped' as const,
+      } as DurableRuntimeSessionRecord;
       try { await saveRuntimeSessionRecord(stateDirectory, recovered); }
       catch (error) {
         const reread = await readRuntimeSessionRecord(stateDirectory, sessionId).catch(() => undefined);
-        if (!reread || reread.schema_version !== 2 || reread.status !== 'interrupted'
-          || !sameV2Identity(current, reread)) {
+        if (!reread || reread.schema_version === 1 || reread.status !== 'interrupted'
+          || !sameDurableIdentity(current, reread)) {
           throw new Error('Persistência da recuperação incerta; nenhum evento terminal foi emitido: '
             + (error instanceof Error ? error.message : String(error)));
         }
@@ -594,7 +733,7 @@ export async function recoverRuntimeSession(
       }
       if (current.status !== 'interrupted') {
         const reread = await readRuntimeSessionRecord(stateDirectory, sessionId);
-        if (reread.schema_version !== 2 || !sameV2Identity(current, reread) || reread.status !== 'interrupted') {
+        if (reread.schema_version === 1 || !sameDurableIdentity(current, reread) || reread.status !== 'interrupted') {
           throw new Error('A recuperação não foi confirmada pelo registro persistido; nenhum evento terminal foi emitido.');
         }
         current = reread;

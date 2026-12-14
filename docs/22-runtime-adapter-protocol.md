@@ -61,6 +61,7 @@ argumentos do perfil.
 gubern runtime run <task-id> --profile local-agent-bridge
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
+gubern runtime retry <session-id> --profile local-agent-bridge --confirm-process-stopped yes --confirm-unknown-effects yes
 ```
 
 A tarefa precisa estar `queued`, elegível no DAG e possuir worktree gerenciado. A CLI
@@ -83,9 +84,11 @@ perfil, comando, limites e `/workspace`. A leitura continua aceitando v1 sem reg
 reconciliação explícita. O evento `started` é persistido antes do host. O contrato está em
 `contracts/runtime-session.schema.json` e a recuperação/fencing estão detalhados em
 [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md). A política de
-nova tentativa explícita após `interrupted` está desenhada — ainda não implementada — na ADR-0028 e
-em [`docs/38`](38-runtime-retry-after-interrupted.md); o protocolo NDJSON não expõe identidade de
-dispatch/tentativa nem chave de idempotência de efeitos ao worker.
+nova tentativa explícita após `interrupted` está implementada na ADR-0028 e em
+[`docs/38`](38-runtime-retry-after-interrupted.md): `runtime retry` singular com duas
+confirmações literais cria uma sessão v3 da cadeia; `runtime run` apenas relata a tentativa
+mais recente. O protocolo NDJSON não expõe identidade de dispatch/tentativa nem chave de
+idempotência de efeitos ao worker — por isso efeitos continuam sem exactly-once.
 
 `gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
 de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre
@@ -154,15 +157,18 @@ zero sem evento `result` como sucesso.
 
 Estados da sessão: `starting`, `running`, `waiting`, `succeeded`, `failed`, `blocked`,
 `needs_approval`, `cancelled`, `timed_out`, `output_limit`, `spawn_error`, `protocol_error` e,
-somente em v2, `interrupted`. Este último é terminal para a sessão, não para a tarefa, e não possui
+somente em v2/v3, `interrupted`. Este último é terminal para a sessão, não para a tarefa, e não possui
 `finished_at` nem resultado inventado.
 
 O Event Ledger registra `task.runtime.session.started`, `task.runtime.session.finished` e
 `task.runtime.session.recovered`, com session/dispatch IDs, profile ID, hash do comando/request,
-status, timestamps e metadados allowlisted. As chaves `runtime:v2:*` protegem também ocorrência,
-ator e correlação contra replay divergente; chaves históricas conservam o comportamento anterior.
+status, timestamps e metadados allowlisted. As chaves `runtime:v2:*`/`runtime:v3:*` (pelo
+`schema_version` da sessão) protegem também ocorrência, ator e correlação contra replay
+divergente; as v3 acrescem `attempt_id`, `attempt_number` e `retry_of_session_id` ao payload.
+Chaves históricas conservam o comportamento anterior.
 O registro de sessão local usa permissão `0600`. `runtime recover` exige a confirmação literal do
-operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock de execução.
+operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock de execução;
+`runtime retry` exige as duas confirmações literais próprias e também não remove locks.
 
 ## O que continua pendente
 
@@ -171,10 +177,11 @@ operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock
 - Connector Manager, vault, grants, egress proxy/allowlist, credenciais de serviço e budget
   real por provider.
 - Worker/daemon durável capaz de reconectar a sessões após reinício do processo CLI.
-- Retry/reconnect e retomada de stdout/efeitos após `interrupted`. A primeira fatia de identidade
-  v2, replay, reconciliação explícita e fencing está implementada conforme ADR-0027 e
-  [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md), mas não
-  prova exactly-once dos efeitos de um worker arbitrário nem conclui GUB-005.
+- Reconnect/resume e retomada de stdout/efeitos após `interrupted`, e retry automático. A
+  identidade v2, o replay, a reconciliação explícita e o fencing estão implementados conforme
+  ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md);
+  a nova tentativa explícita singular (v3) está implementada conforme ADR-0028/`docs/38`, mas
+  nenhuma das fatias prova exactly-once dos efeitos de um worker arbitrário nem conclui GUB-005.
 - Verificação de conteúdo/diff por reviewer independente e transição formal da tarefa para
   `completed`. Relatórios metadata-only de mudanças estão descritos em
   [`docs/24-execution-reports.md`](24-execution-reports.md). Gates determinísticos locais estão descritos em

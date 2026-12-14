@@ -46,28 +46,30 @@ test('source provenance is stored outside payload and freshness uses latest rece
     .find((source) => source.source_system === 'dialogix-crm')?.status, 'future-dated');
 });
 
-test('runtime v2 idempotency keys protect timestamps, actor and correlation without changing legacy replay', async (t) => {
-  for (const operation of ['start', 'finish', 'recover'] as const) {
-    const state = await mkdtemp(join(tmpdir(), 'gubern-ledger-v2-' + operation + '-'));
-    t.after(async () => rm(state, { recursive: true, force: true }));
-    const base = {
-      event_type: 'task.runtime.session.' + (operation === 'start' ? 'started' : operation === 'finish' ? 'finished' : 'recovered'),
-      workspace_id: 'firmvs',
-      actor_type: 'cli' as const,
-      actor_id: 'gubern-cli',
-      correlation_id: 'task_11111111-1111-4111-8111-111111111111',
-      idempotency_key: 'runtime:v2:' + operation + ':31111111-1111-4111-8111-111111111111',
-      occurred_at: '2026-12-14T12:00:00.000Z',
-      payload: { session_id: '31111111-1111-4111-8111-111111111111', timeout_seconds: 300 },
-    };
-    await appendLedgerEvent(state, base);
-    const duplicate = await appendLedgerEvent(state, base);
-    assert.equal(duplicate.duplicate, true);
-    await assert.rejects(appendLedgerEvent(state, { ...base, occurred_at: '2026-12-14T12:00:01.000Z' }), /conteúdo diferente/);
-    await assert.rejects(appendLedgerEvent(state, { ...base, actor_id: 'other-cli' }), /conteúdo diferente/);
-    await assert.rejects(appendLedgerEvent(state, { ...base, actor_type: 'agent' as const }), /conteúdo diferente/);
-    await assert.rejects(appendLedgerEvent(state, { ...base, correlation_id: 'task_22222222-2222-4222-8222-222222222222' }), /conteúdo diferente/);
-    assert.equal((await readEventLedger(state)).length, 1);
+test('runtime v2/v3 idempotency keys protect timestamps, actor and correlation without changing legacy replay', async (t) => {
+  for (const version of ['v2', 'v3'] as const) {
+    for (const operation of ['start', 'finish', 'recover'] as const) {
+      const state = await mkdtemp(join(tmpdir(), 'gubern-ledger-' + version + '-' + operation + '-'));
+      t.after(async () => rm(state, { recursive: true, force: true }));
+      const base = {
+        event_type: 'task.runtime.session.' + (operation === 'start' ? 'started' : operation === 'finish' ? 'finished' : 'recovered'),
+        workspace_id: 'firmvs',
+        actor_type: 'cli' as const,
+        actor_id: 'gubern-cli',
+        correlation_id: 'task_11111111-1111-4111-8111-111111111111',
+        idempotency_key: 'runtime:' + version + ':' + operation + ':31111111-1111-4111-8111-111111111111',
+        occurred_at: '2026-12-14T12:00:00.000Z',
+        payload: { session_id: '31111111-1111-4111-8111-111111111111', timeout_seconds: 300 },
+      };
+      await appendLedgerEvent(state, base);
+      const duplicate = await appendLedgerEvent(state, base);
+      assert.equal(duplicate.duplicate, true);
+      await assert.rejects(appendLedgerEvent(state, { ...base, occurred_at: '2026-12-14T12:00:01.000Z' }), /conteúdo diferente/);
+      await assert.rejects(appendLedgerEvent(state, { ...base, actor_id: 'other-cli' }), /conteúdo diferente/);
+      await assert.rejects(appendLedgerEvent(state, { ...base, actor_type: 'agent' as const }), /conteúdo diferente/);
+      await assert.rejects(appendLedgerEvent(state, { ...base, correlation_id: 'task_22222222-2222-4222-8222-222222222222' }), /conteúdo diferente/);
+      assert.equal((await readEventLedger(state)).length, 1);
+    }
   }
 
   for (const key of ['runtime:start:legacy', 'runtime:finish:legacy', 'task-transition:legacy']) {

@@ -1,8 +1,9 @@
 # 37 — Recuperação durable de dispatch local
 
 > **Estado:** primeira fatia implementada pela ADR-0027: Runtime Session v2, replay,
-> `interrupted`, fencing e reparo de auditoria. Retry, reconnect, workers de provider e
-> dispatch distribuído continuam fora do escopo; GUB-005 permanece parcial.
+> `interrupted`, fencing e reparo de auditoria. A nova tentativa explícita após `interrupted`
+> foi implementada na Frente 6/13 pela ADR-0028/`docs/38` (abaixo); reconnect, workers de
+> provider e dispatch distribuído continuam fora do escopo; GUB-005 permanece parcial.
 
 ## 1. Resultado da menor fatia
 
@@ -296,12 +297,20 @@ A política de nova tentativa foi desenhada na Frente 5/13 pela ADR-0028 e por
 [`docs/38`](38-runtime-retry-after-interrupted.md): operação explícita e singular por sessão
 `interrupted`, identidade de tentativa v3, duas confirmações literais do operador, locks residuais
 fail-closed e limite honesto de que efeitos do worker não têm exactly-once nesta fatia. A
-implementação é a frente seguinte e não foi iniciada pelo desenho.
+implementação foi entregue na Frente 6/13 (registro em `docs/38` seção 12): identidade v3 e
+cadeia de tentativas, `runtime retry` singular com duas confirmações literais, interação de
+`runtime run` com a tentativa mais recente, fencing, locks residuais fail-closed e auditoria
+`runtime:v3:*`.
 
 ## 10. Registro da implementação local
 
-- O contrato persistido está em `contracts/runtime-session.schema.json`; o leitor aceita v1 sem
-  regravação e o writer cria somente v2. O protocolo NDJSON e o Task Envelope não mudaram.
+- O contrato persistido está em `contracts/runtime-session.schema.json`; o leitor aceita v1/v2
+  sem regravação, o writer cria v2 no dispatch inicial e v3 somente pelo retry explícito da
+  ADR-0028. O protocolo NDJSON e o Task Envelope não mudaram.
+- `gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes
+  --confirm-unknown-effects yes` cria no máximo uma tentativa v3 por sessão `interrupted`
+  anterior; repetir é replay sem probe/spawn. `runtime run` relata a tentativa mais recente da
+  cadeia válida e nunca retrya implicitamente (detalhe e matriz N1–N12 em `docs/38`).
 - `gubern runtime run` calcula `dispatch_id`/`request_sha256`, repara eventos por replay e só chama
   o host depois que sessão e `runtime:v2:start:<session-id>` estão duráveis.
 - `gubern runtime recover <session-id> --confirm-process-stopped yes` grava somente `interrupted`,

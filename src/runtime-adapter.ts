@@ -21,35 +21,47 @@ import {
   appendRuntimeSessionFinished,
   appendRuntimeSessionStarted,
   auditRuntimeSessionReplay,
+  createRuntimeAttemptId,
   createRuntimeDispatchIdentity,
   GUBERN_RUNTIME_PROTOCOL,
   isRuntimeSessionTerminal,
   listRuntimeSessionRecords,
   readRuntimeSessionRecord,
+  resolveRuntimeAttemptChain,
   RUNTIME_WORKING_DIRECTORY,
+  runtimeAttemptNumber,
+  runtimeSessionMutationLockExists,
   saveRuntimeSessionRecord,
   type AgentResultStatus,
+  type DurableRuntimeSessionRecord,
+  type RuntimeDispatchIdentity,
   type RuntimeAgentTask,
   type RuntimeSessionRecord,
   type RuntimeSessionRecordV2,
+  type RuntimeSessionRecordV3,
   type RuntimeSessionStatus,
 } from './runtime-session.js';
 
 export {
   auditRuntimeSessionReplay,
+  createRuntimeAttemptId,
   GUBERN_RUNTIME_PROTOCOL,
   isRuntimeSessionTerminal,
   listRuntimeSessionRecords,
   readRuntimeSessionRecord,
   recoverRuntimeSession,
+  resolveRuntimeAttemptChain,
+  runtimeAttemptNumber,
 } from './runtime-session.js';
 export type {
   AgentResultStatus,
+  DurableRuntimeSessionRecord,
   RuntimeAgentTask,
   RuntimeSessionLimits,
   RuntimeSessionRecord,
   RuntimeSessionRecordV1,
   RuntimeSessionRecordV2,
+  RuntimeSessionRecordV3,
   RuntimeSessionStatus,
 } from './runtime-session.js';
 
@@ -116,8 +128,14 @@ export interface RuntimeStartOptions {
   readonly plan_revision: string;
 }
 
+export interface RuntimeRetryOptions extends RuntimeStartOptions {
+  readonly confirm_process_stopped: string | undefined;
+  readonly confirm_unknown_effects: string | undefined;
+}
+
 export interface RuntimeAdapter {
   start(options: RuntimeStartOptions): Promise<RuntimeSessionHandle>;
+  retry(previousSessionId: string, options: RuntimeRetryOptions): Promise<RuntimeSessionHandle>;
   stream(handle: RuntimeSessionHandle): AsyncIterable<RuntimeEvent>;
   status(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord>;
   cancel(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord>;
@@ -308,7 +326,7 @@ interface ActiveRuntimeSession {
   readonly abortController: AbortController;
   readonly releaseLock: () => Promise<void>;
   readonly options: RuntimeExecutionOptions;
-  record: RuntimeSessionRecordV2;
+  record: DurableRuntimeSessionRecord;
   execution?: Promise<void>;
   result?: AgentResult;
   latestUsage: AgentUsage;
@@ -375,7 +393,7 @@ function mapRunnerStatus(status: RunnerResultStatus): RuntimeSessionStatus {
   return 'failed';
 }
 
-function handleFromRecord(record: RuntimeSessionRecordV2, replayed: boolean, stateDirectory: string): RuntimeSessionHandle {
+function handleFromRecord(record: DurableRuntimeSessionRecord, replayed: boolean, stateDirectory: string): RuntimeSessionHandle {
   return {
     session_id: record.session_id,
     task_id: record.task_id,
@@ -389,28 +407,27 @@ function handleFromRecord(record: RuntimeSessionRecordV2, replayed: boolean, sta
   };
 }
 
+/** Cadeia válida do dispatch; retorna a tentativa mais recente (ADR-0028 seção 6). */
 async function findRuntimeDispatch(
   stateDirectory: string,
   taskId: string,
   dispatchId: string,
   requestSha256: string,
-): Promise<RuntimeSessionRecordV2 | undefined> {
+): Promise<DurableRuntimeSessionRecord | undefined> {
   const records = await listRuntimeSessionRecords(stateDirectory);
   if (records.some((record) => record.schema_version === 1 && record.task_id === taskId
     && !isRuntimeSessionTerminal(record))) {
     throw new Error('Existe uma Runtime Session v1 não final nesta tarefa; reconcilie-a manualmente antes do dispatch v2.');
   }
-  const matches = records.filter((record): record is RuntimeSessionRecordV2 => record.schema_version === 2
-    && record.dispatch_id === dispatchId);
-  if (matches.length > 1) throw new Error('Mais de uma Runtime Session v2 possui o mesmo dispatch_id.');
-  const match = matches[0];
-  if (match && (match.task_id !== taskId || match.request_sha256 !== requestSha256)) {
+  const chain = resolveRuntimeAttemptChain(records, dispatchId);
+  const latest = chain?.at(-1);
+  if (latest && (latest.task_id !== taskId || latest.request_sha256 !== requestSha256)) {
     throw new Error('O dispatch_id já existe com outro fingerprint de request; novo dispatch bloqueado.');
   }
-  return match;
+  return latest;
 }
 
-function withUsage(record: RuntimeSessionRecordV2, usage: AgentUsage): RuntimeSessionRecordV2 {
+function withUsage<T extends DurableRuntimeSessionRecord>(record: T, usage: AgentUsage): T {
   return {
     ...record,
     ...(usage.input_tokens === undefined ? {} : { input_tokens: usage.input_tokens }),
@@ -434,7 +451,10 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     this.sandboxProbe = sandboxProbe;
   }
 
-  async start(options: RuntimeStartOptions): Promise<RuntimeSessionHandle> {
+  private async validatedStartContext(options: RuntimeStartOptions): Promise<{
+    readonly constrainedProfile: RunnerProfile;
+    readonly identity: RuntimeDispatchIdentity;
+  }> {
     validateTask(options.task);
     const stateRoot = await realpath(options.state_directory);
     const expectedWorktreePath = join(stateRoot, 'worktrees', options.task.workspace_id, options.task.task_id);
@@ -487,6 +507,11 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       plan_revision: options.plan_revision,
       profile: constrainedProfile,
     });
+    return { constrainedProfile, identity };
+  }
+
+  async start(options: RuntimeStartOptions): Promise<RuntimeSessionHandle> {
+    const { constrainedProfile, identity } = await this.validatedStartContext(options);
     const existing = await findRuntimeDispatch(
       options.state_directory, options.task.task_id, identity.dispatch_id, identity.request_sha256,
     );
@@ -550,19 +575,155 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       throw error;
     }
 
+    return this.dispatchStartedSession(session);
+  }
+
+  async retry(previousSessionId: string, options: RuntimeRetryOptions): Promise<RuntimeSessionHandle> {
+    if (options.confirm_process_stopped !== 'yes') {
+      throw new Error('Retry exige --confirm-process-stopped yes após confirmar que o processo anterior terminou.');
+    }
+    if (options.confirm_unknown_effects !== 'yes') {
+      throw new Error('Retry exige --confirm-unknown-effects yes para aceitar a repetição de efeitos anteriores desconhecidos.');
+    }
+    const { constrainedProfile, identity } = await this.validatedStartContext(options);
+    const stateDirectory = options.state_directory;
+    const ineligible = (record: DurableRuntimeSessionRecord): string => !isRuntimeSessionTerminal(record)
+      ? 'Runtime Session anterior não está interrupted; após confirmar o término, use gubern runtime recover '
+        + record.session_id + ' --confirm-process-stopped yes.'
+      : 'Runtime Session anterior possui terminal conhecido (' + record.status + ') e não é retryable.';
+    const fingerprintMatches = (record: DurableRuntimeSessionRecord): boolean =>
+      record.dispatch_id === identity.dispatch_id && record.request_sha256 === identity.request_sha256
+      && record.task_id === options.task.task_id;
+    const resolvePrevious = async (): Promise<{
+      readonly previous: DurableRuntimeSessionRecord;
+      readonly chain: readonly DurableRuntimeSessionRecord[];
+    }> => {
+      const persisted = await readRuntimeSessionRecord(stateDirectory, previousSessionId);
+      if (persisted.schema_version === 1) {
+        throw new Error('Somente Runtime Sessions v2/v3 interrupted são retryable; sessão v1 exige reconciliação manual.');
+      }
+      const chain = resolveRuntimeAttemptChain(
+        await listRuntimeSessionRecords(stateDirectory), persisted.dispatch_id,
+      );
+      const previous = chain?.find((record) => record.session_id === previousSessionId);
+      if (!chain || !previous) {
+        throw new Error('Cadeia de tentativas de Runtime Session inválida para este dispatch; nenhuma nova sessão foi criada.');
+      }
+      return { previous, chain };
+    };
+    let { previous, chain } = await resolvePrevious();
+    if (!fingerprintMatches(previous)) {
+      throw new Error('O fingerprint do retry diverge da Runtime Session anterior; novo dispatch bloqueado.');
+    }
+    const existingAttempt = chain.find((record) => record.schema_version === 3
+      && record.retry_of_session_id === previous.session_id);
+    if (existingAttempt) {
+      await auditRuntimeSessionReplay(stateDirectory, existingAttempt);
+      return handleFromRecord(existingAttempt, true, stateDirectory);
+    }
+    if (previous.status !== 'interrupted') throw new Error(ineligible(previous));
+    await verifyEventLedger(stateDirectory);
+    if (await runtimeSessionMutationLockExists(stateDirectory, previous.session_id)) {
+      throw new Error('Existe um lock de mutação residual para a Runtime Session anterior; inspecione o resíduo manualmente.');
+    }
+    const releaseLock = await acquireRunnerLock(
+      stateDirectory,
+      options.task.workspace_id,
+      options.task.task_id,
+    );
+    let session: ActiveRuntimeSession;
+    try {
+      const reread = await resolvePrevious();
+      previous = reread.previous;
+      chain = reread.chain;
+      if (!fingerprintMatches(previous)) {
+        throw new Error('O fingerprint do retry diverge da Runtime Session anterior; novo dispatch bloqueado.');
+      }
+      const concurrent = chain.find((record) => record.schema_version === 3
+        && record.retry_of_session_id === previous.session_id);
+      if (concurrent) {
+        await auditRuntimeSessionReplay(stateDirectory, concurrent);
+        await releaseLock();
+        return handleFromRecord(concurrent, true, stateDirectory);
+      }
+      if (previous.status !== 'interrupted') throw new Error(ineligible(previous));
+      const sandbox = await this.sandboxProbe();
+      if (!sandbox.available || !sandbox.tools) {
+        throw new Error(sandbox.detail || 'Sandbox indisponível; Runtime Adapter falhou fechado.');
+      }
+      const executionOptions: RuntimeExecutionOptions = {
+        ...options,
+        profile: constrainedProfile,
+        sandbox_tools: sandbox.tools,
+      };
+      const sessionId = randomUUID();
+      const handle: RuntimeSessionHandle = {
+        session_id: sessionId,
+        task_id: options.task.task_id,
+        workspace_id: options.task.workspace_id,
+        profile_id: options.profile.id,
+        started_at: new Date().toISOString(),
+        dispatch_id: previous.dispatch_id,
+        request_sha256: previous.request_sha256,
+        replayed: false,
+        state_directory: stateDirectory,
+      };
+      const record: RuntimeSessionRecordV3 = {
+        schema_version: 3,
+        protocol: GUBERN_RUNTIME_PROTOCOL,
+        session_id: sessionId,
+        task_id: options.task.task_id,
+        workspace_id: options.task.workspace_id,
+        profile_id: options.profile.id,
+        command_sha256: runnerCommandFingerprint(constrainedProfile),
+        dispatch_id: previous.dispatch_id,
+        request_sha256: previous.request_sha256,
+        limits: identity.limits,
+        attempt_id: createRuntimeAttemptId({
+          dispatch_id: previous.dispatch_id,
+          retry_of_session_id: previous.session_id,
+          request_sha256: previous.request_sha256,
+        }),
+        attempt_number: runtimeAttemptNumber(previous) + 1,
+        retry_of_session_id: previous.session_id,
+        status: 'starting',
+        started_at: handle.started_at,
+      };
+      session = {
+        handle,
+        queue: new AsyncEventQueue<RuntimeEvent>(),
+        abortController: new AbortController(),
+        releaseLock,
+        options: executionOptions,
+        record,
+        latestUsage: {},
+      };
+      this.sessions.set(sessionId, session);
+      await saveRuntimeSessionRecord(stateDirectory, record);
+      await appendRuntimeSessionStarted(stateDirectory, record);
+    } catch (error) {
+      if (session!) this.sessions.delete(session.handle.session_id);
+      await releaseLock().catch(() => undefined);
+      throw error;
+    }
+    return this.dispatchStartedSession(session);
+  }
+
+  private async dispatchStartedSession(session: ActiveRuntimeSession): Promise<RuntimeSessionHandle> {
+    const task = session.options.task;
     const request = {
       protocol: GUBERN_RUNTIME_PROTOCOL,
       type: 'start',
       session_id: session.handle.session_id,
       task: {
-        task_id: options.task.task_id,
-        workspace_id: options.task.workspace_id,
-        objective: options.task.objective,
-        constraints: options.task.constraints,
-        context_refs: options.task.context_refs,
-        acceptance_criteria: options.task.acceptance_criteria,
-        risk_level: options.task.risk_level,
-        budget: options.task.budget,
+        task_id: task.task_id,
+        workspace_id: task.workspace_id,
+        objective: task.objective,
+        constraints: task.constraints,
+        context_refs: task.context_refs,
+        acceptance_criteria: task.acceptance_criteria,
+        risk_level: task.risk_level,
+        budget: task.budget,
         working_directory: RUNTIME_WORKING_DIRECTORY,
       },
     };
@@ -593,7 +754,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     if (active) return { ...this.getSession(handle).record };
     if (!handle.replayed) throw new Error('Runtime Session não pertence a esta instância do adapter.');
     const persisted = await readRuntimeSessionRecord(handle.state_directory, handle.session_id);
-    if (persisted.schema_version !== 2 || persisted.task_id !== handle.task_id
+    if (persisted.schema_version === 1 || persisted.task_id !== handle.task_id
       || persisted.workspace_id !== handle.workspace_id || persisted.profile_id !== handle.profile_id
       || persisted.dispatch_id !== handle.dispatch_id || persisted.request_sha256 !== handle.request_sha256) {
       throw new Error('Runtime Session persistida não corresponde ao handle de replay.');
@@ -715,27 +876,27 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
   ): Promise<void> {
     const stateDirectory = session.options.state_directory;
     let releaseMutation: (() => Promise<void>) | undefined;
-    let authoritative: RuntimeSessionRecordV2 | undefined;
+    let authoritative: DurableRuntimeSessionRecord | undefined;
     const warn = (message: string, error: unknown): void => {
       session.queue.push({ type: 'text_delta', text: message
         + (error instanceof Error ? error.message.slice(0, 300) : 'erro local') + '\n' });
     };
-    const matchesSession = (record: RuntimeSessionRecordV2): boolean => record.session_id === session.handle.session_id
+    const matchesSession = (record: DurableRuntimeSessionRecord): boolean => record.session_id === session.handle.session_id
       && record.dispatch_id === session.handle.dispatch_id && record.request_sha256 === session.handle.request_sha256
       && record.task_id === session.handle.task_id && record.workspace_id === session.handle.workspace_id;
-    const matchesResult = (record: RuntimeSessionRecordV2): boolean => record.status === result.status
+    const matchesResult = (record: DurableRuntimeSessionRecord): boolean => record.status === result.status
       && record.duration_ms === result.duration_ms && record.exit_code === result.exit_code
       && record.runner_status === result.runner_status;
     try {
       releaseMutation = await acquireRuntimeSessionMutationLock(stateDirectory, session.record, 'finish');
       const persisted = await readRuntimeSessionRecord(stateDirectory, session.handle.session_id);
-      if (persisted.schema_version !== 2 || !matchesSession(persisted)) {
+      if (persisted.schema_version === 1 || !matchesSession(persisted)) {
         throw new Error('Runtime Session mudou de identidade antes da finalização.');
       }
       if (isRuntimeSessionTerminal(persisted)) {
         authoritative = persisted;
       } else {
-        const candidate: RuntimeSessionRecordV2 = {
+        const candidate: DurableRuntimeSessionRecord = {
           ...session.record,
           status: result.status,
           finished_at: new Date().toISOString(),
@@ -749,10 +910,10 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
           warn('Aviso: escrita final incerta; o registro será relido antes de qualquer auditoria: ', error);
         }
         const reread = await readRuntimeSessionRecord(stateDirectory, session.handle.session_id).catch(() => undefined);
-        if (reread?.schema_version === 2 && matchesSession(reread)
+        if (reread && reread.schema_version !== 1 && matchesSession(reread)
           && (reread.status === 'interrupted' || matchesResult(reread))) {
           authoritative = reread;
-        } else if (reread?.schema_version === 2 && matchesSession(reread)) {
+        } else if (reread && reread.schema_version !== 1 && matchesSession(reread)) {
           session.record = reread;
         }
       }
@@ -766,7 +927,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     } catch (error) {
       warn('Aviso: finalização bloqueada pelo fence ou por I/O; nenhum terminal foi presumido: ', error);
       const persisted = await readRuntimeSessionRecord(stateDirectory, session.handle.session_id).catch(() => undefined);
-      if (persisted?.schema_version === 2 && matchesSession(persisted)) session.record = persisted;
+      if (persisted && persisted.schema_version !== 1 && matchesSession(persisted)) session.record = persisted;
     } finally {
       if (releaseMutation) {
         await releaseMutation().catch((error) => warn('Aviso: lock de mutação não removido automaticamente: ', error));

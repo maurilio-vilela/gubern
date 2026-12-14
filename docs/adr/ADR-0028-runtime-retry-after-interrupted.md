@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-14
 - **Owners:** GUBERN Core
-- **Implementation:** Desenho fechado na Frente 5/13; nenhuma implementação nesta frente. Escopo, contrato e Definition of Ready estão em [Nova tentativa local após `interrupted`](../38-runtime-retry-after-interrupted.md)
+- **Implementation:** Desenho fechado na Frente 5/13; menor fatia implementada na Frente 6/13 sobre a base empilhada das PRs #29/#30 (registro em `docs/38` seção 12). Escopo, contrato e Definition of Ready estão em [Nova tentativa local após `interrupted`](../38-runtime-retry-after-interrupted.md)
 
 ## Contexto
 
