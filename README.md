@@ -116,6 +116,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [CLI bootstrap contract](docs/13-cli-bootstrap.md)
 - [Workspace discovery](docs/14-workspace-discovery.md)
 - [Mundo das Dunas business workspace](docs/15-mundo-das-dunas.md)
+- [Mundo das Dunas domain and integration contract](docs/23-mundo-das-dunas-domain-and-integration-contract.md)
 - [Business portfolio and commercial operations](docs/17-business-portfolio-and-commercial-operations.md)
 - [Bounded workspace context retrieval](docs/16-workspace-context-retrieval.md)
 - [Local Event Ledger](docs/18-event-ledger.md)
