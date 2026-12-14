@@ -73,6 +73,12 @@ scheduler calcula:
 A saída identifica as dependências bloqueadoras. Não há dispatch automático, reserva de
 worker, concorrência, lease, retry nem wave execution nesta versão.
 
+A ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md)
+definem o desenho e a Definition of Ready de uma futura recuperação local de Runtime Sessions.
+Esse desenho não altera o lifecycle implementado: a tarefa permanece `queued`, `interrupted` é um
+estado proposto somente para a sessão e nenhuma nova tentativa ou transição está autorizada por
+esta documentação.
+
 ## Persistência, concorrência e auditoria
 
 O estado atual permanece no arquivo `.gubern/plans/<task-id>.json`, preservando o Task

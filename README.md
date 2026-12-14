@@ -138,6 +138,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Contribution guide](CONTRIBUTING.md)
 - [Cross-tool agent handoff](docs/34-agent-handoff.md)
 - [Local recovery and retention](docs/35-local-recovery-and-retention.md)
+- [Durable local dispatch recovery — design and Definition of Ready](docs/37-durable-local-dispatch-recovery.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 

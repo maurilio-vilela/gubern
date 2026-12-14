@@ -25,7 +25,9 @@ required = [
     "docs/adr/ADR-0005-cli-and-local-state.md", "docs/adr/ADR-0006-office-and-connectors.md", "docs/adr/ADR-0012-local-quality-gate-registry.md",
     "docs/adr/ADR-0025-local-task-transition-idempotency.md",
     "docs/adr/ADR-0026-local-context-bridge-metrics-read.md",
+    "docs/adr/ADR-0027-durable-local-dispatch-recovery.md",
     "docs/36-context-bridge-local-metrics-read.md", "contracts/context-bridge-metrics.schema.json", "config/published-metrics.example.json",
+    "docs/37-durable-local-dispatch-recovery.md",
     "config/task-envelope.example.json", "test/task-envelope.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]
