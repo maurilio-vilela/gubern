@@ -277,21 +277,56 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   inválidas e ledger corrupto exigem inspeção manual; sessões v1 não são retryable. GUB-005
   permanece parcial.
 
+### Registro da Frente 7/13
+
+- Branch: `docs/worker-effect-identity-design`; worktree:
+  `.Codex/worktrees/docs-worker-effect-identity`, empilhada no tip da Frente 6
+  (`eda1e83`, branch da PR #31). Commit de desenho: `d448a02`.
+- Pilha confirmada em 2026-12-14 via `gh pr view`: PR #29 OPEN, base `main`, `CLEAN`/
+  `MERGEABLE`, checks `validate (22/24/26)` e GitGuardian `SUCCESS`; PR #30 OPEN, base na
+  branch da #29, `CLEAN`/`MERGEABLE`, GitGuardian `SUCCESS` (sem `validate` no rollup);
+  PR #31 OPEN, base na branch da #30, `CLEAN`/`MERGEABLE`, GitGuardian `SUCCESS` (sem
+  `validate` no rollup). **Nenhum merge foi executado pela Frente 7:** cada integração
+  exige autorização explícita do operador para a ação exata. Ordem de integração:
+  #29 → #30 → #31. Revalidar os checks de `validate` das PRs #30/#31 no momento de cada merge.
+- A entrega é exclusivamente documental: ADR-0029 e `docs/39` fecham o desenho e a
+  Definition of Ready do contrato de identidade durable de efeitos do worker — revisão
+  aditiva `gubern.runtime.v2` opt-in por perfil, `effect_scope` estável por dispatch
+  entregue ao worker, chaves por operação validadas pelo parser, journal cooperativo do
+  worker, reconciliação obrigatória em retry, sessão v4/`runtime:v4:*` e matriz E1–E12.
+  A ADR-0011 permanece vigente para o v1 e é sucedida parcialmente apenas quanto ao
+  versionamento do protocolo. Nenhum código de produção, schema, Task Envelope, lifecycle,
+  sandbox ou ledger foi alterado; nenhum worker/provider foi executado.
+- Probe verificado no ambiente desta frente: `/usr/bin/bwrap` e `/usr/bin/prlimit`
+  presentes; `npm run check` passou com 129/129 testes e zero skips neste host Linux, o
+  que exercita o runner com os binários reais do sandbox. Isso **não** comprova a
+  execução pelo adapter com worker fake atrás do sandbox real, que permanece pendente
+  como item E12 da Frente 8; nenhum sandbox é declarado suportado além da evidência do
+  runner registrada aqui.
+- Orquestração: a delegação inicial ao `explore` falhou pelo limite de 5h do OpenCode Go;
+  conforme a regra temporária abaixo, a Frente 7 foi executada diretamente pelo agente
+  principal free, sem subagentes pagos.
+- Riscos residuais: merges da pilha pendentes de autorização explícita; PRs #30/#31 sem
+  `validate` remoto no rollup atual; protocolo v2 sem worker real; retry automático
+  continua proibido e GUB-005 permanece parcial.
+
 ### Próxima workstream exata
 
-Frente 7/13: em sessão limpa, confirmar o estado das PRs empilhadas #29, #30 e #31 e a ordem de
-integração (cada merge exige autorização explícita do operador para a ação exata; a Frente 6
-não integrou nenhuma). Integrada a pilha na `main`, selecionar **uma** próxima fatia por
-desenho/ADR próprio antes de código. Candidato natural (`docs/38` seção 11): contrato de
-identidade durable de efeitos do worker — chave estável por tentativa entregue ao worker e
-reconciliação de resultado — em revisão de protocolo NDJSON própria; sem ele, nenhum retry
-automático pode ser alegado seguro e a ADR-0011 permanece vigente. Verificar também, em
-ambiente com probe disponível, a execução sandboxed real pendente da Frente 4/6 (Bubblewrap/
-`prlimit`) antes de declarar qualquer sandbox suportado. GUB-008, GUB-013 e GUB-016 continuam
-frentes separadas.
+Frente 8/13: implementar exclusivamente a menor fatia da ADR-0029 e de
+`docs/39-worker-effect-identity.md`, após integrar a pilha #29 → #30 → #31 na `main` (cada
+merge com autorização explícita do operador para a ação exata) ou confirmar base empilhada
+equivalente. O write set e os limites da seção 7 de `docs/39` são obrigatórios: protocolo
+v2 aditivo opt-in por perfil, sessão v4/`runtime:v4:*`, reconciliação fail-closed e prova
+com worker fake local sem rede cobrindo toda a matriz E1–E12, incluindo processo CLI
+separado e o cenário E12 de execução real pelo adapter atrás de Bubblewrap/`prlimit`.
 
-Não declare GUB-005 completo. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check`, faça commit/PR da frente selecionada e pare ao concluir essa única frente.
+Não altere o Task Envelope, transições do scheduler, `src/sandbox-runner.ts` ou perfis de
+sandbox além do campo de versão de protocolo. Não introduza retry automático/backoff,
+reconnect/resume, provider worker, gateway autenticado, execução remota, consulta externa
+de idempotência ou mudança de autoridade. Não declare exactly-once fora do worker fake
+contratual nem GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes separadas.
+Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça
+commit/PR e pare ao concluir essa única frente.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -308,3 +343,7 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `opencode/mimo-v2.6-flash-free` (não usar o pool Go para essa frente enquanto o limite durar).
 - Toda entrega de subagente continua sujeita à auditoria do agente principal antes de commit, e a
   barreira de segredos permanece: nunca enviar `.env`, tokens ou estado sensível de `.gubern/`.
+- Registro da Frente 7/13: a delegação ao `explore` falhou pelo limite de 5h do OpenCode Go
+  e, sem fallback viável dentro do pool Go esgotado, o agente principal free executou a
+  frente diretamente (leitura, desenho, gates, git/PR). Reavaliar esta regra quando a
+  janela de 5h for restabelecida.
