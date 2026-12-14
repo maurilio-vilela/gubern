@@ -87,8 +87,12 @@ reconciliação explícita. O evento `started` é persistido antes do host. O co
 nova tentativa explícita após `interrupted` está implementada na ADR-0028 e em
 [`docs/38`](38-runtime-retry-after-interrupted.md): `runtime retry` singular com duas
 confirmações literais cria uma sessão v3 da cadeia; `runtime run` apenas relata a tentativa
-mais recente. O protocolo NDJSON não expõe identidade de dispatch/tentativa nem chave de
-idempotência de efeitos ao worker — por isso efeitos continuam sem exactly-once.
+mais recente. O protocolo NDJSON v1 não expõe identidade de dispatch/tentativa nem chave de
+idempotência de efeitos ao worker — por isso efeitos continuam sem exactly-once. A revisão
+aditiva `gubern.runtime.v2` (escopo de efeitos estável por dispatch, reconciliação do
+worker, sessão v4) está desenhada na ADR-0029 e em
+[`docs/39`](39-worker-effect-identity.md); sua implementação é frente posterior e perfis v1
+permanecem sem garantia de efeitos.
 
 `gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
 de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre
@@ -182,6 +186,9 @@ operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock
   ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md);
   a nova tentativa explícita singular (v3) está implementada conforme ADR-0028/`docs/38`, mas
   nenhuma das fatias prova exactly-once dos efeitos de um worker arbitrário nem conclui GUB-005.
+- Identidade durable de efeitos do worker sob o protocolo v2 (ADR-0029/`docs/39`): desenho
+  fechado, implementação pendente; até lá, nenhuma alegação de idempotência de efeitos para
+  qualquer worker.
 - Verificação de conteúdo/diff por reviewer independente e transição formal da tarefa para
   `completed`. Relatórios metadata-only de mudanças estão descritos em
   [`docs/24-execution-reports.md`](24-execution-reports.md). Gates determinísticos locais estão descritos em
