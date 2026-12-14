@@ -266,6 +266,65 @@ export async function createManagedWorktree(input: CreateWorktreeInput): Promise
   return metadata;
 }
 
+export interface InspectWorkspaceRepositoryInput {
+  readonly workspace_root: string;
+  readonly default_branch: string;
+  readonly state_directory: string;
+}
+
+export interface WorkspaceRepositoryInspection {
+  readonly is_repository: boolean;
+  readonly branch_name_valid: boolean;
+  readonly branch_exists: boolean;
+  readonly state_inside_repository: boolean;
+  readonly state_ignored: boolean;
+}
+
+/**
+ * Read-only readiness inspection for `gubern workspace validate`. It reuses the same
+ * Git helpers, argument style and limits as createManagedWorktree (no shell, hooks
+ * disabled, bounded timeout/buffer), never writes to the workspace or to local state,
+ * and returns metadata-only booleans so the CLI can compose messages without paths
+ * or Git stderr.
+ */
+export async function inspectWorkspaceRepository(
+  input: InspectWorkspaceRepositoryInput,
+): Promise<WorkspaceRepositoryInspection> {
+  const workspaceRoot = await realpath(input.workspace_root).catch(() => undefined);
+  if (!workspaceRoot) throw new Error('Não foi possível resolver o diretório do workspace para inspeção.');
+  const branchNameValid = (() => {
+    try { validateBranchName(input.default_branch, 'Branch base'); return true; } catch { return false; }
+  })();
+  const toplevel = await git(workspaceRoot, ['rev-parse', '--show-toplevel'], true);
+  if (toplevel.code !== 0 || !toplevel.stdout) {
+    return { is_repository: false, branch_name_valid: branchNameValid, branch_exists: false, state_inside_repository: false, state_ignored: false };
+  }
+  const repositoryRoot = await realpath(toplevel.stdout).catch(() => undefined);
+  if (!repositoryRoot) {
+    return { is_repository: false, branch_name_valid: branchNameValid, branch_exists: false, state_inside_repository: false, state_ignored: false };
+  }
+  const branchCommit: GitResult = branchNameValid
+    ? await git(repositoryRoot, ['rev-parse', '--verify', 'refs/heads/' + input.default_branch + '^{commit}'], true)
+    : { stdout: '', stderr: '', code: 1 };
+  const branchExists = branchCommit.code === 0 && /^[a-f0-9]{40,64}$/i.test(branchCommit.stdout);
+  let statePath = input.state_directory;
+  try { statePath = await realpath(input.state_directory); } catch { /* read-only: state may not exist yet; keep the lexical path */ }
+  const stateInsideRepository = withinRoot(repositoryRoot, statePath);
+  let stateIgnored = false;
+  if (stateInsideRepository) {
+    const relativeState = relative(repositoryRoot, statePath) || '.';
+    const ignored = await git(repositoryRoot, ['check-ignore', '-q', '--', relativeState], true);
+    stateIgnored = ignored.code === 0;
+  }
+  return {
+    is_repository: true,
+    branch_name_valid: branchNameValid,
+    branch_exists: branchExists,
+    state_inside_repository: stateInsideRepository,
+    state_ignored: stateIgnored,
+  };
+}
+
 export async function listManagedWorktrees(stateDirectory: string): Promise<readonly ManagedWorktree[]> {
   const stateRoot = await realpath(stateDirectory);
   const directory = join(stateRoot, 'worktree-metadata');

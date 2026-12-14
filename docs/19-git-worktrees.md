@@ -10,6 +10,7 @@ plan. The main working directory is not switched or modified by the create opera
 
 ```bash
 gubern plan "Implement a feature" --workspace dialogix --risk L1 --accept "Tests pass"
+gubern workspace validate <workspace-id>
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>

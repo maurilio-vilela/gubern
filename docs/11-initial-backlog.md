@@ -6,7 +6,7 @@ critérios de aceite e revisão de segurança.
 | ID | Épico | Escopo principal | Saída verificável |
 |---|---|---|---|
 | GUB-001 | CLI bootstrap | binário `gubern`, `init`, `doctor`, config loader | CLI instala, inicia e reporta diagnóstico |
-| GUB-002 | Workspace discovery and retrieval | inventário local e recuperação explícita de arquivos allowlisted, com limites e proveniência | contexto verificável sem alterar workspace |
+| GUB-002 | Workspace discovery and retrieval | [parcial] inventário/recuperação allowlisted e validação read-only de prontidão local por tipo de workspace; gateways e fontes remotas seguem pendentes | contexto e prerequisitos verificáveis sem alterar workspace |
 | GUB-024 | Tourism business workspace | operação Mundo das Dunas, departamentos, fontes e integração conversacional Dialogix ↔ ERP FIRMVS | workspace empresarial com autoridade por domínio e migração auditável |
 | GUB-025 | Dual SaaS commercial operations | separar operação comercial Dialogix SaaS e FIRMVS SaaS dos workspaces técnicos dos produtos | funis, clientes, receitas, metas e agentes comerciais segregados por produto |
 | GUB-003 | Task envelope | schemas, constraints, acceptance criteria, dependencies | plano validado e versionado |

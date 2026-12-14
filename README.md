@@ -53,6 +53,7 @@ business systems under explicit permissions and audit.
 gubern init
 gubern doctor
 gubern workspace list
+gubern workspace validate <workspace-id>
 gubern ledger list --limit 20
 gubern ledger verify
 gubern plan <objective>
@@ -94,7 +95,7 @@ gubern wave status
 gubern audit <run-id>
 ```
 
-Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
+Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `plan`,
 `ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run/runs`), deterministic quality gates (`gate list/check/checks`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show/history`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`), and logical model routing metadata validation (`route list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. The route catalog validates logical profiles and policy rules without selecting or invoking a provider. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status/list`) also requires a separately installed worker. Recovery inspection through doctor/recovery plan and history filters are read-only; see the [local recovery and retention guide](docs/35-local-recovery-and-retention.md). Commands such as `run` and `wave` remain planned, not implemented.
 
 ## Documentation map
@@ -140,7 +141,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context`, `plan`,
 ## Current status
 
 **Phase:** P4 — local gates, review, skills, connector and logical routing catalogs; authenticated integrations and dispatch pending.
-**Implemented:** `init`, `doctor`, workspace discovery/context, persisted plans, metadata-only
+**Implemented:** `init`, `doctor`, workspace discovery/context/readiness validation, persisted plans, metadata-only
 Event Ledger and managed Git worktrees linked to plan IDs, a persisted task lifecycle with dependency-aware local queue, a Linux sandboxed command runner, workspace-scoped deterministic quality gates, metadata-only worktree reports and a read-only local review adapter with structured findings, a workspace-scoped skills registry with content verification, a proposed connector catalog, a strict local Context Bridge publication contract and an allowlist-gated local read for published capabilities and aggregate metrics. Reviewer and runtime workers are not bundled or configured by default; no Claude/OpenCode/Antigravity provider integration is shipped yet. Task state remains controlled independently; worker/reviewer results do not complete the task. Context Bridge grants are empty by default; this local CLI check is not an authenticated multi-user gateway. Worktrees use dedicated branches,
 are listed and can only be removed when clean; branch history is preserved.
 **Not implemented:** audited reviewer worker/provider identity, vendor-specific runtime workers, remote workers, durable multi-process dispatch, task transition/branch integration gates, CEO runtime, Office UI and production integrations.
