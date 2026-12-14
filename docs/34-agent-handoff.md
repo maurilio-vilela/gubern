@@ -87,10 +87,11 @@ de runtime, gates, relatórios, revisão independente, catálogos locais, Contex
 Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `gate checks`,
 `review history`) são somente leitura; `runtime list` também exibe o uso reportado pelo worker
 quando o registro tem métricas, como dado persistido e estimativa, sem billing manager nem
-verificação de custo. Workers de provider, gateway autenticado e dispatch
-durável seguem pendentes. A ADR-0027 e `docs/37-durable-local-dispatch-recovery.md` já fecham o
-desenho e a Definition of Ready da primeira fatia de recuperação local, mas sua implementação
-continua pendente. `workspace validate <id>` inspeciona prontidão local sem escrita;
+verificação de custo. Workers de provider, gateway autenticado, retry/reconnect e dispatch
+distribuído seguem pendentes. A primeira fatia da ADR-0027 foi implementada: Runtime Session v2
+com `dispatch_id`/`request_sha256`/`limits`, replay sem novo probe/spawn, recuperação explícita
+para `interrupted`, fencing por lock de mutação e reparo auditável com chaves `runtime:v2:*`.
+`workspace validate <id>` inspeciona prontidão local sem escrita;
 software exige Git/branch/ignore e business operations não. GUB-003 está implementado
 localmente: schema formal, exemplo, validador runtime e `plan show/list` descrevem o mesmo
 Task Envelope; `gubern plan --output json` continua imprimindo somente o envelope persistido.
@@ -153,17 +154,43 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   não finais não recebem migração automática; terminais v1 não deduplicam uma nova chamada v2
   explícita. GUB-005 permanece parcial; retry/reconnect após `interrupted` não pertencem à fatia.
 
+### Registro da Frente 4/13
+
+- Branch: `feat/gub-005-runtime-session-v2-recovery`; worktree:
+  `.Codex/worktrees/feat-gub-005-runtime-session-v2-recovery`. A branch partiu de `origin/main`
+  em `062cd98`, merge da PR #28 autorizado explicitamente pelo operador e integrado antes desta
+  frente. PR da implementação: [#29](https://github.com/maurilio-vilela/gubern/pull/29), a partir
+  do commit `5273c27`. Confirme os checks/estado atuais antes de integrá-la.
+- Entrega: identidade v2 antes do host, evento `started` durável antes do spawn, replay sem novo
+  probe/spawn, `runtime recover --confirm-process-stopped yes`, fencing contra finalização tardia,
+  reparo de eventos `runtime:v2:*`, diagnóstico de locks `runtime-session` e contrato
+  `contracts/runtime-session.schema.json`. Task Envelope, protocolo NDJSON, transições do scheduler,
+  perfis de runner e sandbox não foram alterados.
+- Validações locais finais: baseline 104/104 sobre `062cd98`; após a implementação,
+  `npm run check` passou com 116/116 testes, typecheck e build verdes;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` passaram.
+- A matriz R1–R12 está coberta por testes focados e por dois processos CLI separados com worker
+  fake local sem rede. O fixture de restart injeta um host fake no `runCli` e **não exercita
+  Bubblewrap**: a execução sandboxed real não foi verificada neste ambiente, onde o probe real de
+  Bubblewrap/`prlimit` falhou fechado. Nenhum provider, rede, credencial, grant ou estado real do
+  usuário foi acessado; os efeitos ficaram em diretórios temporários de teste.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace novo, nenhum
+  grant validado e nenhuma autoridade ampliada. A confirmação de processo parado continua uma
+  declaração do operador; PID não participa do fence. GUB-005 permanece parcial.
+- Riscos residuais: lock de mutação residual e cadeia de ledger inválida exigem inspeção manual;
+  falha de I/O após rename pode deixar ausência ou presença incerta até a releitura; sessões v1 não
+  finais exigem reconciliação manual; terminais v1 não deduplicam retroativamente uma chamada v2;
+  effects de worker arbitrário não têm exactly-once. Uma revisão independente somente leitura foi
+  delegada, mas não pôde concluir por limite de uso do pool Go; a auditoria final foi feita pelo
+  agente principal a partir da ADR-0027, do diff e dos testes.
+
 ### Próxima workstream exata
 
-Frente 4/13: implementar exclusivamente a menor fatia definida pela ADR-0027 e por
-`docs/37-durable-local-dispatch-recovery.md`, após confirmar o estado da PR #28 e usar seu conteúdo
-integrado como base. O write set e os limites da seção 7 desse documento são obrigatórios. O aceite
-exige toda a matriz R1–R12, incluindo processo CLI separado, worker fake local sem rede, restart
-real, replay sem nova sessão/spawn/efeito, recuperação com `--confirm-process-stopped yes`, fencing
-de finalização tardia, reparo de eventos e compatibilidade com ADR-0025/chaves históricas.
+Frente 5/13: em sessão limpa, confirmar a PR/CI da Frente 4 e selecionar **uma** próxima fatia,
+sem iniciar retry/reconnect implicitamente. Candidato natural a desenhar antes de implementar é a
+política de nova tentativa após `interrupted` descrita na seção 9 de `docs/37`: prova do término
+da tentativa anterior, tratamento de locks residuais e idempotência de efeitos do worker. Essa
+fatia exige decisão/ADR própria antes de código; GUB-008, GUB-013 e GUB-016 continuam separadas.
 
-Não altere o Task Envelope, o protocolo NDJSON, transições de tarefa, sandbox ou perfis de runner.
-Não introduza retry, reconnect, provider worker, gateway autenticado, execução remota ou mudança de
-autoridade. GUB-008, GUB-013 e GUB-016 permanecem frentes separadas. Rode `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça commit/PR e pare ao concluir essa
-única frente.
+Não declare GUB-005 completo. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check`, faça commit/PR da frente selecionada e pare ao concluí-la.

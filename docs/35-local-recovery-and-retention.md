@@ -12,15 +12,17 @@ uma reconciliação nem oferece um modo `apply`: o operador deve confirmar proce
 workspace e evidências antes de qualquer ação externa ou limpeza manual.
 
 A ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md)
-definem uma futura ação estreita `runtime recover` para sessões v2, condicionada à confirmação
-explícita do operador, e um lock de mutação em `runtime-locks/`, separado do lock de execução.
-Ambos ainda não existem. Este documento continua descrevendo o comportamento atual: `doctor` e
-`recovery plan` são read-only, não inferem crash e não removem locks.
+definem a ação estreita `runtime recover` para sessões v2, condicionada à confirmação explícita
+`--confirm-process-stopped yes`, e o lock de mutação em `runtime-locks/`, separado do lock de
+execução. A recuperação marca somente `interrupted` (terminal da sessão), não testa PID, não
+inicia/mata/reconecta worker e não remove o lock de execução. `doctor` e `recovery plan`
+continuam read-only, não inferem crash e não removem locks.
 
 Locks do runner/runtime/review/gate e da remoção de worktree aparecem em
-`.gubern/runner-locks/`; locks de transição de tarefa aparecem em `.gubern/plans/`. Os
-metadados de locks de runner incluem PID e timestamp, mas esses campos não identificam com
-segurança um processo após reinício ou reutilização do PID.
+`.gubern/runner-locks/`; locks de mutação de Runtime Session aparecem em
+`.gubern/runtime-locks/` como tipo `runtime-session`; locks de transição de tarefa aparecem em
+`.gubern/plans/`. Os metadados de locks de runner incluem PID e timestamp, mas esses campos não
+identificam com segurança um processo após reinício ou reutilização do PID.
 
 ## Filtros de histórico
 

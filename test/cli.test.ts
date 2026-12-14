@@ -137,6 +137,7 @@ test('doctor and recovery plan inspect local execution state without modifying i
   const taskB = 'task_22222222-2222-4222-8222-222222222222';
   const runtimeA = '31111111-1111-4111-8111-111111111111';
   const runtimeB = '32222222-2222-4222-8222-222222222222';
+  const runtimeC = '33333333-3333-4333-8333-333333333333';
   const runA = '41111111-1111-4111-8111-111111111111';
   const runB = '42222222-2222-4222-8222-222222222222';
   const gateA = '51111111-1111-4111-8111-111111111111';
@@ -159,6 +160,14 @@ test('doctor and recovery plan inspect local execution state without modifying i
       ...(id === runtimeA ? usage : {}),
     });
   }
+  await put(runtime, runtimeC, {
+    schema_version: 2, protocol: 'gubern.runtime.v1', session_id: runtimeC, task_id: taskB,
+    workspace_id: 'firmvs', profile_id: 'worker', command_sha256: 'a'.repeat(64),
+    dispatch_id: 'd'.repeat(64), request_sha256: 'e'.repeat(64),
+    limits: { timeout_seconds: 300, cpu_seconds: 240, memory_mb: 2048, process_limit: 64, file_size_mb: 512, max_output_bytes: 262144 },
+    status: 'interrupted', started_at: started, recovered_at: started,
+    recovery_reason: 'operator_confirmed_process_stopped',
+  });
   for (const [id, task, status] of [[runA, taskA, 'running'], [runB, taskB, 'completed']] as const) {
     await put(runner, id, {
       schema_version: 1, run_id: id, task_id: task, workspace_id: 'firmvs', profile_id: 'checks',
@@ -183,6 +192,11 @@ test('doctor and recovery plan inspect local execution state without modifying i
   const runnerLocks = await jsonDir('runner-locks');
   await writeFile(join(runnerLocks, 'firmvs-' + taskA + '.lock'), JSON.stringify({
     workspace_id: 'firmvs', task_id: taskA, pid: 12345, started_at: started,
+  }), { mode: 0o600 });
+  const runtimeLocks = await jsonDir('runtime-locks');
+  await writeFile(join(runtimeLocks, runtimeC + '.lock'), JSON.stringify({
+    schema_version: 1, operation_id: '34444444-4444-4444-8444-444444444444', session_id: runtimeC,
+    task_id: taskB, workspace_id: 'firmvs', operation: 'recover', started_at: started,
   }), { mode: 0o600 });
   const planDirectory = await jsonDir('plans');
   const planLock = join(planDirectory, '.' + taskA + '.lock');
@@ -214,16 +228,25 @@ test('doctor and recovery plan inspect local execution state without modifying i
   assert.doesNotMatch(noUsage.output().stdout, /Uso reportado pelo worker/);
   assert.doesNotMatch(noUsage.output().stdout, /input_tokens|estimated_cost|currency=|runtime_seconds=/);
 
+  const interrupted = capture(root);
+  assert.equal(await runCli(['runtime', 'list', '--status', 'interrupted'], interrupted.io), 0);
+  assert.match(interrupted.output().stdout, new RegExp(runtimeC));
+  assert.doesNotMatch(interrupted.output().stdout, new RegExp(runtimeA));
+  assert.doesNotMatch(interrupted.output().stdout, new RegExp(runtimeB));
+
   const doctor = capture(root);
   assert.equal(await runCli(['doctor'], doctor.io), 0);
   assert.match(doctor.output().stdout, /Registros não finais: runtime 1, runner 1, gates 1, revisões 1/);
-  assert.match(doctor.output().stdout, /Locks encontrados: 2/);
+  assert.match(doctor.output().stdout, /Locks encontrados: 3/);
+  assert.match(doctor.output().stdout, /runtime-session/);
   assert.match(doctor.output().stdout, /podem estar ativos ou ter sido interrompidos/);
   const plan = capture(root);
   assert.equal(await runCli(['recovery', 'plan'], plan.io), 0);
   assert.match(plan.output().stdout, /PID isolado não é prova/);
+  assert.match(plan.output().stdout, /finalização\/recuperação/);
   assert.match(plan.output().stdout, /não altera estado, não remove locks/);
   assert.equal((await readdir(join(state, 'runner-locks'))).length, 1);
+  assert.equal((await readdir(join(state, 'runtime-locks'))).length, 1);
   assert.equal(await readFile(planLock, 'utf8'), '');
 
   const invalid = capture(root);
