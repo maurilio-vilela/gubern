@@ -35,7 +35,8 @@ conferência manual. Retenção é indefinida e não há expurgo automático (AD
 | GUB-015 Office Context Bridge | Parcial local | `gubern bridge capabilities/metrics <producer> --workspace <consumer>` lê somente o artefato permitido por grant exato e separado; grants iniciam vazios, sem gateway autenticado, briefs ou work requests |
 | GUB-017 Observability and audit | Parcial local | `gubern ledger summary` e `ledger freshness --stale-after <s>`; `runtime list` exibe o uso reportado pelo worker (tokens, custo estimado, moeda, runtime) quando presente; metadados de proveniência validados, sem produtor/consulta de origem |
 | GUB-005 idempotência de transições locais | Parcial local | replay de ready/queue/cancel com metadado `last_transition` validado fail-closed e reparo do evento no ledger (ADR-0025); durable dispatch e restart de workers permanecem pendentes |
-| GUB-003/004 plano com saída JSON | Parcial local | `gubern plan --output json` imprime somente o Task Envelope persistido em `.gubern/plans/<task-id>.json` (status draft), sem texto adicional ou caminho absoluto; valor inválido ou opção duplicada é recusada antes de criar o plano |
+| GUB-003 Task Envelope | Implementado localmente | Schema formal, exemplo e validador runtime em conformidade; `plan show/list` lê envelopes completos sem criar estado |
+| GUB-004 Planner | Pendente | Decomposição real em DAG e proposta de runtime continuam fora do escopo de GUB-003 |
 | Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |
 | Worker de provider | Pendente | Requer spike de compatibilidade, autenticação suportada e egress mediado |
 

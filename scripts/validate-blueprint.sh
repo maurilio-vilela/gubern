@@ -26,6 +26,7 @@ required = [
     "docs/adr/ADR-0025-local-task-transition-idempotency.md",
     "docs/adr/ADR-0026-local-context-bridge-metrics-read.md",
     "docs/36-context-bridge-local-metrics-read.md", "contracts/context-bridge-metrics.schema.json", "config/published-metrics.example.json",
+    "config/task-envelope.example.json", "test/task-envelope.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]
 if missing:

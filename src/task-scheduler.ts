@@ -11,13 +11,30 @@ export interface TaskLastTransition {
   readonly at: string;
 }
 
+export interface TaskPlanBudget {
+  max_estimated_cost: number;
+  currency: string;
+  max_runtime_seconds: number;
+  max_model_calls?: number;
+}
+
 export interface TaskPlan extends Record<string, unknown> {
   task_id: string;
   workspace_id: string;
   status: TaskStatus;
   dependencies: string[];
+  objective: string;
+  context_refs: string[];
+  constraints: string[];
+  acceptance_criteria: string[];
+  risk_level: string;
+  budget: TaskPlanBudget;
+  created_at: string;
   updated_at?: string;
   last_transition?: TaskLastTransition;
+  requested_by?: string;
+  runtime_profile?: string;
+  deadline?: string | null;
 }
 
 export interface ScheduledTask {
@@ -31,7 +48,19 @@ export interface ScheduledTask {
 
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const STATUSES = new Set<TaskStatus>(['draft', 'ready', 'queued', 'running', 'waiting_approval', 'completed', 'failed', 'cancelled']);
+export const TASK_ENVELOPE_STATUSES: readonly TaskStatus[] = ['draft', 'ready', 'queued', 'running', 'waiting_approval', 'completed', 'failed', 'cancelled'];
+export const TASK_ENVELOPE_RISK_LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'] as const;
+export const TASK_ENVELOPE_REQUIRED_KEYS = [
+  'task_id', 'workspace_id', 'objective', 'context_refs', 'constraints', 'risk_level', 'acceptance_criteria', 'budget', 'status', 'created_at', 'dependencies',
+] as const;
+export const TASK_ENVELOPE_ALLOWED_KEYS = [
+  ...TASK_ENVELOPE_REQUIRED_KEYS, 'runtime_profile', 'deadline', 'updated_at', 'last_transition', 'requested_by',
+] as const;
+const STATUSES = new Set<TaskStatus>(TASK_ENVELOPE_STATUSES);
+const RISK_LEVELS = new Set<string>(TASK_ENVELOPE_RISK_LEVELS);
+const ALLOWED_ENVELOPE_KEYS = new Set<string>(TASK_ENVELOPE_ALLOWED_KEYS);
+const ALLOWED_BUDGET_KEYS = new Set(['max_estimated_cost', 'currency', 'max_runtime_seconds', 'max_model_calls']);
+const MAX_DEPENDENCIES = 100;
 const MAX_PLAN_BYTES = 1024 * 1024;
 const ALLOWED_TRANSITIONS = new Set<string>(['draft>ready', 'ready>queued', 'draft>cancelled', 'ready>cancelled', 'queued>cancelled']);
 
@@ -66,23 +95,92 @@ async function getPlansDirectory(stateDirectory: string, create = false): Promis
   return directory;
 }
 
-function validatePlan(value: unknown, expectedId?: string): TaskPlan {
-  if (!isRecord(value)
-    || typeof value.task_id !== 'string'
+function validateBudget(budget: unknown): void {
+  if (!isRecord(budget)) throw new Error('Plano inválido: budget deve ser um objeto.');
+  for (const key of Object.keys(budget)) {
+    if (!ALLOWED_BUDGET_KEYS.has(key)) throw new Error('Plano inválido: campo de orçamento desconhecido ' + JSON.stringify(key) + '.');
+  }
+  for (const key of ['max_estimated_cost', 'currency', 'max_runtime_seconds']) {
+    if (budget[key] === undefined) throw new Error('Plano inválido: budget exige max_estimated_cost, currency e max_runtime_seconds.');
+  }
+  if (typeof budget.max_estimated_cost !== 'number' || !Number.isFinite(budget.max_estimated_cost) || budget.max_estimated_cost < 0) {
+    throw new Error('Plano inválido: budget.max_estimated_cost deve ser um número finito não negativo.');
+  }
+  if (typeof budget.currency !== 'string' || !/^[A-Z]{3}$/.test(budget.currency)) {
+    throw new Error('Plano inválido: budget.currency deve conter exatamente três letras maiúsculas.');
+  }
+  if (typeof budget.max_runtime_seconds !== 'number' || !Number.isInteger(budget.max_runtime_seconds) || budget.max_runtime_seconds < 1) {
+    throw new Error('Plano inválido: budget.max_runtime_seconds deve ser um inteiro positivo.');
+  }
+  if (budget.max_model_calls !== undefined
+    && (typeof budget.max_model_calls !== 'number' || !Number.isInteger(budget.max_model_calls) || budget.max_model_calls < 1)) {
+    throw new Error('Plano inválido: budget.max_model_calls deve ser um inteiro positivo.');
+  }
+}
+
+// Valida o envelope completo do plano contra o mesmo contrato descrito por
+// contracts/task-envelope.schema.json (GUB-003): campos obrigatórios, campos
+// desconhecidos, objetivo e critérios não vazios, risco, tipos de listas,
+// identidade e dependências (únicas, máx. 100, sem autorreferência), orçamento
+// finito com limites e moeda, timestamps e o metadado estrito de ADR-0025.
+// Toda leitura de plano passa por aqui e falha fechada.
+export function validateTaskEnvelope(value: unknown, expectedId?: string): TaskPlan {
+  if (!isRecord(value)) throw new Error('Plano inválido: envelope deve ser um objeto JSON.');
+  for (const key of Object.keys(value)) {
+    if (!ALLOWED_ENVELOPE_KEYS.has(key)) throw new Error('Plano inválido: campo desconhecido ' + JSON.stringify(key) + '.');
+  }
+  for (const key of TASK_ENVELOPE_REQUIRED_KEYS) {
+    if (value[key] === undefined) throw new Error('Plano inválido: campo obrigatório ausente: ' + key + '.');
+  }
+  if (typeof value.task_id !== 'string'
     || !TASK_ID_PATTERN.test(value.task_id)
     || (expectedId !== undefined && value.task_id !== expectedId)
     || typeof value.workspace_id !== 'string'
     || !WORKSPACE_ID_PATTERN.test(value.workspace_id)
     || typeof value.status !== 'string'
-    || !STATUSES.has(value.status as TaskStatus)
-    || !Array.isArray(value.dependencies)
+    || !STATUSES.has(value.status as TaskStatus)) {
+    throw new Error('Plano inválido: identidade, estado ou dependências inconsistentes.');
+  }
+  if (typeof value.objective !== 'string' || !value.objective.trim()) {
+    throw new Error('Plano inválido: objetivo é obrigatório e não pode ser vazio.');
+  }
+  if (typeof value.risk_level !== 'string' || !RISK_LEVELS.has(value.risk_level)) {
+    throw new Error('Plano inválido: nível de risco deve ser um entre L0, L1, L2, L3 e L4.');
+  }
+  if (!Array.isArray(value.acceptance_criteria) || value.acceptance_criteria.length === 0
+    || value.acceptance_criteria.some((item) => typeof item !== 'string' || !item.trim())) {
+    throw new Error('Plano inválido: critérios de aceite devem ser uma lista não vazia de textos.');
+  }
+  for (const field of ['context_refs', 'constraints'] as const) {
+    if (!Array.isArray(value[field]) || value[field].some((item) => typeof item !== 'string')) {
+      throw new Error('Plano inválido: ' + field + ' deve ser uma lista de textos.');
+    }
+  }
+  if (!Array.isArray(value.dependencies)
     || value.dependencies.some((dependency) => typeof dependency !== 'string' || !TASK_ID_PATTERN.test(dependency))
     || new Set(value.dependencies).size !== value.dependencies.length
     || value.dependencies.includes(value.task_id)) {
     throw new Error('Plano inválido: identidade, estado ou dependências inconsistentes.');
   }
-  if (value.created_at !== undefined && (typeof value.created_at !== 'string' || !Number.isFinite(Date.parse(value.created_at)))) {
+  if (value.dependencies.length > MAX_DEPENDENCIES) {
+    throw new Error('Plano inválido: uma tarefa pode ter no máximo ' + MAX_DEPENDENCIES + ' dependências.');
+  }
+  validateBudget(value.budget);
+  if (typeof value.created_at !== 'string' || !Number.isFinite(Date.parse(value.created_at))) {
     throw new Error('Plano inválido: created_at não é um timestamp válido.');
+  }
+  if (value.requested_by !== undefined && typeof value.requested_by !== 'string') {
+    throw new Error('Plano inválido: requested_by deve ser um texto.');
+  }
+  if (value.runtime_profile !== undefined && typeof value.runtime_profile !== 'string') {
+    throw new Error('Plano inválido: runtime_profile deve ser um texto.');
+  }
+  if (value.deadline !== undefined && value.deadline !== null
+    && (typeof value.deadline !== 'string' || !Number.isFinite(Date.parse(value.deadline)))) {
+    throw new Error('Plano inválido: deadline deve ser um timestamp válido ou null.');
+  }
+  if (value.updated_at !== undefined && (typeof value.updated_at !== 'string' || !Number.isFinite(Date.parse(value.updated_at)))) {
+    throw new Error('Plano inválido: updated_at não é um timestamp válido.');
   }
   if (value.last_transition !== undefined) validateLastTransition(value);
   return value as unknown as TaskPlan;
@@ -121,7 +219,7 @@ async function readPlanFile(directory: string, taskId: string): Promise<TaskPlan
   let parsed: unknown;
   try { parsed = JSON.parse(content); }
   catch { throw new Error('Plano contém JSON inválido.'); }
-  return validatePlan(parsed, taskId);
+  return validateTaskEnvelope(parsed, taskId);
 }
 
 function validateDependencyGraph(plans: readonly TaskPlan[]): void {
@@ -164,11 +262,7 @@ export async function listTaskPlans(stateDirectory: string): Promise<readonly Ta
     plans.push(await readPlanFile(directory, taskId));
   }
   validateDependencyGraph(plans);
-  return plans.sort((left, right) => {
-    const leftTime = typeof left.created_at === 'string' ? left.created_at : '';
-    const rightTime = typeof right.created_at === 'string' ? right.created_at : '';
-    return leftTime.localeCompare(rightTime) || left.task_id.localeCompare(right.task_id);
-  });
+  return plans.sort((left, right) => left.created_at.localeCompare(right.created_at) || left.task_id.localeCompare(right.task_id));
 }
 
 export async function getTaskPlan(stateDirectory: string, taskId: string): Promise<TaskPlan> {
@@ -289,7 +383,7 @@ export async function getSchedulerQueue(stateDirectory: string): Promise<readonl
       task_id: plan.task_id,
       workspace_id: plan.workspace_id,
       status: 'queued' as const,
-      created_at: typeof plan.created_at === 'string' ? plan.created_at : '',
+      created_at: plan.created_at,
       blocked_by: blockedBy,
       eligible: blockedBy.length === 0,
     };

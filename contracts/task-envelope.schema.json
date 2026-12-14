@@ -2,93 +2,99 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:gubern:schema:task-envelope:v1",
   "title": "GUBERN Task Envelope",
+  "description": "Contrato do Task Envelope persistido em .gubern/plans/<task_id>.json. Este schema descreve o mesmo contrato aplicado pelo validador runtime (src/task-scheduler.ts); a conformidade entre schema, validador e exemplo é garantida por testes estruturais explícitos, não por um validador JSON Schema genérico.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "task_id",
     "workspace_id",
     "objective",
+    "context_refs",
+    "constraints",
     "risk_level",
     "acceptance_criteria",
     "budget",
     "status",
-    "created_at"
+    "created_at",
+    "dependencies"
   ],
-  "properties": {
-    "task_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "workspace_id": {
+  "$defs": {
+    "task_status": {
       "type": "string",
       "enum": [
-        "firmvs",
-        "dialogix",
-        "office"
+        "draft",
+        "ready",
+        "queued",
+        "running",
+        "waiting_approval",
+        "completed",
+        "failed",
+        "cancelled"
       ]
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^task_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    }
+  },
+  "properties": {
+    "task_id": { "$ref": "#/$defs/task_id" },
+    "workspace_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Identificador do workspace de destino; não há enum fixo de workspaces."
     },
     "objective": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "Objetivo revisável da tarefa; o validador runtime recusa texto vazio ou só de espaços."
+    },
+    "status": { "$ref": "#/$defs/task_status" },
+    "dependencies": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/task_id" },
+      "maxItems": 100,
+      "default": [],
+      "description": "O validador runtime exige IDs válidos, únicos, no máximo 100 e nunca a própria tarefa."
     },
     "context_refs": {
       "type": "array",
-      "items": {
-        "type": "string"
-      },
+      "items": { "type": "string" },
       "default": []
     },
     "constraints": {
       "type": "array",
-      "items": {
-        "type": "string"
-      },
+      "items": { "type": "string" },
       "default": []
     },
     "acceptance_criteria": {
       "type": "array",
       "minItems": 1,
-      "items": {
-        "type": "string"
-      }
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Ao menos um critério de aceite; o validador runtime recusa itens vazios."
     },
     "risk_level": {
       "type": "string",
-      "enum": [
-        "L0",
-        "L1",
-        "L2",
-        "L3",
-        "L4"
-      ]
+      "enum": ["L0", "L1", "L2", "L3", "L4"]
     },
-    "runtime_profile": {
-      "type": "string"
-    },
+    "runtime_profile": { "type": "string" },
     "deadline": {
-      "type": [
-        "string",
-        "null"
-      ],
+      "type": ["string", "null"],
       "format": "date-time"
     },
     "budget": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "max_estimated_cost",
-        "currency",
-        "max_runtime_seconds"
-      ],
+      "required": ["max_estimated_cost", "currency", "max_runtime_seconds"],
       "properties": {
         "max_estimated_cost": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "O validador runtime exige número finito não negativo."
         },
         "currency": {
           "type": "string",
-          "minLength": 3,
-          "maxLength": 3
+          "pattern": "^[A-Z]{3}$"
         },
         "max_runtime_seconds": {
           "type": "integer",
@@ -104,28 +110,22 @@
       "type": "string",
       "format": "date-time"
     },
-    "requested_by": {
-      "type": "string"
-    },
-    "status": {
+    "updated_at": {
       "type": "string",
-      "enum": [
-        "draft",
-        "approved",
-        "dispatched",
-        "running",
-        "needs_approval",
-        "completed",
-        "failed",
-        "cancelled"
-      ]
+      "format": "date-time",
+      "description": "Gravado em toda transição real; ver ADR-0025."
     },
-    "dependencies": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "default": []
-    }
+    "last_transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "at"],
+      "description": "Metadado estrito de ADR-0025. Restrições entre campos verificadas pelo validador runtime: to deve igualar status, at deve igualar updated_at e apenas os pares draft>ready, ready>queued e draft/ready/queued>cancelled são permitidos; metadado inconsistente bloqueia a leitura.",
+      "properties": {
+        "from": { "$ref": "#/$defs/task_status" },
+        "to": { "$ref": "#/$defs/task_status" },
+        "at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "requested_by": { "type": "string" }
   }
 }
