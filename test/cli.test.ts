@@ -1387,3 +1387,117 @@ test('runtime run refuses an unapproved worker profile before probing or startin
   await assert.rejects(readdir(join(root, '.gubern', 'runtime-sessions')));
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });
+
+test('plan show and plan list print validated envelopes byte-coherent with the persisted files', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const first = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'First envelope task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'First is shown',
+  ], first.io), 0, first.output().stderr);
+  const firstId = first.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(firstId);
+  const second = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Second envelope task', '--workspace', 'firmvs', '--risk', 'L0',
+    '--accept', 'Second is listed', '--depends-on', firstId,
+  ], second.io), 0, second.output().stderr);
+  const secondId = second.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(secondId);
+  // Objetivos que não são as formas exatas de leitura continuam criando planos.
+  const objective = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'list workspaces', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'Objective starting with list still creates a plan',
+  ], objective.io), 0, objective.output().stderr);
+  assert.match(objective.output().stdout, /Plano criado/);
+
+  const show = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', secondId!], show.io), 0);
+  assert.equal(show.output().stderr, '');
+  const persistedSecond = await readFile(join(root, '.gubern', 'plans', secondId + '.json'), 'utf8');
+  assert.equal(show.output().stdout, persistedSecond);
+  const shown = JSON.parse(show.output().stdout) as Record<string, unknown>;
+  assert.equal(shown.task_id, secondId);
+  assert.equal(shown.status, 'draft');
+  assert.deepEqual(shown.dependencies, [firstId]);
+
+  const list = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], list.io), 0);
+  assert.equal(list.output().stderr, '');
+  const envelopes = JSON.parse(list.output().stdout) as Array<Record<string, unknown>>;
+  const persistedFirst = await readFile(join(root, '.gubern', 'plans', firstId + '.json'), 'utf8');
+  const objectiveId = objective.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(objectiveId);
+  const persistedObjective = await readFile(join(root, '.gubern', 'plans', objectiveId + '.json'), 'utf8');
+  const expected = [JSON.parse(persistedFirst), JSON.parse(persistedSecond), JSON.parse(persistedObjective)]
+    .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at))
+      || String(left.task_id).localeCompare(String(right.task_id)));
+  assert.deepEqual(envelopes, expected);
+  assert.ok(envelopes.some((envelope) => envelope.task_id === secondId));
+  assert.ok(!list.output().stdout.includes(root));
+});
+
+test('plan list is read-only on empty state and plan show fails closed without creating plans', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const list = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], list.io), 0);
+  assert.equal(list.output().stdout, '[]\n');
+  assert.equal(list.output().stderr, '');
+  await assert.rejects(stat(join(root, '.gubern')));
+  const show = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', 'task_11111111-1111-4111-8111-111111111111'], show.io), 1);
+  assert.match(show.output().stderr, /Plano não encontrado/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  const malformed = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', 'not-a-task-id'], malformed.io), 1);
+  assert.match(malformed.output().stderr, /Task ID inválido/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  await assert.rejects(readdir(join(root, '.gubern', 'plans')));
+  const extraOption = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--output', 'json'], extraOption.io), 1);
+  assert.match(extraOption.output().stderr, /plan list aceita somente --config/);
+  const extraShow = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', 'task_11111111-1111-4111-8111-111111111111', '--limit', '5'], extraShow.io), 1);
+  assert.match(extraShow.output().stderr, /plan show aceita somente --config/);
+  await assert.rejects(stat(join(root, '.gubern')));
+});
+
+test('plan reads fail closed on corrupted envelopes and recover after manual correction', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Corruptible envelope', '--workspace', 'firmvs', '--risk', 'L2', '--accept', 'Corruption is rejected',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const planFile = join(root, '.gubern', 'plans', taskId + '.json');
+  const mutate = async (change: (plan: Record<string, unknown>) => void) => {
+    const parsed = JSON.parse(await readFile(planFile, 'utf8')) as Record<string, unknown>;
+    change(parsed);
+    await writeFile(planFile, JSON.stringify(parsed, null, 2) + '\n', { mode: 0o600 });
+  };
+  await mutate((plan) => { plan.agent_hint = 'bypass'; });
+  const unknownField = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', taskId!], unknownField.io), 1);
+  assert.match(unknownField.output().stderr, /campo desconhecido/);
+  const unknownList = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], unknownList.io), 1);
+  assert.match(unknownList.output().stderr, /campo desconhecido/);
+  await mutate((plan) => { delete plan.agent_hint; plan.status = 'approved'; });
+  const legacyStatus = capture(root, env);
+  assert.equal(await runCli(['plan', 'show', taskId!], legacyStatus.io), 1);
+  assert.match(legacyStatus.output().stderr, /identidade, estado ou dependências/);
+  await mutate((plan) => {
+    plan.status = 'draft';
+    plan.budget = { ...(plan.budget as Record<string, unknown>), max_estimated_cost: -5 };
+  });
+  const badBudget = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], badBudget.io), 1);
+  assert.match(badBudget.output().stderr, /max_estimated_cost/);
+  await mutate((plan) => { (plan.budget as Record<string, unknown>).max_estimated_cost = 0; });
+  const recovered = capture(root, env);
+  assert.equal(await runCli(['plan', 'list'], recovered.io), 0);
+  assert.ok(recovered.output().stdout.includes(taskId!));
+});

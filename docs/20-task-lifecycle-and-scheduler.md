@@ -37,6 +37,19 @@ deduplica o evento existente ou preenche o evento ausente da janela entre a grav
 e o append. Planos legados sem `last_transition` aceitam a repetição sem escrita e sem
 inventar evento; auditoria histórica não é reconstruída.
 
+## Envelope formal e leitura
+
+`contracts/task-envelope.schema.json` descreve o contrato completo persistido, com os mesmos
+campos e estados aplicados por `validateTaskEnvelope` em toda leitura. O exemplo versionado em
+`config/task-envelope.example.json` e testes estruturais verificam required, propriedades,
+status, orçamento, dependências e metadados de transição. Não há validador JSON Schema genérico
+ou dependência adicional: a conformidade é entre schema, validador runtime e fixtures.
+
+Campos ausentes ou desconhecidos, valores inválidos e estados legados fora do lifecycle atual
+falham fechados. `gubern plan show <task-id>` retorna um envelope completo e `gubern plan list`
+retorna um array JSON ordenado. Ambos são read-only e não criam `.gubern`; somente as formas
+posicionais exatas são subcomandos. O planner GUB-004 e qualquer dispatch continuam separados.
+
 ## Dependências e integridade do DAG
 
 O plano aceita `--depends-on <task-id>` repetido. Na criação, toda dependência deve:
@@ -82,6 +95,8 @@ manual e nunca autoriza replay (ADR-0025).
 ## Comandos
 
 ```bash
+gubern plan show <task-id>
+gubern plan list
 gubern task list
 gubern task show <task-id>
 gubern task ready <task-id>

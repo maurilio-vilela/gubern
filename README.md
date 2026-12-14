@@ -57,6 +57,8 @@ gubern workspace validate <workspace-id>
 gubern ledger list --limit 20
 gubern ledger verify
 gubern plan <objective> [--output json]
+gubern plan show <task-id>
+gubern plan list
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>
@@ -95,7 +97,7 @@ gubern wave status
 gubern audit <run-id>
 ```
 
-Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `plan`,
+Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `plan` with `plan show/list`,
 `ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run/runs`), deterministic quality gates (`gate list/check/checks`), metadata-only worktree reports (`report`/`report show`), a local independent-review adapter (`review list/run/show/history`), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`), and logical model routing metadata validation (`route list/validate`). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. The route catalog validates logical profiles and policy rules without selecting or invoking a provider. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status/list`) also requires a separately installed worker. Recovery inspection through doctor/recovery plan and history filters are read-only; see the [local recovery and retention guide](docs/35-local-recovery-and-retention.md). Commands such as `run` and `wave` remain planned, not implemented.
 
 ## Documentation map

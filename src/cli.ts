@@ -92,6 +92,8 @@ const HELP = [
   '  runtime list             List recent Runtime Session metadata',
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
+  '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
+  '  plan list                Print all persisted task envelopes as a JSON array (read-only)',
   '  help                    Show this help',
   '',
   'Plan options:',
@@ -111,6 +113,10 @@ const HELP = [
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
+  '',
+  'Notes:',
+  '  Only the exact forms "plan list" and "plan show <task-id>" read envelopes;',
+  '  any other arguments after "plan" are treated as the objective.',
   '',
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
@@ -137,6 +143,8 @@ const HELP = [
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
   '  gubern recovery plan',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
+  '  gubern plan show task_11111111-1111-4111-8111-111111111111',
+  '  gubern plan list',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -1570,38 +1578,18 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       throw new GubernError('Tarefa bloqueada por dependências: ' + (scheduled?.blocked_by.join(', ') ?? 'não elegível') + '.');
     }
 
-    if (typeof plan.objective !== 'string' || !plan.objective.trim()
-      || !['L0', 'L1', 'L2', 'L3', 'L4'].includes(String(plan.risk_level))
-      || !Array.isArray(plan.acceptance_criteria) || plan.acceptance_criteria.length === 0) {
-      throw new GubernError('Task Envelope persistido não possui objetivo, risco ou critérios de aceite válidos.');
-    }
-    const budget = isRecord(plan.budget) ? plan.budget : {};
-    const maxRuntime = typeof budget.max_runtime_seconds === 'number'
-      && Number.isSafeInteger(budget.max_runtime_seconds) && budget.max_runtime_seconds > 0
-      ? Math.min(budget.max_runtime_seconds, 3600) : 1800;
-    const currency = typeof budget.currency === 'string' && /^[A-Z]{3}$/.test(budget.currency)
-      ? budget.currency : 'BRL';
-    const maxCost = typeof budget.max_estimated_cost === 'number' && Number.isFinite(budget.max_estimated_cost)
-      && budget.max_estimated_cost >= 0 ? budget.max_estimated_cost : 0;
-    const toStringArray = (value: unknown, label: string): string[] => {
-      if (value === undefined) return [];
-      if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
-        throw new GubernError(label + ' precisa ser uma lista de textos.');
-      }
-      return value as string[];
-    };
     const runtimeTask: RuntimeAgentTask = {
       task_id: plan.task_id,
       workspace_id: plan.workspace_id,
       objective: plan.objective,
-      constraints: toStringArray(plan.constraints, 'constraints'),
-      context_refs: toStringArray(plan.context_refs, 'context_refs'),
-      acceptance_criteria: toStringArray(plan.acceptance_criteria, 'acceptance_criteria'),
+      constraints: [...plan.constraints],
+      context_refs: [...plan.context_refs],
+      acceptance_criteria: [...plan.acceptance_criteria],
       risk_level: plan.risk_level as RuntimeAgentTask['risk_level'],
       budget: {
-        max_estimated_cost: maxCost,
-        currency,
-        max_runtime_seconds: maxRuntime,
+        max_estimated_cost: plan.budget.max_estimated_cost,
+        currency: plan.budget.currency,
+        max_runtime_seconds: Math.min(plan.budget.max_runtime_seconds, 3600),
       },
     };
 
@@ -2046,6 +2034,25 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   if (output !== 'json') io.stdout('Arquivo: .gubern/plans/' + id + '.json\nO plano não foi executado.\n');
 }
 
+function assertPlanReadOptions(args: ParsedArgs, command: string): void {
+  if ([...args.options.keys()].some((key) => key !== 'config')) {
+    throw new GubernError(command + ' aceita somente --config.');
+  }
+}
+async function showPlanEnvelope(args: ParsedArgs, io: CliIO): Promise<void> {
+  assertPlanReadOptions(args, 'plan show');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const plan = await getTaskPlan(project.stateDirectory, args.positionals[1]!);
+  io.stdout(JSON.stringify(plan, null, 2) + '\n');
+}
+async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {
+  assertPlanReadOptions(args, 'plan list');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const plans = await listTaskPlans(project.stateDirectory);
+  io.stdout(JSON.stringify(plans, null, 2) + '\n');
+}
 export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Promise<number> {
   const io: CliIO = {
     cwd: overrides.cwd ?? process.cwd(),
@@ -2095,7 +2102,14 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
     if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
-    if (command === 'plan') { await makePlan(args, io); return 0; }
+    if (command === 'plan') {
+      // Somente as formas exatas ["list"] e ["show", <task-id>] leem envelopes;
+      // qualquer outro positional continua sendo o objetivo de criação do plano.
+      if (args.positionals.length === 1 && args.positionals[0] === 'list') { await listPlanEnvelopes(args, io); return 0; }
+      if (args.positionals.length === 2 && args.positionals[0] === 'show') { await showPlanEnvelope(args, io); return 0; }
+      await makePlan(args, io);
+      return 0;
+    }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {
     io.stderr('Erro: ' + (error instanceof Error ? error.message : String(error)) + '\n');

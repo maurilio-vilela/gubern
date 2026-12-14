@@ -1,0 +1,169 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import {
+  TASK_ENVELOPE_ALLOWED_KEYS,
+  TASK_ENVELOPE_REQUIRED_KEYS,
+  TASK_ENVELOPE_STATUSES,
+  validateTaskEnvelope,
+  type TaskPlan,
+} from '../src/task-scheduler.js';
+
+// Os testes rodam a partir de dist/test/; o contrato e o exemplo ficam na raiz do repositório.
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const readJson = async (relative: string): Promise<any> =>
+  JSON.parse(await readFile(repoRoot + relative, 'utf8'));
+const baseEnvelope = async (): Promise<Record<string, unknown>> =>
+  JSON.parse(JSON.stringify(await readJson('/config/task-envelope.example.json')));
+
+test('task envelope schema stays in structural conformance with the runtime validator', async () => {
+  const schema = await readJson('/contracts/task-envelope.schema.json');
+  assert.equal(schema.type, 'object');
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual([...schema.required].sort(), [...TASK_ENVELOPE_REQUIRED_KEYS].sort());
+  assert.deepEqual(Object.keys(schema.properties).sort(), [...TASK_ENVELOPE_ALLOWED_KEYS].sort());
+  // Status exatos do runtime; estados antigos approved/dispatched/needs_approval não existem mais.
+  assert.deepEqual([...schema.$defs.task_status.enum].sort(), [...TASK_ENVELOPE_STATUSES].sort());
+  const serialized = JSON.stringify(schema);
+  for (const legacy of ['"approved"', '"dispatched"', '"needs_approval"']) {
+    assert.equal(serialized.includes(legacy), false, 'schema não deve conter ' + legacy);
+  }
+  // Workspace por pattern, sem enum fixo de workspaces.
+  assert.equal(schema.properties.workspace_id.pattern, '^[a-z0-9][a-z0-9-]{0,62}$');
+  assert.equal(schema.properties.workspace_id.enum, undefined);
+  // Risco, dependências e metadado estrito de ADR-0025.
+  assert.deepEqual([...schema.properties.risk_level.enum].sort(), ['L0', 'L1', 'L2', 'L3', 'L4']);
+  assert.equal(schema.properties.dependencies.items.$ref, '#/$defs/task_id');
+  assert.equal(schema.properties.dependencies.maxItems, 100);
+  assert.equal(schema.properties.last_transition.additionalProperties, false);
+  assert.deepEqual([...schema.properties.last_transition.required].sort(), ['at', 'from', 'to']);
+  assert.equal(schema.properties.last_transition.properties.from.$ref, '#/$defs/task_status');
+  assert.equal(schema.properties.last_transition.properties.to.$ref, '#/$defs/task_status');
+  // Orçamento fechado com max_model_calls opcional já declarado.
+  assert.equal(schema.properties.budget.additionalProperties, false);
+  assert.deepEqual([...schema.properties.budget.required].sort(),
+    ['currency', 'max_estimated_cost', 'max_runtime_seconds']);
+  assert.deepEqual(Object.keys(schema.properties.budget.properties).sort(),
+    ['currency', 'max_estimated_cost', 'max_model_calls', 'max_runtime_seconds']);
+});
+
+test('task envelope example is complete, closed and accepted by the runtime validator', async () => {
+  const example = await baseEnvelope();
+  const schema = await readJson('/contracts/task-envelope.schema.json');
+  for (const key of schema.required) assert.notEqual(example[key], undefined, 'required ausente: ' + key);
+  for (const key of Object.keys(example)) {
+    assert.ok(Object.keys(schema.properties).includes(key), 'campo fora do schema: ' + key);
+  }
+  const plan = validateTaskEnvelope(example) as TaskPlan;
+  assert.equal(plan.status, 'draft');
+  assert.deepEqual(plan.dependencies, []);
+  assert.equal(plan.budget.max_estimated_cost, 0);
+  assert.equal(plan.budget.max_model_calls, 50);
+});
+
+test('validator accepts a workspace outside the legacy enum and rejects legacy statuses', async () => {
+  const base = await baseEnvelope();
+  const plan = validateTaskEnvelope({ ...base, workspace_id: 'mundo-das-dunas' }) as TaskPlan;
+  assert.equal(plan.workspace_id, 'mundo-das-dunas');
+  for (const status of ['approved', 'dispatched', 'needs_approval']) {
+    assert.throws(() => validateTaskEnvelope({ ...base, status }),
+      /identidade, estado ou dependências inconsistentes/, 'status antigo: ' + status);
+  }
+});
+
+test('validator fails closed on unknown, missing and malformed envelope fields', async () => {
+  const base = await baseEnvelope();
+  assert.throws(() => validateTaskEnvelope({ ...base, agent_hint: 'bypass' }), /campo desconhecido/);
+  const missing = { ...base } as Record<string, unknown>;
+  delete missing.budget;
+  assert.throws(() => validateTaskEnvelope(missing), /campo obrigatório ausente: budget/);
+  const missingContext = { ...base } as Record<string, unknown>;
+  delete missingContext.context_refs;
+  assert.throws(() => validateTaskEnvelope(missingContext), /context_refs/);
+  assert.throws(() => validateTaskEnvelope({ ...base }, 'task_11111111-1111-4111-8111-111111111111'), /identidade/);
+  assert.throws(() => validateTaskEnvelope({ ...base, task_id: 'task_123' }), /identidade/);
+  assert.throws(() => validateTaskEnvelope({ ...base, workspace_id: 'Firmvs' }), /identidade/);
+  assert.throws(() => validateTaskEnvelope({ ...base, workspace_id: '-firmvs' }), /identidade/);
+  assert.throws(() => validateTaskEnvelope({ ...base, objective: '   ' }), /objetivo/);
+  assert.throws(() => validateTaskEnvelope({ ...base, risk_level: 'L9' }), /risco/);
+  assert.throws(() => validateTaskEnvelope({ ...base, acceptance_criteria: [] }), /critérios de aceite/);
+  assert.throws(() => validateTaskEnvelope({ ...base, acceptance_criteria: ['ok', '   '] }), /critérios de aceite/);
+  assert.throws(() => validateTaskEnvelope({ ...base, context_refs: 'docs/readme.md' }), /context_refs/);
+  assert.throws(() => validateTaskEnvelope({ ...base, constraints: [7] }), /constraints/);
+  // Dependências: autorreferência, duplicadas, inválidas e acima de 100.
+  assert.throws(() => validateTaskEnvelope({ ...base, dependencies: [base.task_id] }), /identidade/);
+  assert.throws(() => validateTaskEnvelope({ ...base, dependencies: [base.task_id, base.task_id] }), /identidade/);
+  assert.throws(() => validateTaskEnvelope({ ...base, dependencies: ['not-a-task-id'] }), /identidade/);
+  const many = (n: number): string =>
+    'task_' + n.toString(16).padStart(8, '0') + '-1111-4111-8111-111111111111';
+  assert.throws(() => validateTaskEnvelope({
+    ...base, dependencies: Array.from({ length: 101 }, (_, index) => many(index)),
+  }), /no máximo 100/);
+  const okMany = validateTaskEnvelope({
+    ...base, dependencies: Array.from({ length: 100 }, (_, index) => many(index)),
+  }) as TaskPlan;
+  assert.equal(okMany.dependencies.length, 100);
+});
+
+test('validator enforces finite budget limits, currency and optional max_model_calls', async () => {
+  const base = await baseEnvelope() as Record<string, any>;
+  const budget = { ...base.budget };
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, max_estimated_cost: -1 } }), /max_estimated_cost/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, max_estimated_cost: Number.POSITIVE_INFINITY } }), /max_estimated_cost/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, currency: 'brl' } }), /currency/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, currency: 'BRLS' } }), /currency/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, max_runtime_seconds: 0 } }), /max_runtime_seconds/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, max_runtime_seconds: 1.5 } }), /max_runtime_seconds/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, max_model_calls: 0 } }), /max_model_calls/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, max_model_calls: 2.5 } }), /max_model_calls/);
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: { ...budget, extra: 1 } }), /campo de orçamento desconhecido/);
+  const absent = { ...budget } as Record<string, unknown>;
+  delete absent.currency;
+  assert.throws(() => validateTaskEnvelope({ ...base, budget: absent }), /budget exige/);
+  const ok = validateTaskEnvelope({ ...base, budget: { ...budget, max_model_calls: 10 } }) as TaskPlan;
+  assert.equal(ok.budget.max_model_calls, 10);
+  const noCalls = { ...budget } as Record<string, unknown>;
+  delete noCalls.max_model_calls;
+  const optional = validateTaskEnvelope({ ...base, budget: noCalls }) as TaskPlan;
+  assert.equal(optional.budget.max_model_calls, undefined);
+});
+
+test('validator enforces timestamps and the strict ADR-0025 transition metadata', async () => {
+  const base = await baseEnvelope() as Record<string, any>;
+  assert.throws(() => validateTaskEnvelope({ ...base, created_at: 'not-a-date' }), /created_at/);
+  assert.throws(() => validateTaskEnvelope({ ...base, updated_at: '2026-13-99T00:00:00.000Z' }), /updated_at/);
+  assert.throws(() => validateTaskEnvelope({ ...base, deadline: 'yesterday' }), /deadline/);
+  const nullDeadline = validateTaskEnvelope({ ...base, deadline: null }) as TaskPlan;
+  assert.equal(nullDeadline.deadline, null);
+  assert.throws(() => validateTaskEnvelope({ ...base, requested_by: 42 }), /requested_by/);
+  assert.throws(() => validateTaskEnvelope({ ...base, runtime_profile: {} }), /runtime_profile/);
+
+  const transitioned: Record<string, unknown> = {
+    ...base,
+    status: 'ready',
+    updated_at: '2026-12-14T10:00:00.000Z',
+    last_transition: { from: 'draft', to: 'ready', at: '2026-12-14T10:00:00.000Z' },
+  };
+  const valid = validateTaskEnvelope(transitioned) as TaskPlan;
+  assert.equal(valid.status, 'ready');
+  // at deve igualar updated_at; to deve igualar status; apenas pares permitidos; campos exatos.
+  assert.throws(() => validateTaskEnvelope({
+    ...transitioned, last_transition: { from: 'draft', to: 'ready', at: '2026-12-14T10:00:01.000Z' },
+  }), /metadado de transição inconsistente/);
+  assert.throws(() => validateTaskEnvelope({
+    ...transitioned, last_transition: { from: 'draft', to: 'queued', at: '2026-12-14T10:00:00.000Z' },
+  }), /metadado de transição inconsistente/);
+  assert.throws(() => validateTaskEnvelope({
+    ...transitioned,
+    last_transition: { from: 'queued', to: 'ready', at: '2026-12-14T10:00:00.000Z' },
+    status: 'ready',
+  }), /metadado de transição inconsistente/);
+  assert.throws(() => validateTaskEnvelope({
+    ...transitioned,
+    last_transition: { from: 'draft', to: 'ready', at: '2026-12-14T10:00:00.000Z', actor: 'someone' },
+  }), /metadado de transição inconsistente/);
+  const noUpdatedAt = { ...transitioned } as Record<string, unknown>;
+  delete noUpdatedAt.updated_at;
+  assert.throws(() => validateTaskEnvelope(noUpdatedAt), /metadado de transição inconsistente/);
+});

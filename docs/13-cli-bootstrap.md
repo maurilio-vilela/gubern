@@ -14,6 +14,8 @@ workspaces cadastrados e materializar planos revisáveis. Esta fase não despach
 | `gubern workspace list` | Lista workspaces habilitados e status da variável de caminho | Somente leitura; não exibe caminhos absolutos |
 | `gubern workspace validate <id>` | Valida raiz/state e prerequisitos Git conforme o tipo do workspace | Somente leitura; não cria estado nem exibe caminhos absolutos |
 | `gubern plan <objective>` | Valida workspace, risco, critérios e orçamento e salva um Task Envelope | Escreve somente em `.gubern/plans/`; estado inicial `draft`; `--output json` imprime somente o envelope persistido em stdout |
+| `gubern plan show <task-id>` | Exibe um envelope completo validado | Somente leitura; JSON sem campos derivados ou caminhos absolutos |
+| `gubern plan list` | Lista todos os envelopes em ordem persistida | Somente leitura; array JSON, sem criar estado |
 | `gubern runtime list`, `runner runs`, `gate checks`, `review history` | Inspeciona registros locais recentes | Somente leitura; metadados limitados, até 200 itens exibidos |
 | `gubern doctor`, `gubern recovery plan` | Diagnostica registros/locks locais e orienta conferência manual | Somente leitura; não tenta inferir processo morto nem reconcilia estado |
 
@@ -49,7 +51,15 @@ critérios, restrições, referências de contexto, dependências e teto de cust
 
 Os arquivos são gravados atomicamente em `.gubern/plans/<task_id>.json`, com modo
 `0600`; a pasta local usa modo `0700` em sistemas POSIX. `.gubern/` é ignorado pelo Git.
-`--output json` aceita somente o valor `json` e imprime em stdout exatamente o mesmo Task Envelope persistido, sem texto adicional ou caminho absoluto; qualquer outro valor, ou a opção duplicada, é recusado antes de criar o plano. Sem a opção, a saída textual é preservada.
+`--output json` aceita somente o valor `json` e imprime em stdout exatamente o mesmo Task
+Envelope persistido, sem texto adicional ou caminho absoluto. Qualquer outro valor, ou a opção
+duplicada, é recusado antes de criar o plano. Sem a opção, a saída textual é preservada.
+
+O contrato formal está em `contracts/task-envelope.schema.json`, com exemplo em
+`config/task-envelope.example.json`. `validateTaskEnvelope` aplica o mesmo contrato em toda
+leitura; testes estruturais verificam conformidade entre schema, validador e fixtures sem
+introduzir um validador JSON Schema genérico. `plan show` e `plan list` usam essa validação e
+não criam estado local.
 
 ## Limites de segurança
 
@@ -74,5 +84,4 @@ Os arquivos são gravados atomicamente em `.gubern/plans/<task_id>.json`, com mo
 ## Próximos incrementos
 
 - Avaliar distribuição multiplataforma, completions e atualização.
-- Adicionar `gubern plan show <id>` e listagem pesquisável.
 - Introduzir uma interface de state store antes de adotar SQLite/PostgreSQL.
