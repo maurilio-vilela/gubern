@@ -880,7 +880,7 @@ export async function recoverRuntimeSession(
     throw new Error('Recuperação exige --confirm-process-stopped yes após confirmar que o processo anterior terminou.');
   }
   const initial = await readRuntimeSessionRecord(stateDirectory, sessionId);
-  if (initial.schema_version === 1) throw new Error('Somente Runtime Sessions v2/v3 podem ser recuperadas por este comando.');
+  if (initial.schema_version === 1) throw new Error('Somente Runtime Sessions v2/v3/v4 podem ser recuperadas por este comando.');
   if (isRuntimeSessionTerminal(initial) && initial.status !== 'interrupted') {
     throw new Error('Runtime Session já possui terminal conhecido: ' + initial.status + '.');
   }

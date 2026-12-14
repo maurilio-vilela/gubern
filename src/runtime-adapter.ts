@@ -19,11 +19,16 @@ import { verifyEventLedger } from './event-ledger.js';
 import {
   acquireRuntimeSessionMutationLock,
   appendRuntimeSessionFinished,
+  appendRuntimeSessionReconciled,
   appendRuntimeSessionStarted,
   auditRuntimeSessionReplay,
   createRuntimeAttemptId,
   createRuntimeDispatchIdentity,
+  createRuntimeEffectScope,
+  createRuntimeReconciliationHash,
   GUBERN_RUNTIME_PROTOCOL,
+  GUBERN_RUNTIME_PROTOCOL_V2,
+  hasAttemptLineage,
   isRuntimeSessionTerminal,
   listRuntimeSessionRecords,
   readRuntimeSessionRecord,
@@ -36,9 +41,12 @@ import {
   type DurableRuntimeSessionRecord,
   type RuntimeDispatchIdentity,
   type RuntimeAgentTask,
+  type RuntimeReconciledEffect,
   type RuntimeSessionRecord,
   type RuntimeSessionRecordV2,
   type RuntimeSessionRecordV3,
+  type RuntimeSessionRecordV4,
+  type RuntimeSessionRecordV4Retry,
   type RuntimeSessionStatus,
 } from './runtime-session.js';
 
@@ -62,8 +70,12 @@ export type {
   RuntimeSessionRecordV1,
   RuntimeSessionRecordV2,
   RuntimeSessionRecordV3,
+  RuntimeSessionRecordV4,
+  RuntimeSessionRecordV4Retry,
   RuntimeSessionStatus,
 } from './runtime-session.js';
+
+export { GUBERN_RUNTIME_PROTOCOL_V2 };
 
 const MAX_PROTOCOL_LINE_BYTES = 64 * 1024;
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -103,9 +115,10 @@ export interface AgentResult {
 export type RuntimeEvent =
   | { readonly type: 'status'; readonly status: 'starting' | 'running' | 'waiting' }
   | { readonly type: 'text_delta'; readonly text: string }
-  | { readonly type: 'tool'; readonly name: string; readonly status: 'started' | 'completed' | 'failed' }
+  | { readonly type: 'tool'; readonly name: string; readonly status: 'started' | 'completed' | 'failed'; readonly effect_key?: string }
+  | { readonly type: 'reconciliation'; readonly effects: readonly RuntimeReconciledEffect[] }
   | { readonly type: 'usage'; readonly usage: AgentUsage }
-  | { readonly type: 'result'; readonly result: AgentResult }
+  | { readonly type: 'result'; readonly result: AgentResult; readonly effect_scope?: string; readonly effect_keys?: readonly string[] }
   | { readonly type: 'session_end'; readonly status: RuntimeSessionStatus; readonly duration_ms: number; readonly exit_code: number | null };
 
 export interface RuntimeSessionHandle {
@@ -270,7 +283,22 @@ function validateAgentResult(value: unknown, expectedTaskId: string): AgentResul
   };
 }
 
-function parseRuntimeEvent(value: unknown, taskId: string): RuntimeEvent {
+const EFFECT_KEY_PATTERN = /^[a-f0-9]{64}$/;
+const MAX_EFFECTS_PER_FRAME = 1024;
+
+function parseEffectKeys(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_EFFECTS_PER_FRAME
+    || value.some((item) => typeof item !== 'string' || !EFFECT_KEY_PATTERN.test(item))) {
+    throw new Error('Lista de chaves de efeito inválida no protocolo gubern.runtime.v2.');
+  }
+  const keys = value as string[];
+  if (new Set(keys).size !== keys.length) {
+    throw new Error('Chave de efeito duplicada no protocolo gubern.runtime.v2.');
+  }
+  return [...keys];
+}
+
+function parseRuntimeEvent(value: unknown, taskId: string, protocolVersion: 1 | 2): RuntimeEvent {
   if (!isRecord(value) || typeof value.type !== 'string') throw new Error('Frame NDJSON inválido.');
   if (value.type === 'status' && hasOnlyKeys(value, ['type', 'status'])
     && ['starting', 'running', 'waiting'].includes(String(value.status))) {
@@ -279,17 +307,54 @@ function parseRuntimeEvent(value: unknown, taskId: string): RuntimeEvent {
   if (value.type === 'text_delta' && hasOnlyKeys(value, ['type', 'text']) && validText(value.text, 16_384)) {
     return { type: 'text_delta', text: value.text };
   }
-  if (value.type === 'tool' && hasOnlyKeys(value, ['type', 'name', 'status'])
-    && validText(value.name, 128) && ['started', 'completed', 'failed'].includes(String(value.status))) {
-    return { type: 'tool', name: value.name, status: value.status as 'started' | 'completed' | 'failed' };
+  if (value.type === 'tool' && validText(value.name, 128)
+    && ['started', 'completed', 'failed'].includes(String(value.status))
+    && (protocolVersion === 1
+      ? hasOnlyKeys(value, ['type', 'name', 'status'])
+      : hasOnlyKeys(value, ['type', 'name', 'status', 'effect_key'])
+        && (value.effect_key === undefined
+          || (typeof value.effect_key === 'string' && EFFECT_KEY_PATTERN.test(value.effect_key))))) {
+    return {
+      type: 'tool',
+      name: value.name,
+      status: value.status as 'started' | 'completed' | 'failed',
+      ...(value.effect_key === undefined ? {} : { effect_key: value.effect_key as string }),
+    };
+  }
+  if (protocolVersion === 2 && value.type === 'reconciliation' && hasOnlyKeys(value, ['type', 'effects'])
+    && Array.isArray(value.effects) && value.effects.length <= MAX_EFFECTS_PER_FRAME) {
+    const effects: RuntimeReconciledEffect[] = [];
+    const seen = new Set<string>();
+    for (const item of value.effects) {
+      if (!isRecord(item) || !hasOnlyKeys(item, ['effect_key', 'outcome'])
+        || typeof item.effect_key !== 'string' || !EFFECT_KEY_PATTERN.test(item.effect_key)
+        || !['completed', 'failed', 'unknown'].includes(String(item.outcome))
+        || seen.has(item.effect_key)) {
+        throw new Error('Frame de reconciliação inválido no protocolo gubern.runtime.v2.');
+      }
+      seen.add(item.effect_key);
+      effects.push({ effect_key: item.effect_key, outcome: item.outcome as RuntimeReconciledEffect['outcome'] });
+    }
+    return { type: 'reconciliation', effects };
   }
   if (value.type === 'usage' && hasOnlyKeys(value, ['type', 'usage'])) {
     return { type: 'usage', usage: validateUsage(value.usage) };
   }
-  if (value.type === 'result' && hasOnlyKeys(value, ['type', 'result'])) {
+  if (protocolVersion === 1 && value.type === 'result' && hasOnlyKeys(value, ['type', 'result'])) {
     return { type: 'result', result: validateAgentResult(value.result, taskId) };
   }
-  throw new Error('Evento não reconhecido ou campos não permitidos no protocolo gubern.runtime.v1.');
+  if (protocolVersion === 2 && value.type === 'result'
+    && hasOnlyKeys(value, ['type', 'result', 'effect_scope', 'effect_keys'])
+    && typeof value.effect_scope === 'string' && EFFECT_KEY_PATTERN.test(value.effect_scope)) {
+    return {
+      type: 'result',
+      result: validateAgentResult(value.result, taskId),
+      effect_scope: value.effect_scope,
+      effect_keys: parseEffectKeys(value.effect_keys),
+    };
+  }
+  throw new Error('Evento não reconhecido ou campos não permitidos no protocolo gubern.runtime.v'
+    + protocolVersion + '.');
 }
 
 class AsyncEventQueue<T> implements AsyncIterable<T>, AsyncIterator<T> {
@@ -331,6 +396,17 @@ interface ActiveRuntimeSession {
   result?: AgentResult;
   latestUsage: AgentUsage;
   protocolError?: Error;
+  frameCount: number;
+  readonly announcedEffectKeys: Set<string>;
+  reconciliation?: { readonly effects: readonly RuntimeReconciledEffect[]; readonly reconciled_at: string };
+}
+
+function runtimeProtocolVersionOf(record: DurableRuntimeSessionRecord): 1 | 2 {
+  return record.schema_version === 4 ? 2 : 1;
+}
+
+function profileProtocolVersion(profile: RunnerProfile): 1 | 2 {
+  return profile.protocol_version ?? 1;
 }
 
 class SandboxRuntimeExecutionHost implements RuntimeExecutionHost {
@@ -367,9 +443,16 @@ function validateTask(task: RuntimeAgentTask): void {
   }
 }
 
-function initialRecord(handle: RuntimeSessionHandle, options: RuntimeExecutionOptions): RuntimeSessionRecordV2 {
-  return {
-    schema_version: 2,
+function initialRecord(
+  handle: RuntimeSessionHandle,
+  options: RuntimeExecutionOptions,
+): RuntimeSessionRecordV2 | RuntimeSessionRecordV4 {
+  const limits = createRuntimeDispatchIdentity({
+    task: options.task,
+    plan_revision: options.plan_revision,
+    profile: options.profile,
+  }).limits;
+  const common = {
     protocol: GUBERN_RUNTIME_PROTOCOL,
     session_id: handle.session_id,
     task_id: handle.task_id,
@@ -378,14 +461,23 @@ function initialRecord(handle: RuntimeSessionHandle, options: RuntimeExecutionOp
     command_sha256: runnerCommandFingerprint(options.profile),
     dispatch_id: handle.dispatch_id,
     request_sha256: handle.request_sha256,
-    limits: createRuntimeDispatchIdentity({
-      task: options.task,
-      plan_revision: options.plan_revision,
-      profile: options.profile,
-    }).limits,
-    status: 'starting',
+    limits,
+    status: 'starting' as const,
     started_at: handle.started_at,
   };
+  if (profileProtocolVersion(options.profile) === 2) {
+    return {
+      ...common,
+      schema_version: 4,
+      protocol_version: 2,
+      effect_scope: createRuntimeEffectScope({
+        dispatch_id: handle.dispatch_id,
+        request_sha256: handle.request_sha256,
+      }),
+      effect_attestation: 'none',
+    };
+  }
+  return { ...common, schema_version: 2 };
 }
 
 function mapRunnerStatus(status: RunnerResultStatus): RuntimeSessionStatus {
@@ -476,6 +568,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     if (!approvedProfile
       || approvedProfile.executable !== options.profile.executable
       || JSON.stringify(approvedProfile.args) !== JSON.stringify(options.profile.args)
+      || profileProtocolVersion(approvedProfile) !== profileProtocolVersion(options.profile)
       || !Number.isSafeInteger(options.profile.timeout_seconds)
       || options.profile.timeout_seconds < 1
       || options.profile.timeout_seconds > approvedProfile.timeout_seconds
@@ -565,6 +658,8 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         options: executionOptions,
         record: initialRecord(handle, executionOptions),
         latestUsage: {},
+        frameCount: 0,
+        announcedEffectKeys: new Set<string>(),
       };
       this.sessions.set(sessionId, session);
       await saveRuntimeSessionRecord(executionOptions.state_directory, session.record);
@@ -600,7 +695,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     }> => {
       const persisted = await readRuntimeSessionRecord(stateDirectory, previousSessionId);
       if (persisted.schema_version === 1) {
-        throw new Error('Somente Runtime Sessions v2/v3 interrupted são retryable; sessão v1 exige reconciliação manual.');
+        throw new Error('Somente Runtime Sessions v2/v3/v4 interrupted são retryable; sessão v1 exige reconciliação manual.');
       }
       const chain = resolveRuntimeAttemptChain(
         await listRuntimeSessionRecords(stateDirectory), persisted.dispatch_id,
@@ -615,7 +710,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     if (!fingerprintMatches(previous)) {
       throw new Error('O fingerprint do retry diverge da Runtime Session anterior; novo dispatch bloqueado.');
     }
-    const existingAttempt = chain.find((record) => record.schema_version === 3
+    const existingAttempt = chain.find((record) => hasAttemptLineage(record)
       && record.retry_of_session_id === previous.session_id);
     if (existingAttempt) {
       await auditRuntimeSessionReplay(stateDirectory, existingAttempt);
@@ -639,7 +734,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       if (!fingerprintMatches(previous)) {
         throw new Error('O fingerprint do retry diverge da Runtime Session anterior; novo dispatch bloqueado.');
       }
-      const concurrent = chain.find((record) => record.schema_version === 3
+      const concurrent = chain.find((record) => hasAttemptLineage(record)
         && record.retry_of_session_id === previous.session_id);
       if (concurrent) {
         await auditRuntimeSessionReplay(stateDirectory, concurrent);
@@ -668,17 +763,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         replayed: false,
         state_directory: stateDirectory,
       };
-      const record: RuntimeSessionRecordV3 = {
-        schema_version: 3,
-        protocol: GUBERN_RUNTIME_PROTOCOL,
-        session_id: sessionId,
-        task_id: options.task.task_id,
-        workspace_id: options.task.workspace_id,
-        profile_id: options.profile.id,
-        command_sha256: runnerCommandFingerprint(constrainedProfile),
-        dispatch_id: previous.dispatch_id,
-        request_sha256: previous.request_sha256,
-        limits: identity.limits,
+      const lineage = {
         attempt_id: createRuntimeAttemptId({
           dispatch_id: previous.dispatch_id,
           retry_of_session_id: previous.session_id,
@@ -686,9 +771,44 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         }),
         attempt_number: runtimeAttemptNumber(previous) + 1,
         retry_of_session_id: previous.session_id,
-        status: 'starting',
-        started_at: handle.started_at,
       };
+      const record: DurableRuntimeSessionRecord = profileProtocolVersion(constrainedProfile) === 2
+        ? {
+          schema_version: 4,
+          protocol_version: 2,
+          effect_scope: createRuntimeEffectScope({
+            dispatch_id: previous.dispatch_id,
+            request_sha256: previous.request_sha256,
+          }),
+          effect_attestation: 'none',
+          protocol: GUBERN_RUNTIME_PROTOCOL,
+          session_id: sessionId,
+          task_id: options.task.task_id,
+          workspace_id: options.task.workspace_id,
+          profile_id: options.profile.id,
+          command_sha256: runnerCommandFingerprint(constrainedProfile),
+          dispatch_id: previous.dispatch_id,
+          request_sha256: previous.request_sha256,
+          limits: identity.limits,
+          ...lineage,
+          status: 'starting',
+          started_at: handle.started_at,
+        }
+        : {
+          schema_version: 3,
+          protocol: GUBERN_RUNTIME_PROTOCOL,
+          session_id: sessionId,
+          task_id: options.task.task_id,
+          workspace_id: options.task.workspace_id,
+          profile_id: options.profile.id,
+          command_sha256: runnerCommandFingerprint(constrainedProfile),
+          dispatch_id: previous.dispatch_id,
+          request_sha256: previous.request_sha256,
+          limits: identity.limits,
+          ...lineage,
+          status: 'starting',
+          started_at: handle.started_at,
+        };
       session = {
         handle,
         queue: new AsyncEventQueue<RuntimeEvent>(),
@@ -697,6 +817,8 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         options: executionOptions,
         record,
         latestUsage: {},
+        frameCount: 0,
+        announcedEffectKeys: new Set<string>(),
       };
       this.sessions.set(sessionId, session);
       await saveRuntimeSessionRecord(stateDirectory, record);
@@ -711,10 +833,19 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
 
   private async dispatchStartedSession(session: ActiveRuntimeSession): Promise<RuntimeSessionHandle> {
     const task = session.options.task;
+    const isV2 = session.record.schema_version === 4;
     const request = {
-      protocol: GUBERN_RUNTIME_PROTOCOL,
+      protocol: isV2 ? GUBERN_RUNTIME_PROTOCOL_V2 : GUBERN_RUNTIME_PROTOCOL,
       type: 'start',
       session_id: session.handle.session_id,
+      ...(isV2 && session.record.schema_version === 4
+        ? {
+          dispatch_id: session.record.dispatch_id,
+          attempt_number: runtimeAttemptNumber(session.record),
+          effect_scope: session.record.effect_scope,
+          ...(hasAttemptLineage(session.record) ? { attempt_id: session.record.attempt_id } : {}),
+        }
+        : {}),
       task: {
         task_id: task.task_id,
         workspace_id: task.workspace_id,
@@ -788,6 +919,48 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     let buffered = '';
     const decoder = new StringDecoder('utf8');
     let eventCount = 0;
+    const protocolVersion = runtimeProtocolVersionOf(session.record);
+    const validateEffectState = (event: RuntimeEvent, frameIndex: number): void => {
+      if (protocolVersion !== 2) return;
+      const isRetry = hasAttemptLineage(session.record);
+      if (event.type === 'reconciliation') {
+        if (!isRetry || frameIndex !== 0 || session.reconciliation !== undefined) {
+          throw new Error('Frame de reconciliação fora do início de uma tentativa v2 de retry.');
+        }
+        session.reconciliation = { effects: event.effects, reconciled_at: new Date().toISOString() };
+        return;
+      }
+      if (isRetry && frameIndex === 0) {
+        throw new Error('Tentativa v2 de retry sem reconciliação como primeiro frame.');
+      }
+      if (event.type === 'tool' && event.effect_key !== undefined) {
+        if (session.announcedEffectKeys.has(event.effect_key)) {
+          throw new Error('Chave de efeito duplicada na mesma sessão.');
+        }
+        const outcome = session.reconciliation?.effects.find((effect) => effect.effect_key === event.effect_key)?.outcome;
+        if (outcome === 'completed' || outcome === 'unknown') {
+          throw new Error('Efeito já reconciliado como ' + outcome + ' não pode ser reexecutado.');
+        }
+        session.announcedEffectKeys.add(event.effect_key);
+      }
+      if (event.type === 'result') {
+        const scope = session.record.schema_version === 4 ? session.record.effect_scope : undefined;
+        if (event.effect_scope === undefined || event.effect_scope !== scope || event.effect_keys === undefined) {
+          throw new Error('Eco de escopo de efeitos divergente ou ausente no resultado v2.');
+        }
+        const reconciled = new Map((session.reconciliation?.effects ?? []).map((effect) => [effect.effect_key, effect.outcome]));
+        for (const key of event.effect_keys) {
+          if (!session.announcedEffectKeys.has(key) && !reconciled.has(key)) {
+            throw new Error('Resultado v2 lista chave de efeito não anunciada nem reconciliada.');
+          }
+        }
+        for (const [key, outcome] of reconciled) {
+          if (outcome === 'completed' && !event.effect_keys.includes(key)) {
+            throw new Error('Resultado v2 omite efeito reconciliado como concluído.');
+          }
+        }
+      }
+    };
     const onStdout = (chunk: Buffer): void => {
       if (session.protocolError) return;
       buffered += decoder.write(chunk);
@@ -806,7 +979,10 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
             eventCount += 1;
             if (eventCount > 10_000) throw new Error('Runtime excedeu 10 mil eventos.');
             if (session.result) throw new Error('O worker enviou um evento após o resultado final.');
-            const event = parseRuntimeEvent(JSON.parse(line) as unknown, session.handle.task_id);
+            const frameIndex = session.frameCount;
+            session.frameCount += 1;
+            const event = parseRuntimeEvent(JSON.parse(line) as unknown, session.handle.task_id, protocolVersion);
+            validateEffectState(event, frameIndex);
             if (event.type === 'status') {
               if (event.status === 'running' || event.status === 'waiting') {
                 session.record = { ...session.record, status: event.status };
@@ -883,7 +1059,9 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     };
     const matchesSession = (record: DurableRuntimeSessionRecord): boolean => record.session_id === session.handle.session_id
       && record.dispatch_id === session.handle.dispatch_id && record.request_sha256 === session.handle.request_sha256
-      && record.task_id === session.handle.task_id && record.workspace_id === session.handle.workspace_id;
+      && record.task_id === session.handle.task_id && record.workspace_id === session.handle.workspace_id
+      && (session.record.schema_version !== 4
+        || (record.schema_version === 4 && record.effect_scope === session.record.effect_scope));
     const matchesResult = (record: DurableRuntimeSessionRecord): boolean => record.status === result.status
       && record.duration_ms === result.duration_ms && record.exit_code === result.exit_code
       && record.runner_status === result.runner_status;
@@ -896,7 +1074,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       if (isRuntimeSessionTerminal(persisted)) {
         authoritative = persisted;
       } else {
-        const candidate: DurableRuntimeSessionRecord = {
+        let candidate: DurableRuntimeSessionRecord = {
           ...session.record,
           status: result.status,
           finished_at: new Date().toISOString(),
@@ -904,6 +1082,24 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
           exit_code: result.exit_code,
           runner_status: result.runner_status,
         };
+        if (candidate.schema_version === 4 && hasAttemptLineage(candidate) && session.reconciliation !== undefined) {
+          const effects = session.reconciliation.effects;
+          candidate = {
+            ...(candidate as RuntimeSessionRecordV4Retry),
+            reconciliation_summary: {
+              completed_count: effects.filter((effect) => effect.outcome === 'completed').length,
+              failed_count: effects.filter((effect) => effect.outcome === 'failed').length,
+              unknown_count: effects.filter((effect) => effect.outcome === 'unknown').length,
+              reconciliation_sha256: createRuntimeReconciliationHash({
+                dispatch_id: candidate.dispatch_id,
+                effect_scope: candidate.effect_scope,
+                effects,
+              }),
+              reconciled_at: session.reconciliation.reconciled_at,
+            },
+            effect_attestation: session.result !== undefined ? 'contract worker' : 'none',
+          };
+        }
         try {
           await saveRuntimeSessionRecord(stateDirectory, candidate);
         } catch (error) {
@@ -920,6 +1116,11 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       if (authoritative) {
         session.record = authoritative;
         if (authoritative.status !== 'interrupted') {
+          if (authoritative.schema_version === 4 && hasAttemptLineage(authoritative)
+            && authoritative.reconciliation_summary !== undefined) {
+            try { await appendRuntimeSessionReconciled(stateDirectory, authoritative); }
+            catch (error) { warn('Aviso: auditoria da reconciliação está pendente; repita o comando para repará-la: ', error); }
+          }
           try { await appendRuntimeSessionFinished(stateDirectory, authoritative); }
           catch (error) { warn('Aviso: auditoria do término está pendente; repita o comando para repará-la: ', error); }
         }
