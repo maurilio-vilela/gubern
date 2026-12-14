@@ -77,35 +77,39 @@ async function setupProject(t: test.TestContext): Promise<{ root: string; taskId
     assert.equal(result.code, 0, result.stderr + result.stdout);
   }
   const worktree = join(root, '.gubern', 'worktrees', 'firmvs', taskId);
-  await writeFile(join(worktree, 'fake-worker.js'), String.raw`
-const fs = require('fs');
-const path = require('path');
-const output = (name) => path.join(process.cwd(), name);
-let input = '';
-process.stdin.on('data', (chunk) => { input += chunk; });
-process.stdin.on('end', () => {
-  const request = JSON.parse(input.trim());
-  fs.appendFileSync(output('effects.ndjson'), JSON.stringify({ session_id: request.session_id }) + '\n');
-  fs.writeFileSync(output('host-started'), request.session_id);
-  setTimeout(() => {
-    const result = {
-      task_id: request.task.task_id,
-      status: 'succeeded',
-      summary: 'fake worker completed',
-      checks: [],
-      artifacts: [],
-      usage: {},
-    };
-    process.stdout.write(JSON.stringify({ type: 'result', result }) + '\n');
-    fs.writeFileSync(output('worker-done'), 'done');
-    process.exit(0);
-  }, 400);
-});
+  await writeFile(join(worktree, 'fake-worker.py'), String.raw`
+import json
+import os
+import sys
+import time
+
+root = os.getcwd()
+request = json.loads(sys.stdin.read().strip())
+with open(os.path.join(root, 'effects.ndjson'), 'a', encoding='utf-8') as handle:
+    handle.write(json.dumps({'session_id': request['session_id']}) + '\n')
+with open(os.path.join(root, 'host-started'), 'w', encoding='utf-8') as handle:
+    handle.write(request['session_id'])
+time.sleep(0.4)
+result = {
+    'task_id': request['task']['task_id'],
+    'status': 'succeeded',
+    'summary': 'fake worker completed',
+    'checks': [],
+    'artifacts': [],
+    'usage': {},
+}
+with open(os.path.join(root, 'worker-done'), 'w', encoding='utf-8') as handle:
+    handle.write('done')
+try:
+    sys.stdout.write(json.dumps({'type': 'result', 'result': result}) + '\n')
+    sys.stdout.flush()
+except BrokenPipeError:
+    pass
 `, { mode: 0o600 });
   await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
   await writeFile(join(root, '.gubern', 'runner-profiles.yaml'), [
-    'version: 1', 'profiles:', `  - id: ${PROFILE}`, '    executable: /usr/bin/node',
-    '    args: ["/workspace/fake-worker.js"]', '    timeout_seconds: 30', '    cpu_seconds: 30',
+    'version: 1', 'profiles:', `  - id: ${PROFILE}`, '    executable: /usr/bin/python3',
+    '    args: ["/workspace/fake-worker.py"]', '    timeout_seconds: 30', '    cpu_seconds: 30',
     '    memory_mb: 512', '    process_limit: 32', '    file_size_mb: 16',
     '    max_output_bytes: 65536', '',
   ].join('\n'), { mode: 0o600 });
