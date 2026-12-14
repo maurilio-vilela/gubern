@@ -87,10 +87,13 @@ de runtime, gates, relatórios, revisão independente, catálogos locais, Contex
 Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `gate checks`,
 `review history`) são somente leitura; `runtime list` também exibe o uso reportado pelo worker
 quando o registro tem métricas, como dado persistido e estimativa, sem billing manager nem
-verificação de custo. Workers de provider, gateway autenticado, retry/reconnect e dispatch
-distribuído seguem pendentes. A primeira fatia da ADR-0027 foi implementada: Runtime Session v2
+verificação de custo. Workers de provider, gateway autenticado, reconnect/retry automático e
+dispatch distribuído seguem pendentes. A primeira fatia da ADR-0027 foi implementada: Runtime Session v2
 com `dispatch_id`/`request_sha256`/`limits`, replay sem novo probe/spawn, recuperação explícita
 para `interrupted`, fencing por lock de mutação e reparo auditável com chaves `runtime:v2:*`.
+A nova tentativa explícita singular após `interrupted` (ADR-0028/`docs/38`, sessão v3 em cadeia
+com duas confirmações literais) foi implementada na Frente 6/13 sobre as PRs empilhadas #29/#30,
+ainda não integradas à `main`.
 `workspace validate <id>` inspeciona prontidão local sem escrita;
 software exige Git/branch/ignore e business operations não. GUB-003 está implementado
 localmente: schema formal, exemplo, validador runtime e `plan show/list` descrevem o mesmo
@@ -222,21 +225,73 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   locks residuais e cadeias inválidas continuam exigindo inspeção manual; a cadeia v3 e os vetores
   de `attempt_id` ainda não têm implementação nem testes. GUB-005 permanece parcial.
 
+### Registro da Frente 6/13
+
+- Branch: `feat/gub-005-runtime-retry-after-interrupted`; worktree:
+  `.Codex/worktrees/feat-gub-005-runtime-retry-after-interrupted`, criada de
+  `origin/docs/gub-005-retry-after-interrupted-design` (`6693bd5`, Frente 5). PR
+  [#31](https://github.com/maurilio-vilela/gubern/pull/31) empilhada nessa base (que empilha a
+  PR #29/Frente 4): a PR #29 foi confirmada **aberta, `MERGEABLE` e não integrada**, com checks
+  `validate (22)`, `validate (24)`, `validate (26)` e GitGuardian verdes em `f207941`;
+  integrá-la (e as demais) continua exigindo autorização explícita do operador, não concedida
+  nesta frente. A PR #31 deve manter a branch da Frente 5 como base até a pilha ser integrada
+  na ordem #29 → #30 → #31.
+- Entrega (commit de implementação `763f697`): `runtime retry` singular com as duas confirmações
+  literais `yes`, identidade v3 em cadeia (`attempt_id` determinístico com vetor fixo em teste,
+  `attempt_number`, `retry_of_session_id`), `resolveRuntimeAttemptChain` fail-closed (base v2
+  única, elos `interrupted`, fingerprint constante), replay do retry e de `runtime run` sobre a
+  tentativa mais recente sem probe/spawn, `recover`/`finish`/`status` generalizados para v2/v3,
+  auditoria `runtime:v3:*` com comparação estrita no ledger, contrato `sessionV3` e ajuda/uso da
+  CLI. Ordem obrigatória da seção 5.2 de `docs/38` seguida no adapter (o CLI valida as flags
+  antes de ler a sessão anterior apenas para localizar a tarefa; o adapter revalida tudo nessa
+  ordem). Task Envelope, NDJSON, scheduler, perfis/sandbox, ledger histórico e
+  `recovery-inspection.ts` não foram alterados.
+- Orquestração (regra temporária do operador): as duas primeiras delegações sem modelo fixado
+  falharam com o limite de 5h do OpenCode Go; a leitura foi refeita pelo `explore` com
+  `opencode/deepseek-v4.1-flash-free` explícito (confirmou write set, matriz N1–N12 e que
+  `findRuntimeDispatch` é o único ponto de multiplicidade). Os testes foram escritos pelo
+  `general` na reserva free `opencode/mimo-v2.6-flash-free` (a tentativa com
+  `muse-ember-1.1-free` falhou por `tool_choice` não suportado no provider); o agente principal
+  auditou o diff arquivo a arquivo e refez os gates. Nenhum segredo foi lido ou delegado.
+- Validações locais sobre `763f697`: baseline 116/116 sobre `6693bd5`; após a implementação,
+  `npm run check` passou com **129/129** testes (typecheck e build incluídos);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` passaram. A matriz N1–N12 está em
+  `test/runtime-recovery.test.ts` (+ comparação estrita v3 em `test/event-ledger.test.ts`) e o
+  cenário de processo CLI separado (kill real → recover → retry sem confirmações negado →
+  retry `yes`/`yes` → replay, sem sessão/efeito duplicados) em `test/runtime-restart.test.ts`.
+  O fixture de restart injeta host fake no `runCli` e **não exercita Bubblewrap**: a execução
+  sandboxed real continua não verificada neste ambiente (probe real indisponível), como na
+  Frente 4. Nos cenários N4/N10/restart o teste remove manualmente o lock de execução
+  residual para simular o operador que confirmou o término (o host fake ainda está pendente
+  exercitando a corrida tardia contra o fence); a prova de que o retry nunca remove locks
+  sozinho é o N8. Checks remotos exibidos na PR #31: GitGuardian `SUCCESS`; o workflow
+  `validate` não aparece para PR empilhada fora da `main` (mesmo padrão da PR #30) — confirme-o
+  quando a base integrar. Confirme o estado atual da PR antes de integrar.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace, grant,
+  credencial, rede, provider ou estado real do usuário; nenhuma autoridade ampliada. O retry
+  exige o mesmo fingerprint (`dispatch_id`/`request_sha256`) da sessão anterior e as duas
+  declarações literais do operador; locks residuais bloqueiam e permanecem para inspeção.
+- Riscos residuais: efeitos de worker arbitrário continuam sem exactly-once (a confirmação
+  `--confirm-unknown-effects yes` é a fronteira explícita desse risco); lock de execução
+  residual de processo morto exige remoção manual do operador após confirmação; cadeias
+  inválidas e ledger corrupto exigem inspeção manual; sessões v1 não são retryable. GUB-005
+  permanece parcial.
+
 ### Próxima workstream exata
 
-Frente 6/13: implementar exclusivamente a menor fatia da ADR-0028 e de
-`docs/38-runtime-retry-after-interrupted.md`, após confirmar o estado/integração da PR #29 e usar
-seu conteúdo como base. O write set e os limites das seções 2, 9 e 10 de `docs/38` são obrigatórios:
-identidade v3 e cadeia de tentativas, `runtime retry` singular com replay, interação de
-`runtime run` com a tentativa mais recente, fencing, tratamento fail-closed de locks e auditoria
-`runtime:v3:*`, cobrindo toda a matriz N1–N12 com worker fake local sem rede e processo CLI
-separado em pelo menos um cenário.
+Frente 7/13: em sessão limpa, confirmar o estado das PRs empilhadas #29, #30 e #31 e a ordem de
+integração (cada merge exige autorização explícita do operador para a ação exata; a Frente 6
+não integrou nenhuma). Integrada a pilha na `main`, selecionar **uma** próxima fatia por
+desenho/ADR próprio antes de código. Candidato natural (`docs/38` seção 11): contrato de
+identidade durable de efeitos do worker — chave estável por tentativa entregue ao worker e
+reconciliação de resultado — em revisão de protocolo NDJSON própria; sem ele, nenhum retry
+automático pode ser alegado seguro e a ADR-0011 permanece vigente. Verificar também, em
+ambiente com probe disponível, a execução sandboxed real pendente da Frente 4/6 (Bubblewrap/
+`prlimit`) antes de declarar qualquer sandbox suportado. GUB-008, GUB-013 e GUB-016 continuam
+frentes separadas.
 
-Não altere o Task Envelope, o protocolo NDJSON, transições do scheduler, perfis de runner ou
-sandbox. Não introduza retry automático/backoff, reconnect, provider worker, gateway autenticado,
-execução remota ou mudança de autoridade. GUB-008, GUB-013 e GUB-016 permanecem frentes separadas.
 Não declare GUB-005 completo. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check`, faça commit/PR e pare ao concluir essa única frente.
+`git diff --check`, faça commit/PR da frente selecionada e pare ao concluir essa única frente.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
