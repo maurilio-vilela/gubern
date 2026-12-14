@@ -29,6 +29,7 @@ estão suportadas pelo backend.
 - [x] Runner Linux para perfis estáticos via Bubblewrap + prlimit; worktree gravável, rede isolada, filesystem mínimo e limites de processo/tempo/saída.
 - [x] Contrato de Runtime Adapter e adapter local de processo `gubern.runtime.v1` (start/stream/status/cancel), com frames NDJSON validados e persistência metadata-only.
 - [ ] Worker/vendor específico para Claude, OpenCode, Antigravity ou outro provider, após spike de compatibilidade, autenticação e política de egress.
+- [ ] Recuperação local de dispatch após restart: desenho e Definition of Ready aceitos na ADR-0027; identidade v2, replay, `interrupted` e fencing ainda não implementados. Reconnect e retry ficam fora dessa menor fatia.
 - [x] Eventos normalizados, timeout, cancelamento e captura de uso quando reportado pelo worker.
 - [x] Relatório metadata-only de caminhos alterados, tamanhos e hashes no worktree gerenciado.
 - [x] Adapter local de reviewer separado, worktree somente leitura, findings estruturados e resultado sem autoridade de lifecycle.

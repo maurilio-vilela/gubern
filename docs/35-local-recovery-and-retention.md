@@ -11,6 +11,12 @@ não testa sinais de processo, não tenta inferir identidade a partir de PID e n
 uma reconciliação nem oferece um modo `apply`: o operador deve confirmar processo, tarefa,
 workspace e evidências antes de qualquer ação externa ou limpeza manual.
 
+A ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md)
+definem uma futura ação estreita `runtime recover` para sessões v2, condicionada à confirmação
+explícita do operador, e um lock de mutação em `runtime-locks/`, separado do lock de execução.
+Ambos ainda não existem. Este documento continua descrevendo o comportamento atual: `doctor` e
+`recovery plan` são read-only, não inferem crash e não removem locks.
+
 Locks do runner/runtime/review/gate e da remoção de worktree aparecem em
 `.gubern/runner-locks/`; locks de transição de tarefa aparecem em `.gubern/plans/`. Os
 metadados de locks de runner incluem PID e timestamp, mas esses campos não identificam com

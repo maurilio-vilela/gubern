@@ -154,6 +154,10 @@ code e uso reportado. O registro de sessão local usa permissão `0600`.
 - Connector Manager, vault, grants, egress proxy/allowlist, credenciais de serviço e budget
   real por provider.
 - Worker/daemon durável capaz de reconectar a sessões após reinício do processo CLI.
+- Identidade estável de dispatch, replay sem novo spawn, reconciliação explícita para `interrupted`
+  e fencing de finalizações tardias. O desenho e a Definition of Ready estão na ADR-0027 e em
+  [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md); esses
+  comportamentos ainda não estão implementados e não incluem retry ou reconnect.
 - Verificação de conteúdo/diff por reviewer independente e transição formal da tarefa para
   `completed`. Relatórios metadata-only de mudanças estão descritos em
   [`docs/24-execution-reports.md`](24-execution-reports.md). Gates determinísticos locais estão descritos em
