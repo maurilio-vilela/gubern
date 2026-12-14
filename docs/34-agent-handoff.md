@@ -159,7 +159,8 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
 - Branch: `feat/gub-005-runtime-session-v2-recovery`; worktree:
   `.Codex/worktrees/feat-gub-005-runtime-session-v2-recovery`. A branch partiu de `origin/main`
   em `062cd98`, merge da PR #28 autorizado explicitamente pelo operador e integrado antes desta
-  frente. Confirme o número/estado da PR desta frente antes de integrá-la.
+  frente. PR da implementação: [#29](https://github.com/maurilio-vilela/gubern/pull/29), a partir
+  do commit `5273c27`. Confirme os checks/estado atuais antes de integrá-la.
 - Entrega: identidade v2 antes do host, evento `started` durável antes do spawn, replay sem novo
   probe/spawn, `runtime recover --confirm-process-stopped yes`, fencing contra finalização tardia,
   reparo de eventos `runtime:v2:*`, diagnóstico de locks `runtime-session` e contrato
