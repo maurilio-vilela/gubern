@@ -25,6 +25,7 @@ conferência manual. Retenção é indefinida e não há expurgo automático (AD
 
 | Fatia | Estado | Evidência |
 |---|---|---|
+| GUB-002 workspace readiness | Implementado localmente | `gubern workspace validate <id>` verifica raiz/state e, para software, Git/branch/ignore sem escrita; Git é `not-required` para business operations |
 | GUB-009 quality gate registry | Implementado localmente | `gubern gate list/check`, perfis estáticos, lock compartilhado e registros metadata-only |
 | Relatório do worktree | Implementado localmente | `gubern report/show`, caminhos, status Git, tamanhos e SHA-256 sem copiar conteúdo |
 | GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados |

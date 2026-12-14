@@ -12,6 +12,7 @@ workspaces cadastrados e materializar planos revisáveis. Esta fase não despach
 | `gubern init` | Cria `gubern.yaml`, um registry vazio quando não existe e `.gubern/plans/` | Cria somente arquivos locais do GUBERN; não sobrescreve `gubern.yaml` |
 | `gubern doctor` | Verifica versão do Node, configuração e registry; mostra disponibilidade local dos workspaces | Somente leitura |
 | `gubern workspace list` | Lista workspaces habilitados e status da variável de caminho | Somente leitura; não exibe caminhos absolutos |
+| `gubern workspace validate <id>` | Valida raiz/state e prerequisitos Git conforme o tipo do workspace | Somente leitura; não cria estado nem exibe caminhos absolutos |
 | `gubern plan <objective>` | Valida workspace, risco, critérios e orçamento e salva um Task Envelope | Escreve somente em `.gubern/plans/`; estado inicial `draft` |
 | `gubern runtime list`, `runner runs`, `gate checks`, `review history` | Inspeciona registros locais recentes | Somente leitura; metadados limitados, até 200 itens exibidos |
 | `gubern doctor`, `gubern recovery plan` | Diagnostica registros/locks locais e orienta conferência manual | Somente leitura; não tenta inferir processo morto nem reconcilia estado |

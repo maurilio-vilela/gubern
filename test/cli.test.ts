@@ -735,6 +735,150 @@ test('worktree creation rejects plans whose configured workspace is not a Git re
   assert.match(create.output().stderr, /Git não conseguiu identificar a raiz do repositório/);
 });
 
+const firmvsWorkspace = {
+  id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+  default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+  authority_domain: 'product_workspace', enabled: true,
+};
+const mundodunasWorkspace = {
+  id: 'mundodunas', display_name: 'Mundo das Dunas', kind: 'business_operations', root_path_env: 'GUBERN_WORKSPACE_MUNDODUNAS',
+  default_branch: 'main', context_sources: [], policy: 'dunas-operations',
+  authority_domain: 'product_workspace', enabled: true,
+};
+test('workspace validate reports software readiness without exposing paths or writing state', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const io = capture(root, env);
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 0, io.output().stderr);
+  const out = io.output().stdout;
+  assert.match(out, /workspace: ok/);
+  assert.match(out, /root: ok/);
+  assert.match(out, /git repository: ok/);
+  assert.match(out, /default branch: ok/);
+  assert.match(out, /state ignore: not-required/);
+  assert.equal(out.includes(workspaceRoot), false);
+  assert.equal(io.output().stderr, '');
+  assert.equal((await readdir(root)).includes('.gubern'), false);
+  const status = await execFileAsync('git', ['status', '--porcelain'], { cwd: workspaceRoot, encoding: 'utf8' });
+  assert.equal(status.stdout, '');
+});
+test('workspace validate fails for unknown, disabled workspaces and missing environment', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await mkdir(workspaceRoot, { recursive: true });
+  const unknown = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'dialogix'], unknown.io), 1);
+  assert.match(unknown.output().stderr, /não encontrado ou desabilitado/);
+  assert.equal(unknown.output().stdout, '');
+  const missingEnv = capture(root, {});
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], missingEnv.io), 1);
+  assert.match(missingEnv.output().stderr, /não configurado/);
+  assert.equal(missingEnv.output().stdout, '');
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [{ ...firmvsWorkspace, enabled: false }],
+  }));
+  const disabled = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], disabled.io), 1);
+  assert.match(disabled.output().stderr, /não encontrado ou desabilitado/);
+  assert.equal(disabled.output().stdout, '');
+});
+test('workspace validate rejects an escaping state symlink without writing', async (t) => {
+  const root = await setup(t);
+  const outside = await mkdtemp(join(tmpdir(), 'gubern-workspace-validate-outside-'));
+  t.after(async () => rm(outside, { recursive: true, force: true }));
+  await mkdir(join(outside, '.gubern'), { mode: 0o700 });
+  await symlink(join(outside, '.gubern'), join(root, '.gubern'));
+  const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /state_dir resolve para fora da raiz/);
+  assert.equal(io.output().stdout, '');
+  assert.equal(io.output().stderr.includes(root), false);
+});
+
+test('workspace validate fails for a software workspace that is not a Git repository', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const io = capture(root, env);
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /não está em um repositório Git/);
+  assert.equal(io.output().stdout, '');
+  assert.equal(io.output().stderr.includes(join(root, 'firmvs')), false);
+  assert.equal((await readdir(root)).includes('.gubern'), false);
+});
+test('workspace validate fails when the configured default branch does not exist locally', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [{ ...firmvsWorkspace, default_branch: 'missing-branch' }],
+  }));
+  const io = capture(root, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /branch base.*não existe localmente como commit/);
+  assert.equal(io.output().stdout, '');
+});
+test('workspace validate reports business operations as not-required without Git', async (t) => {
+  const root = await setup(t);
+  const businessRoot = join(root, 'mundodunas');
+  await mkdir(businessRoot, { recursive: true });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [firmvsWorkspace, mundodunasWorkspace],
+  }));
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_MUNDODUNAS: businessRoot };
+  const io = capture(root, env);
+  assert.equal(await runCli(['workspace', 'validate', 'mundodunas'], io.io), 0, io.output().stderr);
+  const out = io.output().stdout;
+  assert.match(out, /workspace: ok/);
+  assert.match(out, /root: ok/);
+  assert.match(out, /git repository: not-required/);
+  assert.match(out, /default branch: not-required/);
+  assert.match(out, /state ignore: not-required/);
+  assert.equal(out.includes('git repository: ok'), false);
+  assert.equal(out.includes(businessRoot), false);
+  assert.equal(io.output().stderr, '');
+});
+test('workspace validate fails when the state directory sits inside the repository and Git does not ignore it', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  await writeFile(join(workspaceRoot, 'gubern.yaml'), rootConfig);
+  await mkdir(join(workspaceRoot, 'config'), { recursive: true });
+  await writeFile(join(workspaceRoot, 'config', 'workspaces.yaml'), registry);
+  const io = capture(workspaceRoot, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 1);
+  assert.match(io.output().stderr, /o Git não o ignora/);
+  assert.equal(io.output().stdout, '');
+  assert.equal(io.output().stderr.includes(workspaceRoot), false);
+  assert.equal((await readdir(workspaceRoot)).includes('.gubern'), false);
+});
+test('workspace validate passes when the state directory inside the repository is ignored by Git', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  await writeFile(join(workspaceRoot, '.gitignore'), '.gubern/\n');
+  await execFileAsync('git', ['add', '.gitignore'], { cwd: workspaceRoot, encoding: 'utf8' });
+  await execFileAsync('git', ['commit', '-m', 'ignore gubern state'], { cwd: workspaceRoot, encoding: 'utf8' });
+  await writeFile(join(workspaceRoot, 'gubern.yaml'), rootConfig);
+  await mkdir(join(workspaceRoot, 'config'), { recursive: true });
+  await writeFile(join(workspaceRoot, 'config', 'workspaces.yaml'), registry);
+  await mkdir(join(workspaceRoot, '.gubern'), { recursive: true });
+  const stateBefore = await readdir(join(workspaceRoot, '.gubern'));
+  const statusBefore = await execFileAsync('git', ['status', '--porcelain'], { cwd: workspaceRoot, encoding: 'utf8' });
+  const io = capture(workspaceRoot, { GUBERN_WORKSPACE_FIRMVS: workspaceRoot });
+  assert.equal(await runCli(['workspace', 'validate', 'firmvs'], io.io), 0, io.output().stderr);
+  const out = io.output().stdout;
+  assert.match(out, /git repository: ok/);
+  assert.match(out, /default branch: ok/);
+  assert.match(out, /state ignore: ok/);
+  assert.equal(out.includes(workspaceRoot), false);
+  assert.equal(io.output().stderr, '');
+  assert.deepEqual(await readdir(join(workspaceRoot, '.gubern')), stateBefore);
+  const statusAfter = await execFileAsync('git', ['status', '--porcelain'], { cwd: workspaceRoot, encoding: 'utf8' });
+  assert.equal(statusAfter.stdout, statusBefore.stdout);
+});
+
 
 test('task dependencies must exist and stay inside the same workspace', async (t) => {
   const root = await setup(t);

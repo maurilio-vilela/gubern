@@ -18,7 +18,7 @@ import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspec
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
-import { createManagedWorktree, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
+import { createManagedWorktree, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
 import {
@@ -51,6 +51,7 @@ const HELP = [
   '  workspace list          List configured workspaces and local availability',
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
+  '  workspace validate <id> Validate local workspace readiness (root, Git, state) without writing',
   '  ledger list              List recent local audit events',
   '  ledger summary           Summarize local audit events without payloads',
   '  ledger freshness         Show source observation age against a supplied threshold',
@@ -595,6 +596,42 @@ async function listWorkspaces(configArg: string | undefined, io: CliIO): Promise
   for (const workspace of workspaces.filter((item) => item.enabled)) {
     io.stdout(workspace.id.padEnd(14) + ' ' + (await workspaceStatus(workspace, io.env)).padEnd(17) + ' ' + workspace.authority_domain + '\n');
   }
+}
+
+async function validateWorkspace(workspaceId: string, configArg: string | undefined, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, configArg);
+  await assertStateInsideProjectReadOnly(project);
+  const workspaces = await loadWorkspaces(project);
+  const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
+  if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
+  const rootPath = await resolveWorkspace(workspace, io.env);
+  const lines: string[] = ['workspace: ok', 'root: ok'];
+  if (workspace.kind === 'business_operations') {
+    lines.push('git repository: not-required', 'default branch: not-required', 'state ignore: not-required');
+  } else {
+    const inspection = await inspectWorkspaceRepository({
+      workspace_root: rootPath,
+      default_branch: workspace.default_branch,
+      state_directory: project.stateDirectory,
+    });
+    if (!inspection.is_repository) {
+      throw new GubernError('Validação falhou: a raiz do workspace ' + workspace.id + ' não está em um repositório Git.');
+    }
+    if (!inspection.branch_name_valid) {
+      throw new GubernError('Validação falhou: default_branch do workspace ' + workspace.id + ' é inválido.');
+    }
+    if (!inspection.branch_exists) {
+      throw new GubernError('Validação falhou: a branch base do workspace ' + workspace.id + ' não existe localmente como commit.');
+    }
+    if (inspection.state_inside_repository && !inspection.state_ignored) {
+      throw new GubernError('Validação falhou: o state_dir fica dentro do repositório do workspace ' + workspace.id
+        + ', mas o Git não o ignora; inclua .gubern/ no .gitignore antes de criar worktrees.');
+    }
+    lines.push('git repository: ok', 'default branch: ok',
+      'state ignore: ' + (inspection.state_inside_repository ? 'ok' : 'not-required'));
+  }
+  io.stdout(lines.join('\n') + '\n');
+  io.stdout('Validação somente leitura: nada foi gravado e nenhum comando de projeto foi executado.\n');
 }
 
 async function recordLocalEvent(
@@ -2032,6 +2069,13 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     }
     if (command === 'workspace' && args.positionals[0] === 'context' && args.positionals.length === 2) {
       await retrieveWorkspace(args.positionals[1]!, repeated(args, 'file'), option(args, 'config'), io);
+      return 0;
+    }
+    if (command === 'workspace' && args.positionals[0] === 'validate' && args.positionals.length === 2) {
+      if ([...args.options.keys()].some((key) => key !== 'config')) {
+        throw new GubernError('workspace validate aceita somente --config.');
+      }
+      await validateWorkspace(args.positionals[1]!, option(args, 'config'), io);
       return 0;
     }
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
