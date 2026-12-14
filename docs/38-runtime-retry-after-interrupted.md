@@ -274,7 +274,7 @@ observada por instrumentação do host fake e arquivos de fixture, não só pela
 
 Retry automático/scheduler, backoff e orçamento de tentativas pertencem a outra decisão (com
 GUB-014/GUB-022 quando existirem). Idempotência de efeitos do worker exige revisão do protocolo
-NDJSON ou contrato equivalente com identidade durable e reconciliação de resultado. Reconnect/resume,
+NDJSON ou contrato equivalente com identidade durable e reconciliação de resultado — desenho fechado na ADR-0029 e em `docs/39` (Frente 7/13; implementação na Frente 8/13). Reconnect/resume,
 leases, heartbeats e dispatch distribuído são GUB-016. Nenhum desses itens foi introduzido
 implicitamente pela Frente 6.
 
