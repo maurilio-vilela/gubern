@@ -56,7 +56,7 @@ gubern workspace list
 gubern workspace validate <workspace-id>
 gubern ledger list --limit 20
 gubern ledger verify
-gubern plan <objective>
+gubern plan <objective> [--output json]
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>
@@ -160,7 +160,7 @@ npm link
 
 After linking, run `gubern init` in a project root. Configure workspace roots through
 `GUBERN_WORKSPACE_*`, then run `gubern doctor` and `gubern workspace list`. `gubern plan`
-creates a local draft only; it does not dispatch an agent or execute commands.
+creates a local draft only; it does not dispatch an agent or execute commands. With `--output json`, it prints only the persisted task envelope as JSON on stdout (identical to `.gubern/plans/<task-id>.json`); the only accepted value is `json`.
 
 ## Validation
 

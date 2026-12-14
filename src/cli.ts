@@ -136,7 +136,7 @@ const HELP = [
   '  gubern runtime list',
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
   '  gubern recovery plan',
-  '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped"',
+  '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -179,7 +179,7 @@ interface ParsedArgs {
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
-  'task', 'status',
+  'task', 'status', 'output',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1972,6 +1972,9 @@ async function retrieveWorkspace(workspaceId: string, files: string[], configArg
 }
 
 async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
+  // Recusa --output antes de qualquer efeito local; somente 'json' é aceito.
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
   const objective = args.positionals.join(' ').trim();
   if (!objective) throw new GubernError('Informe o objetivo como primeiro argumento de gubern plan.');
   const project = await loadProject(io.cwd, option(args, 'config'));
@@ -2024,7 +2027,8 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
     await rm(temp, { force: true }).catch(() => undefined);
     throw new GubernError('Não foi possível salvar o plano: ' + (error instanceof Error ? error.message : String(error)));
   }
-  io.stdout('Plano criado: ' + id + '\nWorkspace: ' + workspace.id + ' | Risco: ' + risk + ' | Estado: draft\n');
+  if (output === 'json') io.stdout(JSON.stringify(plan, null, 2) + '\n');
+  else io.stdout('Plano criado: ' + id + '\nWorkspace: ' + workspace.id + ' | Risco: ' + risk + ' | Estado: draft\n');
   await recordLocalEvent(project, {
     event_type: 'task.plan.created',
     workspace_id: workspace.id,
@@ -2039,7 +2043,7 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
       dependency_count: dependencies.length,
     },
   }, io);
-  io.stdout('Arquivo: .gubern/plans/' + id + '.json\nO plano não foi executado.\n');
+  if (output !== 'json') io.stdout('Arquivo: .gubern/plans/' + id + '.json\nO plano não foi executado.\n');
 }
 
 export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Promise<number> {

@@ -89,7 +89,7 @@ Event Ledger. Os quatro comandos de histórico (`runtime list`, `runner runs`, `
 quando o registro tem métricas, como dado persistido e estimativa, sem billing manager nem
 verificação de custo. Workers de provider, gateway autenticado e dispatch
 durável seguem pendentes. `workspace validate <id>` inspeciona prontidão local sem escrita;
-software exige Git/branch/ignore e business operations não. O Context Bridge lê capabilities e métricas agregadas locais somente
+software exige Git/branch/ignore e business operations não. `gubern plan --output json` imprime somente o Task Envelope persistido (fatia parcial de GUB-003); o planner completo segue pendente. O Context Bridge lê capabilities e métricas agregadas locais somente
 com grants exatos e separados por workspace/permissão; isso não é um gateway autenticado.
 
 Use o backlog como fonte de seleção, não esta lista como autorização. A idempotência local de
