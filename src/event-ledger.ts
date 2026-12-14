@@ -378,13 +378,18 @@ export async function appendLedgerEvent(
     if (input.idempotency_key) {
       const duplicate = existing.find((record) => record.event.idempotency_key === input.idempotency_key);
       if (duplicate) {
+        const runtimeV2Key = /^runtime:v2:(?:start|finish|recover):/.test(input.idempotency_key);
         const same = duplicate.event.event_type === event.event_type
           && duplicate.event.workspace_id === event.workspace_id
           && duplicate.event.source_system === event.source_system
           && duplicate.event.source_event_id === event.source_event_id
           && duplicate.event.source_observed_at === event.source_observed_at
           && duplicate.event.connection_id === event.connection_id
-          && JSON.stringify(duplicate.event.payload) === JSON.stringify(event.payload);
+          && JSON.stringify(duplicate.event.payload) === JSON.stringify(event.payload)
+          && (!runtimeV2Key || (duplicate.event.occurred_at === event.occurred_at
+            && duplicate.event.correlation_id === event.correlation_id
+            && duplicate.event.actor.type === event.actor.type
+            && duplicate.event.actor.id === event.actor.id));
         if (!same) throw new Error('Idempotency key já utilizada com conteúdo diferente.');
         return { record: duplicate, duplicate: true };
       }

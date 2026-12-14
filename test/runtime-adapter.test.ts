@@ -46,6 +46,7 @@ function options(root: string, overrides: Partial<RuntimeStartOptions> = {}): Ru
       max_output_bytes: 262144,
     },
     task: task(),
+    plan_revision: '2026-12-14T12:00:00.000Z',
     ...overrides,
   };
 }
@@ -214,7 +215,10 @@ test('runtime adapter cancellation terminates an active session and exposes canc
   const lockPath = join(root, 'runner-locks', 'firmvs-' + task().task_id + '.lock');
   assert.match(await readFile(lockPath, 'utf8'), /runtime|started_at/);
   const competingAdapter = new SandboxedNdjsonRuntimeAdapter(host, testSandboxProbe);
-  await assert.rejects(competingAdapter.start(options(root)), /Já existe uma execução runner/);
+  const replay = await competingAdapter.start(options(root));
+  assert.equal(replay.session_id, handle.session_id);
+  assert.equal(replay.replayed, true);
+  assert.equal((await competingAdapter.status(replay)).status, 'starting');
   const record = await adapter.cancel(handle);
   await assert.rejects(readFile(lockPath, 'utf8'));
   assert.equal(record.status, 'cancelled');

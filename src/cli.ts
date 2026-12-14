@@ -34,9 +34,13 @@ import {
 } from './sandbox-runner.js';
 import {
   SandboxedNdjsonRuntimeAdapter,
+  auditRuntimeSessionReplay,
+  isRuntimeSessionTerminal,
   listRuntimeSessionRecords,
   readRuntimeSessionRecord,
+  recoverRuntimeSession,
   type RuntimeAgentTask,
+  type RuntimeAdapter,
 } from './runtime-adapter.js';
 
 const VERSION = '0.1.0';
@@ -89,6 +93,7 @@ const HELP = [
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record',
+  '  runtime recover <session> Mark a v2 session interrupted after explicit operator confirmation',
   '  runtime list             List recent Runtime Session metadata',
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -108,6 +113,7 @@ const HELP = [
   '  --limit <number>        Max rows: histories default 200, ledger default 20 (max: 200)',
   '  --task <task-id>        Filter runtime/runner/gate/review histories by task ID',
   '  --status <status>       Filter those histories by exact domain status',
+  '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover only)',
   '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
@@ -139,6 +145,7 @@ const HELP = [
   '  gubern review list',
   '  gubern review history',
   '  gubern runtime status <session-id>',
+  '  gubern runtime recover <session-id> --confirm-process-stopped yes',
   '  gubern runtime list',
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
   '  gubern recovery plan',
@@ -187,7 +194,7 @@ interface ParsedArgs {
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
-  'task', 'status', 'output',
+  'task', 'status', 'output', 'confirm-process-stopped',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -584,7 +591,9 @@ async function recoveryCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     const owner = lock.pid ? 'pid ' + lock.pid + (lock.started_at ? ', iniciado ' + lock.started_at : '') : 'sem PID verificável';
     const guidance = lock.kind === 'task-transition'
       ? 'confirme que nenhuma transição local ainda está em andamento antes de considerar limpeza manual.'
-      : 'confirme o processo e a tarefa; PID isolado não é prova de identidade nem de lock residual.';
+      : lock.kind === 'runtime-session'
+        ? 'confirme se a finalização/recuperação ainda está ativa; o resíduo bloqueia mutações e não é removido automaticamente.'
+        : 'confirme o processo e a tarefa; PID isolado não é prova de identidade nem de lock residual.';
     io.stdout('  Lock ' + lock.name + ' (' + owner + '): ' + guidance + '\n');
   }
   if (state.locks.length > 20) io.stdout('Exibindo 20 de ' + state.locks.length + ' locks encontrados.\n');
@@ -1529,7 +1538,11 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
   }, null, 2) + '\n');
 }
 
-async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+async function runtimeCommand(
+  args: ParsedArgs,
+  io: CliIO,
+  createAdapter: () => RuntimeAdapter,
+): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   await ensureStateInsideProject(project);
   const operation = args.positionals[0];
@@ -1537,7 +1550,7 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (operation === 'list' && args.positionals.length === 1) {
     const filters = parseHistoryFilters(args, [
       'starting', 'running', 'waiting', 'succeeded', 'failed', 'blocked', 'needs_approval',
-      'cancelled', 'timed_out', 'output_limit', 'spawn_error', 'protocol_error',
+      'cancelled', 'timed_out', 'output_limit', 'spawn_error', 'protocol_error', 'interrupted',
     ], 'runtime list');
     const all = await listRuntimeSessionRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
@@ -1562,6 +1575,23 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     const record = await readRuntimeSessionRecord(project.stateDirectory, args.positionals[1]!);
     io.stdout(JSON.stringify(record, null, 2) + '\n');
+    return;
+  }
+
+  if (operation === 'recover' && args.positionals.length === 2) {
+    for (const key of args.options.keys()) {
+      if (!['config', 'confirm-process-stopped'].includes(key)) {
+        throw new GubernError('A opção --' + key + ' não é permitida em runtime recover.');
+      }
+    }
+    const record = await recoverRuntimeSession(
+      project.stateDirectory,
+      args.positionals[1]!,
+      option(args, 'confirm-process-stopped'),
+    );
+    io.stdout('Runtime Session recuperada: ' + record.session_id + ' | estado: interrupted\n');
+    io.stdout('Recovered at: ' + record.recovered_at + '\n');
+    io.stdout('Nenhum worker foi iniciado, morto ou reconectado; a tarefa e os locks de execução não foram alterados.\n');
     return;
   }
 
@@ -1619,28 +1649,26 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       throw new GubernError('Worktree resolve para fora do estado local; runtime bloqueado.');
     }
 
-    const adapter = new SandboxedNdjsonRuntimeAdapter();
+    const planRevision = plan.updated_at ?? (plan.last_transition === undefined ? plan.created_at : undefined);
+    if (!planRevision) throw new GubernError('Não foi possível determinar a revisão enfileirada do plano.');
+    const adapter = createAdapter();
     const handle = await adapter.start({
       state_directory: project.stateDirectory,
       worktree_path: worktreeReal,
       profile,
       task: runtimeTask,
+      plan_revision: planRevision,
     });
-    await recordLocalEvent(project, {
-      event_type: 'task.runtime.session.started',
-      workspace_id: plan.workspace_id,
-      correlation_id: taskId,
-      idempotency_key: 'runtime:start:' + handle.session_id,
-      payload: {
-        session_id: handle.session_id,
-        profile_id: profile.id,
-        protocol_version: 1,
-        command_sha256: runnerCommandFingerprint(profile),
-        timeout_seconds: profile.timeout_seconds,
-      },
-    }, io);
-    io.stdout('Runtime Session: ' + handle.session_id + ' | tarefa: ' + taskId + '\n');
+    io.stdout((handle.replayed ? 'Replay de Runtime Session: ' : 'Runtime Session: ') + handle.session_id + ' | tarefa: ' + taskId + '\n');
     io.stdout('Protocolo: gubern.runtime.v1 | perfil: ' + profile.id + '\n');
+
+    const replayedRecord = handle.replayed ? await adapter.status(handle) : undefined;
+    if (replayedRecord && !isRuntimeSessionTerminal(replayedRecord)) {
+      io.stdout('A sessão existente permanece não final; nenhum probe, sessão ou worker foi iniciado.\n');
+      io.stdout('Após confirmar que o processo terminou, use gubern runtime recover ' + handle.session_id
+        + ' --confirm-process-stopped yes.\n');
+      throw new GubernError('Runtime Session não final requer reconciliação explícita.');
+    }
 
     for await (const event of adapter.stream(handle)) {
       if (event.type === 'text_delta') io.stdout(event.text);
@@ -1659,28 +1687,17 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
 
     const record = await adapter.status(handle);
-    await recordLocalEvent(project, {
-      event_type: 'task.runtime.session.finished',
-      workspace_id: plan.workspace_id,
-      correlation_id: taskId,
-      idempotency_key: 'runtime:finish:' + handle.session_id,
-      payload: {
-        session_id: handle.session_id,
-        profile_id: profile.id,
-        runtime_status: record.status,
-        duration_ms: record.duration_ms ?? 0,
-        exit_code: record.exit_code ?? null,
-        ...(record.runner_status === undefined ? {} : { runner_status: record.runner_status }),
-        ...(record.result_status === undefined ? {} : { result_status: record.result_status }),
-        ...(record.input_tokens === undefined ? {} : { input_units: record.input_tokens }),
-        ...(record.output_tokens === undefined ? {} : { output_units: record.output_tokens }),
-        ...(record.estimated_cost === undefined ? {} : { estimated_cost: record.estimated_cost }),
-        ...(record.currency === undefined ? {} : { currency: record.currency }),
-      },
-    }, io);
+    await auditRuntimeSessionReplay(project.stateDirectory, record);
     io.stdout('\nSessão: ' + record.status + ' | duração: ' + (record.duration_ms ?? 0) + ' ms\n');
     io.stdout('Registro: .gubern/runtime-sessions/' + handle.session_id + '.json\n');
     io.stdout('A tarefa permanece queued; resultado do agente não substitui gates nem revisão independente.\n');
+    if (record.status === 'interrupted') {
+      io.stdout('A incerteza foi preservada; retry e reconnect não pertencem a esta fatia.\n');
+      throw new GubernError('Runtime Session interrupted; nova tentativa não é permitida por este contrato.');
+    }
+    if (!isRuntimeSessionTerminal(record)) {
+      throw new GubernError('Persistência do terminal não confirmada; recupere a sessão explicitamente após inspecionar o processo.');
+    }
     if (record.status !== 'succeeded') {
       throw new GubernError('Runtime terminou com estado ' + record.status + '.');
     }
@@ -1688,7 +1705,7 @@ async function runtimeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id> ou status <session-id>.');
+  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id> ou recover <session-id> --confirm-process-stopped yes.');
 }
 
 async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
@@ -2053,7 +2070,11 @@ async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {
   const plans = await listTaskPlans(project.stateDirectory);
   io.stdout(JSON.stringify(plans, null, 2) + '\n');
 }
-export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Promise<number> {
+export async function runCli(
+  argv: string[],
+  overrides: Partial<CliIO> = {},
+  createRuntimeAdapter: () => RuntimeAdapter = () => new SandboxedNdjsonRuntimeAdapter(),
+): Promise<number> {
   const io: CliIO = {
     cwd: overrides.cwd ?? process.cwd(),
     env: overrides.env ?? process.env,
@@ -2100,7 +2121,7 @@ export async function runCli(argv: string[], overrides: Partial<CliIO> = {}): Pr
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }
-    if (command === 'runtime') { await runtimeCommand(args, io); return 0; }
+    if (command === 'runtime') { await runtimeCommand(args, io, createRuntimeAdapter); return 0; }
     if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
     if (command === 'plan') {
       // Somente as formas exatas ["list"] e ["show", <task-id>] leem envelopes;

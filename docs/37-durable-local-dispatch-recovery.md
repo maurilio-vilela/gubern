@@ -1,7 +1,8 @@
 # 37 — Recuperação durable de dispatch local
 
-> **Estado:** desenho aceito pela ADR-0027; implementação pendente. Nenhum comando, estado ou
-> garantia deste desenho deve ser apresentado como já disponível.
+> **Estado:** primeira fatia implementada pela ADR-0027: Runtime Session v2, replay,
+> `interrupted`, fencing e reparo de auditoria. Retry, reconnect, workers de provider e
+> dispatch distribuído continuam fora do escopo; GUB-005 permanece parcial.
 
 ## 1. Resultado da menor fatia
 
@@ -290,3 +291,22 @@ idempotência de efeitos. Nova tentativa após `interrupted` exigirá prova de t
 política explícita de retry e tratamento de locks. Daemon, leases e heartbeats distribuídos
 pertencem a GUB-016. Nenhum desses itens é pré-requisito para a menor fatia, mas nenhum poderá ser
 introduzido implicitamente por ela.
+
+## 10. Registro da implementação local
+
+- O contrato persistido está em `contracts/runtime-session.schema.json`; o leitor aceita v1 sem
+  regravação e o writer cria somente v2. O protocolo NDJSON e o Task Envelope não mudaram.
+- `gubern runtime run` calcula `dispatch_id`/`request_sha256`, repara eventos por replay e só chama
+  o host depois que sessão e `runtime:v2:start:<session-id>` estão duráveis.
+- `gubern runtime recover <session-id> --confirm-process-stopped yes` grava somente `interrupted`,
+  sem `finished_at`, resultado, exit code ou duração inventados. A repetição preserva bytes e
+  `recovered_at` e repara somente os eventos aplicáveis.
+- A finalização e a recuperação usam `.gubern/runtime-locks/<session-id>.lock`; o fence relê a
+  identidade e o estado antes de autorizar escrita/evento. `doctor` e `recovery plan` exibem esse
+  lock como `runtime-session` e continuam somente leitura.
+- `test/runtime-recovery.test.ts`, `test/runtime-restart.test.ts`, `test/runtime-adapter.test.ts`,
+  `test/event-ledger.test.ts` e `test/cli.test.ts` cobrem a matriz R1–R12, incluindo dois processos
+  CLI separados, encerramento abrupto e worker fake local sem rede. O fixture de restart injeta um
+  host fake no `runCli`: ele **não exercita Bubblewrap** e não é evidência de sandbox suportado.
+  A execução sandboxed real continua condicionada aos pré-requisitos de `runner doctor` em um
+  ambiente Linux suportado.

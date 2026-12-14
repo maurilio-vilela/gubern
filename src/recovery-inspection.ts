@@ -11,14 +11,18 @@ const MAX_LOCK_BYTES = 16 * 1024;
 const TASK_ID = 'task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const RUNNER_LOCK_NAME = new RegExp('^([a-z0-9][a-z0-9-]{0,62})-(' + TASK_ID + ')\\.lock$', 'i');
 const PLAN_LOCK_NAME = new RegExp('^\\.(' + TASK_ID + ')\\.lock$', 'i');
+const SESSION_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const RUNTIME_SESSION_LOCK_NAME = new RegExp('^(' + SESSION_ID + ')\\.lock$', 'i');
 
 export interface LocalLockDiagnostic {
-  readonly kind: 'execution' | 'task-transition';
+  readonly kind: 'execution' | 'task-transition' | 'runtime-session';
   readonly name: string;
   readonly task_id?: string;
   readonly workspace_id?: string;
   readonly pid?: number;
   readonly operation?: string;
+  readonly operation_id?: string;
+  readonly session_id?: string;
   readonly started_at?: string;
   readonly metadata: 'available' | 'empty' | 'invalid';
 }
@@ -70,7 +74,20 @@ async function readLockFile(directory: string, name: string, kind: LocalLockDiag
     ? candidate.operation : undefined;
   const started = typeof candidate.started_at === 'string' && Number.isFinite(Date.parse(candidate.started_at))
     ? candidate.started_at : undefined;
-  if (!task || !workspace || (kind === 'execution' && (!pid || !started))) {
+  const sessionId = typeof candidate.session_id === 'string' && new RegExp('^' + SESSION_ID + '$', 'i').test(candidate.session_id)
+    ? candidate.session_id : undefined;
+  const operationId = typeof candidate.operation_id === 'string' && new RegExp('^' + SESSION_ID + '$', 'i').test(candidate.operation_id)
+    ? candidate.operation_id : undefined;
+  if (kind === 'runtime-session') {
+    const expectedName = sessionId + '.lock';
+    const exactKeys = Object.keys(candidate).length === 7
+      && ['schema_version', 'operation_id', 'session_id', 'task_id', 'workspace_id', 'operation', 'started_at']
+        .every((key) => Object.hasOwn(candidate, key));
+    if (!task || !workspace || !started || !sessionId || !operationId || expectedName !== name
+      || candidate.schema_version !== 1 || !['finish', 'recover'].includes(operation ?? '') || !exactKeys) {
+      return { ...base, metadata: 'invalid' };
+    }
+  } else if (!task || !workspace || (kind === 'execution' && (!pid || !started))) {
     return { ...base, metadata: 'invalid' };
   }
   return {
@@ -80,13 +97,15 @@ async function readLockFile(directory: string, name: string, kind: LocalLockDiag
     ...(workspace ? { workspace_id: workspace } : {}),
     ...(pid ? { pid } : {}),
     ...(operation ? { operation } : {}),
+    ...(operationId ? { operation_id: operationId } : {}),
+    ...(sessionId ? { session_id: sessionId } : {}),
     ...(started ? { started_at: started } : {}),
   };
 }
 
 async function scanLockDirectory(
   stateRoot: string,
-  child: 'runner-locks' | 'plans',
+  child: 'runner-locks' | 'runtime-locks' | 'plans',
 ): Promise<readonly LocalLockDiagnostic[]> {
   const directory = join(stateRoot, child);
   let info;
@@ -105,12 +124,14 @@ async function scanLockDirectory(
   const output: LocalLockDiagnostic[] = [];
   let totalLockBytes = 0;
   for (const name of names) {
-    const pattern = child === 'runner-locks' ? RUNNER_LOCK_NAME : PLAN_LOCK_NAME;
+    const pattern = child === 'runner-locks' ? RUNNER_LOCK_NAME
+      : child === 'runtime-locks' ? RUNTIME_SESSION_LOCK_NAME : PLAN_LOCK_NAME;
     if (!pattern.test(name)) continue;
     const metadata = await lstat(join(canonical, name));
     totalLockBytes += metadata.size;
     if (totalLockBytes > 16 * 1024 * 1024) throw new Error('Leitura de locks excedeu o limite agregado de 16 MiB.');
-    output.push(await readLockFile(canonical, name, child === 'plans' ? 'task-transition' : 'execution'));
+    output.push(await readLockFile(canonical, name,
+      child === 'plans' ? 'task-transition' : child === 'runtime-locks' ? 'runtime-session' : 'execution'));
   }
   return output;
 }
@@ -122,9 +143,9 @@ export async function inspectRecoveryState(stateDirectory: string): Promise<Reco
   }
   const root = await realpath(stateDirectory);
   if (root !== stateDirectory) throw new Error('Diretório de estado local resolve para outro caminho.');
-  const [runtime, runner, gates, reviews, runnerLocks, taskLocks] = await Promise.all([
+  const [runtime, runner, gates, reviews, runnerLocks, runtimeSessionLocks, taskLocks] = await Promise.all([
     listRuntimeSessionRecords(root), listRunnerRunRecords(root), listGateCheckRecords(root), listReviewRecords(root),
-    scanLockDirectory(root, 'runner-locks'), scanLockDirectory(root, 'plans'),
+    scanLockDirectory(root, 'runner-locks'), scanLockDirectory(root, 'runtime-locks'), scanLockDirectory(root, 'plans'),
   ]);
-  return { runtime, runner, gates, reviews, locks: [...runnerLocks, ...taskLocks] };
+  return { runtime, runner, gates, reviews, locks: [...runnerLocks, ...runtimeSessionLocks, ...taskLocks] };
 }

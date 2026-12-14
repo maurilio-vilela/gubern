@@ -1,9 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { constants as fsConstants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { syncDirectory } from './durable-fs.js';
-import { readPrivateJsonRecords } from './local-records.js';
+import { lstat, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { listManagedWorktrees } from './worktree-manager.js';
 import { StringDecoder } from 'node:string_decoder';
 import {
@@ -18,33 +15,47 @@ import {
   type SandboxProbe,
   type SandboxTools,
 } from './sandbox-runner.js';
+import { verifyEventLedger } from './event-ledger.js';
+import {
+  acquireRuntimeSessionMutationLock,
+  appendRuntimeSessionFinished,
+  appendRuntimeSessionStarted,
+  auditRuntimeSessionReplay,
+  createRuntimeDispatchIdentity,
+  GUBERN_RUNTIME_PROTOCOL,
+  isRuntimeSessionTerminal,
+  listRuntimeSessionRecords,
+  readRuntimeSessionRecord,
+  RUNTIME_WORKING_DIRECTORY,
+  saveRuntimeSessionRecord,
+  type AgentResultStatus,
+  type RuntimeAgentTask,
+  type RuntimeSessionRecord,
+  type RuntimeSessionRecordV2,
+  type RuntimeSessionStatus,
+} from './runtime-session.js';
 
-export const GUBERN_RUNTIME_PROTOCOL = 'gubern.runtime.v1' as const;
+export {
+  auditRuntimeSessionReplay,
+  GUBERN_RUNTIME_PROTOCOL,
+  isRuntimeSessionTerminal,
+  listRuntimeSessionRecords,
+  readRuntimeSessionRecord,
+  recoverRuntimeSession,
+} from './runtime-session.js';
+export type {
+  AgentResultStatus,
+  RuntimeAgentTask,
+  RuntimeSessionLimits,
+  RuntimeSessionRecord,
+  RuntimeSessionRecordV1,
+  RuntimeSessionRecordV2,
+  RuntimeSessionStatus,
+} from './runtime-session.js';
+
 const MAX_PROTOCOL_LINE_BYTES = 64 * 1024;
-const MAX_SESSION_RECORD_BYTES = 64 * 1024;
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-export type AgentResultStatus = 'succeeded' | 'failed' | 'blocked' | 'cancelled' | 'needs_approval';
-export type RuntimeSessionStatus =
-  | 'starting' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'blocked' | 'needs_approval'
-  | 'cancelled' | 'timed_out' | 'output_limit' | 'spawn_error' | 'protocol_error';
-
-export interface RuntimeAgentTask {
-  readonly task_id: string;
-  readonly workspace_id: string;
-  readonly objective: string;
-  readonly constraints: readonly string[];
-  readonly context_refs: readonly string[];
-  readonly acceptance_criteria: readonly string[];
-  readonly risk_level: 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
-  readonly budget: {
-    readonly max_estimated_cost: number;
-    readonly currency: string;
-    readonly max_runtime_seconds: number;
-  };
-}
 
 export interface AgentUsage {
   readonly input_tokens?: number;
@@ -91,28 +102,10 @@ export interface RuntimeSessionHandle {
   readonly workspace_id: string;
   readonly profile_id: string;
   readonly started_at: string;
-}
-
-export interface RuntimeSessionRecord {
-  readonly schema_version: 1;
-  readonly protocol: typeof GUBERN_RUNTIME_PROTOCOL;
-  readonly session_id: string;
-  readonly task_id: string;
-  readonly workspace_id: string;
-  readonly profile_id: string;
-  readonly command_sha256: string;
-  readonly status: RuntimeSessionStatus;
-  readonly started_at: string;
-  readonly finished_at?: string;
-  readonly duration_ms?: number;
-  readonly exit_code?: number | null;
-  readonly runner_status?: RunnerResultStatus;
-  readonly result_status?: AgentResultStatus;
-  readonly input_tokens?: number;
-  readonly output_tokens?: number;
-  readonly estimated_cost?: number;
-  readonly currency?: string;
-  readonly runtime_seconds?: number;
+  readonly dispatch_id: string;
+  readonly request_sha256: string;
+  readonly replayed: boolean;
+  readonly state_directory: string;
 }
 
 export interface RuntimeStartOptions {
@@ -120,6 +113,7 @@ export interface RuntimeStartOptions {
   readonly worktree_path: string;
   readonly profile: RunnerProfile;
   readonly task: RuntimeAgentTask;
+  readonly plan_revision: string;
 }
 
 export interface RuntimeAdapter {
@@ -314,7 +308,7 @@ interface ActiveRuntimeSession {
   readonly abortController: AbortController;
   readonly releaseLock: () => Promise<void>;
   readonly options: RuntimeExecutionOptions;
-  record: RuntimeSessionRecord;
+  record: RuntimeSessionRecordV2;
   execution?: Promise<void>;
   result?: AgentResult;
   latestUsage: AgentUsage;
@@ -355,15 +349,22 @@ function validateTask(task: RuntimeAgentTask): void {
   }
 }
 
-function initialRecord(handle: RuntimeSessionHandle, options: RuntimeExecutionOptions): RuntimeSessionRecord {
+function initialRecord(handle: RuntimeSessionHandle, options: RuntimeExecutionOptions): RuntimeSessionRecordV2 {
   return {
-    schema_version: 1,
+    schema_version: 2,
     protocol: GUBERN_RUNTIME_PROTOCOL,
     session_id: handle.session_id,
     task_id: handle.task_id,
     workspace_id: handle.workspace_id,
     profile_id: handle.profile_id,
     command_sha256: runnerCommandFingerprint(options.profile),
+    dispatch_id: handle.dispatch_id,
+    request_sha256: handle.request_sha256,
+    limits: createRuntimeDispatchIdentity({
+      task: options.task,
+      plan_revision: options.plan_revision,
+      profile: options.profile,
+    }).limits,
     status: 'starting',
     started_at: handle.started_at,
   };
@@ -374,130 +375,42 @@ function mapRunnerStatus(status: RunnerResultStatus): RuntimeSessionStatus {
   return 'failed';
 }
 
-function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSessionRecord {
-  const allowed = new Set([
-    'schema_version', 'protocol', 'session_id', 'task_id', 'workspace_id', 'profile_id',
-    'command_sha256', 'status', 'started_at', 'finished_at', 'duration_ms', 'exit_code',
-    'runner_status', 'result_status', 'input_tokens', 'output_tokens', 'estimated_cost',
-    'currency', 'runtime_seconds',
-  ]);
-  if (!isRecord(value)
-    || Object.keys(value).some((key) => !allowed.has(key))
-    || value.schema_version !== 1 || value.protocol !== GUBERN_RUNTIME_PROTOCOL
-    || value.session_id !== sessionId || !TASK_ID_PATTERN.test(String(value.task_id))
-    || !WORKSPACE_ID_PATTERN.test(String(value.workspace_id))
-    || typeof value.profile_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(value.profile_id)
-    || typeof value.command_sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.command_sha256)
-    || typeof value.status !== 'string'
-    || !['starting', 'running', 'waiting', 'succeeded', 'failed', 'blocked', 'needs_approval', 'cancelled', 'timed_out', 'output_limit', 'spawn_error', 'protocol_error'].includes(value.status)
-    || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))) {
-    throw new Error('Registro de Runtime Session inválido.');
-  }
-  if (value.finished_at !== undefined && (typeof value.finished_at !== 'string' || !Number.isFinite(Date.parse(value.finished_at)))) {
-    throw new Error('Timestamp final inválido no Runtime Session.');
-  }
-  if (value.duration_ms !== undefined && (!Number.isSafeInteger(value.duration_ms) || (value.duration_ms as number) < 0)) {
-    throw new Error('Duração inválida no Runtime Session.');
-  }
-  if (value.exit_code !== undefined && value.exit_code !== null && !Number.isSafeInteger(value.exit_code)) {
-    throw new Error('Exit code inválido no Runtime Session.');
-  }
-  if (value.runner_status !== undefined
-    && !['completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'].includes(String(value.runner_status))) {
-    throw new Error('Runner status inválido no Runtime Session.');
-  }
-  if (value.result_status !== undefined
-    && !['succeeded', 'failed', 'blocked', 'cancelled', 'needs_approval'].includes(String(value.result_status))) {
-    throw new Error('Result status inválido no Runtime Session.');
-  }
-  for (const key of ['input_tokens', 'output_tokens', 'runtime_seconds'] as const) {
-    if (value[key] !== undefined && (!Number.isSafeInteger(value[key]) || (value[key] as number) < 0)) {
-      throw new Error('Métrica inteira inválida no Runtime Session: ' + key + '.');
-    }
-  }
-  if (value.estimated_cost !== undefined && !validNumber(value.estimated_cost)) {
-    throw new Error('estimated_cost inválido no Runtime Session.');
-  }
-  if (value.currency !== undefined && (typeof value.currency !== 'string' || !/^[A-Z]{3}$/.test(value.currency))) {
-    throw new Error('currency inválida no Runtime Session.');
-  }
-  return value as unknown as RuntimeSessionRecord;
+function handleFromRecord(record: RuntimeSessionRecordV2, replayed: boolean, stateDirectory: string): RuntimeSessionHandle {
+  return {
+    session_id: record.session_id,
+    task_id: record.task_id,
+    workspace_id: record.workspace_id,
+    profile_id: record.profile_id,
+    started_at: record.started_at,
+    dispatch_id: record.dispatch_id,
+    request_sha256: record.request_sha256,
+    replayed,
+    state_directory: stateDirectory,
+  };
 }
 
-export async function readRuntimeSessionRecord(stateDirectory: string, sessionId: string): Promise<RuntimeSessionRecord> {
-  if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error('Session ID inválido.');
-  const root = await realpath(stateDirectory);
-  const directory = join(root, 'runtime-sessions');
-  let directoryInfo;
-  try { directoryInfo = await lstat(directory); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Runtime Session não encontrada: ' + sessionId + '.');
-    throw error;
+async function findRuntimeDispatch(
+  stateDirectory: string,
+  taskId: string,
+  dispatchId: string,
+  requestSha256: string,
+): Promise<RuntimeSessionRecordV2 | undefined> {
+  const records = await listRuntimeSessionRecords(stateDirectory);
+  if (records.some((record) => record.schema_version === 1 && record.task_id === taskId
+    && !isRuntimeSessionTerminal(record))) {
+    throw new Error('Existe uma Runtime Session v1 não final nesta tarefa; reconcilie-a manualmente antes do dispatch v2.');
   }
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
-    throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
+  const matches = records.filter((record): record is RuntimeSessionRecordV2 => record.schema_version === 2
+    && record.dispatch_id === dispatchId);
+  if (matches.length > 1) throw new Error('Mais de uma Runtime Session v2 possui o mesmo dispatch_id.');
+  const match = matches[0];
+  if (match && (match.task_id !== taskId || match.request_sha256 !== requestSha256)) {
+    throw new Error('O dispatch_id já existe com outro fingerprint de request; novo dispatch bloqueado.');
   }
-  const directoryReal = await realpath(directory);
-  if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
-  const filePath = join(directoryReal, sessionId + '.json');
-  const info = await lstat(filePath);
-  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1
-    || info.size > MAX_SESSION_RECORD_BYTES || (info.mode & 0o077) !== 0) {
-    throw new Error('Arquivo de Runtime Session inválido ou com permissões amplas.');
-  }
-  const handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
-  let content: string;
-  try {
-    const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino
-      || opened.nlink !== 1 || opened.size > MAX_SESSION_RECORD_BYTES || (opened.mode & 0o077) !== 0) {
-      throw new Error('Arquivo de Runtime Session mudou durante a leitura ou excedeu as permissões/limites.');
-    }
-    content = await handle.readFile('utf8');
-  } finally {
-    await handle.close();
-  }
-  let parsed: unknown;
-  try { parsed = JSON.parse(content); }
-  catch { throw new Error('Arquivo de Runtime Session contém JSON inválido.'); }
-  return sessionRecordFromUnknown(parsed, sessionId);
+  return match;
 }
 
-export async function listRuntimeSessionRecords(stateDirectory: string): Promise<readonly RuntimeSessionRecord[]> {
-  const entries = await readPrivateJsonRecords(stateDirectory, 'runtime-sessions', SESSION_ID_PATTERN, MAX_SESSION_RECORD_BYTES);
-  return entries.map(({ id, value }) => sessionRecordFromUnknown(value, id))
-    .sort((a, b) => b.started_at.localeCompare(a.started_at));
-}
-
-async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
-  const root = await realpath(stateDirectory);
-  const directory = join(root, 'runtime-sessions');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const directoryInfo = await lstat(directory);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
-    throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
-  }
-  const directoryReal = await realpath(directory);
-  if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
-  const target = join(directoryReal, record.session_id + '.json');
-  const temporary = join(directoryReal, '.' + record.session_id + '.' + randomUUID() + '.tmp');
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    handle = await open(temporary, 'wx', 0o600);
-    await handle.writeFile(JSON.stringify(record, null, 2) + '\n', 'utf8');
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-    await rename(temporary, target);
-    await syncDirectory(dirname(target));
-  } catch (error) {
-    if (handle) await handle.close().catch(() => undefined);
-    await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
-function withUsage(record: RuntimeSessionRecord, usage: AgentUsage): RuntimeSessionRecord {
+function withUsage(record: RuntimeSessionRecordV2, usage: AgentUsage): RuntimeSessionRecordV2 {
   return {
     ...record,
     ...(usage.input_tokens === undefined ? {} : { input_tokens: usage.input_tokens }),
@@ -569,43 +482,70 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       timeout_seconds: timeoutSeconds,
       cpu_seconds: Math.min(options.profile.cpu_seconds, timeoutSeconds),
     };
-    const sandbox = await this.sandboxProbe();
-    if (!sandbox.available || !sandbox.tools) {
-      throw new Error(sandbox.detail || 'Sandbox indisponível; Runtime Adapter falhou fechado.');
-    }
-    const executionOptions: RuntimeExecutionOptions = {
-      ...options,
+    const identity = createRuntimeDispatchIdentity({
+      task: options.task,
+      plan_revision: options.plan_revision,
       profile: constrainedProfile,
-      sandbox_tools: sandbox.tools,
-    };
+    });
+    const existing = await findRuntimeDispatch(
+      options.state_directory, options.task.task_id, identity.dispatch_id, identity.request_sha256,
+    );
+    if (existing) {
+      await auditRuntimeSessionReplay(options.state_directory, existing);
+      return handleFromRecord(existing, true, options.state_directory);
+    }
+
+    await verifyEventLedger(options.state_directory);
     const releaseLock = await acquireRunnerLock(
       options.state_directory,
       options.task.workspace_id,
       options.task.task_id,
     );
-    const sessionId = randomUUID();
-    const handle: RuntimeSessionHandle = {
-      session_id: sessionId,
-      task_id: options.task.task_id,
-      workspace_id: options.task.workspace_id,
-      profile_id: options.profile.id,
-      started_at: new Date().toISOString(),
-    };
-    const controller = new AbortController();
-    const session: ActiveRuntimeSession = {
-      handle,
-      queue: new AsyncEventQueue<RuntimeEvent>(),
-      abortController: controller,
-      releaseLock,
-      options: executionOptions,
-      record: initialRecord(handle, executionOptions),
-      latestUsage: {},
-    };
-    this.sessions.set(sessionId, session);
+    let session: ActiveRuntimeSession;
     try {
+      const concurrent = await findRuntimeDispatch(
+        options.state_directory, options.task.task_id, identity.dispatch_id, identity.request_sha256,
+      );
+      if (concurrent) {
+        await auditRuntimeSessionReplay(options.state_directory, concurrent);
+        await releaseLock();
+        return handleFromRecord(concurrent, true, options.state_directory);
+      }
+      const sandbox = await this.sandboxProbe();
+      if (!sandbox.available || !sandbox.tools) {
+        throw new Error(sandbox.detail || 'Sandbox indisponível; Runtime Adapter falhou fechado.');
+      }
+      const executionOptions: RuntimeExecutionOptions = {
+        ...options,
+        profile: constrainedProfile,
+        sandbox_tools: sandbox.tools,
+      };
+      const sessionId = randomUUID();
+      const handle: RuntimeSessionHandle = {
+        session_id: sessionId,
+        task_id: options.task.task_id,
+        workspace_id: options.task.workspace_id,
+        profile_id: options.profile.id,
+        started_at: new Date().toISOString(),
+        dispatch_id: identity.dispatch_id,
+        request_sha256: identity.request_sha256,
+        replayed: false,
+        state_directory: options.state_directory,
+      };
+      session = {
+        handle,
+        queue: new AsyncEventQueue<RuntimeEvent>(),
+        abortController: new AbortController(),
+        releaseLock,
+        options: executionOptions,
+        record: initialRecord(handle, executionOptions),
+        latestUsage: {},
+      };
+      this.sessions.set(sessionId, session);
       await saveRuntimeSessionRecord(executionOptions.state_directory, session.record);
+      await appendRuntimeSessionStarted(executionOptions.state_directory, session.record);
     } catch (error) {
-      this.sessions.delete(sessionId);
+      if (session!) this.sessions.delete(session.handle.session_id);
       await releaseLock().catch(() => undefined);
       throw error;
     }
@@ -613,7 +553,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     const request = {
       protocol: GUBERN_RUNTIME_PROTOCOL,
       type: 'start',
-      session_id: sessionId,
+      session_id: session.handle.session_id,
       task: {
         task_id: options.task.task_id,
         workspace_id: options.task.workspace_id,
@@ -623,7 +563,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         acceptance_criteria: options.task.acceptance_criteria,
         risk_level: options.task.risk_level,
         budget: options.task.budget,
-        working_directory: '/workspace',
+        working_directory: RUNTIME_WORKING_DIRECTORY,
       },
     };
     const requestLine = JSON.stringify(request) + '\n';
@@ -634,20 +574,41 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       throw new Error('Task Envelope serializado excede 256 KiB.');
     }
     session.execution = this.executeSession(session, requestLine);
-    return handle;
+    return session.handle;
   }
 
   stream(handle: RuntimeSessionHandle): AsyncIterable<RuntimeEvent> {
-    return this.getSession(handle).queue;
+    const active = this.sessions.get(handle.session_id);
+    if (active) return this.getSession(handle).queue;
+    if (handle.replayed) {
+      const queue = new AsyncEventQueue<RuntimeEvent>();
+      queue.close();
+      return queue;
+    }
+    throw new Error('Runtime Session não pertence a esta instância do adapter.');
   }
 
   async status(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord> {
-    return { ...this.getSession(handle).record };
+    const active = this.sessions.get(handle.session_id);
+    if (active) return { ...this.getSession(handle).record };
+    if (!handle.replayed) throw new Error('Runtime Session não pertence a esta instância do adapter.');
+    const persisted = await readRuntimeSessionRecord(handle.state_directory, handle.session_id);
+    if (persisted.schema_version !== 2 || persisted.task_id !== handle.task_id
+      || persisted.workspace_id !== handle.workspace_id || persisted.profile_id !== handle.profile_id
+      || persisted.dispatch_id !== handle.dispatch_id || persisted.request_sha256 !== handle.request_sha256) {
+      throw new Error('Runtime Session persistida não corresponde ao handle de replay.');
+    }
+    return persisted;
   }
 
   async cancel(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord> {
+    if (handle.replayed && !this.sessions.has(handle.session_id)) {
+      const record = await this.status(handle);
+      if (isRuntimeSessionTerminal(record)) return record;
+      throw new Error('Uma sessão não final de replay exige recuperação explícita, não cancelamento pela nova instância.');
+    }
     const session = this.getSession(handle);
-    if (!session.record.finished_at) {
+    if (!isRuntimeSessionTerminal(session.record)) {
       session.abortController.abort();
       await session.execution;
     }
@@ -752,30 +713,73 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     session: ActiveRuntimeSession,
     result: { status: RuntimeSessionStatus; exit_code: number | null; duration_ms: number; runner_status: RunnerResultStatus },
   ): Promise<void> {
-    const record: RuntimeSessionRecord = {
-      ...session.record,
-      status: result.status,
-      finished_at: new Date().toISOString(),
-      duration_ms: result.duration_ms,
-      exit_code: result.exit_code,
-      runner_status: result.runner_status,
-    };
-    session.record = record;
-    try { await saveRuntimeSessionRecord(session.options.state_directory, record); }
-    catch (error) {
-      session.queue.push({ type: 'text_delta', text: 'Aviso: não foi possível persistir o registro da sessão: '
+    const stateDirectory = session.options.state_directory;
+    let releaseMutation: (() => Promise<void>) | undefined;
+    let authoritative: RuntimeSessionRecordV2 | undefined;
+    const warn = (message: string, error: unknown): void => {
+      session.queue.push({ type: 'text_delta', text: message
         + (error instanceof Error ? error.message.slice(0, 300) : 'erro local') + '\n' });
+    };
+    const matchesSession = (record: RuntimeSessionRecordV2): boolean => record.session_id === session.handle.session_id
+      && record.dispatch_id === session.handle.dispatch_id && record.request_sha256 === session.handle.request_sha256
+      && record.task_id === session.handle.task_id && record.workspace_id === session.handle.workspace_id;
+    const matchesResult = (record: RuntimeSessionRecordV2): boolean => record.status === result.status
+      && record.duration_ms === result.duration_ms && record.exit_code === result.exit_code
+      && record.runner_status === result.runner_status;
+    try {
+      releaseMutation = await acquireRuntimeSessionMutationLock(stateDirectory, session.record, 'finish');
+      const persisted = await readRuntimeSessionRecord(stateDirectory, session.handle.session_id);
+      if (persisted.schema_version !== 2 || !matchesSession(persisted)) {
+        throw new Error('Runtime Session mudou de identidade antes da finalização.');
+      }
+      if (isRuntimeSessionTerminal(persisted)) {
+        authoritative = persisted;
+      } else {
+        const candidate: RuntimeSessionRecordV2 = {
+          ...session.record,
+          status: result.status,
+          finished_at: new Date().toISOString(),
+          duration_ms: result.duration_ms,
+          exit_code: result.exit_code,
+          runner_status: result.runner_status,
+        };
+        try {
+          await saveRuntimeSessionRecord(stateDirectory, candidate);
+        } catch (error) {
+          warn('Aviso: escrita final incerta; o registro será relido antes de qualquer auditoria: ', error);
+        }
+        const reread = await readRuntimeSessionRecord(stateDirectory, session.handle.session_id).catch(() => undefined);
+        if (reread?.schema_version === 2 && matchesSession(reread)
+          && (reread.status === 'interrupted' || matchesResult(reread))) {
+          authoritative = reread;
+        } else if (reread?.schema_version === 2 && matchesSession(reread)) {
+          session.record = reread;
+        }
+      }
+      if (authoritative) {
+        session.record = authoritative;
+        if (authoritative.status !== 'interrupted') {
+          try { await appendRuntimeSessionFinished(stateDirectory, authoritative); }
+          catch (error) { warn('Aviso: auditoria do término está pendente; repita o comando para repará-la: ', error); }
+        }
+      }
+    } catch (error) {
+      warn('Aviso: finalização bloqueada pelo fence ou por I/O; nenhum terminal foi presumido: ', error);
+      const persisted = await readRuntimeSessionRecord(stateDirectory, session.handle.session_id).catch(() => undefined);
+      if (persisted?.schema_version === 2 && matchesSession(persisted)) session.record = persisted;
     } finally {
+      if (releaseMutation) {
+        await releaseMutation().catch((error) => warn('Aviso: lock de mutação não removido automaticamente: ', error));
+      }
       await session.releaseLock().catch((error) => {
-        session.queue.push({ type: 'text_delta', text: 'Aviso: lock runtime não removido automaticamente: '
-          + (error instanceof Error ? error.message.slice(0, 300) : 'erro local') + '\n' });
+        warn('Aviso: lock runtime não removido automaticamente: ', error);
       });
     }
     session.queue.push({
       type: 'session_end',
-      status: result.status,
-      duration_ms: result.duration_ms,
-      exit_code: result.exit_code,
+      status: session.record.status,
+      duration_ms: session.record.duration_ms ?? 0,
+      exit_code: session.record.exit_code ?? null,
     });
     session.queue.close();
   }

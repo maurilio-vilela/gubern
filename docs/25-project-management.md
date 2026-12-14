@@ -13,7 +13,7 @@ incremento que altera status, dependências ou critérios de aceite.
 
 ## Status atual
 
-**Fase:** P4 — gates, revisão, verificação local de skills, catálogo proposto de conectores, profiles lógicos de roteamento e resumo agregado do ledger.
+**Fase:** P4 — gates, revisão, verificação local de skills, catálogo proposto de conectores, profiles lógicos de roteamento, resumo agregado do ledger e primeira fatia de recuperação local de dispatch.
 
 Os registros locais essenciais sincronizam o diretório após rename/append para persistir a
 entrada em filesystems que suportam `fsync` de diretório; consulte ADR-0022.
@@ -21,7 +21,9 @@ entrada em filesystems que suportam `fsync` de diretório; consulte ADR-0022.
 `gubern runtime list`, `runner runs`, `gate checks` e `review history` oferecem inspeção
 local pós-interrupção, sem recuperação automática ou alteração de estado (ADR-0023).
 `doctor` agrega estados não finais e locks encontrados; `recovery plan` mostra passos de
-conferência manual. Retenção é indefinida e não há expurgo automático (ADR-0024).
+conferência manual. A reconciliação de uma Runtime Session v2 para `interrupted` é uma ação
+explícita e separada (`runtime recover --confirm-process-stopped yes`), sem retry/reconnect.
+Retenção é indefinida e não há expurgo automático (ADR-0024).
 
 | Fatia | Estado | Evidência |
 |---|---|---|
@@ -33,8 +35,8 @@ conferência manual. Retenção é indefinida e não há expurgo automático (AD
 | GUB-012 Connector Manager | Catálogo local proposto implementado | `gubern connector list/validate`, metadados por workspace sem autenticação ou grants |
 | GUB-014 Model Router | Catálogo lógico local implementado | `gubern route list/validate`, regras e capabilities sem candidates selecionados ou dispatch |
 | GUB-015 Office Context Bridge | Parcial local | `gubern bridge capabilities/metrics <producer> --workspace <consumer>` lê somente o artefato permitido por grant exato e separado; grants iniciam vazios, sem gateway autenticado, briefs ou work requests |
-| GUB-017 Observability and audit | Parcial local | `gubern ledger summary` e `ledger freshness --stale-after <s>`; `runtime list` exibe o uso reportado pelo worker (tokens, custo estimado, moeda, runtime) quando presente; metadados de proveniência validados, sem produtor/consulta de origem |
-| GUB-005 idempotência de transições locais | Parcial local | replay de ready/queue/cancel com metadado `last_transition` validado fail-closed e reparo do evento no ledger (ADR-0025); desenho/DoR da recuperação local estão em ADR-0027 e `docs/37`, mas dispatch durável, restart de workers, reconnect e retry permanecem pendentes |
+| GUB-017 Observability and audit | Parcial local | `gubern ledger summary` e `ledger freshness --stale-after <s>`; `runtime list` exibe o uso reportado pelo worker (tokens, custo estimado, moeda, runtime) quando presente; metadados de proveniência validados e comparação estrita somente nas chaves `runtime:v2:*`, sem produtor/consulta de origem |
+| GUB-005 estado durável local | Parcial local | replay de ready/queue/cancel com metadado `last_transition` validado fail-closed e reparo do evento no ledger (ADR-0025); primeira fatia de dispatch local com Runtime Session v2, replay, `interrupted` explícito, fencing e reparo auditável (ADR-0027/`docs/37`). Retomada de workers, reconnect, retry e dispatch distribuído permanecem pendentes |
 | GUB-003 Task Envelope | Implementado localmente | Schema formal, exemplo e validador runtime em conformidade; `plan show/list` lê envelopes completos sem criar estado |
 | GUB-004 Planner | Pendente | Decomposição real em DAG e proposta de runtime continuam fora do escopo de GUB-003 |
 | Integração Git e transição formal | Pendente | Depende de gates e revisão; ainda sem aprovação/merge automático |

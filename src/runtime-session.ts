@@ -1,0 +1,613 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { syncDirectory } from './durable-fs.js';
+import { appendLedgerEvent, verifyEventLedger, type LedgerPayloadValue } from './event-ledger.js';
+import { readPrivateJsonRecords } from './local-records.js';
+import { runnerCommandFingerprint, type RunnerProfile, type RunnerResultStatus } from './sandbox-runner.js';
+
+export const GUBERN_RUNTIME_PROTOCOL = 'gubern.runtime.v1' as const;
+export const RUNTIME_WORKING_DIRECTORY = '/workspace' as const;
+const MAX_SESSION_RECORD_BYTES = 64 * 1024;
+const MAX_MUTATION_LOCK_BYTES = 16 * 1024;
+const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const NONTERMINAL_STATUSES = new Set(['starting', 'running', 'waiting']);
+
+export type AgentResultStatus = 'succeeded' | 'failed' | 'blocked' | 'cancelled' | 'needs_approval';
+export type RuntimeSessionStatus =
+  | 'starting' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'blocked' | 'needs_approval'
+  | 'cancelled' | 'timed_out' | 'output_limit' | 'spawn_error' | 'protocol_error' | 'interrupted';
+export type LegacyRuntimeSessionStatus = Exclude<RuntimeSessionStatus, 'interrupted'>;
+
+export interface RuntimeAgentTask {
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly objective: string;
+  readonly constraints: readonly string[];
+  readonly context_refs: readonly string[];
+  readonly acceptance_criteria: readonly string[];
+  readonly risk_level: 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
+  readonly budget: {
+    readonly max_estimated_cost: number;
+    readonly currency: string;
+    readonly max_runtime_seconds: number;
+  };
+}
+
+export interface RuntimeSessionLimits {
+  readonly timeout_seconds: number;
+  readonly cpu_seconds: number;
+  readonly memory_mb: number;
+  readonly process_limit: number;
+  readonly file_size_mb: number;
+  readonly max_output_bytes: number;
+}
+
+interface RuntimeSessionRecordBase {
+  readonly protocol: typeof GUBERN_RUNTIME_PROTOCOL;
+  readonly session_id: string;
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly profile_id: string;
+  readonly command_sha256: string;
+  readonly started_at: string;
+  readonly finished_at?: string;
+  readonly duration_ms?: number;
+  readonly exit_code?: number | null;
+  readonly runner_status?: RunnerResultStatus;
+  readonly result_status?: AgentResultStatus;
+  readonly input_tokens?: number;
+  readonly output_tokens?: number;
+  readonly estimated_cost?: number;
+  readonly currency?: string;
+  readonly runtime_seconds?: number;
+}
+
+export interface RuntimeSessionRecordV1 extends RuntimeSessionRecordBase {
+  readonly schema_version: 1;
+  readonly status: LegacyRuntimeSessionStatus;
+}
+
+export interface RuntimeSessionRecordV2 extends RuntimeSessionRecordBase {
+  readonly schema_version: 2;
+  readonly dispatch_id: string;
+  readonly request_sha256: string;
+  readonly limits: RuntimeSessionLimits;
+  readonly status: RuntimeSessionStatus;
+  readonly recovered_at?: string;
+  readonly recovery_reason?: 'operator_confirmed_process_stopped';
+}
+
+export type RuntimeSessionRecord = RuntimeSessionRecordV1 | RuntimeSessionRecordV2;
+
+export interface RuntimeDispatchIdentity {
+  readonly dispatch_id: string;
+  readonly request_sha256: string;
+  readonly limits: RuntimeSessionLimits;
+}
+
+export interface RuntimeSessionMutationLock {
+  readonly schema_version: 1;
+  readonly operation_id: string;
+  readonly session_id: string;
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly operation: 'finish' | 'recover';
+  readonly started_at: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Fingerprint runtime contém número não finito.');
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return '[' + value.map((item) => canonicalJson(item)).join(',') + ']';
+  if (isRecord(value)) {
+    return '{' + Object.keys(value).sort().map((key) => {
+      if (value[key] === undefined) throw new Error('Fingerprint runtime contém valor indefinido.');
+      return JSON.stringify(key) + ':' + canonicalJson(value[key]);
+    }).join(',') + '}';
+  }
+  throw new Error('Fingerprint runtime contém valor não serializável.');
+}
+
+function sha256(value: unknown): string {
+  return createHash('sha256').update(canonicalJson(value), 'utf8').digest('hex');
+}
+
+export function runtimeLimits(profile: RunnerProfile): RuntimeSessionLimits {
+  return {
+    timeout_seconds: profile.timeout_seconds,
+    cpu_seconds: profile.cpu_seconds,
+    memory_mb: profile.memory_mb,
+    process_limit: profile.process_limit,
+    file_size_mb: profile.file_size_mb,
+    max_output_bytes: profile.max_output_bytes,
+  };
+}
+
+export function createRuntimeDispatchIdentity(input: {
+  readonly task: RuntimeAgentTask;
+  readonly plan_revision: string;
+  readonly profile: RunnerProfile;
+}): RuntimeDispatchIdentity {
+  if (!validTimestamp(input.plan_revision)) throw new Error('Revisão do plano inválida para o dispatch runtime.');
+  const limits = runtimeLimits(input.profile);
+  return {
+    dispatch_id: sha256({
+      domain: 'gubern.runtime.dispatch.v1',
+      task_id: input.task.task_id,
+      plan_revision: input.plan_revision,
+    }),
+    request_sha256: sha256({
+      domain: 'gubern.runtime.request.v1',
+      task: input.task,
+      profile_id: input.profile.id,
+      command_sha256: runnerCommandFingerprint(input.profile),
+      limits,
+      working_directory: RUNTIME_WORKING_DIRECTORY,
+    }),
+    limits,
+  };
+}
+
+export function isRuntimeSessionTerminal(record: RuntimeSessionRecord): boolean {
+  return !NONTERMINAL_STATUSES.has(record.status);
+}
+
+function parseLimits(value: unknown): RuntimeSessionLimits {
+  const keys = ['timeout_seconds', 'cpu_seconds', 'memory_mb', 'process_limit', 'file_size_mb', 'max_output_bytes'];
+  if (!isRecord(value) || Object.keys(value).length !== keys.length
+    || Object.keys(value).some((key) => !keys.includes(key))) {
+    throw new Error('Limites inválidos no Runtime Session v2.');
+  }
+  const integerBetween = (candidate: unknown, minimum: number, maximum: number): candidate is number =>
+    typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= minimum && candidate <= maximum;
+  if (!integerBetween(value.timeout_seconds, 1, 3600)
+    || !integerBetween(value.cpu_seconds, 1, 3600) || value.cpu_seconds > value.timeout_seconds
+    || !integerBetween(value.memory_mb, 256, 8192)
+    || !integerBetween(value.process_limit, 1, 256)
+    || !integerBetween(value.file_size_mb, 1, 1024)
+    || !integerBetween(value.max_output_bytes, 1024, 1024 * 1024)) {
+    throw new Error('Limites inválidos no Runtime Session v2.');
+  }
+  return {
+    timeout_seconds: value.timeout_seconds,
+    cpu_seconds: value.cpu_seconds,
+    memory_mb: value.memory_mb,
+    process_limit: value.process_limit,
+    file_size_mb: value.file_size_mb,
+    max_output_bytes: value.max_output_bytes,
+  };
+}
+
+function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSessionRecord {
+  const commonKeys = [
+    'schema_version', 'protocol', 'session_id', 'task_id', 'workspace_id', 'profile_id',
+    'command_sha256', 'status', 'started_at', 'finished_at', 'duration_ms', 'exit_code',
+    'runner_status', 'result_status', 'input_tokens', 'output_tokens', 'estimated_cost',
+    'currency', 'runtime_seconds',
+  ];
+  const v2Keys = ['dispatch_id', 'request_sha256', 'limits', 'recovered_at', 'recovery_reason'];
+  if (!isRecord(value) || (value.schema_version !== 1 && value.schema_version !== 2)
+    || Object.keys(value).some((key) => ![...commonKeys, ...v2Keys].includes(key))
+    || (value.schema_version === 1 && v2Keys.some((key) => Object.hasOwn(value, key)))
+    || value.protocol !== GUBERN_RUNTIME_PROTOCOL
+    || value.session_id !== sessionId || !SESSION_ID_PATTERN.test(sessionId)
+    || !TASK_ID_PATTERN.test(String(value.task_id))
+    || !WORKSPACE_ID_PATTERN.test(String(value.workspace_id))
+    || typeof value.profile_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(value.profile_id)
+    || typeof value.command_sha256 !== 'string' || !SHA256_PATTERN.test(value.command_sha256)
+    || typeof value.status !== 'string'
+    || !['starting', 'running', 'waiting', 'succeeded', 'failed', 'blocked', 'needs_approval', 'cancelled',
+      'timed_out', 'output_limit', 'spawn_error', 'protocol_error', 'interrupted'].includes(value.status)
+    || (value.schema_version === 1 && value.status === 'interrupted')
+    || !validTimestamp(value.started_at)) {
+    throw new Error('Registro de Runtime Session inválido.');
+  }
+  if (value.schema_version === 2
+    && (typeof value.dispatch_id !== 'string' || !SHA256_PATTERN.test(value.dispatch_id)
+      || typeof value.request_sha256 !== 'string' || !SHA256_PATTERN.test(value.request_sha256))) {
+    throw new Error('Identidade de dispatch inválida no Runtime Session v2.');
+  }
+  if (value.finished_at !== undefined && !validTimestamp(value.finished_at)) {
+    throw new Error('Timestamp final inválido no Runtime Session.');
+  }
+  if (value.finished_at !== undefined && Date.parse(value.finished_at) < Date.parse(value.started_at)) {
+    throw new Error('Timestamps contraditórios no Runtime Session.');
+  }
+  if (value.duration_ms !== undefined && (!Number.isSafeInteger(value.duration_ms) || (value.duration_ms as number) < 0)) {
+    throw new Error('Duração inválida no Runtime Session.');
+  }
+  if (value.exit_code !== undefined && value.exit_code !== null && !Number.isSafeInteger(value.exit_code)) {
+    throw new Error('Exit code inválido no Runtime Session.');
+  }
+  if (value.runner_status !== undefined
+    && !['completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'].includes(String(value.runner_status))) {
+    throw new Error('Runner status inválido no Runtime Session.');
+  }
+  if (value.result_status !== undefined
+    && !['succeeded', 'failed', 'blocked', 'cancelled', 'needs_approval'].includes(String(value.result_status))) {
+    throw new Error('Result status inválido no Runtime Session.');
+  }
+  for (const key of ['input_tokens', 'output_tokens', 'runtime_seconds'] as const) {
+    if (value[key] !== undefined && (!Number.isSafeInteger(value[key]) || (value[key] as number) < 0)) {
+      throw new Error('Métrica inteira inválida no Runtime Session: ' + key + '.');
+    }
+  }
+  if (value.estimated_cost !== undefined
+    && (typeof value.estimated_cost !== 'number' || !Number.isFinite(value.estimated_cost) || value.estimated_cost < 0)) {
+    throw new Error('estimated_cost inválido no Runtime Session.');
+  }
+  if (value.currency !== undefined && (typeof value.currency !== 'string' || !/^[A-Z]{3}$/.test(value.currency))) {
+    throw new Error('currency inválida no Runtime Session.');
+  }
+
+  if (value.schema_version === 2) {
+    parseLimits(value.limits);
+    const interrupted = value.status === 'interrupted';
+    const nonterminal = NONTERMINAL_STATUSES.has(value.status);
+    if (interrupted) {
+      if (!validTimestamp(value.recovered_at) || Date.parse(value.recovered_at) < Date.parse(value.started_at)
+        || value.recovery_reason !== 'operator_confirmed_process_stopped'
+        || value.finished_at !== undefined || value.duration_ms !== undefined || value.exit_code !== undefined
+        || value.runner_status !== undefined || value.result_status !== undefined) {
+        throw new Error('Recuperação inválida ou contraditória no Runtime Session v2.');
+      }
+    } else if (value.recovered_at !== undefined || value.recovery_reason !== undefined) {
+      throw new Error('Metadados de recuperação fora de uma sessão interrupted.');
+    }
+    if (nonterminal && (value.finished_at !== undefined || value.duration_ms !== undefined || value.exit_code !== undefined
+      || value.runner_status !== undefined || value.result_status !== undefined)) {
+      throw new Error('Sessão v2 não final contém campos terminais.');
+    }
+    if (!nonterminal && !interrupted
+      && (!validTimestamp(value.finished_at) || !Number.isSafeInteger(value.duration_ms)
+        || (value.exit_code !== null && !Number.isSafeInteger(value.exit_code))
+        || value.runner_status === undefined)) {
+      throw new Error('Sessão v2 terminal conhecida está incompleta.');
+    }
+  }
+  return value as unknown as RuntimeSessionRecord;
+}
+
+export async function readRuntimeSessionRecord(stateDirectory: string, sessionId: string): Promise<RuntimeSessionRecord> {
+  if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error('Session ID inválido.');
+  const root = await realpath(stateDirectory);
+  const directory = join(root, 'runtime-sessions');
+  let directoryInfo;
+  try { directoryInfo = await lstat(directory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Runtime Session não encontrada: ' + sessionId + '.');
+    throw error;
+  }
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
+  }
+  const directoryReal = await realpath(directory);
+  if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
+  const filePath = join(directoryReal, sessionId + '.json');
+  const info = await lstat(filePath);
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1
+    || info.size > MAX_SESSION_RECORD_BYTES || (info.mode & 0o077) !== 0) {
+    throw new Error('Arquivo de Runtime Session inválido ou com permissões amplas.');
+  }
+  const handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let content: string;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino
+      || opened.nlink !== 1 || opened.size > MAX_SESSION_RECORD_BYTES || (opened.mode & 0o077) !== 0) {
+      throw new Error('Arquivo de Runtime Session mudou durante a leitura ou excedeu as permissões/limites.');
+    }
+    content = await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(content); }
+  catch { throw new Error('Arquivo de Runtime Session contém JSON inválido.'); }
+  return sessionRecordFromUnknown(parsed, sessionId);
+}
+
+export async function listRuntimeSessionRecords(stateDirectory: string): Promise<readonly RuntimeSessionRecord[]> {
+  const entries = await readPrivateJsonRecords(stateDirectory, 'runtime-sessions', SESSION_ID_PATTERN, MAX_SESSION_RECORD_BYTES);
+  return entries.map(({ id, value }) => sessionRecordFromUnknown(value, id))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+export async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
+  sessionRecordFromUnknown(JSON.parse(JSON.stringify(record)) as unknown, record.session_id);
+  const root = await realpath(stateDirectory);
+  const directory = join(root, 'runtime-sessions');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const directoryInfo = await lstat(directory);
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+    throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
+  }
+  const directoryReal = await realpath(directory);
+  if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
+  const target = join(directoryReal, record.session_id + '.json');
+  const temporary = join(directoryReal, '.' + record.session_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(record, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temporary, target);
+    await syncDirectory(dirname(target));
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function startedEvent(record: RuntimeSessionRecordV2): Parameters<typeof appendLedgerEvent>[1] {
+  return {
+    event_type: 'task.runtime.session.started',
+    workspace_id: record.workspace_id,
+    correlation_id: record.task_id,
+    idempotency_key: 'runtime:v2:start:' + record.session_id,
+    occurred_at: record.started_at,
+    payload: {
+      session_id: record.session_id,
+      dispatch_id: record.dispatch_id,
+      request_sha256: record.request_sha256,
+      profile_id: record.profile_id,
+      protocol_version: 1,
+      command_sha256: record.command_sha256,
+      timeout_seconds: record.limits.timeout_seconds,
+    },
+  };
+}
+
+function finishedEvent(record: RuntimeSessionRecordV2): Parameters<typeof appendLedgerEvent>[1] {
+  if (record.status === 'interrupted' || !isRuntimeSessionTerminal(record) || !record.finished_at) {
+    throw new Error('Sessão não possui um término conhecido para auditar.');
+  }
+  const payload: Record<string, LedgerPayloadValue> = {
+    session_id: record.session_id,
+    dispatch_id: record.dispatch_id,
+    request_sha256: record.request_sha256,
+    profile_id: record.profile_id,
+    runtime_status: record.status,
+    duration_ms: record.duration_ms ?? 0,
+    exit_code: record.exit_code ?? null,
+  };
+  if (record.runner_status !== undefined) payload.runner_status = record.runner_status;
+  if (record.result_status !== undefined) payload.result_status = record.result_status;
+  if (record.input_tokens !== undefined) payload.input_units = record.input_tokens;
+  if (record.output_tokens !== undefined) payload.output_units = record.output_tokens;
+  if (record.estimated_cost !== undefined) payload.estimated_cost = record.estimated_cost;
+  if (record.currency !== undefined) payload.currency = record.currency;
+  return {
+    event_type: 'task.runtime.session.finished',
+    workspace_id: record.workspace_id,
+    correlation_id: record.task_id,
+    idempotency_key: 'runtime:v2:finish:' + record.session_id,
+    occurred_at: record.finished_at,
+    payload,
+  };
+}
+
+function recoveredEvent(record: RuntimeSessionRecordV2): Parameters<typeof appendLedgerEvent>[1] {
+  if (record.status !== 'interrupted' || !record.recovered_at || !record.recovery_reason) {
+    throw new Error('Sessão não possui uma recuperação válida para auditar.');
+  }
+  return {
+    event_type: 'task.runtime.session.recovered',
+    workspace_id: record.workspace_id,
+    correlation_id: record.task_id,
+    idempotency_key: 'runtime:v2:recover:' + record.session_id,
+    occurred_at: record.recovered_at,
+    payload: {
+      session_id: record.session_id,
+      dispatch_id: record.dispatch_id,
+      request_sha256: record.request_sha256,
+      profile_id: record.profile_id,
+      runtime_status: record.status,
+      recovery_reason: record.recovery_reason,
+    },
+  };
+}
+
+export async function appendRuntimeSessionStarted(stateDirectory: string, record: RuntimeSessionRecordV2): Promise<void> {
+  await appendLedgerEvent(stateDirectory, startedEvent(record));
+}
+
+export async function appendRuntimeSessionFinished(stateDirectory: string, record: RuntimeSessionRecordV2): Promise<void> {
+  await appendLedgerEvent(stateDirectory, finishedEvent(record));
+}
+
+export async function appendRuntimeSessionRecovered(stateDirectory: string, record: RuntimeSessionRecordV2): Promise<void> {
+  await appendLedgerEvent(stateDirectory, recoveredEvent(record));
+}
+
+export async function auditRuntimeSessionReplay(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
+  if (record.schema_version !== 2) return;
+  await appendRuntimeSessionStarted(stateDirectory, record);
+  if (record.status === 'interrupted') await appendRuntimeSessionRecovered(stateDirectory, record);
+  else if (isRuntimeSessionTerminal(record)) await appendRuntimeSessionFinished(stateDirectory, record);
+}
+
+function parseMutationLock(value: unknown): RuntimeSessionMutationLock {
+  const keys = ['schema_version', 'operation_id', 'session_id', 'task_id', 'workspace_id', 'operation', 'started_at'];
+  if (!isRecord(value) || Object.keys(value).length !== keys.length
+    || Object.keys(value).some((key) => !keys.includes(key))
+    || value.schema_version !== 1 || typeof value.operation_id !== 'string' || !SESSION_ID_PATTERN.test(value.operation_id)
+    || typeof value.session_id !== 'string' || !SESSION_ID_PATTERN.test(value.session_id)
+    || !TASK_ID_PATTERN.test(String(value.task_id)) || !WORKSPACE_ID_PATTERN.test(String(value.workspace_id))
+    || !['finish', 'recover'].includes(String(value.operation)) || !validTimestamp(value.started_at)) {
+    throw new Error('Lock de mutação Runtime Session inválido.');
+  }
+  return value as unknown as RuntimeSessionMutationLock;
+}
+
+async function readMutationLock(path: string): Promise<RuntimeSessionMutationLock> {
+  const before = await lstat(path);
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
+    || before.size > MAX_MUTATION_LOCK_BYTES || (before.mode & 0o077) !== 0) {
+    throw new Error('Lock de mutação Runtime Session inválido ou com permissões amplas.');
+  }
+  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let content: string;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1
+      || opened.size > MAX_MUTATION_LOCK_BYTES || (opened.mode & 0o077) !== 0) {
+      throw new Error('Lock de mutação Runtime Session mudou durante a leitura.');
+    }
+    content = await handle.readFile('utf8');
+  } finally { await handle.close(); }
+  let value: unknown;
+  try { value = JSON.parse(content); }
+  catch { throw new Error('Lock de mutação Runtime Session contém JSON inválido.'); }
+  return parseMutationLock(value);
+}
+
+export async function acquireRuntimeSessionMutationLock(
+  stateDirectory: string,
+  record: RuntimeSessionRecordV2,
+  operation: 'finish' | 'recover',
+): Promise<() => Promise<void>> {
+  const root = await realpath(stateDirectory);
+  const directory = join(root, 'runtime-locks');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const info = await lstat(directory);
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório de locks Runtime Session inválido ou com permissões amplas.');
+  }
+  const canonical = await realpath(directory);
+  if (canonical !== directory) throw new Error('Diretório de locks Runtime Session resolve para outro caminho.');
+  const path = join(canonical, record.session_id + '.lock');
+  const lock: RuntimeSessionMutationLock = {
+    schema_version: 1,
+    operation_id: randomUUID(),
+    session_id: record.session_id,
+    task_id: record.task_id,
+    workspace_id: record.workspace_id,
+    operation,
+    started_at: new Date().toISOString(),
+  };
+  let handle: Awaited<ReturnType<typeof open>>;
+  try { handle = await open(path, 'wx', 0o600); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error('Existe um lock de mutação para esta Runtime Session; inspecione o resíduo manualmente.');
+    }
+    throw error;
+  }
+  try {
+    await handle.writeFile(JSON.stringify(lock) + '\n', 'utf8');
+    await handle.sync();
+    await syncDirectory(canonical);
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    await rm(path, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  let released = false;
+  return async (): Promise<void> => {
+    if (released) return;
+    released = true;
+    await handle.close().catch(() => undefined);
+    const persisted = await readMutationLock(path);
+    if (persisted.operation_id !== lock.operation_id || persisted.session_id !== lock.session_id
+      || persisted.task_id !== lock.task_id || persisted.workspace_id !== lock.workspace_id
+      || persisted.operation !== lock.operation || persisted.started_at !== lock.started_at) {
+      throw new Error('Lock de mutação Runtime Session não pertence mais a esta operação; remoção bloqueada.');
+    }
+    await rm(path);
+    await syncDirectory(canonical);
+  };
+}
+
+function sameV2Identity(left: RuntimeSessionRecordV2, right: RuntimeSessionRecordV2): boolean {
+  return left.session_id === right.session_id && left.dispatch_id === right.dispatch_id
+    && left.request_sha256 === right.request_sha256 && left.task_id === right.task_id
+    && left.workspace_id === right.workspace_id;
+}
+
+export async function recoverRuntimeSession(
+  stateDirectory: string,
+  sessionId: string,
+  confirmation: string | undefined,
+): Promise<RuntimeSessionRecordV2> {
+  if (confirmation !== 'yes') {
+    throw new Error('Recuperação exige --confirm-process-stopped yes após confirmar que o processo anterior terminou.');
+  }
+  const initial = await readRuntimeSessionRecord(stateDirectory, sessionId);
+  if (initial.schema_version !== 2) throw new Error('Somente Runtime Sessions v2 podem ser recuperadas por este comando.');
+  if (isRuntimeSessionTerminal(initial) && initial.status !== 'interrupted') {
+    throw new Error('Runtime Session já possui terminal conhecido: ' + initial.status + '.');
+  }
+  const release = await acquireRuntimeSessionMutationLock(stateDirectory, initial, 'recover');
+  try {
+    let current = await readRuntimeSessionRecord(stateDirectory, sessionId);
+    if (current.schema_version !== 2 || !sameV2Identity(initial, current)) {
+      throw new Error('Runtime Session mudou de identidade durante a recuperação.');
+    }
+    if (current.status !== 'interrupted') {
+      if (isRuntimeSessionTerminal(current)) {
+        throw new Error('Runtime Session já possui terminal conhecido: ' + current.status + '.');
+      }
+      await verifyEventLedger(stateDirectory);
+      const {
+        finished_at: _finishedAt,
+        duration_ms: _durationMs,
+        exit_code: _exitCode,
+        runner_status: _runnerStatus,
+        result_status: _resultStatus,
+        ...preserved
+      } = current;
+      const recovered: RuntimeSessionRecordV2 = {
+        ...preserved,
+        status: 'interrupted',
+        recovered_at: new Date().toISOString(),
+        recovery_reason: 'operator_confirmed_process_stopped',
+      };
+      try { await saveRuntimeSessionRecord(stateDirectory, recovered); }
+      catch (error) {
+        const reread = await readRuntimeSessionRecord(stateDirectory, sessionId).catch(() => undefined);
+        if (!reread || reread.schema_version !== 2 || reread.status !== 'interrupted'
+          || !sameV2Identity(current, reread)) {
+          throw new Error('Persistência da recuperação incerta; nenhum evento terminal foi emitido: '
+            + (error instanceof Error ? error.message : String(error)));
+        }
+        current = reread;
+      }
+      if (current.status !== 'interrupted') {
+        const reread = await readRuntimeSessionRecord(stateDirectory, sessionId);
+        if (reread.schema_version !== 2 || !sameV2Identity(current, reread) || reread.status !== 'interrupted') {
+          throw new Error('A recuperação não foi confirmada pelo registro persistido; nenhum evento terminal foi emitido.');
+        }
+        current = reread;
+      }
+    }
+    if (current.status !== 'interrupted') throw new Error('A recuperação não foi confirmada pelo registro persistido.');
+    try { await auditRuntimeSessionReplay(stateDirectory, current); }
+    catch (error) {
+      throw new Error('Recuperação persistida, mas a auditoria está pendente; repita a recuperação para repará-la: '
+        + (error instanceof Error ? error.message : String(error)));
+    }
+    return current;
+  } finally {
+    await release();
+  }
+}

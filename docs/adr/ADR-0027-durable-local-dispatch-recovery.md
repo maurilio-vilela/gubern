@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-14
 - **Owners:** GUBERN Core
-- **Implementation:** Pending; a Definition of Ready está em [Recuperação durable de dispatch local](../37-durable-local-dispatch-recovery.md)
+- **Implementation:** Primeira fatia local implementada; escopo e evidências estão em [Recuperação durable de dispatch local](../37-durable-local-dispatch-recovery.md)
 
 ## Contexto
 

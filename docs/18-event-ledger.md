@@ -53,6 +53,13 @@ O arquivo é append-only pela API da CLI, com lock exclusivo local durante a gra
 permissão restrita, `fsync` após append e `fsync` do diretório para persistir a entrada do
 ledger em filesystems que honram sincronização de diretório.
 
+Na reutilização de uma idempotency key, o ledger compara tipo, workspace, proveniência e payload.
+Somente para `runtime:v2:start:<session-id>`, `runtime:v2:finish:<session-id>` e
+`runtime:v2:recover:<session-id>` ele também exige o mesmo `occurred_at`, `correlation_id` e ator;
+`event_id`, `recorded_at`, `source_received_at`, sequência e hashes podem diferir no candidato.
+Chaves históricas, incluindo `runtime:start:*`, `runtime:finish:*` e `task-transition:*`,
+conservam a comparação anterior e não são migradas retroativamente.
+
 **Limite de segurança:** SHA-256 encadeado oferece evidência de integridade, não assinatura
 digital nem imutabilidade contra alguém com permissão para alterar o arquivo e recalcular
 toda a cadeia. Para garantias mais fortes serão necessários armazenamento remoto append-only,
@@ -82,7 +89,8 @@ dados. Novos produtores de eventos precisam definir payloads pequenos e allowlis
 - Se um processo terminar abruptamente e deixar um lock residual, novas gravações falham
   de forma segura até a remoção manual após verificar que não há escritor ativo.
 - Se uma gravação de evento falhar após a operação local, a CLI emite um aviso; o evento
-  ausente não é apresentado como registrado.
+  ausente não é apresentado como registrado. Caminhos estritos de runtime (início antes do host e
+  reparo de recuperação) propagam ou sinalizam auditoria pendente para nova tentativa por replay.
 - O ledger atual é local ao projeto. Ele ainda não recebe eventos de agentes, MCP, SaaS ou
   conectores externos.
 
