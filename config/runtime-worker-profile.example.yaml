@@ -1,5 +1,6 @@
 version: 1
-# Copie apenas depois de instalar e auditar um worker que implemente gubern.runtime.v1.
+# Copie apenas depois de instalar e auditar o gubern-agent-bridge (fonte versionada em
+# workers/gubern-agent-bridge/, ADR-0033) ou outro worker que implemente gubern.runtime.v2.
 # O executável precisa estar em /usr, /bin ou /sbin, pois o sandbox não monta diretórios de usuário.
 # Não inclua tokens, cookies, chaves ou segredos nos args.
 # protocol_version é opt-in do protocolo NDJSON: ausente significa 1; use 2 somente
@@ -12,8 +13,8 @@ version: 1
 profiles:
   - id: local-agent-bridge
     executable: /usr/local/bin/gubern-agent-bridge
-    args: ["--protocol", "gubern.runtime.v1"]
-    protocol_version: 1
+    args: ["--protocol", "gubern.runtime.v2"]
+    protocol_version: 2
     timeout_seconds: 1800
     cpu_seconds: 1200
     memory_mb: 4096

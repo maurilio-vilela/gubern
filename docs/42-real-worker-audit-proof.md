@@ -344,6 +344,13 @@ Este desenho **não**:
   (`gubern-agent-bridge`, `docs/43` seção 10.4), cuja implementação é
   frente própria anterior à requalificação. Nenhuma alegação desta
   seção muda.
+- **Frente 19 — implementação do worker definido:** concluída como
+  **fonte implementada, não qualificada** — o `gubern-agent-bridge` de
+  `docs/43` §10.4 existe como programa real versionado na ADR-0033
+  (`workers/gubern-agent-bridge/`), testado diretamente e pelo adapter em
+  sessão v4; instalação, auditoria dos 9 itens da §4, checklist da §6 e
+  probe verde seguem para a requalificação (Frente 20, `docs/43` §11).
+  Nenhuma alegação desta seção muda.
 - **Fase 2 — execução da prova:** somente após desbloqueio e
   requalificação com probe verde e worker auditado (desvio exato em
   `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz

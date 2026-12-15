@@ -259,6 +259,15 @@ Ready da fase 2. Continua pendente: qualificar um worker concreto e um
 host com probe verde e executar a prova — nada foi implementado ou provado
 por esse desenho, e nenhuma alegação deste documento muda.
 
+Atualização da Frente 19: o worker concreto definido em `docs/43` §10.4 foi
+implementado como programa real versionado (`workers/gubern-agent-bridge/`,
+ADR-0033), cumprindo integralmente este contrato v2 para a operação única
+`append-record`, com testes diretos e pelo adapter em sessão v4 sobre o
+próprio programa. Isso **não** o qualifica para a fase 2 nem executa
+P1–P10: faltam instalar sob `/usr` num host com probe verde, auditar os 9
+itens de `docs/42` §4 e demonstrar o checklist da §6 (Frente 20). Nenhuma
+alegação deste documento muda; GUB-005 permanece parcial.
+
 ## 10. Registro da implementação (Frente 8/13)
 
 - Base empilhada equivalente confirmada sobre a pilha das PRs #29/#30/#31/#32 (Frente 7),

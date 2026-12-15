@@ -1,0 +1,366 @@
+#!/usr/bin/python3
+"""gubern-agent-bridge -- worker real de classe A (ADR-0033, docs/39).
+
+Implementa integralmente o protocolo NDJSON `gubern.runtime.v2` para a
+única operação `append-record`: lê um request de stdin, valida-o de forma
+fail-closed, grava `started` com fsync no journal cooperativo antes do
+efeito local controlado (acréscimo de uma linha metadata-only a
+`.gubern-worker/effects.ndjson`), grava o desfecho com fsync depois e
+emite os frames `reconciliation` (somente em retry), `tool` e `result`.
+Somente biblioteca padrão; sem rede, sem credenciais e sem segredos.
+"""
+
+import hashlib
+import json
+import os
+import re
+import sys
+
+BRIDGE_NAME = "gubern-agent-bridge"
+BRIDGE_VERSION = "0.1.0"
+PROTOCOL_V2 = "gubern.runtime.v2"
+OPERATION = "append-record"
+WORKING_DIRECTORY = "/workspace"
+JOURNAL_DIR = ".gubern-worker"
+JOURNAL_FILE = "effect-journal.jsonl"
+EFFECTS_FILE = "effects.ndjson"
+
+SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+TOP_LEVEL_KEYS = {
+    "protocol",
+    "type",
+    "session_id",
+    "dispatch_id",
+    "attempt_number",
+    "effect_scope",
+    "attempt_id",
+    "task",
+}
+
+TASK_KEYS = {
+    "task_id",
+    "workspace_id",
+    "objective",
+    "constraints",
+    "context_refs",
+    "acceptance_criteria",
+    "risk_level",
+    "budget",
+    "working_directory",
+}
+
+USAGE = (
+    "usage: gubern-agent-bridge [--protocol gubern.runtime.v2]\n"
+    "       gubern-agent-bridge --version\n"
+    "Reads one gubern.runtime.v2 NDJSON request line from stdin."
+)
+
+
+class BridgeInputError(Exception):
+    """Entrada inválida ou estado ambíguo: falhar fechado, sem efeito."""
+
+
+class EffectFailedError(Exception):
+    """O efeito local falhou após o journal `started`."""
+
+
+def _valid_text(value, max_length=128):
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= max_length
+        and all(32 <= ord(char) != 127 for char in value)
+    )
+
+
+def _valid_sha256(value):
+    return isinstance(value, str) and SHA256_RE.match(value) is not None
+
+
+def validate_request(request):
+    if not isinstance(request, dict):
+        raise BridgeInputError("request must be a JSON object")
+    if set(request) - TOP_LEVEL_KEYS:
+        raise BridgeInputError("unknown top-level field")
+    if request.get("protocol") != PROTOCOL_V2:
+        raise BridgeInputError("protocol is not gubern.runtime.v2")
+    if request.get("type") != "start":
+        raise BridgeInputError("type is not start")
+    if not _valid_text(request.get("session_id")):
+        raise BridgeInputError("session_id invalid")
+    if not _valid_sha256(request.get("dispatch_id")):
+        raise BridgeInputError("dispatch_id invalid")
+    if not _valid_sha256(request.get("effect_scope")):
+        raise BridgeInputError("effect_scope invalid")
+    attempt_number = request.get("attempt_number")
+    if isinstance(attempt_number, bool) or not isinstance(attempt_number, int):
+        raise BridgeInputError("attempt_number invalid")
+    if attempt_number < 1 or attempt_number > 1000000:
+        raise BridgeInputError("attempt_number out of range")
+    if attempt_number == 1:
+        if "attempt_id" in request:
+            raise BridgeInputError("attempt_id must be absent on the initial attempt")
+    elif not _valid_sha256(request.get("attempt_id")):
+        raise BridgeInputError("attempt_id invalid on a retry attempt")
+    task = request.get("task")
+    if not isinstance(task, dict):
+        raise BridgeInputError("task invalid")
+    if set(task) - TASK_KEYS:
+        raise BridgeInputError("unknown task field")
+    if not _valid_text(task.get("task_id")):
+        raise BridgeInputError("task_id invalid")
+    if not _valid_text(task.get("workspace_id")):
+        raise BridgeInputError("workspace_id invalid")
+    if task.get("working_directory") != WORKING_DIRECTORY:
+        raise BridgeInputError("working_directory invalid")
+    return request
+
+
+def effect_key_for(scope):
+    return hashlib.sha256((scope + ":" + OPERATION).encode("utf-8")).hexdigest()
+
+
+def _journal_path():
+    return os.path.join(JOURNAL_DIR, JOURNAL_FILE)
+
+
+def _effects_path():
+    return os.path.join(JOURNAL_DIR, EFFECTS_FILE)
+
+
+def _append_line(path, record):
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def append_journal(effect_key, attempt_ref, phase):
+    os.makedirs(JOURNAL_DIR, exist_ok=True)
+    _append_line(
+        _journal_path(),
+        {"effect_key": effect_key, "attempt_id": attempt_ref, "phase": phase},
+    )
+
+
+def read_outcomes():
+    """Um desfecho por chave, derivado do journal (último registro vence).
+
+    `started` sem desfecho é `unknown`. Linha malformada falha fechado.
+    """
+    outcomes = {}
+    if not os.path.exists(_journal_path()):
+        return outcomes
+    with open(_journal_path(), "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                raise BridgeInputError("journal entry is not valid JSON")
+            if not isinstance(entry, dict) or set(entry) != {
+                "effect_key",
+                "attempt_id",
+                "phase",
+            }:
+                raise BridgeInputError("journal entry has unexpected shape")
+            if not _valid_sha256(entry["effect_key"]) or not _valid_text(
+                entry["attempt_id"]
+            ):
+                raise BridgeInputError("journal entry identity invalid")
+            if entry["phase"] == "started":
+                outcomes[entry["effect_key"]] = "unknown"
+            elif entry["phase"] in ("completed", "failed"):
+                outcomes[entry["effect_key"]] = entry["phase"]
+            else:
+                raise BridgeInputError("journal entry phase invalid")
+    return outcomes
+
+
+def execute_effect(effect_key, attempt_ref, session_id):
+    try:
+        append_journal(effect_key, attempt_ref, "started")
+    except OSError as error:
+        raise EffectFailedError("journal started could not be recorded") from error
+    try:
+        _append_line(
+            _effects_path(),
+            {
+                "effect_key": effect_key,
+                "operation": OPERATION,
+                "session_id": session_id,
+            },
+        )
+    except OSError as error:
+        try:
+            append_journal(effect_key, attempt_ref, "failed")
+        except OSError:
+            pass
+        raise EffectFailedError("effect could not be recorded") from error
+    try:
+        append_journal(effect_key, attempt_ref, "completed")
+    except OSError as error:
+        raise EffectFailedError("journal completed could not be recorded") from error
+
+
+def emit(frame):
+    sys.stdout.write(json.dumps(frame) + "\n")
+    sys.stdout.flush()
+
+
+def result_frame(task_id, status, summary, scope, keys):
+    return {
+        "type": "result",
+        "result": {
+            "task_id": task_id,
+            "status": status,
+            "summary": summary,
+            "checks": [],
+            "artifacts": [],
+            "usage": {},
+        },
+        "effect_scope": scope,
+        "effect_keys": keys,
+    }
+
+
+def run():
+    data = sys.stdin.read()
+    lines = [line for line in data.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise BridgeInputError("expected exactly one NDJSON request line")
+    try:
+        request = json.loads(lines[0])
+    except ValueError:
+        raise BridgeInputError("request is not valid JSON")
+    validate_request(request)
+
+    scope = request["effect_scope"]
+    key = effect_key_for(scope)
+    task_id = request["task"]["task_id"]
+    if request["attempt_number"] == 1:
+        attempt_ref = request["session_id"]
+    else:
+        attempt_ref = request["attempt_id"]
+
+    outcomes = read_outcomes()
+
+    if request["attempt_number"] == 1:
+        if key in outcomes:
+            raise BridgeInputError(
+                "journal already contains this effect on the initial attempt"
+            )
+        try:
+            execute_effect(key, attempt_ref, request["session_id"])
+        except EffectFailedError:
+            emit(
+                {
+                    "type": "tool",
+                    "name": OPERATION,
+                    "status": "failed",
+                    "effect_key": key,
+                }
+            )
+            emit(result_frame(task_id, "failed", "append-record failed", scope, []))
+            return 0
+        emit(
+            {
+                "type": "tool",
+                "name": OPERATION,
+                "status": "completed",
+                "effect_key": key,
+            }
+        )
+        emit(
+            result_frame(
+                task_id, "succeeded", "append-record completed", scope, [key]
+            )
+        )
+        return 0
+
+    outcome = outcomes.get(key, "unknown")
+    emit(
+        {
+            "type": "reconciliation",
+            "effects": [{"effect_key": key, "outcome": outcome}],
+        }
+    )
+    if outcome == "completed":
+        emit(
+            result_frame(
+                task_id,
+                "succeeded",
+                "append-record already completed; not repeated",
+                scope,
+                [key],
+            )
+        )
+        return 0
+    if outcome == "unknown":
+        emit(
+            result_frame(
+                task_id,
+                "succeeded",
+                "append-record outcome unknown; not repeated",
+                scope,
+                [],
+            )
+        )
+        return 0
+    try:
+        execute_effect(key, attempt_ref, request["session_id"])
+    except EffectFailedError:
+        emit(
+            {
+                "type": "tool",
+                "name": OPERATION,
+                "status": "failed",
+                "effect_key": key,
+            }
+        )
+        emit(result_frame(task_id, "failed", "append-record failed", scope, []))
+        return 0
+    emit(
+        {
+            "type": "tool",
+            "name": OPERATION,
+            "status": "completed",
+            "effect_key": key,
+        }
+    )
+    emit(
+        result_frame(
+            task_id,
+            "succeeded",
+            "append-record completed after reconciliation",
+            scope,
+            [key],
+        )
+    )
+    return 0
+
+
+def main(argv):
+    if argv == ["--version"]:
+        sys.stdout.write(BRIDGE_NAME + " " + BRIDGE_VERSION + "\n")
+        return 0
+    if argv in (["--help"], ["-h"]):
+        sys.stdout.write(USAGE + "\n")
+        return 0
+    if argv not in ([], ["--protocol", PROTOCOL_V2]):
+        sys.stderr.write(BRIDGE_NAME + ": invalid arguments\n")
+        return 2
+    try:
+        return run()
+    except BridgeInputError as error:
+        sys.stderr.write(BRIDGE_NAME + ": invalid input: " + str(error) + "\n")
+        return 2
+    except OSError:
+        sys.stderr.write(BRIDGE_NAME + ": local state unavailable\n")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
