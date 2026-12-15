@@ -521,6 +521,15 @@ export async function readRuntimeSessionRecord(stateDirectory: string, sessionId
 }
 
 export async function listRuntimeSessionRecords(stateDirectory: string): Promise<readonly RuntimeSessionRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura, p.ex. `runtime list`
+    // em projeto vazio): nenhuma sessão registrada, sem criar estado. Os
+    // demais chamadores preparam o estado antes e não dependem deste ENOENT.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const entries = await readPrivateJsonRecords(stateDirectory, 'runtime-sessions', SESSION_ID_PATTERN, MAX_SESSION_RECORD_BYTES);
   return entries.map(({ id, value }) => sessionRecordFromUnknown(value, id))
     .sort((a, b) => b.started_at.localeCompare(a.started_at));

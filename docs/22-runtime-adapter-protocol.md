@@ -106,6 +106,12 @@ delegam sincronicamente ao mesmo núcleo de `runtime auto-retry` — está na
 ADR-0031 e em [`docs/41`](41-runtime-backoff-supervisor.md) seção 12,
 implementado sobre o fake contratual local.
 
+`gubern runtime list` é somente leitura e aceita `--workspace <id>` (além de
+`--task`/`--status`/`--limit`): o workspace é exato, validado sintaticamente e
+contra o registry configurado, combinável com os demais filtros (o `--limit`
+vale depois de todos eles) e a leitura não cria estado nem despacha; sem
+casamento com o filtro, a saída indica que nenhuma sessão corresponde.
+
 `gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
 de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre
 `input_tokens`, `output_tokens`, `estimated_cost`, `currency` e `runtime_seconds`, no formato

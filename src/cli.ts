@@ -110,7 +110,7 @@ const HELP = [
   '  runtime supervisor start Start the local backoff-due supervisor for this state (operator-initiated, single instance)',
   '  runtime supervisor stop  Request graceful stop of that supervisor (never signals workers)',
   '  runtime supervisor status Show metadata-only status of that supervisor',
-  '  runtime list             List recent Runtime Session metadata',
+  '  runtime list             List recent Runtime Session metadata, optionally filtered by --workspace (read-only)',
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
@@ -169,7 +169,7 @@ const HELP = [
   '  gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes',
   '  gubern runtime auto-retry <session-id> --profile <id>',
   '  gubern runtime supervisor status',
-  '  gubern runtime list',
+  '  gubern runtime list [--workspace firmvs]',
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
   '  gubern recovery plan',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
@@ -265,11 +265,19 @@ function parseNumber(value: string | undefined, fallback: number, name: string):
 interface HistoryFilters {
   readonly task_id?: string;
   readonly status?: string;
+  readonly workspace_id?: string;
   readonly limit: number;
 }
-function parseHistoryFilters(args: ParsedArgs, statuses: readonly string[], command: string): HistoryFilters {
+function parseHistoryFilters(
+  args: ParsedArgs, statuses: readonly string[], command: string,
+  options: { readonly allowWorkspace?: boolean } = {},
+): HistoryFilters {
+  const accepted = ['--config', '--task', '--status', '--limit', ...(options.allowWorkspace ? ['--workspace'] : [])];
   for (const key of args.options.keys()) {
-    if (!['config', 'task', 'status', 'limit'].includes(key)) throw new GubernError(command + ' aceita somente --config, --task, --status e --limit.');
+    if (!accepted.includes('--' + key)) {
+      throw new GubernError(command + ' aceita somente '
+        + accepted.join(', ').replace(/, ([^,]+)$/, ' e $1') + '.');
+    }
   }
   const taskId = option(args, 'task');
   if (taskId !== undefined && !/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
@@ -279,15 +287,23 @@ function parseHistoryFilters(args: ParsedArgs, statuses: readonly string[], comm
   if (status !== undefined && !statuses.includes(status)) {
     throw new GubernError('--status inválido para ' + command + ': ' + statuses.join(', ') + '.');
   }
+  const workspaceId = option(args, 'workspace');
+  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+    throw new GubernError('--workspace inválido para ' + command + '.');
+  }
   const limit = parseNumber(option(args, 'limit'), 200, 'limit');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new GubernError('--limit precisa ser inteiro entre 1 e 200.');
-  return { ...(taskId ? { task_id: taskId } : {}), ...(status ? { status } : {}), limit };
+  return {
+    ...(taskId ? { task_id: taskId } : {}), ...(status ? { status } : {}),
+    ...(workspaceId ? { workspace_id: workspaceId } : {}), limit,
+  };
 }
-function selectHistory<T extends { readonly task_id: string; readonly status: string }>(
+function selectHistory<T extends { readonly task_id: string; readonly status: string; readonly workspace_id?: string }>(
   records: readonly T[], filters: HistoryFilters,
 ): { readonly rows: readonly T[]; readonly matching: number } {
   const selected = records.filter((record) => (!filters.task_id || record.task_id === filters.task_id)
-    && (!filters.status || record.status === filters.status));
+    && (!filters.status || record.status === filters.status)
+    && (!filters.workspace_id || record.workspace_id === filters.workspace_id));
   return { rows: selected.slice(0, filters.limit), matching: selected.length };
 }
 function validateRisk(value: string | undefined): 'L0' | 'L1' | 'L2' | 'L3' | 'L4' {
@@ -1866,17 +1882,33 @@ async function runtimeCommand(
   createAdapter: () => RuntimeAdapter,
 ): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
 
+  // `runtime list` é somente leitura (fatia local do GUB-017, estendendo os
+  // filtros de histórico com --workspace): valida as opções e o workspace
+  // antes de ler, usa a assertiva somente leitura sem criar estado e não
+  // despacha nem transiciona. As demais operações mantêm a preparação de
+  // estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
     const filters = parseHistoryFilters(args, [
       'starting', 'running', 'waiting', 'succeeded', 'failed', 'blocked', 'needs_approval',
       'cancelled', 'timed_out', 'output_limit', 'spawn_error', 'protocol_error', 'interrupted',
-    ], 'runtime list');
+    ], 'runtime list', { allowWorkspace: true });
+    await assertStateInsideProjectReadOnly(project);
+    if (filters.workspace_id !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === filters.workspace_id)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
     const all = await listRuntimeSessionRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
-    if (records.length === 0) { io.stdout('Nenhuma Runtime Session registrada.\n'); return; }
+    if (records.length === 0) {
+      io.stdout(filters.workspace_id !== undefined && all.length > 0
+        ? 'Nenhuma Runtime Session corresponde ao filtro.\n'
+        : 'Nenhuma Runtime Session registrada.\n');
+      return;
+    }
     io.stdout('SESSION                              TASK                              WORKSPACE       STATUS          STARTED\n');
     for (const record of records) {
       io.stdout(record.session_id.padEnd(37) + record.task_id.padEnd(34)
@@ -1891,6 +1923,7 @@ async function runtimeCommand(
     return;
   }
 
+  await ensureStateInsideProject(project);
   if (operation === 'status' && args.positionals.length === 2) {
     if (args.options.size > (args.options.has('config') ? 1 : 0)) {
       throw new GubernError('runtime status aceita somente --config.');
