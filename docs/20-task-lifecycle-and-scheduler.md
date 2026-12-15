@@ -48,9 +48,13 @@ ou dependência adicional: a conformidade é entre schema, validador runtime e f
 Campos ausentes ou desconhecidos, valores inválidos e estados legados fora do lifecycle atual
 falham fechados. `gubern plan show <task-id>` retorna um envelope completo e `gubern plan list`
 retorna um array JSON ordenado. Ambos são read-only e não criam `.gubern`; somente as formas
-posicionais exatas são subcomandos. A primeira fatia local do planner GUB-004 é somente a
-projeção DAG somente leitura abaixo; decomposição automática, proposta de runtime e qualquer
-dispatch continuam separados e não são autorizados por esta documentação.
+posicionais exatas são subcomandos. `plan list` aceita somente `--config`, `--status <status>`
+(um dos estados do envelope, exatamente uma vez) e `--workspace <id>` (uma vez, validado no
+registry configurado, mesmo precedente de `ledger summary`): o filtro é somente leitura sobre
+os envelopes já validados, preserva a ordem de `created_at`/Task ID e não transiciona nem
+despacha nada. A primeira fatia local do planner GUB-004 é somente a projeção DAG somente
+leitura abaixo e este filtro de listagem; decomposição automática, proposta de runtime e
+qualquer dispatch continuam separados e não são autorizados por esta documentação.
 
 ## Dependências e integridade do DAG
 
@@ -113,7 +117,7 @@ manual e nunca autoriza replay (ADR-0025).
 
 ```bash
 gubern plan show <task-id>
-gubern plan list
+gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json]
 gubern task list
 gubern task show <task-id>
@@ -129,6 +133,9 @@ gubern task scheduler
 - Ciclos e referências inconsistentes bloqueiam leitura/scheduler.
 - `plan dag` atribui níveis topológicos determinísticos com `blocked_by` coerente, sem escrita;
   duplicidade, referência ausente, cross-workspace e ciclo falham fechados na projeção pura.
+- `plan list --status/--workspace` filtra somente leitura por estado exato e workspace do
+  registry, preservando a ordem validada; status/workspace inválidos, repetidos ou opção
+  desconhecida falham fechados sem escrita.
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.

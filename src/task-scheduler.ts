@@ -270,6 +270,29 @@ export async function getTaskPlan(stateDirectory: string, taskId: string): Promi
   return readPlanFile(directory, taskId);
 }
 
+export interface TaskPlanListFilter {
+  readonly status?: TaskStatus;
+  readonly workspace_id?: string;
+}
+
+// Filtro somente leitura de `plan list` (segunda fatia local do GUB-004):
+// não escreve estado, não transiciona nem despacha; preserva a ordem já
+// validada de `listTaskPlans` (created_at/Task ID) e falha fechada em
+// status ou workspace fora do contrato do envelope.
+export function filterTaskPlans(
+  plans: readonly TaskPlan[],
+  filter: TaskPlanListFilter = {},
+): readonly TaskPlan[] {
+  if (filter.status !== undefined && !STATUSES.has(filter.status)) {
+    throw new Error('Filtro de status inválido para plan list: ' + String(filter.status) + '.');
+  }
+  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+    throw new Error('Filtro de workspace inválido para plan list.');
+  }
+  return plans.filter((plan) => (filter.status === undefined || plan.status === filter.status)
+    && (filter.workspace_id === undefined || plan.workspace_id === filter.workspace_id));
+}
+
 export async function validateNewDependencies(
   stateDirectory: string,
   workspaceId: string,

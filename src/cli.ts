@@ -21,7 +21,7 @@ import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
-import { buildTaskPlanDag, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
+import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
   acquireRunnerLock,
   createRunnerRunId,
@@ -114,7 +114,7 @@ const HELP = [
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
-  '  plan list                Print all persisted task envelopes as a JSON array (read-only)',
+  '  plan list                Print persisted task envelopes as a JSON array, optionally filtered by --status/--workspace (read-only)',
   '  plan dag                 Print a read-only topological DAG projection by level (review before dispatch)',
   '  help                    Show this help',
   '',
@@ -129,7 +129,7 @@ const HELP = [
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --limit <number>        Max rows: histories default 200, ledger default 20 (max: 200)',
   '  --task <task-id>        Filter runtime/runner/gate/review histories by task ID',
-  '  --status <status>       Filter those histories by exact domain status',
+  '  --status <status>       Filter those histories and plan list by exact domain status',
   '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
@@ -173,7 +173,7 @@ const HELP = [
   '  gubern recovery plan',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
   '  gubern plan show task_11111111-1111-4111-8111-111111111111',
-  '  gubern plan list',
+  '  gubern plan list [--status draft] [--workspace firmvs]',
   '  gubern plan dag [--output json]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
@@ -2432,10 +2432,29 @@ async function showPlanEnvelope(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout(JSON.stringify(plan, null, 2) + '\n');
 }
 async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {
-  assertPlanReadOptions(args, 'plan list');
+  if ([...args.options.keys()].some((key) => !['config', 'status', 'workspace'].includes(key))) {
+    throw new GubernError('plan list aceita somente --config, --status e --workspace.');
+  }
+  const status = option(args, 'status');
+  if (status !== undefined && !(TASK_ENVELOPE_STATUSES as readonly string[]).includes(status)) {
+    throw new GubernError('--status inválido para plan list: ' + TASK_ENVELOPE_STATUSES.join(', ') + '.');
+  }
+  const workspaceId = option(args, 'workspace');
+  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+    throw new GubernError('--workspace inválido para plan list.');
+  }
   const project = await loadProject(io.cwd, option(args, 'config'));
   await assertStateInsideProjectReadOnly(project);
-  const plans = await listTaskPlans(project.stateDirectory);
+  if (workspaceId !== undefined) {
+    const workspaces = await loadWorkspaces(project);
+    if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+      throw new GubernError('Workspace não consta no registry configurado.');
+    }
+  }
+  const plans = filterTaskPlans(await listTaskPlans(project.stateDirectory), {
+    ...(status !== undefined ? { status: status as TaskStatus } : {}),
+    ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+  });
   io.stdout(JSON.stringify(plans, null, 2) + '\n');
 }
 async function showPlanDag(args: ParsedArgs, io: CliIO): Promise<void> {

@@ -1388,9 +1388,74 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   existente (cross-workspace falha fechado), nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 25 (filtro somente leitura em `plan list` — segunda fatia local do GUB-004)
+
+- Branch: `feat/gub-004-plan-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-list-filter`, a partir de `origin/main`
+  `2b9c2b8` (merge da PR #48, Frente 24).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila:
+  segunda fatia 100% local e independente do GUB-004 (planner), sem
+  decomposição automática, sem proposta de runtime, sem dispatch, sem
+  rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterTaskPlans` em `src/task-scheduler.ts` (projeção pura
+  sobre os planos já validados por `listTaskPlans`: filtro por `status`
+  exato e/ou `workspace_id`, ordem `created_at`/Task ID preservada, falha
+  fechada em status ou workspace fora do contrato do envelope) e
+  `gubern plan list [--status <status>] [--workspace <id>]` em
+  `src/cli.ts` (aceita somente `--config`, `--status` e `--workspace`,
+  cada um no máximo uma vez; status validado contra
+  `TASK_ENVELOPE_STATUSES`; workspace validado sintaticamente e contra o
+  registry configurado, mesmo precedente de `ledger summary`; saída
+  continua sendo o array JSON dos envelopes persistidos, sem criar
+  `.gubern`, sem transicionar tarefas e sem despachar). Testes em
+  `test/task-envelope.test.ts` (projeção pura e fail-closed) e
+  `test/cli.test.ts` (integração: vazio filtrado read-only, filtros por
+  status/workspace/combinados, persistidos inalterados, status/workspace
+  inválidos, workspace fora do registry, opção repetida e opção
+  desconhecida falham fechados). Ponteiros em `docs/20`, `docs/11`
+  (GUB-004), `docs/25` (GUB-004), `README.md` e ajuda da CLI. Nenhum
+  contrato em `contracts/`, perfil, scheduler de fila ou autoridade foi
+  alterado; `plan show` e `plan dag` permanecem sem filtro.
+- Validação: baseline sobre `2b9c2b8` com `npm run check` verde em
+  reexecução (188 testes: 188 pass, 0 skipped; a primeira execução
+  completa observou o flake de probe já registrado nas Frentes 22–24,
+  confirmado verde isolado e em reexecução); pós-implementação com
+  `npm run check` verde (190 testes; uma execução completa com 190 pass
+  e a de fechamento com 187 pass + 3 skips de probe E12/S12/B11 sob
+  carga paralela do mesmo UID — flake já registrado nas Frentes 22–24,
+  com `runtime-real-bridge.test.ts` isolado verde 11/11 executando o
+  sandbox real), `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente, sem alegação além da
+  evidência dos testes. O `package-lock.json` do `npm install`
+  local não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/task-scheduler.ts`, `src/cli.ts`,
+  `test/task-envelope.test.ts`, `test/cli.test.ts`, `docs/20`,
+  `docs/11`, `docs/25`); agente principal implementou sequencialmente e
+  executou os gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não autoriza dispatch nem transição e não altera a validação
+  do grafo (um grafo inválido continua bloqueando a leitura antes do
+  filtro). **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados
+  nem executados):** fase 2 P1–P10 (só após aprovação exata,
+  exclusivamente no contêiner persistente `gubern-qual-front21` como
+  UID 2000), Portão P8 (`automatic_retry` em perfil real), GUB-013,
+  GUB-012, GUB-008 e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum novo acesso — o filtro lê somente o próprio
+  estado local já legível por `plan list` sem filtro, com workspace
+  exigido no registry configurado; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–24 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–25 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -1411,8 +1476,9 @@ Portão P8, GUB-013, GUB-012, GUB-008 e GUB-016 também permanecem
 fase 2 não estiver concedida, a iteração seguinte não fica ociosa:
 executa, conforme as regras de sprint, **uma** frente 100% local,
 independente e segura do backlog (a Frente 24 entregou a primeira fatia
-local de GUB-004; a seguinte deve ser outra fatia local independente —
-p.ex. filtro somente leitura sobre planos/ledger ou
+local de GUB-004 e a Frente 25, a segunda, filtro somente leitura em
+`plan list`; a seguinte deve ser outra fatia local independente — p.ex.
+filtro somente leitura em `ledger list` por workspace/event-type como
 observabilidade/auditoria local de GUB-017 — após ler somente os
 arquivos-alvo dessa fatia), preservando todos os gates acima como
 pendentes no handoff.

@@ -1479,11 +1479,67 @@ test('plan list is read-only on empty state and plan show fails closed without c
   await assert.rejects(readdir(join(root, '.gubern', 'plans')));
   const extraOption = capture(root, env);
   assert.equal(await runCli(['plan', 'list', '--output', 'json'], extraOption.io), 1);
-  assert.match(extraOption.output().stderr, /plan list aceita somente --config/);
+  assert.match(extraOption.output().stderr, /plan list aceita somente --config, --status e --workspace/);
   const extraShow = capture(root, env);
   assert.equal(await runCli(['plan', 'show', 'task_11111111-1111-4111-8111-111111111111', '--limit', '5'], extraShow.io), 1);
   assert.match(extraShow.output().stderr, /plan show aceita somente --config/);
   await assert.rejects(stat(join(root, '.gubern')));
+});
+
+test('plan list filters by status and workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  // Estado vazio filtrado continua somente leitura e sem criar .gubern.
+  const empty = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--status', 'draft', '--workspace', 'firmvs'], empty.io), 0, empty.output().stderr);
+  assert.equal(empty.output().stdout, '[]\n');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const create = async (objective: string): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(['plan', objective, '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Listed'], run.io), 0, run.output().stderr);
+    const id = run.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+    assert.ok(id);
+    return id;
+  };
+  const firstId = await create('First filter task');
+  const secondId = await create('Second filter task');
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', firstId], ready.io), 0, ready.output().stderr);
+
+  const listIds = async (args: string[]): Promise<string[]> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return (JSON.parse(run.output().stdout) as Array<Record<string, unknown>>).map((plan) => String(plan.task_id));
+  };
+  assert.deepEqual([...await listIds(['plan', 'list'])].sort(), [firstId, secondId].sort());
+  assert.deepEqual(await listIds(['plan', 'list', '--status', 'draft']), [secondId]);
+  assert.deepEqual(await listIds(['plan', 'list', '--status', 'ready']), [firstId]);
+  assert.deepEqual([...await listIds(['plan', 'list', '--workspace', 'firmvs'])].sort(), [firstId, secondId].sort());
+  assert.deepEqual(await listIds(['plan', 'list', '--workspace', 'firmvs', '--status', 'ready']), [firstId]);
+  assert.deepEqual(await listIds(['plan', 'list', '--status', 'queued']), []);
+  // A filtragem não escreve nem transiciona os envelopes persistidos.
+  const persistedFirst = JSON.parse(await readFile(join(root, '.gubern', 'plans', firstId + '.json'), 'utf8'));
+  const persistedSecond = JSON.parse(await readFile(join(root, '.gubern', 'plans', secondId + '.json'), 'utf8'));
+  assert.equal(persistedFirst.status, 'ready');
+  assert.equal(persistedSecond.status, 'draft');
+
+  const badStatus = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--status', 'approved'], badStatus.io), 1);
+  assert.match(badStatus.output().stderr, /--status inválido para plan list/);
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para plan list/);
+  const unknownWorkspace = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--workspace', 'dialogix'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--status', 'draft', '--status', 'ready'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['plan', 'list', '--risk', 'L1'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /plan list aceita somente --config, --status e --workspace/);
 });
 
 test('plan dag prints a read-only topological projection and fails closed on invalid options', async (t) => {
