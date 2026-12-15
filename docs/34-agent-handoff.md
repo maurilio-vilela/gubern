@@ -2732,154 +2732,154 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   eventos não escopados excluídos do resumo filtrado; nenhuma autoridade,
   grant, credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da frente Trilha B — fase 2: matriz P1–P10 executada no contêiner persistente (GUB-005)
+
+- Branch: `docs/human-gub005-phase2-p1-p10-proof`; worktree:
+  `.Codex/worktrees/human-gub005-phase2-proof`, a partir de `origin/main`
+  `fa3524f` (merge da PR #64, Frente 39). Rebase final sobre `b571a18`
+  (Frente 41). Aprovação humana explícita e exata do operador para
+  executar a fase 2 P1–P10 somente no contêiner persistente
+  `gubern-qual-front21`, concedida nesta sessão (2026-12-15); o Portão
+  P8 **não** foi aprovado nem executado (apropriado somente com esta
+  evidência, em decisão separada).
+- Entrega: `docs/45-phase2-p1-p10-execution.md` (pré-condições,
+  contadores por cenário, vereditos P1–P10, ressalvas e limites),
+  ponteiro/execução em `docs/42` §12, registro em `docs/43` §16 e
+  cabeçalho, `docs/11`/`docs/25` (GUB-005), `README.md`,
+  `scripts/validate-blueprint.sh` (docs/45 obrigatório) e este handoff.
+  Nenhum arquivo de `src/`, `test/`, `contracts/` ou `config/` alterado
+  (nenhum gap de código demonstrado; nenhuma ADR de código necessária).
+- Execução (somente no contêiner, UID 2000, restart limpo, build
+  `fa3524f` copiado por `docker cp`): probe verde pelo código real no
+  início e no fim (import `available:true`; `runner doctor` exit 0);
+  digest `fdb11cb6…c5b`/versão `0.1.0` idênticos antes e depois (P10).
+  **P1–P7 e P10 PASS** com contadores independentes por arquivo:
+  reconciliação `completed` sem reexecução, `failed` com exatamente uma
+  reexecução e segunda tentativa na ponta terminal rejeitada, `unknown`
+  bloqueado sem confirmação e reconciliado sem novo efeito; seis vetores
+  de frames inválidos em `protocol_error` sem efeito/journal/planos e
+  sessão terminal não reutilizável; replay de `run` e de `retry` em
+  processos Node separados com `replayed=true` e contadores idênticos;
+  divergência em chave `runtime:v4:start:*` rejeitada com ledger
+  inalterado; ciclo v4 com `attempt_id`/`attempt_number=2`/
+  `retry_of_session_id`, attestation `none`→`contract worker` e
+  varredura metadata-only sem texto de objetivo nem path de host.
+  **P9 não demonstrável** (nenhum worker real v1 instalado existe;
+  wire v1 segue coberto no host sobre o fake; sessão v1 rejeitou campos
+  v2 no P4). **P8 não executado**: nenhum `automatic_retry` em perfil
+  real, nenhum supervisor/auto-retry sobre worker real.
+- Ressalvas: P4 usou fixture negativa rotulada `gubern-phase2-rogue`
+  atrás do sandbox real (o bridge auditado não emite frames malformados
+  de saída), instalada só no contêiner e removida ao final; prova vale
+  somente para o bridge 0.1.0 neste arranjo; journal é cooperação, não
+  prova isolada. Harness/fixtures somente dentro do contêiner; contêiner
+  mantido UP com o digest do bridge reconferido e a fixture removida.
+- Coordenação: Trilha A em Frentes 40/41 durante a execução — nenhum
+  `claimed_paths` dela tocado (`docs/43`, `docs/45`, `docs/42`,
+  `validate-blueprint.sh` só da Trilha B); aviso em `inbox-sprint.md`;
+  hot files (`docs/11`, `docs/25`, `docs/34`, `README.md`) ajustados no
+  fechamento após `git fetch origin && git rebase origin/main`; merge
+  sob `./.Codex/coord/with-merge-lock.sh` e `claim-human.md` restaurado
+  para `idle` ao final.
+- Limites e riscos residuais: GUB-005 permanece parcial; nenhuma
+  promoção do v2, nenhum provider/rede/credencial/egress, nenhum
+  reconnect/resume. **PENDENTE DE APROVAÇÃO HUMANA (preservados):**
+  Portão P8 (agora com a evidência de `docs/45` disponível para a
+  decisão), GUB-013 (implementação), GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum — prova
+  somente em fixtures dentro do contêiner nomeado; nenhum `.gubern`
+  real do host, nenhum segredo lido ou delegado.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–37 estão registradas acima. A Frente 23 demonstrou,
-somente dentro do contêiner persistente `gubern-qual-front21` (restart
-limpo, probe pelo código real reconferido verde) e com o
-`gubern-agent-bridge` **instalado**, o restante do checklist atrás do
-sandbox do contrato pelo adapter real: reconciliação
-`completed`/`failed`/`unknown` em retry v4 com contadores
-independentes coerentes a cada passo, `effect_attestation` restrita
-ao retry reconciliado, portão de confirmação de `unknown` sem novo
-efeito e malformados de entrada/args fail-closed sem efeito nem
-journal novo (`docs/43` §15). Conclusão: **qualificado somente neste
-arranjo** — os campos worker/host da §7 de `docs/43` perderam o
-PENDENTE com essa ressalva. A próxima frente exata é a **fase 2
-(execução da matriz P1–P10)**, definida abaixo como frente própria,
-mas ela fica **preservada como PENDENTE DE APROVAÇÃO HUMANA**: esta
-definição não a aprova nem a executa, e a aprovação de sprint para a
-fase 2 não se aplica (a Frente 21 concluiu não qualificado). O
-Portão P8, GUB-013, GUB-012, GUB-008 e GUB-016 também permanecem
-**PENDENTE DE APROVAÇÃO HUMANA**, intocados. Se a aprovação exata da
-fase 2 não estiver concedida, a iteração seguinte não fica ociosa:
-executa, conforme as regras de sprint, **uma** frente 100% local,
-independente e segura do backlog (a Frente 24 entregou a primeira fatia
-local de GUB-004, a Frente 25 a segunda, filtro somente leitura em
-`plan list`, a Frente 26, filtro somente leitura em `ledger list`
-por workspace/event-type como observabilidade/auditoria local de
-GUB-017, e a Frente 27, filtro somente leitura em `task list`
-`--status/--workspace` reusando `filterTaskPlans` como terceira fatia
-local de GUB-004, e a Frente 28, filtro somente leitura em
-`worktree list --workspace <id>` reusando `filterManagedWorktrees` como
-fatia local de GUB-006, e a Frente 29, filtro somente leitura em
-`gate list --workspace <id>` reusando `filterQualityGates` como fatia
-local de GUB-009, e a Frente 30, filtro somente leitura em
-`review list --workspace <id>` reusando `filterReviewerProfiles` como
-fatia local de GUB-010, e a Frente 31, filtro somente leitura em
-`skill list --workspace <id>` reusando `filterSkillEntries` como
-fatia local de GUB-011, e a Frente 32, filtro somente leitura em
-`runtime list --workspace <id>` estendendo os filtros de histórico
-`--task`/`--status`/`--limit` como fatia local de GUB-017, e a Frente 33,
-filtro somente leitura em `runner runs --workspace <id>` reusando os mesmos
-filtros de histórico como fatia local de GUB-017, e a Frente 34,
-filtro somente leitura em `gate checks --workspace <id>` reusando os mesmos
-filtros de histórico como fatia local de GUB-017, e a Frente 35,
-filtro somente leitura em `review history --workspace <id>` reusando os mesmos
-filtros de histórico como fatia local de GUB-017, e a Frente 36,
-filtro somente leitura em `plan dag --workspace <id>` reusando
-`filterTaskPlans` sobre os planos já validados pela lista completa como
-fatia local de GUB-004, e a Frente 37,
-filtro somente leitura em `task scheduler --workspace <id>` reusando a
-fila já validada por `getSchedulerQueue`/`listTaskPlans` como quarta
-fatia local de GUB-004, e a Frente 38,
-leitura somente leitura sem criar estado em `runner profiles` como
-fatia local de GUB-017, e a Frente 39,
-leitura somente leitura sem criar estado em `runner doctor` como
-fatia local de GUB-017, e a Frente 40,
-leitura somente leitura sem criar estado em `ledger verify` como
-fatia local de GUB-017, e a Frente 41,
-leitura somente leitura sem criar estado em `ledger summary` como
-fatia local de GUB-017; a seguinte
-deve ser outra fatia local independente — p.ex. `gubern ledger freshness`
-somente leitura sem criar estado (ramo `freshness` de `ledgerCommand`
+A fase 2 (matriz P1–P10) foi **executada** na Trilha B com aprovação
+humana exata, somente no contêiner persistente `gubern-qual-front21`:
+**P1–P7 e P10 PASS** com contadores independentes, **P9 não
+demonstrável** (nenhum worker real v1 existe; sem alegação) e **P8
+preservado** — registro completo em `docs/45` e ponteiros em `docs/42`
+§12, `docs/43` §16, `docs/11`, `docs/25` e `README.md`. A próxima
+workstream exata é o **Portão P8** (retry automático em perfil real),
+definido abaixo como frente própria e **PENDENTE DE APROVAÇÃO HUMANA**
+— o verde de P1–P7 não o habilita; a decisão exige aprovação explícita
+do operador nomeando o P8 com a evidência de `docs/45`. GUB-013
+(implementação do desenho de `docs/44`), GUB-012, GUB-008, GUB-016 e a
+promoção do `gubern.runtime.v2` a obrigatório também permanecem
+**PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria. Se a
+aprovação exata do P8 não estiver concedida, a iteração seguinte não
+fica ociosa: executa, conforme as regras de sprint, **uma** frente 100%
+local, independente e segura do backlog (Frentes 24–41 já entregaram as
+fatias de GUB-004/006/009/010/011/017 registradas acima; a seguinte deve
+ser outra fatia local independente — p.ex. `gubern ledger freshness`
+somente leitura sem criar estado, ramo `freshness` de `ledgerCommand`
 antes de `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
 aceitando somente `--config`, `--stale-after` e `--workspace`, com
-`--stale-after` validado como hoje (inteiro entre 1 e 31536000) antes de
-qualquer leitura e o workspace validado sintaticamente e contra o registry
-configurado: o frescor é projeção somente leitura sobre o ledger local —
-`readEventLedger` sem estado já retorna vazio desde a Frente 40 —,
-portanto `list` mantém a preparação/filtros existentes e projeto vazio
-não ganha `.gubern` somente para indicar frescor, com a saída de ledger
-vazio inalterada (`sources` vazio e `stale_after_seconds` ecoado);
-**não** usar `connector list` como fatia segura, pois
-GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) — após ler somente os arquivos-alvo dessa
-fatia), preservando todos os gates acima como pendentes no handoff.
+`--stale-after` validado como hoje antes de qualquer leitura e o
+workspace validado sintaticamente e contra o registry configurado;
+projeto vazio não ganha `.gubern` somente para indicar frescor e a saída
+de ledger vazio permanece inalterada; **não** usar `connector list` como
+fatia segura, pois GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA),
+preservando todos os gates acima como pendentes no handoff.
 
-- **Objetivo (fase 2, gated):** executar a matriz P1–P10 de
-  `docs/42` §9 somente dentro do contêiner persistente nomeado
-  `gubern-qual-front21` (mantido UP; restart limpo antes de medir
-  pelos zumbis do PID 1 `sleep`; identidade P10 reconferida —
-  SHA-256 `fdb11cb6…c5b`, versão `0.1.0`, executável instalado
-  `/usr/local/bin/gubern-agent-bridge`, `protocol_version: 2`), com
-  os contadores independentes de `docs/43` §6 lidos por arquivo após
-  cada cenário (sessões, ledger, efeitos/journal do worker, spawns),
-  nunca pela saída autodeclarada, e registrar pass/fail item a item
-  com divergência de contador como falha do cenário.
-- **Decisões de entrada (tomar antes de qualquer escrita — aprovação
-  humana explícita e exata obrigatória):** (1) aprovação do operador
-  nomeando expressamente a execução da fase 2 P1–P10 neste contêiner
-  persistente, com o write set abaixo — sem essa aprovação, esta
-  frente **não** executa e vale o desvio seguro do parágrafo acima;
-  (2) reutilizar exclusivamente o contêiner nomeado já aprovado, sem
-  pacote/init/flag adicional (`--privileged`/`--pid=host` proibidos)
-  e sem tocar `firmvs`, `dialogix-vps`, qualquer host produtivo ou
-  `/usr` do host local — qualquer arranjo novo exige aprovação exata
-  separada com riscos registrados; (3) reconferir probe verde pelo
-  código real (import e doctor) como pré-condição P7 após restart
-  limpo, ou parar com o bloqueio exato sem alegações; (4) destino da
-  PR confirmado (padrão permanente: PR até o merge em `main` na mesma
-  sessão, sem PR aberta para a sessão seguinte).
-- **Escopo dentro:** (1) pré-condição P10/P7 registrada (digest,
-  versão, probe verde); (2) cenários P1–P10 executados com os
-  contadores de `docs/43` §6 por cenário, incluindo replay/restart
-  de processo (P5) e ausência de sessão/spawn/efeito/evento novo onde
-  o cenário exigir; (3) tabela de resultados pass/fail por cenário
-  em documento de execução da fase 2 (ou seção nova de `docs/43`,
-  preservando §§1–15) e ponteiros em `docs/42` §12, `docs/11`,
-  `docs/25` e este handoff, sem alegação além do observado.
-- **Escopo fora:** nenhuma habilitação de `automatic_retry` em perfil
-  real (Portão P8, decisão humana própria com a evidência da prova,
-  **PENDENTE DE APROVAÇÃO HUMANA** — verde de P1–P7 não habilita
-  nada); nenhuma escrita em host produtivo nem instalação fora do
-  contêiner nomeado; nenhuma mudança de probe, adapter, scheduler,
-  Task Envelope, perfis, contratos ou autoridade sem gap demonstrado
-  e ADR própria; nenhum provider/rede/credencial/egress
-  (GUB-008/GUB-013/GUB-012), reconnect/resume (GUB-016), promoção do
-  v2 a obrigatório ou alegação de exactly-once fora do demonstrado.
-- **Write set proposto:** documento de execução da fase 2 com os
-  resultados P1–P10 (seção nova de `docs/43` ou `docs/44`, a fixar na
-  decisão de entrada), ponteiros em `docs/42` §12, `docs/11` (GUB-005),
-  `docs/25` (GUB-005), este handoff e, somente se o blueprint passar a
-  exigir o documento novo, `scripts/validate-blueprint.sh`; harness/
-  fixtures somente dentro do contêiner (fora do repositório); código
-  em `src/`/`test/` somente se gap demonstrado o exigir, com ADR
-  própria aprovada na decisão de entrada.
-- **Critérios de aceite:** (1) aprovação humana exata registrada ou
-  não-execução com desvio seguro (nunca execução implícita);
-  (2) pré-condições P10/P7 reconferidas e registradas; (3) P1–P10 com
-  contadores independentes coerentes por cenário ou bloqueio exato
-  sem alegações; (4) nenhum artefato fora do contêiner nomeado e
-  nenhum gate humano promovido; (5) `npm run check`,
-  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
-  no worktree dedicado, sem `package-lock.json` versionado.
+- **Objetivo (Portão P8, gated):** somente após aprovação humana exata
+  nomeando o P8 com a evidência de `docs/45`, executar o retry
+  **automático** sobre o worker real auditado (`gubern-agent-bridge`
+  0.1.0, digest `fdb11cb6…c5b`, instalado) **exclusivamente no contêiner
+  persistente `gubern-qual-front21`** (UID 2000, restart limpo antes de
+  medir, probe verde reconferido pelo código real), com perfil fixture
+  real contendo o bloco `automatic_retry` (opt-in, teto do contrato),
+  cobrindo: orçamento/backoff derivados da cadeia, portão `unknown`
+  fail-closed sem novo efeito, segunda tentativa automática somente
+  dentro do orçamento e o supervisor (`runtime supervisor start|stop|
+  status`) disparando o vencimento — sempre com os contadores
+  independentes de `docs/43` §6 por cenário, nunca pela saída
+  autodeclarada.
+- **Decisões de entrada (antes de qualquer escrita):** (1) aprovação
+  explícita do operador nomeando o P8 neste arranjo — sem ela, vale o
+  desvio seguro do parágrafo acima e nenhum perfil real ganha bloco
+  `automatic_retry`; (2) reutilizar exclusivamente o contêiner nomeado,
+  sem pacote/init/flag adicional e sem tocar `firmvs`, `dialogix-vps`,
+  host produtivo ou `/usr` do host local; (3) P10/P7 reconferidos
+  (digest/versão/probe verde) ou parada com bloqueio exato; (4) destino
+  da PR confirmado (padrão permanente: PR até o merge em `main` na mesma
+  sessão, sem PR aberta).
+- **Escopo dentro:** cenários automáticos com worker real atrás do
+  sandbox do contrato (perfil fixture com `automatic_retry` somente
+  dentro do contêiner), registro dos resultados em documento novo
+  `docs/46` (ou seção nova de `docs/45`), ponteiros em `docs/42` §12,
+  `docs/11`, `docs/25`, `README.md` e este handoff.
+- **Escopo fora:** nenhuma mudança de código/contrato/scheduler/Task
+  Envelope sem gap demonstrado e ADR própria aprovada; nenhuma promoção
+  do v2; nenhum provider/rede/credencial/egress (GUB-008/GUB-013/
+  GUB-012), reconnect/resume (GUB-016); nenhuma alegação além do
+  arranjo executado; perfis reais fora deste contêiner permanecem
+  somente-manuais.
+- **Write set proposto:** `docs/46` (ou `docs/45` §nova), ponteiros
+  acima, `scripts/validate-blueprint.sh` somente se exigir o documento
+  novo; harness/fixtures/perfis com `automatic_retry` somente dentro do
+  contêiner (fora do repositório).
+- **Critérios de aceite:** (1) aprovação exata do P8 registrada ou
+  não-execução com desvio seguro; (2) P10/P7 reconferidos; (3) cenários
+  automáticos com contadores coerentes ou bloqueio exato sem alegações;
+  (4) nenhum artefato fora do contêiner e nenhum outro gate promovido;
+  (5) `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem
+  `package-lock.json` versionado.
 - **Branch/worktree (quando aprovada):** branch
-  `docs/gub-005-phase2-p1-p10-proof`; worktree
-  `.Codex/worktrees/docs-gub-005-phase2-p1-p10-proof`, a partir da
-  `main` integrada então vigente; nunca o checkout principal local
-  nem `/tmp` como worktree. O contêiner persistente
-  `gubern-qual-front21` é reutilizado (restart limpo antes de medir).
-- **Sequência:** fase 2 P1–P10 (**PENDENTE DE APROVAÇÃO HUMANA**) →
-  somente com evidência da prova registrada, portão P8 (decisão
-  própria do operador, **PENDENTE DE APROVAÇÃO HUMANA**). Se a fase 2
-  concluir com falhas/bloqueios, registrar a evidência e a frente
-  corretiva exata em vez de declarar qualquer gate promovido. Ao
-  concluir a frente executada, registrar o resultado neste handoff
-  **e deixar a frente seguinte exatamente definida** (ou o bloqueio
-  honesto), sem deixar PR aberta. Rode `npm run check`,
-  `bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça
-  commit/PR até o merge em `main` na mesma sessão e pare ao concluir
-  essa única frente definida.
+  `docs/gub-005-p8-real-automatic-retry` (Trilha A) ou com prefixo
+  `human-` (Trilha B), worktree dedicado sob `.Codex/worktrees/`, a
+  partir da `main` integrada então vigente; contêiner persistente
+  reutilizado com restart limpo.
+- **Sequência:** Portão P8 (**PENDENTE DE APROVAÇÃO HUMANA**) → somente
+  com a evidência registrada, as demais frentes gated (GUB-013
+  implementação, GUB-012, GUB-008, GUB-016, promoção do v2), cada uma
+  com definição e aprovação próprias. Se o P8 concluir com
+  falhas/bloqueios, registrar a evidência e a frente corretiva exata em
+  vez de declarar qualquer gate promovido. Ao concluir, registrar o
+  resultado neste handoff **e deixar a frente seguinte exatamente
+  definida** (ou o bloqueio honesto), sem deixar PR aberta. Rode
+  `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check`, faça commit/PR até o merge em `main` na mesma
+  sessão e pare ao concluir essa única frente definida.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
