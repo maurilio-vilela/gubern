@@ -31,6 +31,7 @@ required = [
     "docs/adr/ADR-0028-runtime-retry-after-interrupted.md", "docs/38-runtime-retry-after-interrupted.md",
     "docs/adr/ADR-0029-worker-effect-identity.md", "docs/39-worker-effect-identity.md",
     "docs/adr/ADR-0030-runtime-automatic-retry.md", "docs/40-runtime-automatic-retry.md",
+    "docs/adr/ADR-0031-runtime-backoff-supervisor.md", "docs/41-runtime-backoff-supervisor.md",
     "config/task-envelope.example.json", "test/task-envelope.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]

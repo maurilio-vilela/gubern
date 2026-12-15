@@ -423,7 +423,10 @@ fixture, não só pela saída da CLI.
 - **Daemon/supervisor de fundo, reconnect/resume, leases, heartbeats e retomada
   de stdout:** GUB-016 ou decisão própria; se um dia existirem, o “vencido” do
   backoff poderá ser observado sem invocação do operador, mas orçamento, teto e
-  portão `unknown` deste desenho continuam sendo o contrato a respeitar.
+  portão `unknown` deste desenho continuam sendo o contrato a respeitar. O
+  supervisor observador-disparador do vencimento foi desenhado na Frente 13/13
+  (ADR-0031/`docs/41`, sem implementação); reconnect/resume, leases, heartbeats
+  e retomada de stdout seguem fora dele.
 - **Gateway autenticado:** GUB-013, frente separada; nada aqui autentica,
   concede ou expõe o control plane.
 
