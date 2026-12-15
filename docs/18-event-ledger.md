@@ -34,7 +34,13 @@ mesma assertiva somente leitura do `state_dir` e, em projeto sem estado criado,
 resume um ledger vazio válido (`total_events: 0`, horários nulos e contagens
 vazias) sem criar `.gubern` nem escrever o ledger — `readEventLedger` sem estado
 já retorna vazio desde a leitura somente leitura de `ledger verify`;
-`list`/`freshness` mantêm a preparação de estado existente. `ledger list`
+`ledger freshness` é somente leitura: aceita somente `--config`,
+`--stale-after` e `--workspace` (cada um no máximo uma vez), valida o limiar
+como inteiro entre 1 e 31536000 e o workspace sintaticamente e contra o
+registry configurado antes de ler, usa a mesma assertiva somente leitura do
+`state_dir` e, em projeto sem estado criado, retorna `sources` vazio com o
+limiar ecoado sem criar `.gubern` nem escrever o ledger; `list` mantém a
+preparação de estado existente. `ledger list`
 aceita somente `--config`, `--limit`, `--workspace` e `--event-type` (cada um no
 máximo uma vez): o filtro é exato por workspace e/ou tipo de evento sobre os
 registros já verificados, preserva a ordem do ledger e aplica `--limit` depois do
