@@ -1,8 +1,10 @@
 # 41 — Supervisor local de vencimento de backoff
 
 > **Estado:** desenho e Definition of Ready fechados na Frente 13/13 pela
-> ADR-0031. Nenhum código, comando, schema ou processo de fundo foi criado por
-> esta frente; nenhum daemon está em execução. GUB-005 permanece parcial.
+> ADR-0031 e implementados sobre o fake contratual local na Frente 14/14
+> (registro na seção 12). O supervisor só existe enquanto processo iniciado
+> explicitamente pelo operador; nenhum auto-start ou serviço de sistema foi
+> criado. GUB-005 permanece parcial.
 
 ## 1. Resultado da menor fatia
 
@@ -262,16 +264,20 @@ de negócio, peso ou política nova entra nesta fatia.
   escrita no control plane, no mesmo padrão já decidido para a invocação
   manual (`docs/40` seção 4.8).
 
-### 4.6 Operação proposta (não implementada nesta frente)
+### 4.6 Operação (fixada na implementação, Frente 14/14)
 
-Nomes de trabalho propostos — **não existem no código atual** e nenhuma
-flag é alegada como existente; a frente de implementação fixará a lista
-fechada de opções, espelhando o padrão de `runtime run`/`retry`/`auto-retry`:
+A lista fechada de opções foi fixada pela frente de implementação
+espelhando o padrão de `runtime run`/`retry`/`auto-retry`:
 
-- `gubern runtime supervisor start` — inicia o observador vinculado ao
-  estado/configuração correntes; falha fechada se já houver instância
-  para aquele estado. Sem flags de confirmação de término ou de efeitos
-  desconhecidos: o supervisor não tem o que confirmar.
+- `gubern runtime supervisor start [--config <path>] [--interval-ms <n>]`
+  — inicia o observador vinculado ao estado/configuração correntes como
+  processo destacado; falha fechada se já houver instância para aquele
+  estado. `--interval-ms` (10–3600000, padrão 30000) é apenas o intervalo
+  operacional entre ticks (§4.3), nunca um decreto de vencimento. Sem
+  flags de confirmação de término ou de efeitos desconhecidos: o
+  supervisor não tem o que confirmar. O processo destacado executa o
+  comando interno `runtime supervisor run` com as mesmas opções, que não
+  é uma operação adicional de operador.
 - `gubern runtime supervisor stop` — pede parada graciosa do supervisor do
   estado corrente (seção 4.4); nunca sinaliza workers.
 - `gubern runtime supervisor status` — leitura metadata-only do processo
@@ -419,9 +425,10 @@ e arquivos de fixture, não só pela saída da CLI ou do log do supervisor.
 
 ## 10. Evolução posterior
 
-- **Implementação do supervisor:** frente futura própria, executando as
-  seções 7/8 somente após este desenho integrado e definição expressa do
-  operador — a ADR-0031 isolada não autoriza código.
+- **Implementação do supervisor:** executada na Frente 14/14 sobre o fake
+  contratual local (registro na seção 12), somente após este desenho
+  integrado e definição expressa do operador — a ADR-0031 isolada não
+  autorizou código.
 - **Prova por worker real auditado:** continua sendo a condição de
   `docs/39` seção 9 para qualquer alegação sobre workers efetivos e para
   habilitar a política automática em perfis reais; o verde de S1–S12 sobre
@@ -460,3 +467,59 @@ e arquivos de fixture, não só pela saída da CLI ou do log do supervisor.
   prova por worker real, promoção do v2, reconnect/resume (GUB-016),
   provider worker (GUB-008) e gateway autenticado (GUB-013) continuam
   fora desta fatia.
+
+## 12. Registro da implementação (Frente 14/14)
+
+- Base: `main` integrada após o merge autorizado da PR #37 (`dc4e806`, head
+  `78a9259`; checks `validate (22)`, `validate (24)`, `validate (26)` e
+  GitGuardian verdes e `npm run check` local do worktree da Frente 13/13
+  verde antes do merge, com `--match-head-commit` travado), em
+  branch/worktree dedicados `feat/gub-005-front14-backoff-supervisor`. O
+  checkout principal local (atrasado e com `AGENTS.md`
+  modificado/`AGENTS.mdOB` não rastreado) não foi tocado. A implementação
+  foi definida e autorizada pelo operador nesta sessão executando as
+  seções 7/8 — a ADR-0031 isolada não autorizava código.
+- Entrega: novo módulo `src/runtime-backoff-supervisor.ts` (enumeração
+  somente leitura por dispatch com ordem determinística, vencimento
+  derivado pela fórmula exportada da ADR-0030 sem duplicação, delegação
+  síncrona sequencial ao núcleo existente de `runtime auto-retry`, lock
+  de vida por estado, status metadata-only e log local metadata-only com
+  rotação em um único arquivo `.1` ao exceder 1 MiB) e fiação mínima em
+  `src/cli.ts` (`runtime supervisor start|stop|status`, além do comando
+  interno `run` do processo destacado iniciado por `start`). A única
+  alteração em `src/runtime-adapter.ts` foi exportar
+  `automaticRetryDelaySeconds`; orçamento, backoff, portão `unknown`,
+  `validateEffectState`, contratos/wire v2, scheduler, sandbox e retry
+  manual não foram alterados (write set excluído da seção 7 respeitado).
+- Ciclo de vida como implementado: `start` verifica instância viva no
+  lock, destaca o processo, aguarda o anúncio de prontidão após adquirir
+  o lock e só então reporta sucesso; segunda instância com pid vivo
+  falha fechada. Lock obsoleto somente é substituído quando o pid do
+  próprio supervisor está comprovadamente morto (ESRCH) — nunca lock de
+  worker, nunca lock de pid vivo. `stop` sinaliza apenas o pid do
+  supervisor registrado no lock; o sinal é observado entre
+  ticks/criações, nunca repassado a workers, e criação já aceita termina
+  pelas vias existentes. `status` relata apenas metadados do supervisor
+  (execução, pid, início, último tick, contagens de desfechos).
+- Matriz: S1–S11 e S11b (rotação do log) mais o teste de integração CLI
+  `start/status/stop` em `test/runtime-backoff-supervisor.test.ts`, sobre
+  o fake contratual local com relógio injetado e contagens observadas por
+  instrumentação. S12 segue o padrão do E12: neste host o probe real
+  `bwrap`/`prlimit` está indisponível (user namespaces bloqueados), o
+  skip é explícito com o motivo registrado e nenhuma alegação de
+  sandbox verificado ou de prova por worker real é feita; em ambiente
+  com o probe, o cenário S12 exercita o caminho real pelo adapter.
+- Segurança, autoridade e multi-workspace: nenhuma autoridade nova — sem
+  bloco `automatic_retry` válido no perfil v2 aprovado não há candidatura,
+  e o supervisor só dispara o que a invocação manual dispararia naquele
+  instante, revalidado sob o lock de execução pelo núcleo delegado. Cada
+  supervisor é vinculado a exatamente um diretório de estado; nenhum
+  outro workspace/tenant é enumerado, e nenhum segredo é lido, enviado a
+  subagentes ou escrito em log/status (somente ids opacos de
+  dispatch/sessão e contagens).
+- GUB-005 permanece parcial: a garantia vale somente para o worker fake
+  contratual; prova por worker real auditado (`docs/39` §9), promoção do
+  v2 a obrigatório, reconnect/resume (GUB-016), provider worker
+  (GUB-008), gateway autenticado (GUB-013), auto-start/serviço de sistema
+  e exactly-once fora do fake continuam fora desta fatia e exigem
+  definições próprias.

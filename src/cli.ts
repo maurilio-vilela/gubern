@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -39,10 +40,19 @@ import {
   listRuntimeSessionRecords,
   readRuntimeSessionRecord,
   recoverRuntimeSession,
+  type DurableRuntimeSessionRecord,
   type RuntimeAgentTask,
   type RuntimeAdapter,
+  type RuntimeAutoRetryResult,
   type RuntimeSessionHandle,
 } from './runtime-adapter.js';
+import {
+  SUPERVISOR_TICK_INTERVAL_MS,
+  readSupervisorStatus,
+  requestSupervisorStop,
+  runSupervisorLoop,
+  waitForSupervisorStop,
+} from './runtime-backoff-supervisor.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -97,6 +107,9 @@ const HELP = [
   '  runtime recover <session> Mark a v2/v3 session interrupted after explicit operator confirmation',
   '  runtime retry <session>  Dispatch one new attempt from an interrupted v2/v3 session (explicit confirmations)',
   '  runtime auto-retry <session> Dispatch one automatic attempt from an interrupted v2 session (profile opt-in budget/backoff)',
+  '  runtime supervisor start Start the local backoff-due supervisor for this state (operator-initiated, single instance)',
+  '  runtime supervisor stop  Request graceful stop of that supervisor (never signals workers)',
+  '  runtime supervisor status Show metadata-only status of that supervisor',
   '  runtime list             List recent Runtime Session metadata',
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -118,6 +131,7 @@ const HELP = [
   '  --status <status>       Filter those histories by exact domain status',
   '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
+  '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
   '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
@@ -152,6 +166,7 @@ const HELP = [
   '  gubern runtime recover <session-id> --confirm-process-stopped yes',
   '  gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes',
   '  gubern runtime auto-retry <session-id> --profile <id>',
+  '  gubern runtime supervisor status',
   '  gubern runtime list',
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
   '  gubern recovery plan',
@@ -200,7 +215,7 @@ interface ParsedArgs {
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
-  'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects',
+  'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1628,6 +1643,102 @@ async function streamRuntimeEvents(adapter: RuntimeAdapter, handle: RuntimeSessi
   }
 }
 
+/** Intervalo operacional do tick do supervisor (docs/41 §4.3): parâmetro do observador, nunca do contrato de backoff. */
+function parseSupervisorIntervalMs(args: ParsedArgs): number {
+  const raw = option(args, 'interval-ms');
+  if (raw === undefined) return SUPERVISOR_TICK_INTERVAL_MS;
+  if (!/^\d+$/.test(raw)) {
+    throw new GubernError('A opção --interval-ms precisa de um inteiro em milissegundos.');
+  }
+  const intervalMs = Number(raw);
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 10 || intervalMs > 3_600_000) {
+    throw new GubernError('A opção --interval-ms precisa estar entre 10 e 3600000 milissegundos.');
+  }
+  return intervalMs;
+}
+
+/**
+ * Delegação do tick do supervisor ao núcleo existente de `runtime auto-retry`
+ * (docs/41 §4.1/§4.3): prepara plano/perfil/worktree como a invocação manual,
+ * drena a execução até o término e audita o replay — sem nenhuma decisão nova.
+ */
+async function delegateSupervisorAutoRetry(
+  project: ProjectConfig,
+  adapter: RuntimeAdapter,
+  previous: DurableRuntimeSessionRecord,
+): Promise<RuntimeAutoRetryResult> {
+  const prepared = await prepareRuntimeStart(project, previous.task_id, previous.profile_id);
+  const result = await adapter.autoRetry(previous.session_id, {
+    state_directory: project.stateDirectory,
+    worktree_path: prepared.worktreePath,
+    profile: prepared.profile,
+    task: prepared.runtimeTask,
+    plan_revision: prepared.planRevision,
+  });
+  if (result.outcome !== 'attempt') return result;
+  const handle = result.handle;
+  if (handle.replayed) {
+    const replayedRecord = await adapter.status(handle);
+    if (!isRuntimeSessionTerminal(replayedRecord)) {
+      throw new Error('A tentativa automática existente permanece não final; nenhum probe, sessão ou worker foi iniciado por esta delegação.');
+    }
+    await auditRuntimeSessionReplay(project.stateDirectory, replayedRecord);
+    return result;
+  }
+  for await (const _event of adapter.stream(handle)) { /* drena até o término; o tick só prossegue depois da criação concluída */ }
+  const record = await adapter.status(handle);
+  await auditRuntimeSessionReplay(project.stateDirectory, record);
+  return result;
+}
+
+/** Aguarda o anúncio de prontidão do processo supervisor destacado (lock adquirido). */
+function waitForSupervisorReady(child: ChildProcess): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      child.stdout?.off('data', onStdout);
+      child.stderr?.off('data', onStderr);
+      child.off('error', onError);
+      child.off('close', onClose);
+    };
+    const settleReject = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const onStdout = (chunk: Buffer): void => {
+      stdout = (stdout + chunk.toString('utf8')).slice(-65_536);
+      const match = /SUPERVISOR_READY (\d+)/.exec(stdout);
+      if (match && !settled) {
+        settled = true;
+        cleanup();
+        resolve(Number(match[1]));
+      }
+    };
+    const onStderr = (chunk: Buffer): void => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-65_536);
+    };
+    const onError = (error: Error): void => settleReject(error);
+    const onClose = (code: number | null): void => settleReject(new GubernError(
+      'Processo do supervisor saiu antes de iniciar (code ' + code + ')'
+      + (stderr.trim() ? ': ' + stderr.trim().slice(-500) : '') + '.',
+    ));
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      settleReject(new GubernError('Supervisor não iniciou dentro de 10s'
+        + (stderr.trim() ? ': ' + stderr.trim().slice(-500) : '') + '.'));
+    }, 10_000);
+    child.stdout?.on('data', onStdout);
+    child.stderr?.on('data', onStderr);
+    child.on('error', onError);
+    child.on('close', onClose);
+  });
+}
+
 async function runtimeCommand(
   args: ParsedArgs,
   io: CliIO,
@@ -1868,7 +1979,99 @@ async function runtimeCommand(
     return;
   }
 
-  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id>, recover <session-id> --confirm-process-stopped yes, retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes ou auto-retry <session-id> --profile <id>.');
+  if (operation === 'supervisor' && args.positionals.length === 2) {
+    const subOperation = args.positionals[1]!;
+    if (!['start', 'stop', 'status', 'run'].includes(subOperation)) {
+      throw new GubernError('Uso inválido. Execute gubern runtime supervisor start, stop ou status.');
+    }
+    const allowedOptions = subOperation === 'stop' || subOperation === 'status'
+      ? ['config']
+      : ['config', 'interval-ms'];
+    for (const key of args.options.keys()) {
+      if (!allowedOptions.includes(key)) {
+        throw new GubernError('A opção --' + key + ' não é permitida em runtime supervisor ' + subOperation + '.');
+      }
+    }
+
+    if (subOperation === 'status') {
+      const status = await readSupervisorStatus(project.stateDirectory);
+      const outcomes = status.outcomes;
+      const summary = 'criadas ' + outcomes.created + ', replay ' + outcomes.replay
+        + ', não-devidas ' + outcomes['not-due'] + ', esgotadas ' + outcomes.exhausted
+        + ', falhas fechadas ' + outcomes['failed-closed'];
+      if (!status.running) {
+        io.stdout('Supervisor: não em execução\n');
+        if (status.tick_count > 0 || status.last_tick_at !== null) {
+          io.stdout('Último tick: ' + (status.last_tick_at ?? '—') + ' | ticks: ' + status.tick_count + ' | desfechos: ' + summary + '\n');
+        }
+        return;
+      }
+      io.stdout('Supervisor: em execução | pid ' + status.pid + '\n');
+      io.stdout('Iniciado em: ' + (status.started_at ?? '—') + '\n');
+      io.stdout('Último tick: ' + (status.last_tick_at ?? 'ainda sem tick concluído') + ' | ticks: ' + status.tick_count + '\n');
+      io.stdout('Desfechos: ' + summary + '\n');
+      io.stdout('O status fala somente do processo supervisor; nenhuma informação sobre workers ou efeitos é prometida.\n');
+      return;
+    }
+
+    if (subOperation === 'stop') {
+      let pid: number;
+      try {
+        pid = await requestSupervisorStop(project.stateDirectory);
+      } catch (error) {
+        throw new GubernError(error instanceof Error ? error.message : String(error));
+      }
+      if (!await waitForSupervisorStop(project.stateDirectory, 10_000)) {
+        throw new GubernError('Supervisor (pid ' + pid + ') não parou dentro de 10s; consulte gubern runtime supervisor status. Nenhum worker foi sinalizado.');
+      }
+      io.stdout('Supervisor parado: pid ' + pid + '\n');
+      io.stdout('A parada foi graciosa e observada pelo próprio supervisor; nenhum worker foi sinalizado.\n');
+      return;
+    }
+
+    const intervalMs = parseSupervisorIntervalMs(args);
+
+    if (subOperation === 'start') {
+      const existing = await readSupervisorStatus(project.stateDirectory);
+      if (existing.running) {
+        throw new GubernError('Já existe um supervisor em execução para este estado (pid ' + existing.pid
+          + '); segunda instância falhou fechado. Consulte runtime supervisor status.');
+      }
+      const entryPoint = process.argv[1] ? resolve(process.argv[1]) : '';
+      if (!entryPoint || entryPoint.includes('\u0000')) {
+        throw new GubernError('Não foi possível localizar o executável do GUBERN para iniciar o supervisor.');
+      }
+      const childArgs = ['runtime', 'supervisor', 'run'];
+      const configValue = option(args, 'config');
+      if (configValue !== undefined) childArgs.push('--config', configValue);
+      childArgs.push('--interval-ms', String(intervalMs));
+      const child = spawn(process.execPath, [entryPoint, ...childArgs], {
+        cwd: io.cwd,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: process.env,
+      });
+      const pid = await waitForSupervisorReady(child);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      io.stdout('Supervisor iniciado: pid ' + pid + ' | intervalo ' + intervalMs + ' ms\n');
+      io.stdout('Use gubern runtime supervisor status para consultar e runtime supervisor stop para parar graciosamente.\n');
+      return;
+    }
+
+    // `run` é o processo destacado iniciado por `start`: foreground até a parada graciosa.
+    const adapter = createAdapter();
+    await runSupervisorLoop({
+      stateDirectory: project.stateDirectory,
+      intervalMs,
+      delegate: (previous) => delegateSupervisorAutoRetry(project, adapter, previous),
+      onReady: (pid) => { io.stdout('SUPERVISOR_READY ' + pid + '\n'); },
+    });
+    return;
+  }
+
+  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id>, recover <session-id> --confirm-process-stopped yes, retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes, auto-retry <session-id> --profile <id> ou supervisor start|stop|status.');
 }
 
 async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {

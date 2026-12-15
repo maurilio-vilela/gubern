@@ -420,13 +420,14 @@ fixture, não só pela saída da CLI.
   substitui. Provider worker segue GUB-008.
 - **Promoção de `gubern.runtime.v2` a obrigatório** para novos perfis: decisão
   posterior, com evidência de worker real — não tomada aqui.
-- **Daemon/supervisor de fundo, reconnect/resume, leases, heartbeats e retomada
-  de stdout:** GUB-016 ou decisão própria; se um dia existirem, o “vencido” do
-  backoff poderá ser observado sem invocação do operador, mas orçamento, teto e
-  portão `unknown` deste desenho continuam sendo o contrato a respeitar. O
-  supervisor observador-disparador do vencimento foi desenhado na Frente 13/13
-  (ADR-0031/`docs/41`, sem implementação); reconnect/resume, leases, heartbeats
-  e retomada de stdout seguem fora dele.
+- **Supervisor de fundo, reconnect/resume, leases, heartbeats e retomada
+  de stdout:** GUB-016 ou decisão própria para reconnect/resume, leases,
+  heartbeats e retomada de stdout. O supervisor observador-disparador do
+  vencimento foi desenhado na Frente 13/13 e implementado na Frente 14/14
+  somente sobre o fake local (ADR-0031/`docs/41` seção 12), delegando a
+  este núcleo sem redesenhar orçamento, teto e portão `unknown`;
+  reconnect/resume, leases, heartbeats e retomada de stdout seguem fora
+  dele.
 - **Gateway autenticado:** GUB-013, frente separada; nada aqui autentica,
   concede ou expõe o control plane.
 
@@ -509,3 +510,14 @@ fixture, não só pela saída da CLI.
   `docs/39` seção 6. Daemon/reconnect/resume (GUB-016), prova por worker real
   auditado, promoção do v2 a obrigatório, provider worker (GUB-008) e gateway
   autenticado (GUB-013) continuam fora desta fatia.
+
+## 13. Supervisor do vencimento (Frente 14/14)
+
+- O supervisor local observador-disparador (ADR-0031/`docs/41`) foi
+  implementado após a integração do desenho (PR #37), delegando
+  integralmente a este núcleo compartilhado de `auto-retry`: nenhuma
+  fórmula de orçamento/backoff, contagem ou portão `unknown` foi
+  alterada ou duplicada — a única mudança em `src/runtime-adapter.ts`
+  foi exportar a fórmula de atraso existente para reuso pelo módulo do
+  supervisor. Registro completo, comandos `runtime supervisor
+  start|stop|status` e matriz S1–S12 em `docs/41` seção 12.

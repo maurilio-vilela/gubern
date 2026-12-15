@@ -561,33 +561,96 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   sessão foi instrução expressa do operador. Nenhum segredo foi enviado a
   subagentes.
 
+### Registro da Frente 14/14 (implementação do supervisor de backoff)
+
+- Branch: `feat/gub-005-front14-backoff-supervisor`; worktree:
+  `.Codex/worktrees/feat-gub-005-front14-backoff-supervisor`, a partir de
+  `origin/main` `dc4e806` (merge da PR #37, Frente 13/13).
+- Base/sequência executada nesta sessão, conforme definição confirmada com
+  o operador: (4) base reconciliada pela `main` integrada via worktree
+  dedicado a partir de `origin/main` pós-merge, sem tocar o checkout
+  principal local (atrasado e com `AGENTS.md` modificado/`AGENTS.mdOB`
+  não rastreado); (1) merge exato da PR #37
+  (`docs/gub-005-front13-backoff-supervisor-design`, head `78a9259`)
+  com `--match-head-commit`, após checks da PR verdes e `npm run check`
+  local no worktree da Frente 13/13 (157 testes, 156 pass, 1 skip do
+  E12); Frente 14/14 = implementação do supervisor de `docs/41` (§§7/8).
+  A alternativa de implementar empilhado sobre a branch da PR sem merge
+  ficou superada pela base já integrada (nenhuma branch duplicada foi
+  criada). As demais candidatas (prova por worker real, promoção do v2,
+  reconnect/resume) não foram implementadas nem alegadas: são frentes
+  próprias posteriores ao Hard Stop, cada uma com definição própria —
+  a prova depende de GUB-008, a promoção depende da evidência da prova,
+  e reconnect/resume (GUB-016) exige definição própria de
+  autenticação/autoridade/egress.
+- Entrega: novo módulo `src/runtime-backoff-supervisor.ts`
+  (observador-disparador: enumeração somente leitura determinística,
+  vencimento derivado da fórmula da ADR-0030 exportada de
+  `runtime-adapter.ts` sem duplicação, delegação síncrona sequencial ao
+  núcleo existente de `runtime auto-retry`, lock de vida por estado com
+  substituição somente de lock obsoleto de pid morto comprovado, status
+  metadata-only, log local metadata-only fora do Event Ledger com
+  rotação em um único `.1` ao exceder 1 MiB e parada graciosa que nunca
+  sinaliza workers); fiação em `src/cli.ts`
+  (`runtime supervisor start|stop|status`, `--interval-ms` operacional
+  limitado, comando interno `run` do processo destacado e delegação com
+  preparação/auditoria espelhando a invocação manual); testes novos em
+  `test/runtime-backoff-supervisor.test.ts` (S1–S11, S11b, integração CLI
+  start/status/stop) e fixture de subprocesso
+  `test/fixtures/supervisor-loop-process.ts`; registros em `docs/41`
+  (§12), `docs/40` (§13 e ponteiro na §10), `docs/22`, `docs/11`,
+  `docs/25`, `README.md` e este handoff. Orçamento/backoff/portão,
+  contratos/wire v2, scheduler, sandbox e retry manual não foram
+  alterados; nenhuma autoridade, grant, credencial ou egress foi criado.
+- Validação: matriz do supervisor com 14 testes (13 pass, 1 skip
+  explícito do S12 — probe real `bwrap`/`prlimit` indisponível neste
+  host, sem alegação de suporte, mesmo padrão do E12); `npm run check`
+  completo com 171 testes (169 pass, 2 skip registrados: E12 e S12),
+  `bash ./scripts/validate-blueprint.sh` verde e `git diff --check`
+  limpo. GUB-005 permanece parcial: exatamente-uma-tentativa e o portão
+  valem somente sobre o fake contratual; prova por worker real, promoção
+  do v2, reconnect/resume, provider worker (GUB-008), gateway
+  autenticado (GUB-013), auto-start/serviço de sistema e a reconciliação
+  do checkout principal local seguem pendentes de definições próprias.
+- Orquestração: leitura inicial do handoff, do estado git/PRs e do mapa
+  de faltantes/sequência delegada ao `explore` free explícito; o
+  `general` free explícito implementou o módulo do supervisor e seus
+  testes até o limite de passos (entrega parcial auditada: núcleo verde,
+  S8/S4/S9/S10 pendentes); o agente principal auditou a entrega,
+  depurou sequencialmente o ciclo de vida (timer do intervalo cancelado
+  na parada, asserts de corrida nos helpers de teste) e executou a
+  fiação CLI, o teste de integração CLI, a documentação e os gates no
+  worktree dedicado. Nenhum segredo foi enviado a subagentes.
+
 ### Próxima workstream exata
 
-A numeração de 13 frentes está encerrada: a pilha #29 → #30 → #31 → #32 →
-#33 (Frente 9/13), o desenho do retry automático (PR #35, Frente 10/13), a
-sua implementação sobre o fake local (PR #36 integrada pelo merge
-`75f60e7`, Frentes 11/13 e 12/13) e o desenho do supervisor de vencimento
-de backoff (esta Frente 13/13, PR própria ainda não integrada) estão
+A numeração de 13 frentes está encerrada e a Frente 14/14 está registrada
+acima: a pilha #29 → #30 → #31 → #32 → #33 (Frente 9/13), o desenho do
+retry automático (PR #35, Frente 10/13), a sua implementação sobre o fake
+local (PR #36 integrada pelo merge `75f60e7`, Frentes 11/13 e 12/13), o
+desenho do supervisor de vencimento de backoff (Frente 13/13, PR #37
+integrada pelo merge `dc4e806`) e a implementação do supervisor sobre o
+fake local (Frente 14/14, PR própria ainda não integrada) estão
 registrados. **Nenhuma frente seguinte está definida nos documentos
 versionados.** Antes de implementar qualquer evolução posterior, o
 operador deve definir objetivo, escopo, write set e critérios de aceite
-da próxima frente, a partir da `main` integrada (após o merge do desenho
-da Frente 13/13). Candidatas conhecidas, cada uma exigindo definição
-própria: implementar o supervisor de `docs/41` (seções 7/8, matriz S1–S12);
-prova por worker real auditado (`docs/39` §9, condição para qualquer
-alegação sobre workers efetivos e única via para habilitar a política
-automática em perfis reais); promoção do protocolo `gubern.runtime.v2` a
-obrigatório (decisão com evidência de worker real); reconnect/resume e
-retomada de stdout (GUB-016). Não introduza implementação do supervisor,
-auto-start/serviço de sistema, prova por worker real, promoção do v2,
-reconnect/resume, provider worker, gateway autenticado, execução remota,
-consulta externa de idempotência ou mudança de autoridade sem essa
-definição — a ADR-0031 isolada não autoriza código. Não declare
-supervisor em execução, exactly-once fora do worker fake contratual,
-prova de worker real, suporte de sandbox neste host nem GUB-005 completo.
-GUB-008, GUB-013 e GUB-016 continuam frentes separadas. Rode
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check`, faça commit/PR e pare ao concluir essa única frente.
+da próxima frente, a partir da `main` integrada (após o merge da
+Frente 14/14). Candidatas conhecidas, cada uma exigindo definição
+própria: prova por worker real auditado (`docs/39` §9, condição para
+qualquer alegação sobre workers efetivos e única via para habilitar a
+política automática em perfis reais; depende de GUB-008); promoção do
+protocolo `gubern.runtime.v2` a obrigatório (decisão com evidência de
+worker real, posterior à prova); reconnect/resume e retomada de stdout
+(GUB-016, definição própria de autenticação/autoridade/egress). Não
+introduza prova por worker real, promoção do v2, reconnect/resume,
+auto-start/serviço de sistema, provider worker, gateway autenticado,
+execução remota, consulta externa de idempotência ou mudança de
+autoridade sem essa definição. Não declare prova de worker real,
+exactly-once fora do worker fake contratual, suporte de sandbox neste
+host nem GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes
+separadas. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh`
+e `git diff --check`, faça commit/PR e pare ao concluir essa única
+frente definida.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -641,3 +704,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   e os gates no worktree dedicado, sem delegar escritas ao `general`, com as
   Frentes 12 e 13/13 numa única sessão por instrução expressa do operador.
   Reavaliar esta regra quando a janela de 5h for restabelecida.
+- Registro da Frente 14/14: o `explore` free explícito concluiu a leitura
+  do handoff, do estado git/PRs e o mapa de faltantes/sequência; a
+  definição foi confirmada com o operador antes de qualquer escrita; o
+  `general` free explícito implementou o módulo do supervisor e seus
+  testes até o limite de passos (entrega parcial), e o agente principal
+  auditou a entrega, depurou o ciclo de vida e os testes, executou a
+  fiação CLI/docs e os gates sequencialmente no worktree dedicado, após
+  o merge exato da PR #37 pelo agente principal. Reavaliar esta regra
+  quando a janela de 5h for restabelecida.
