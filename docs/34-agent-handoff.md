@@ -1453,9 +1453,81 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   exigido no registry configurado; nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 26 (filtro somente leitura em `ledger list` — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-list-filter`, a partir de
+  `origin/main` `be39fae` (merge da PR #49, Frente 25).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 25: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova.
+- Entrega: `filterEventRecords` em `src/event-ledger.ts` (projeção pura
+  sobre os registros já verificados por `readEventLedger`: filtro exato
+  por `workspace_id` e/ou `event_type`, ordem do ledger preservada,
+  falha fechada em workspace/tipo fora do contrato gravável) e
+  `gubern ledger list [--limit <n>] [--workspace <id>] [--event-type
+  <type>]` em `src/cli.ts` (aceita somente `--config`, `--limit`,
+  `--workspace` e `--event-type`, cada um no máximo uma vez; workspace
+  validado sintaticamente e contra o registry configurado, mesmo
+  precedente de `ledger summary`/`plan list`; tipo validado no formato
+  `domínio.acao` gravável; `--limit` aplicado **depois** do filtro, os
+  mais recentes que casam; saída aditiva `{total_events,
+  filtered_events, returned, records}`, com `total_events` inalterado;
+  nenhum evento escrito ou transicionado). Testes em
+  `test/event-ledger.test.ts` (projeção pura: nenhum/workspace/tipo/
+  combinados/sem casamento, ordem, inválidos fail-closed) e
+  `test/cli.test.ts` (integração: sem filtro, por workspace, por tipo,
+  combinados com limite, limite após o filtro, sem casamento, workspace
+  fora do registry/sintaxe inválida, tipo inválido, opção estranha e
+  repetida falham fechados, ledger persistido inalterado). Ponteiros
+  em `docs/18`, `docs/11` (GUB-017), `docs/25` (GUB-017), `README.md`
+  e ajuda da CLI. Nenhum contrato em `contracts/`, perfil, cadeia de
+  hash ou autoridade foi alterado; `ledger summary`/`freshness`/
+  `verify` permanecem sem o filtro de tipo.
+- Validação: baseline sobre `be39fae` com `npm run check` verde (190
+  testes: 189 pass, 1 skip de probe); pós-implementação com
+  `npm run check` verde em reexecução (192 testes: 192 pass, 0
+  skipped), typecheck e build incluídos — duas execuções completas
+  anteriores observaram o flake B11/E12 já registrado nas Frentes
+  22–25 (probe fechado sob carga paralela do mesmo UID), confirmado
+  verde isolado (`runtime-real-bridge.test.ts` 11/11 com o sandbox
+  real; `event-ledger`+`cli` 53/53) e na reexecução completa sem
+  alegação além da evidência; `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes. O `package-lock.json` do `npm install`
+  local não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem
+  reexploração ampla — leitura direta do handoff, estado git/PRs,
+  backlog e somente os arquivos-alvo (`src/event-ledger.ts`,
+  `src/cli.ts`, `test/event-ledger.test.ts`, `test/cli.test.ts`,
+  `docs/18`, `docs/11`, `docs/25`); agente principal implementou
+  sequencialmente e executou os gates. Nenhum segredo foi lido ou
+  delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; o filtro não
+  muda a verificação da cadeia (um ledger inválido continua falhando
+  antes do filtro) nem cria `.gubern` novo além da preparação de
+  estado já existente de `ledgerCommand`. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry`
+  em perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o
+  filtro lê somente o próprio ledger local já legível por
+  `ledger list` sem filtro, com workspace exigido no registry
+  configurado e eventos não escopados excluídos do filtro por
+  workspace; nenhuma autoridade, grant, credencial, rede, provider
+  ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–25 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–26 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -1476,11 +1548,13 @@ Portão P8, GUB-013, GUB-012, GUB-008 e GUB-016 também permanecem
 fase 2 não estiver concedida, a iteração seguinte não fica ociosa:
 executa, conforme as regras de sprint, **uma** frente 100% local,
 independente e segura do backlog (a Frente 24 entregou a primeira fatia
-local de GUB-004 e a Frente 25, a segunda, filtro somente leitura em
-`plan list`; a seguinte deve ser outra fatia local independente — p.ex.
-filtro somente leitura em `ledger list` por workspace/event-type como
-observabilidade/auditoria local de GUB-017 — após ler somente os
-arquivos-alvo dessa fatia), preservando todos os gates acima como
+local de GUB-004, a Frente 25 a segunda, filtro somente leitura em
+`plan list`, e a Frente 26, filtro somente leitura em `ledger list`
+por workspace/event-type como observabilidade/auditoria local de
+GUB-017; a seguinte deve ser outra fatia local independente — p.ex.
+filtro somente leitura em `task list --status/--workspace` reusando
+`filterTaskPlans`, sem escrita/transição/dispatch — após ler somente
+os arquivos-alvo dessa fatia), preservando todos os gates acima como
 pendentes no handoff.
 
 - **Objetivo (fase 2, gated):** executar a matriz P1–P10 de

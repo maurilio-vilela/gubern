@@ -116,6 +116,29 @@ export function summarizeSourceFreshness(
     || a.source_system.localeCompare(b.source_system) || a.connection_id.localeCompare(b.connection_id));
 }
 
+export interface EventLedgerListFilter {
+  readonly workspace_id?: string;
+  readonly event_type?: string;
+}
+
+// Filtro somente leitura de `ledger list` (fatia local do GUB-017): não lê
+// nem escreve o arquivo, não transiciona nem despacha; preserva a ordem dos
+// registros já verificados e falha fechado em workspace ou tipo de evento
+// fora do contrato gravado por `appendLedgerEvent`.
+export function filterEventRecords(
+  records: readonly LedgerRecord[],
+  filter: EventLedgerListFilter = {},
+): readonly LedgerRecord[] {
+  if (filter.workspace_id !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(filter.workspace_id)) {
+    throw new Error('Filtro de workspace inválido para ledger list.');
+  }
+  if (filter.event_type !== undefined && !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(filter.event_type)) {
+    throw new Error('Filtro de tipo de evento inválido para ledger list: ' + String(filter.event_type) + '.');
+  }
+  return records.filter((record) => (filter.workspace_id === undefined || record.event.workspace_id === filter.workspace_id)
+    && (filter.event_type === undefined || record.event.event_type === filter.event_type));
+}
+
 export function summarizeEventRecords(
   records: readonly LedgerRecord[],
   workspaceId?: string,

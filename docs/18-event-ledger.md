@@ -17,6 +17,7 @@ Comandos:
 
 ```bash
 gubern ledger list --limit 20
+gubern ledger list --workspace firmvs --event-type task.plan.created --limit 5
 gubern ledger summary
 gubern ledger summary --workspace firmvs
 gubern ledger freshness --stale-after 3600
@@ -24,7 +25,14 @@ gubern ledger verify
 ```
 
 A listagem retorna os eventos mais recentes em JSON. A verificação percorre a cadeia
-completa e valida sequência, hash anterior e hash de cada registro.
+completa e valida sequência, hash anterior e hash de cada registro. `ledger list`
+aceita somente `--config`, `--limit`, `--workspace` e `--event-type` (cada um no
+máximo uma vez): o filtro é exato por workspace e/ou tipo de evento sobre os
+registros já verificados, preserva a ordem do ledger e aplica `--limit` depois do
+filtro (os mais recentes que casam); workspace fora do registry configurado ou
+tipo fora do formato `domínio.acao` gravável falha fechado, sem escrever eventos.
+A saída permanece `{total_events, filtered_events, returned, records}` — total do
+ledger, total após o filtro e registros retornados.
 
 `summary` também verifica a cadeia e retorna contagem total, contagens por tipo/workspace e
 o primeiro/último horário registrado. O filtro aceita somente IDs presentes no registry

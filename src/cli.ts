@@ -20,7 +20,7 @@ import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
-import { appendLedgerEvent, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
+import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
   acquireRunnerLock,
@@ -67,7 +67,7 @@ const HELP = [
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
   '  workspace validate <id> Validate local workspace readiness (root, Git, state) without writing',
-  '  ledger list              List recent local audit events',
+  '  ledger list              List recent local audit events, optionally filtered by --workspace/--event-type (read-only)',
   '  ledger summary           Summarize local audit events without payloads',
   '  ledger freshness         Show source observation age against a supplied threshold',
   '  ledger verify            Verify the local hash-chained event ledger',
@@ -134,6 +134,7 @@ const HELP = [
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
   '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
+  '  --event-type <type>     Filter ledger list by exact event type (e.g. task.plan.created)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
@@ -145,7 +146,7 @@ const HELP = [
   '',
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
-  '  gubern ledger list --limit 20',
+  '  gubern ledger list --limit 20 [--workspace firmvs] [--event-type task.plan.created]',
   '  gubern ledger summary --workspace firmvs',
   '  gubern ledger freshness --stale-after 3600',
   '  gubern bridge capabilities dialogix --workspace mundo-das-dunas',
@@ -217,7 +218,7 @@ interface ParsedArgs {
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
-  'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms',
+  'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -699,13 +700,39 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
   if (operation === 'list' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'limit', 'workspace', 'event-type'].includes(key))) {
+      throw new GubernError('ledger list aceita somente --config, --limit, --workspace e --event-type.');
+    }
     const limit = parseNumber(option(args, 'limit'), 20, 'limit');
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
       throw new GubernError('--limit precisa ser um inteiro entre 1 e 200.');
     }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para ledger list.');
+    }
+    const eventType = option(args, 'event-type');
+    if (eventType !== undefined && !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(eventType)) {
+      throw new GubernError('--event-type inválido para ledger list: informe um tipo exato no formato domínio.acao.');
+    }
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
     const records = await readEventLedger(project.stateDirectory);
-    const selected = records.slice(-limit);
-    io.stdout(JSON.stringify({ total_events: records.length, returned: selected.length, records: selected }, null, 2) + '\n');
+    const filtered = filterEventRecords(records, {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+      ...(eventType !== undefined ? { event_type: eventType } : {}),
+    });
+    const selected = filtered.slice(-limit);
+    io.stdout(JSON.stringify({
+      total_events: records.length,
+      filtered_events: filtered.length,
+      returned: selected.length,
+      records: selected,
+    }, null, 2) + '\n');
     return;
   }
   if (operation === 'summary' && args.positionals.length === 1) {
