@@ -63,7 +63,7 @@ gubern plan dag [--output json]
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>
-gubern task list
+gubern task list [--status <status>] [--workspace <id>]
 gubern task ready <task-id>
 gubern task queue <task-id>
 gubern task scheduler

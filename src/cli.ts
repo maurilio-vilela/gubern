@@ -74,7 +74,7 @@ const HELP = [
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
-  '  task list                List persisted tasks and lifecycle states',
+  '  task list                List persisted tasks and lifecycle states, optionally filtered by --status/--workspace (read-only)',
   '  task show <task>         Show one task and its dependencies',
   '  task ready <task>        Mark a reviewed draft as ready',
   '  task queue <task>        Put a ready task in the dependency-aware queue',
@@ -129,7 +129,7 @@ const HELP = [
   '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
   '  --limit <number>        Max rows: histories default 200, ledger default 20 (max: 200)',
   '  --task <task-id>        Filter runtime/runner/gate/review histories by task ID',
-  '  --status <status>       Filter those histories and plan list by exact domain status',
+  '  --status <status>       Filter those histories, plan list and task list by exact domain status',
   '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
@@ -154,7 +154,7 @@ const HELP = [
   '  gubern ledger verify',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list',
-  '  gubern task list',
+  '  gubern task list [--status draft] [--workspace firmvs]',
   '  gubern task scheduler',
   '  gubern runner doctor',
   '  gubern runner profiles',
@@ -2105,13 +2105,41 @@ async function runtimeCommand(
 
 async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
 
+  // `task list` é somente leitura (terceira fatia local do GUB-004, reusando
+  // `filterTaskPlans` de `plan list`): valida as opções e o workspace antes
+  // de ler, usa a assertiva somente leitura sem criar estado e não escreve,
+  // transiciona nem despacha. As demais operações mantêm a preparação de
+  // estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
-    const plans = await listTaskPlans(project.stateDirectory);
+    if ([...args.options.keys()].some((key) => !['config', 'status', 'workspace'].includes(key))) {
+      throw new GubernError('task list aceita somente --config, --status e --workspace.');
+    }
+    const status = option(args, 'status');
+    if (status !== undefined && !(TASK_ENVELOPE_STATUSES as readonly string[]).includes(status)) {
+      throw new GubernError('--status inválido para task list: ' + TASK_ENVELOPE_STATUSES.join(', ') + '.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para task list.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const allPlans = await listTaskPlans(project.stateDirectory);
+    const plans = filterTaskPlans(allPlans, {
+      ...(status !== undefined ? { status: status as TaskStatus } : {}),
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+    });
     if (plans.length === 0) {
-      io.stdout('Nenhuma tarefa persistida no GUBERN.\n');
+      io.stdout((status !== undefined || workspaceId !== undefined) && allPlans.length > 0
+        ? 'Nenhuma tarefa corresponde ao filtro.\n'
+        : 'Nenhuma tarefa persistida no GUBERN.\n');
       return;
     }
     io.stdout('TASK ID                 WORKSPACE       STATUS          DEPENDENCIES\n');
@@ -2122,6 +2150,8 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     io.stdout('Total: ' + plans.length + ' tarefa(s).\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
 
   if (operation === 'scheduler' && args.positionals.length === 1) {
     const queue = await getSchedulerQueue(project.stateDirectory);

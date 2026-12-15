@@ -119,7 +119,7 @@ manual e nunca autoriza replay (ADR-0025).
 gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json]
-gubern task list
+gubern task list [--status <status>] [--workspace <id>]
 gubern task show <task-id>
 gubern task ready <task-id>
 gubern task queue <task-id>
@@ -136,6 +136,10 @@ gubern task scheduler
 - `plan list --status/--workspace` filtra somente leitura por estado exato e workspace do
   registry, preservando a ordem validada; status/workspace inválidos, repetidos ou opção
   desconhecida falham fechados sem escrita.
+- `task list --status/--workspace` reutiliza a mesma projeção pura de `plan list`, com a
+  mesma validação fail-closed e leitura somente leitura sem criar estado; um grafo
+  inválido continua bloqueando a leitura antes do filtro e nenhum envelope é
+  transicionado.
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.
