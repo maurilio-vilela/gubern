@@ -8,7 +8,7 @@ import { parse } from 'yaml';
 import { createGateCheckId, filterQualityGates, listGateCheckRecords, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
 import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, readExecutionReport, saveExecutionReport } from './execution-report.js';
 import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, listReviewRecords, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
-import { loadReviewerProfiles } from './review-registry.js';
+import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.js';
 import { loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
@@ -89,7 +89,7 @@ const HELP = [
   '  gate checks              List recent quality gate check metadata',
   '  report <task>            Create a metadata-only worktree change report',
   '  report show <report-id>  Show a stored change report',
-  '  review list              List configured independent reviewers',
+  '  review list              List configured independent reviewers, optionally filtered by --workspace (read-only)',
   '  review run <task>        Run a read-only reviewer for a specific report',
   '  review show <review-id>  Show a stored review and findings',
   '  review history           List recent review metadata',
@@ -162,7 +162,7 @@ const HELP = [
   '  gubern gate list [--workspace firmvs]',
   '  gubern gate checks',
   '  gubern report <task-id>',
-  '  gubern review list',
+  '  gubern review list [--workspace firmvs]',
   '  gubern review history',
   '  gubern runtime status <session-id>',
   '  gubern runtime recover <session-id> --confirm-process-stopped yes',
@@ -1226,13 +1226,36 @@ async function taskRuntimeRecords(stateDirectory: string, taskId: string) {
 
 async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+
+  // `review list` é somente leitura (fatia local do GUB-010): valida as
+  // opções e o workspace antes de ler, usa a assertiva somente leitura sem
+  // criar estado e aplica `filterReviewerProfiles` sobre os reviewers já
+  // validados por `loadReviewerProfiles`. `run`/`show`/`history` mantêm a
+  // preparação de estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('review list aceita somente --config.');
-    const reviewers = await loadReviewerProfiles(project.stateDirectory);
+    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
+      throw new GubernError('review list aceita somente --config e --workspace.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para review list.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const allReviewers = await loadReviewerProfiles(project.stateDirectory);
+    const reviewers = filterReviewerProfiles(allReviewers, {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+    });
     if (reviewers.length === 0) {
-      io.stdout('Nenhum reviewer configurado. Edite .gubern/reviewers.yaml com permissões 0600.\n');
+      io.stdout(workspaceId !== undefined && allReviewers.length > 0
+        ? 'Nenhum reviewer corresponde ao filtro.\n'
+        : 'Nenhum reviewer configurado. Edite .gubern/reviewers.yaml com permissões 0600.\n');
       return;
     }
     io.stdout('REVIEWER                     WORKSPACE       PROFILE\n');
@@ -1241,6 +1264,8 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     return;
   }
+
+  await ensureStateInsideProject(project);
   if (operation === 'history' && args.positionals.length === 1) {
     const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'protocol_error'], 'review history');
     const all = await listReviewRecords(project.stateDirectory);

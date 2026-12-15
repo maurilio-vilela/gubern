@@ -31,7 +31,7 @@ Retenção é indefinida e não há expurgo automático (ADR-0024).
 | GUB-006 Git worktree manager | Parcial local | `gubern worktree create/list/remove` por plano com branches gerenciadas; `worktree list --workspace` filtra os metadados validados por workspace exato do registry (somente leitura, sem escrita/transição/dispatch); remoção bloqueada se dirty |
 | GUB-009 quality gate registry | Implementado localmente | `gubern gate list/check`, perfis estáticos, lock compartilhado e registros metadata-only; `gate list --workspace` filtra os gates validados por workspace exato do registry (somente leitura, sem escrita/transição/dispatch nem criação de estado) |
 | Relatório do worktree | Implementado localmente | `gubern report/show`, caminhos, status Git, tamanhos e SHA-256 sem copiar conteúdo |
-| GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados |
+| GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados; `review list --workspace` filtra os reviewers validados por workspace exato do registry (somente leitura, sem escrita/transição/dispatch nem criação de estado) |
 | GUB-011 registry de skills | Metadata e verificação local implementados | `gubern skill list/validate/verify`, pin, hash comparado ao diretório canônico e escopo por workspace |
 | GUB-012 Connector Manager | Catálogo local proposto implementado | `gubern connector list/validate`, metadados por workspace sem autenticação ou grants |
 | GUB-014 Model Router | Catálogo lógico local implementado | `gubern route list/validate`, regras e capabilities sem candidates selecionados ou dispatch |
