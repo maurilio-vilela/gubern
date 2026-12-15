@@ -15,6 +15,7 @@ import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
+import { evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
 import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
@@ -120,6 +121,7 @@ const HELP = [
   '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
   '  plan list                Print persisted task envelopes as a JSON array, optionally filtered by --status/--workspace (read-only)',
   '  plan dag                 Print a read-only topological DAG projection by level, optionally filtered by --workspace (review before dispatch)',
+  '  plan decompose --file <path> Evaluate a structured decomposition proposal inside the project (read-only; persists nothing)',
   '  help                    Show this help',
   '',
   'Plan options:',
@@ -145,7 +147,7 @@ const HELP = [
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
   'Notes:',
-  '  Only the exact forms "plan list", "plan show <task-id>" and "plan dag" read state;',
+  '  Only the exact forms "plan list", "plan show <task-id>", "plan dag" and "plan decompose --file <path>" are read-only plan commands;',
   '  any other arguments after "plan" are treated as the objective.',
   '',
   'Example:',
@@ -180,6 +182,7 @@ const HELP = [
   '  gubern plan show task_11111111-1111-4111-8111-111111111111',
   '  gubern plan list [--status draft] [--workspace firmvs]',
   '  gubern plan dag [--output json] [--workspace firmvs]',
+  '  gubern plan decompose --file plano-proposta.json [--output json]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -2988,6 +2991,53 @@ async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {
   });
   io.stdout(JSON.stringify(plans, null, 2) + '\n');
 }
+// `plan decompose` é somente leitura quanto ao estado (GUB-004): avalia uma
+// proposta estruturada fornecida pelo operador, com chaves simbólicas e
+// dependências por chave, contra o catálogo local. Nunca persiste envelope,
+// nunca cunha Task ID, nunca transiciona e nunca despacha; ver docs/20.
+async function decomposePlan(args: ParsedArgs, io: CliIO): Promise<void> {
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'file' && key !== 'output')) {
+    throw new GubernError('plan decompose aceita somente --config, --file e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError('plan decompose aceita somente --output json.');
+  }
+  const file = option(args, 'file');
+  if (!file) throw new GubernError('Informe --file com a proposta estruturada dentro do projeto.');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  const proposal = await loadPlanDecompositionProposal(project.projectRoot, file);
+  const workspaces = await loadWorkspaces(project);
+  if (!workspaces.some((workspace) => workspace.id === proposal.workspace_id)) {
+    throw new GubernError('Workspace da proposta não consta no registry configurado: ' + proposal.workspace_id + '.');
+  }
+  const routes = await loadModelRoutingConfig(project.projectRoot);
+  const decomposition = evaluatePlanDecomposition(proposal, routes);
+  if (output === 'json') {
+    io.stdout(JSON.stringify(decomposition, null, 2) + '\n');
+    return;
+  }
+  const lines = [
+    'Decomposição proposta (somente leitura; nenhum envelope persistido, nenhum Task ID cunhado, nenhum dispatch):',
+    'Objetivo: ' + decomposition.objective.replace(/\s+/g, ' ').trim(),
+    'Workspace: ' + decomposition.workspace_id + ' | Risco geral: ' + decomposition.overall_risk_level
+      + ' | Passos: ' + decomposition.total_steps + ' em ' + decomposition.level_count
+      + (decomposition.level_count === 1 ? ' nível.' : ' níveis.'),
+  ];
+  for (let level = 0; level < decomposition.level_count; level += 1) {
+    lines.push('Nível ' + level + ':');
+    for (const step of decomposition.steps.filter((item) => item.level === level)) {
+      lines.push('  - ' + step.key + ' [' + step.risk_level + '] ' + step.objective.replace(/\s+/g, ' ').trim());
+      lines.push('    depende de: ' + (step.dependencies.length > 0 ? step.dependencies.join(', ') : '-')
+        + ' | perfil: ' + (step.logical_profile ?? '-')
+        + ' | capability: ' + (step.capability ?? '-') + ' (' + step.capability_support + ')'
+        + ' | orçamento declarado: ' + step.budget.max_estimated_cost + ' ' + step.budget.currency
+        + ' | custo: unverified | reserva: none');
+    }
+  }
+  lines.push('Revise a proposta e crie cada passo depois pelo fluxo existente gubern plan; esta avaliação não cria tarefas.');
+  io.stdout(lines.join('\n') + '\n');
+}
 async function showPlanDag(args: ParsedArgs, io: CliIO): Promise<void> {
   if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'workspace')) {
     throw new GubernError('plan dag aceita somente --config, --output json e --workspace.');
@@ -3092,10 +3142,12 @@ export async function runCli(
     if (command === 'runtime') { await runtimeCommand(args, io, createRuntimeAdapter); return 0; }
     if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
     if (command === 'plan') {
-      // Somente as formas exatas ["list"], ["show", <task-id>] e ["dag"] leem estado;
-      // qualquer outro positional continua sendo o objetivo de criação do plano.
+      // Somente as formas exatas ["list"], ["show", <task-id>], ["dag"] e
+      // ["decompose"] são comandos de leitura de plano; qualquer outro
+      // positional continua sendo o objetivo de criação do plano.
       if (args.positionals.length === 1 && args.positionals[0] === 'list') { await listPlanEnvelopes(args, io); return 0; }
       if (args.positionals.length === 1 && args.positionals[0] === 'dag') { await showPlanDag(args, io); return 0; }
+      if (args.positionals.length === 1 && args.positionals[0] === 'decompose') { await decomposePlan(args, io); return 0; }
       if (args.positionals.length === 2 && args.positionals[0] === 'show') { await showPlanEnvelope(args, io); return 0; }
       await makePlan(args, io);
       return 0;

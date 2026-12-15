@@ -3604,67 +3604,154 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   autoridade, grant, credencial, rede, provider ou escrita fora do worktree
   da frente.
 
+### Registro da Frente 51 (proposta estruturada de decomposição do plano — fatia local do GUB-004)
+
+- Branch: `feat/gub-004-plan-decomposition`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-decomposition`, a partir de
+  `origin/main` `f3d013a` (merge da PR #77, Frente 50). PR:
+  [#79](https://github.com/maurilio-vilela/gubern/pull/79).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 50
+  (Frente 51 — GUB-004 decomposição estruturada, Camada 1a). Nenhuma micro-PR
+  de flag trivial. Decisões de entrada registradas antes do código e em
+  `docs/20`: (1) a decomposição é estruturada e fornecida pelo operador
+  (chaves estáveis, objetivo, dependências por chave, risco, critérios e
+  budget por passo; topo com `version: 1`, `objective` e `workspace_id`) —
+  decomposição automática a partir de texto livre continua pendente e nunca
+  é simulada; (2) a proposta não persiste nada e não cunha Task IDs: passos
+  mantêm chaves simbólicas e a criação posterior continua pelo fluxo
+  existente `gubern plan` por passo, com revisão humana antes de
+  `ready`/`queue`; (3) o perfil lógico por passo é opcional e, quando
+  presente, validado contra o catálogo local, com capability sempre
+  `unverified` e flags copiadas sem efeito (sem selecionar provider/modelo
+  concreto). Coordenação com a Trilha B: `claim-human.md` ativo na Fatia 1
+  do GUB-013 (aprovação L4 do operador, paths exclusivos
+  `contracts/authorization-gateway.schema.json`,
+  `src/authorization-gateway.ts`, `test/authorization-gateway.test.ts`,
+  `docs/44`, ADR-0035) — nenhum desses paths foi tocado, nem
+  `scripts/validate-blueprint.sh` além da validação local; arquivos quentes
+  (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`) reconciliados via
+  fetch/rebase sob merge lock no fechamento. Claim da Trilha A registrado e
+  encerrado em `.Codex/coord/claim-sprint.md`; nenhuma mensagem `[ABERTA]`
+  pendente em `inbox-sprint.md`. Sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, backlog, gestão e somente os
+  arquivos-alvo (`src/task-scheduler.ts`, `src/model-routing.ts`,
+  `src/route-resolution.ts`, `src/cli.ts` plan/route, `docs/20`, `docs/29`,
+  `contracts/task-envelope.schema.json`).
+- Entrega: novo módulo puro `src/plan-decomposition.ts`
+  (`parsePlanDecompositionProposal` fail-closed de forma fechada: chave
+  única, objetivo/critérios não vazios, risco/budget pelo mesmo contrato do
+  envelope, dependências por chave conhecida sem autorreferência;
+  `evaluatePlanDecomposition` com níveis topológicos determinísticos —
+  ordem de entrada dentro do nível —, ciclo fail-closed, risco geral =
+  máximo dos passos, capability/flags do catálogo copiadas com
+  `capability_support: unverified|absent` e `dispatch_authorized: false`,
+  `envelope_persisted: false`, `task_ids_minted: false` constantes;
+  `loadPlanDecompositionProposal` lê somente arquivo regular não-symlink
+  dentro do projeto, ≤256 KiB, `O_NOFOLLOW` com identidade revalidada e
+  JSON estrito); comando somente leitura `gubern plan decompose --file
+  <path> [--config] [--output json]` em `src/cli.ts` (opções fechadas
+  validadas antes de ler; `workspace_id` no registry; nunca cria
+  `.gubern`, nunca persiste envelope, nunca transiciona/despacha; exit
+  não-zero em proposta inválida). Documentação: `docs/20` (seção completa e
+  as três decisões), `config/plan-decomposition.example.json`, ponteiros em
+  `docs/11` (GUB-004), `docs/25`, `README.md`, ajuda da CLI e este handoff.
+  Nenhum contrato em `contracts/`, schema do envelope/catálogo, lifecycle,
+  sandbox ou ledger foi alterado.
+- Validação: testes puros novos 7/7 (`test/plan-decomposition.test.ts`:
+  níveis/risco geral/capability por passo, sem mutar entradas, fail-closed
+  em objetivo/critérios ausentes, chave duplicada, dependência desconhecida/
+  de si mesmo, ciclo, risco/budget inválidos, campos desconhecidos, perfil
+  não catalogado; loader somente dentro do projeto — fora, symlink, JSON
+  inválido e diretório falham sem criar estado) e teste de CLI novo verde
+  (`plan decompose is read-only...`: sem `.gubern` criado, arquivo
+  byte-idêntico, JSON com constantes de não-dispatch/não-persistência,
+  inválidos antes/depois de ler falham fechados); `npm run check` com 251
+  testes (248 pass, 3 skipped registrados de probe E12/S12/B11 sob carga do
+  mesmo UID — flakes já registrados, sem alegação além da evidência; na
+  primeira rodada local o E12 falhou e o rerun isolado voltou ao skip
+  honesto), typecheck e build incluídos; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes. O
+  `package-lock.json` do `npm install` local não é versionado e foi removido
+  sem commit, no padrão anterior. Checks remotos da PR verdes
+  (validate 22/24/26 + GitGuardian; validate 26 inicial falhou no B11 de
+  probe real e o rerun do job ficou verde na mesma árvore) confirmados
+  antes do merge.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática a partir de texto livre, persistência/cunhagem de envelopes a
+  partir da proposta, edição de planos existentes e qualquer dispatch
+  continuam pendentes e não foram simulados; a proposta é somente local e
+  o veredito positivo nunca autoriza criação, transição ou dispatch.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** GUB-012, GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; a implementação do GUB-013 está em
+  execução na Trilha B com aprovação L4 explícita em paths exclusivos
+  reivindicados, fora desta frente. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso novo — a avaliação lê somente a proposta
+  dentro do projeto, o registry e o catálogo local já carregáveis; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do worktree
+  da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
-Perfis reais fora desse arranjo permanecem somente-manuais e o
-A próxima workstream exata da Trilha A é a **Frente 51 — proposta
-estruturada de decomposição do plano (GUB-004, Camada 1a)**: novo avaliador
-puro sobre passos estruturados fornecidos pelo operador, propondo tarefas
-revisáveis com dependências validadas, análise de risco declarada e
-proposta lógica offline de perfil/capability contra o catálogo local —
-sem persistir envelope, sem mintar Task ID, sem decomposição automática
-por linguagem natural e sem dispatch. A implementação do GUB-013 segue em
-execução na Trilha B com aprovação L4 explícita do operador (Fatia 1,
-paths exclusivos em `claim-human.md`: `contracts/authorization-gateway.schema.json`,
-`src/authorization-gateway.ts`, `test/authorization-gateway.test.ts`,
-`docs/44`, ADR-0035), que a Trilha A não toca nem aprova; os arquivos
-quentes compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
-`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
-GUB-012, GUB-008, GUB-016 e a promoção do v2 permanecem
+Perfis reais fora desse arranjo permanecem somente-manuais.
+A próxima workstream exata da Trilha A é a **Frente 52 — diagnóstico local
+somente leitura de lacunas legadas auditáveis (GUB-017, Camada 1b)**: novo
+avaliador puro que cruza, sem escrever nada, os registros locais já
+legíveis (envelopes persistidos, Event Ledger verificado e sessões de
+runtime) e relata lacunas com proveniência — por exemplo plano persistido
+sem evento de criação correspondente no ledger, sessão sem início auditável,
+referência pendente entre artefatos — rotulando cada achado com sua fonte e
+nunca retrofabricando evidência, reparo ou timestamp. A implementação do
+GUB-013 segue em execução na Trilha B com aprovação L4 explícita do
+operador (Fatia 1, paths exclusivos em `claim-human.md`:
+`contracts/authorization-gateway.schema.json`, `src/authorization-gateway.ts`,
+`test/authorization-gateway.test.ts`, `docs/44`, ADR-0035), que a Trilha A
+não toca nem aprova; os arquivos quentes compartilhados (`docs/11`/`25`/`34`,
+`README.md`, `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase
+final sob merge lock. GUB-012, GUB-008, GUB-016 e a promoção do v2 permanecem
 **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 51 (registrar antes de escrever
-código): (1) a decomposição é **estruturada e fornecida pelo operador**
-(chaves estáveis de passo, objetivo, dependências por chave, risco,
-critérios de aceite e budget por passo) — decomposição automática a partir
-de texto livre continua pendente e nunca é simulada; (2) a proposta não
-persiste nada e não cunha Task IDs: passos mantêm chaves simbólicas e a
-criação posterior continua pelo fluxo existente `gubern plan` por passo,
-com revisão humana antes de `ready`/`queue`; (3) o perfil lógico por passo
-é opcional e, quando presente, validado contra o catálogo local
-(`src/model-routing.ts`/`docs/29`), com capability sempre `unverified`
-(nos termos da Frente 50, sem selecionar provider/modelo concreto).
+Decisões de entrada obrigatórias da Frente 52 (registrar antes de escrever
+código): (1) somente leitura quanto ao estado — o diagnóstico nunca cria
+`.gubern`, nunca grava evento de reparo, nunca preenche lacuna retroativa e
+nunca transiciona tarefa/sessão; estado vazio válido relata zero lacunas sem
+criar artefato, no padrão de `ledger verify/summary` somente-leitura;
+(2) cada lacuna carrega códigos estáveis ordenados, os identificadores já
+persistidos envolvidos e a fonte da comparação (arquivo validado vs. evento
+do ledger vs. sessão), sem copiar payload, objetivo ou conteúdo de plano
+para a saída; custo/uso, quando mencionado, permanece `unverified` (dado
+reportado pelo worker, nunca billing oficial); (3) filtro de workspace, se
+incluído, é exato e validado no registry antes de ler, aplicado depois da
+validação completa das fontes — fonte inválida fora do filtro continua
+falhando fechado, no padrão de `plan dag --workspace`.
 Escopo dentro (proposta a detalhar na frente): módulo puro
-`src/plan-decomposition.ts` (validação fail-closed de forma fechada por
-passo: chave única, dependências por chave conhecida e sem ciclo com
-níveis topológicos determinísticos, risco/budget/critérios pelo mesmo
-contrato do envelope, risco geral = máximo dos passos, flags de política
-do perfil copiadas sem efeito de execução), leitura do arquivo de proposta
-somente dentro do projeto (arquivo regular não-symlink com teto de
-tamanho, JSON estrito, no padrão dos carregadores locais existentes),
-comando `gubern plan decompose --file <path-dentro-do-projeto>
-[--config] [--output json]` somente leitura quanto ao estado (nunca cria
-`.gubern`, nunca persiste envelope, nunca transiciona nem despacha; exit
-não-zero em proposta inválida), testes puros e de CLI da matriz abaixo, e
-ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25`, `README.md`, ajuda
-da CLI e este handoff. Escopo fora: decomposição automática/NLP, persistência
-de envelopes, cunhagem de Task ID, edição de planos existentes, dispatch,
-fallback executado, reserva, provider/modelo concreto, rede/egress,
-GUB-008/012/013/016 e qualquer alteração de schema do envelope ou das
-regras do catálogo. Critérios de aceite: matriz determinística verde
-(passo sem objetivo/critérios, chave duplicada, dependência desconhecida,
-dependência de si mesmo, ciclo, risco/budget inválidos pelo contrato do
-envelope, perfil não catalogado, arquivo fora do projeto/symlink/JSON
-inválido — todos falham fechados sem criar estado; proposta válida expõe
-níveis, risco geral, capability `unverified` por passo e permanece
-byte-idêntica sem persistir nada), `npm run check`, `bash
-./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
-dedicado, sem `package-lock.json` versionado, e este handoff atualizado
-com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-004-plan-decomposition`, worktree sob
+`src/audit-gaps.ts` (comparação determinística e metadata-only entre
+`listTaskPlans`, o ledger já verificado por `readEventLedger` e os registros
+de Runtime Session já carregáveis, com motivos ordenados por lacuna e
+contadores por tipo/workspace), comando
+`gubern ledger gaps [--config] [--workspace <id>] [--output json]` somente
+leitura (opções fechadas validadas antes de ler; exit não-zero somente em
+fonte inválida — lacunas encontradas são achado relatado, não erro de uso,
+decisão a registrar na frente), testes puros e de CLI da matriz abaixo, e
+ponteiros em `docs/17` ou no documento de observabilidade vigente,
+`docs/11` (GUB-017), `docs/25`, `README.md`, ajuda da CLI e este handoff.
+Escopo fora: reparo/backfill de eventos, retrofabricação de evidência ou
+timestamps, tracing distribuído, produtores externos, gateway autenticado,
+alertas externos/rede, provider/modelo concreto, GUB-008/012/013/016 e
+qualquer escrita em estado. Critérios de aceite: matriz determinística
+verde (projeto vazio sem criar `.gubern`; plano sem evento de criação,
+sessão sem início auditável e par consistente relatados com códigos
+estáveis e fontes; filtro de workspace exato; fonte inválida e opções
+inválidas/repetidas falham fechadas sem escrita; artefatos byte-idênticos
+após a execução), `npm run check`, `bash ./scripts/validate-blueprint.sh`
+e `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+versionado, e este handoff atualizado com o registro da frente e a seguinte
+exatamente definida.
+Branch/worktree sugeridos: `feat/gub-017-audit-gaps`, worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
 
@@ -3709,7 +3796,7 @@ os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
   partir da `main` integrada então vigente.
 - **Sequência:** a implementação do GUB-013 está em execução na Trilha B
   com aprovação L4 explícita (Fatia 1, paths exclusivos reivindicados);
-  para a Trilha A, Frente 51 (GUB-004 decomposição estruturada) → demais
+  para a Trilha A, Frente 52 (GUB-017 lacunas legadas auditáveis) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

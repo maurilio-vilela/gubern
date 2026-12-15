@@ -60,6 +60,7 @@ gubern plan <objective> [--output json]
 gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json] [--workspace <id>]
+gubern plan decompose --file <path-inside-project> [--output json]
 gubern worktree create <task-id>
 gubern worktree list [--workspace <id>]
 gubern worktree remove <task-id>

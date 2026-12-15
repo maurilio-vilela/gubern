@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "objective": "Entregar a busca de contato revisável antes do dispatch",
+  "workspace_id": "firmvs",
+  "steps": [
+    {
+      "key": "modelar-dados",
+      "objective": "Modelar o escopo de contato por empresa",
+      "dependencies": [],
+      "risk_level": "L1",
+      "acceptance_criteria": ["Resultados são limitados à empresa da sessão"],
+      "budget": { "max_estimated_cost": 0, "currency": "BRL", "max_runtime_seconds": 1800 },
+      "logical_profile": "architecture-planning"
+    },
+    {
+      "key": "implementar-busca",
+      "objective": "Implementar a busca sobre o modelo aprovado",
+      "dependencies": ["modelar-dados"],
+      "risk_level": "L2",
+      "acceptance_criteria": ["Busca retorna apenas contatos da própria empresa"],
+      "budget": { "max_estimated_cost": 0, "currency": "BRL", "max_runtime_seconds": 1800, "max_model_calls": 50 },
+      "logical_profile": "complex-engineering"
+    }
+  ]
+}
