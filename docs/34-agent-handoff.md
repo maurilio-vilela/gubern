@@ -1988,9 +1988,88 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   autoridade, grant, credencial, rede, provider ou escrita fora do
   worktree da frente.
 
+### Registro da Frente 33 (filtro somente leitura em `runner runs --workspace` — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runner-runs-filter`; worktree:
+  `.Codex/worktrees/feat-gub-017-runner-runs-filter`, a partir de
+  `origin/main` `3f105b1` (merge da PR #56, Frente 32).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 32: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova.
+- Entrega: `parseHistoryFilters`/`selectHistory` em `src/cli.ts` estendidos
+  com `workspace_id` opt-in (`allowWorkspace`, já habilitado para
+  `runtime list` na Frente 32 e agora também para `runner runs` nesta
+  fatia): filtro exato por `workspace_id` combinado a
+  `--task`/`--status`, com `--limit` aplicado **depois** de todos os filtros
+  (semântica preservada de `selectHistory`); `gubern runner runs
+  [--task <id>] [--status <status>] [--limit <n>] [--workspace <id>]` aceita
+  somente `--config`/`--task`/`--status`/`--limit`/`--workspace`, cada um no
+  máximo uma vez; workspace validado sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra o registry configurado, mesmo
+  precedente de `runtime list`/`skill list`; ramo `runs` de `runnerCommand`
+  somente leitura movido para antes de `ensureStateInsideProject`, com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**
+  (`doctor`/`profiles`/`run` mantêm a preparação de estado existente);
+  mensagens distintas para estado vazio (`Nenhuma execução runner registrada.`)
+  e filtro sem casamento (`Nenhuma execução runner corresponde ao filtro.`);
+  tabela de saída inalterada. `listRunnerRunRecords` em
+  `src/sandbox-runner.ts` retorna `[]` quando o diretório de estado ainda
+  não existe (`ENOENT` do `realpath`), sem criar estado — os demais
+  chamadores preparam o estado antes e não dependem desse `ENOENT`; um
+  estado existente inválido continua falhando fechado na leitura dos
+  registros. Teste novo em `test/cli.test.ts` (integração: vazio filtrado e
+  sem filtro read-only sem criar `.gubern`, sem filtro, por workspace,
+  combinados com `--status`/`--task`, `--limit` após o filtro, sem
+  casamento, registros persistidos inalterados, workspace inválido/fora do
+  registry, opção repetida e desconhecida e status inválido falham
+  fechados) e asserção do teste de `runtime list` atualizada para
+  `gate checks --workspace` como histórico ainda sem o filtro. Ponteiros em
+  `docs/35`, `docs/11` (GUB-017), `docs/25` (GUB-017), `README.md` e ajuda
+  da CLI. Nenhum contrato em `contracts/`, perfil, scheduler ou autoridade
+  foi alterado; `gate checks`/`review history` permanecem sem `--workspace`
+  nesta fatia.
+- Validação: baseline sobre `3f105b1` com `npm run check` verde (206
+  testes: 205 pass, 1 skip de probe registrado); pós-implementação com
+  `npm run check` verde (207 testes: 206 pass, 1 skip de probe
+  registrado, 0 fail), typecheck e build incluídos; teste focado `cli`
+  verde (56/56); `bash ./scripts/validate-blueprint.sh` e `git diff
+  --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e é removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `parseHistoryFilters`/`selectHistory`/
+  `runnerCommand`, `src/sandbox-runner.ts` `listRunnerRunRecords`,
+  `src/local-records.ts`, `test/cli.test.ts`, `docs/35`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não altera
+  a validação dos registros (um registro inválido continua bloqueando a
+  leitura antes do filtro) e `runner runs` deixa de criar o diretório de
+  estado em projeto vazio, alinhando-se a `runtime list` (as demais
+  operações de `runner` preservam a preparação existente).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o filtro lê somente o próprio estado local já legível por
+  `runner runs` sem filtro, com workspace exigido no registry configurado
+  e execuções de outros workspaces excluídas do resultado filtrado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–32 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–33 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -2026,16 +2105,18 @@ fatia local de GUB-010, e a Frente 31, filtro somente leitura em
 `skill list --workspace <id>` reusando `filterSkillEntries` como
 fatia local de GUB-011, e a Frente 32, filtro somente leitura em
 `runtime list --workspace <id>` estendendo os filtros de histórico
-`--task`/`--status`/`--limit` como fatia local de GUB-017; a seguinte
+`--task`/`--status`/`--limit` como fatia local de GUB-017, e a Frente 33,
+filtro somente leitura em `runner runs --workspace <id>` reusando os mesmos
+filtros de histórico como fatia local de GUB-017; a seguinte
 deve ser outra fatia local independente — p.ex. filtro somente leitura
-em `runner runs --workspace <id>` (estender os mesmos filtros de
+em `gate checks --workspace <id>` (estender os mesmos filtros de
 histórico já existentes `--task`/`--status`/`--limit` com workspace
 exato validado no registry configurado, sem dispatch/transição/provider
 nem leitura cross-workspace além do próprio estado local — verificar
 antes o comportamento de `parseHistoryFilters`/`selectHistory` com o
 `allowWorkspace` habilitado só para esse comando e de
-`listRunnerRunRecords` sem estado criado, no mesmo padrão fail-closed
-das Frentes 24–32; **não** usar `connector list` como fatia segura,
+`listGateCheckRecords` sem estado criado, no mesmo padrão fail-closed
+das Frentes 24–33; **não** usar `connector list` como fatia segura,
 pois GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) —
 após ler somente os arquivos-alvo dessa fatia), preservando todos os
 gates acima como pendentes no handoff.

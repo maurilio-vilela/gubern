@@ -31,6 +31,7 @@ Os comandos `gubern runtime list`, `gubern runner runs`, `gubern gate checks` e
 
 ```bash
 gubern runner runs --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20
+gubern runner runs --workspace firmvs
 gubern runtime list --status waiting
 gubern gate checks --task task_11111111-1111-4111-8111-111111111111 --status failed
 gubern review history --status protocol_error
@@ -38,7 +39,10 @@ gubern review history --status protocol_error
 
 `--task` é um Task ID; `--status` deve corresponder exatamente a um estado do domínio do
 comando; `--limit` aceita inteiro de 1 a 200 e o padrão é 200. O filtro é aplicado depois
-da leitura validada do histórico.
+da leitura validada do histórico. `runtime list` e `runner runs` aceitam também
+`--workspace <id>` exato, validado sintaticamente e contra o registry configurado,
+combinável com os demais filtros (o `--limit` vale depois de todos eles); nesses dois
+comandos a leitura é somente leitura e não cria estado.
 
 ## Limites de leitura e retenção
 

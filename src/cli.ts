@@ -83,7 +83,7 @@ const HELP = [
   '  runner doctor            Verify Linux sandbox and resource-limit prerequisites',
   '  runner profiles          List locally authorized static command profiles',
   '  runner run <task>        Run a fixed command profile in the task worktree',
-  '  runner runs              List recent runner execution metadata',
+  '  runner runs              List recent runner execution metadata, optionally filtered by --workspace (read-only)',
   '  gate list                List configured deterministic quality gates, optionally filtered by --workspace (read-only)',
   '  gate check <task>        Run workspace gates in the managed task worktree',
   '  gate checks              List recent quality gate check metadata',
@@ -158,7 +158,7 @@ const HELP = [
   '  gubern task scheduler',
   '  gubern runner doctor',
   '  gubern runner profiles',
-  '  gubern runner runs',
+  '  gubern runner runs [--workspace firmvs]',
   '  gubern gate list [--workspace firmvs]',
   '  gubern gate checks',
   '  gubern report <task-id>',
@@ -816,26 +816,44 @@ async function resolveTaskWorkspace(project: ProjectConfig, workspaceId: string,
 
 async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+
+  // `runner runs` é somente leitura (fatia local do GUB-017, estendendo os
+  // filtros de histórico com --workspace): valida as opções e o workspace
+  // antes de ler, usa a assertiva somente leitura sem criar estado e não
+  // despacha nem transiciona. As demais operações mantêm a preparação de
+  // estado existente abaixo.
+  if (operation === 'runs' && args.positionals.length === 1) {
+    const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'], 'runner runs', { allowWorkspace: true });
+    await assertStateInsideProjectReadOnly(project);
+    if (filters.workspace_id !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === filters.workspace_id)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const all = await listRunnerRunRecords(project.stateDirectory);
+    const { rows: records, matching } = selectHistory(all, filters);
+    if (records.length === 0) {
+      io.stdout(filters.workspace_id !== undefined && all.length > 0
+        ? 'Nenhuma execução runner corresponde ao filtro.\n'
+        : 'Nenhuma execução runner registrada.\n');
+      return;
+    }
+    io.stdout('RUN                                  TASK                              WORKSPACE       PROFILE          STATUS       STARTED\n');
+    for (const record of records) io.stdout(record.run_id.padEnd(37) + record.task_id.padEnd(34)
+      + record.workspace_id.padEnd(16) + record.profile_id.padEnd(17) + record.status.padEnd(13) + record.started_at + '\n');
+    if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' execuções correspondentes.\n');
+    return;
+  }
+
+  await ensureStateInsideProject(project);
 
   if (operation === 'doctor' && args.positionals.length === 1) {
     const probe = await probeSandboxTools();
     if (!probe.available) throw new GubernError(probe.detail);
     io.stdout('Sandbox Linux disponível: ' + probe.detail + '\n');
     io.stdout('Rede isolada, sistema base somente leitura, worktree gravável e limites de processo ativos.\n');
-    return;
-  }
-
-  if (operation === 'runs' && args.positionals.length === 1) {
-    const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'], 'runner runs');
-    const all = await listRunnerRunRecords(project.stateDirectory);
-    const { rows: records, matching } = selectHistory(all, filters);
-    if (records.length === 0) { io.stdout('Nenhuma execução runner registrada.\n'); return; }
-    io.stdout('RUN                                  TASK                              WORKSPACE       PROFILE          STATUS       STARTED\n');
-    for (const record of records) io.stdout(record.run_id.padEnd(37) + record.task_id.padEnd(34)
-      + record.workspace_id.padEnd(16) + record.profile_id.padEnd(17) + record.status.padEnd(13) + record.started_at + '\n');
-    if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' execuções correspondentes.\n');
     return;
   }
 

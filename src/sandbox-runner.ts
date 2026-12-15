@@ -672,6 +672,15 @@ export async function saveRunnerRunRecord(stateDirectory: string, record: Runner
 }
 
 export async function listRunnerRunRecords(stateDirectory: string): Promise<readonly RunnerRunRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura, p.ex. `runner runs`
+    // em projeto vazio): nenhuma execução registrada, sem criar estado. Os
+    // demais chamadores preparam o estado antes e não dependem deste ENOENT.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const entries = await readPrivateJsonRecords(stateDirectory, 'runs', /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, 64 * 1024);
   const statuses = new Set(['running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error']);
   return entries.map(({ id, value }) => {
