@@ -314,3 +314,8 @@ implicitamente pela Frente 6.
   implementado somente para perfis v2 com worker contratual provado pelo fake local.
   Para perfis v1 e workers não contratuais, o limite honesto desta seção 8 e da seção 12
   permanece integralmente vigente; retry automático continua proibido.
+- Atualização pela Frente 10/13 (`docs/40`/ADR-0030): o desenho do retry automático
+  (orçamento/backoff determinístico sobre a cadeia v3/v4, somente perfis v2, sem
+  daemon/reconnect) foi fechado como desenho/Definition of Ready. O retry manual
+  continua sendo o único caminho implementado, e nenhum retry automático está
+  implementado nem autorizado pelo desenho isolado.
