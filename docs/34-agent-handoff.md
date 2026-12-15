@@ -3037,6 +3037,88 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   `report show`; nenhuma autoridade, grant, credencial, rede, provider ou
   escrita fora do worktree da frente.
 
+### Registro da Frente 45 (leitura somente leitura em `review show` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-review-show-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-review-show-readonly`, a partir de
+  `origin/main` `7853b25` (merge da PR #70, Frente 44).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 44: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (Portão P8) com os `claimed_paths` acima —
+  nenhum tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início
+  da frente; hot files ajustados no fechamento após `git fetch origin`
+  (`origin/main` inalterado em `7853b25`, sem rebase necessário) e merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern review show <review-id>` em `src/cli.ts` (ramo `show` de
+  `reviewCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`, que passou a ser chamado apenas no ramo `run`,
+  após a validação de opções): aceita somente `--config`, no máximo uma vez;
+  Review ID UUID validado antes de qualquer leitura; leitura da localização
+  do estado com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**
+  em projeto vazio — estado ausente, diretório `reviews/` ausente ou revisão
+  ausente (`ENOENT` de `readReviewRecord`) falham fechado com
+  `Revisão não encontrada: <id>.`, sem criar artefato; uma revisão existente
+  inválida continua falhando fechada na validação de `readReviewRecord`;
+  saída inalterada (JSON do registro persistido); `review run` mantém a
+  preparação de estado existente; ajuda da CLI marcada `(read-only)` e
+  comentários de `list`/`history` alinhados (só `run` prepara estado). Sem
+  mudança em `src/review-adapter.ts`: a conversão de ENOENT para erro limpo é
+  só da fronteira CLI do ramo `show`, preservando os demais chamadores.
+  Teste novo em `test/cli.test.ts` (integração: projeto vazio sem criar
+  `.gubern` com revisão ausente falhando fechado, ID inválido/opção
+  estranha/opções repetidas/uso inválido falham fechados sem criar estado,
+  estado sem `reviews/` falha fechado sem criá-lo, estado existente exibe a
+  revisão persistida sem escrever artefato e revisão ausente no mesmo estado
+  falha fechada; a criação+exibição via `review run`/`history` segue coberta
+  pelos testes pré-existentes). Ponteiros em `docs/26`, `docs/11` (GUB-017),
+  `docs/25` (GUB-010 e GUB-017), `README.md`, ajuda da CLI e este handoff
+  (sintaxe inalterada). Nenhum contrato em `contracts/`, perfil, validação da
+  revisão ou autoridade foi alterado.
+- Validação: baseline sobre `7853b25` com `npm run check` verde (221
+  testes: 219 pass, 2 skips de probe registrados); testes focados
+  `review show` + `report show` verdes (2/2); pós-implementação com
+  `npm run check` verde (222 testes: 219 pass, 3 skips de probe registrados,
+  0 fail), typecheck e build incluídos — variação de skips de probe já
+  registrada nas Frentes 22–44 sob carga paralela do mesmo UID, sem alegação
+  além da evidência; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `reviewCommand`, `src/review-adapter.ts` `readReviewRecord`,
+  `test/cli.test.ts`, `docs/26`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi lido
+  ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não altera
+  a validação da revisão nem a leitura do `review run` (que continua
+  chamando `readReviewRecord` com a preparação existente) e `review show`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se aos
+  demais ramos `show`/`list` somente leitura (a execução preserva a
+  preparação existente); um `state_dir` que escape do projeto continua
+  bloqueando a leitura pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** Portão P8 (`automatic_retry` em perfil real — executado
+  pela Trilha B em frente própria supervisionada com aprovação exata, fora
+  desta frente), GUB-013 (implementação), GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso —
+  a exibição lê somente a própria revisão local já exibível por
+  `review show`; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (matriz P1–P10) foi **executada** na Trilha B com aprovação
@@ -3054,18 +3136,19 @@ promoção do `gubern.runtime.v2` a obrigatório também permanecem
 **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria. Se a
 aprovação exata do P8 não estiver concedida, a iteração seguinte não
 fica ociosa: executa, conforme as regras de sprint, **uma** frente 100%
-local, independente e segura do backlog (Frentes 24–44 já entregaram as
+local, independente e segura do backlog (Frentes 24–45 já entregaram as
 fatias de GUB-004/006/009/010/011/017 registradas acima; a seguinte deve
-ser outra fatia local independente — p.ex. `gubern review show <review-id>`
-somente leitura sem criar estado, ramo `show` de `reviewCommand` antes de
+ser outra fatia local independente — p.ex. `gubern task show <task-id>`
+somente leitura sem criar estado, ramo `show` de `taskCommand` antes de
 `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
-aceitando somente `--config` (no máximo uma vez) e o Review ID validado
+aceitando somente `--config` (no máximo uma vez) e o Task ID validado
 antes de qualquer leitura; projeto vazio não ganha `.gubern` somente para
-mostrar uma revisão e estado ausente ou revisão ausente falha fechado sem
-criar artefato (hoje o ramo cria o estado antes de ler e um estado ausente
-surfa `ENOENT` cru de `readReviewRecord`); `review run` mantém a preparação
-de estado existente; **não** usar `connector list` como fatia segura, pois
-GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA),
+mostrar uma tarefa e estado ausente ou tarefa ausente falha fechado sem
+criar artefato, preservando a mensagem já limpa `Plano não encontrado:
+<id>.` de `readPlanFile`/`getTaskPlan`; as transições `ready`/`queue`/
+`cancel` mantêm a preparação de estado existente; **não** usar
+`connector list` como fatia segura, pois GUB-012 permanece PENDENTE DE
+APROVAÇÃO HUMANA),
 preservando todos os gates acima como pendentes no handoff.
 
 - **Objetivo (Portão P8, gated):** somente após aprovação humana exata

@@ -91,7 +91,7 @@ const HELP = [
   '  report show <report-id>  Show a stored change report (read-only)',
   '  review list              List configured independent reviewers, optionally filtered by --workspace (read-only)',
   '  review run <task>        Run a read-only reviewer for a specific report',
-  '  review show <review-id>  Show a stored review and findings',
+  '  review show <review-id>  Show a stored review and findings (read-only)',
   '  review history           List recent review metadata, optionally filtered by --workspace (read-only)',
   '  skill list               List approved and proposed workspace skill metadata, optionally filtered by --workspace (read-only)',
   '  skill validate           Validate the private local skill registry',
@@ -1339,7 +1339,7 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // `review list` é somente leitura (fatia local do GUB-010): valida as
   // opções e o workspace antes de ler, usa a assertiva somente leitura sem
   // criar estado e aplica `filterReviewerProfiles` sobre os reviewers já
-  // validados por `loadReviewerProfiles`. `run`/`show` mantêm a preparação
+  // validados por `loadReviewerProfiles`. `run` mantém a preparação
   // de estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
@@ -1376,7 +1376,7 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // `review history` é somente leitura (fatia local do GUB-017, estendendo
   // os filtros de histórico com --workspace): valida as opções e o workspace
   // antes de ler, usa a assertiva somente leitura sem criar estado e não
-  // despacha nem transiciona. `run`/`show` mantêm a preparação de estado
+  // despacha nem transiciona. `run` mantém a preparação de estado
   // existente abaixo.
   if (operation === 'history' && args.positionals.length === 1) {
     const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'protocol_error'], 'review history', { allowWorkspace: true });
@@ -1403,17 +1403,37 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
+  // `review show` é somente leitura (fatia local do GUB-017): valida opção e
+  // Review ID antes de ler, usa a assertiva somente leitura sem criar estado
+  // e falha fechado (sem artefato) quando estado/revisão não existem. `run`
+  // mantém a preparação de estado existente.
   if (operation === 'show' && args.positionals.length === 2) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('review show aceita somente --config.');
-    const record = await readReviewRecord(project.stateDirectory, args.positionals[1]!);
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
+      throw new GubernError('review show aceita somente --config.');
+    }
+    const reviewId = args.positionals[1]!;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reviewId)) {
+      throw new GubernError('Review ID inválido.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    let record;
+    try {
+      record = await readReviewRecord(project.stateDirectory, reviewId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new GubernError('Revisão não encontrada: ' + reviewId + '.');
+      }
+      throw error;
+    }
     io.stdout(JSON.stringify(record, null, 2) + '\n');
     return;
   }
+
   if (operation === 'run' && args.positionals.length === 2) {
     if (args.options.size > (args.options.has('config') ? 1 : 0) + 2) {
       throw new GubernError('review run aceita --config, --reviewer e --report.');
     }
+    await ensureStateInsideProject(project);
     const taskId = args.positionals[1]!;
     const reviewerId = requireText(option(args, 'reviewer'), '--reviewer');
     const reportId = requireText(option(args, 'report'), '--report');
