@@ -75,7 +75,7 @@ gubern gate list [--workspace firmvs]
 gubern gate checks
 gubern gate check <task-id>
 gubern report <task-id>
-gubern review list
+gubern review list [--workspace firmvs]
 gubern review history
 gubern review run <task-id> --reviewer <id> --report <report-id>
 gubern skill list

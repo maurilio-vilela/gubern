@@ -46,8 +46,40 @@ export function parseReviewerProfiles(value: unknown): readonly ReviewerProfile[
   });
 }
 
+export interface ReviewerListFilter {
+  readonly workspace_id?: string;
+}
+
+const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+// Filtro somente leitura de `review list --workspace` (fatia local do
+// GUB-010): projeção pura sobre os reviewers já validados por
+// `loadReviewerProfiles`; não escreve estado, não transiciona nem despacha,
+// preserva a ordem e falha fechada em workspace fora do contrato. Um
+// registry inválido continua bloqueando a leitura antes do filtro, pois a
+// validação ocorre em `loadReviewerProfiles`.
+export function filterReviewerProfiles(
+  reviewers: readonly ReviewerProfile[],
+  filter: ReviewerListFilter = {},
+): readonly ReviewerProfile[] {
+  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+    throw new Error('Filtro de workspace inválido para review list.');
+  }
+  return reviewers.filter((reviewer) => filter.workspace_id === undefined || reviewer.workspace_id === filter.workspace_id);
+}
+
 export async function loadReviewerProfiles(stateDirectory: string): Promise<readonly ReviewerProfile[]> {
-  const root = await realpath(stateDirectory);
+  let root: string;
+  try {
+    root = await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura em projeto vazio):
+    // nenhum reviewer configurado, sem criar estado. Os demais chamadores
+    // preparam o estado antes e não dependem deste ENOENT. Um estado
+    // existente sem `reviewers.yaml` continua falhando fechado abaixo.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const path = join(root, REGISTRY_FILE);
   let before;
   try { before = await lstat(path); }

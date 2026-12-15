@@ -1539,6 +1539,95 @@ test('review list is local and review run fails closed when reviewer profile is 
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });
 
+test('review list filters by workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };
+  const emptyMessage = 'Nenhum reviewer configurado. Edite .gubern/reviewers.yaml com permissões 0600.\n';
+
+  // Estado vazio filtrado e sem filtro são somente leitura e não criam .gubern.
+  for (const args of [['review', 'list'], ['review', 'list', '--workspace', 'firmvs']]) {
+    const empty = capture(root, env);
+    assert.equal(await runCli(args, empty.io), 0, empty.output().stderr);
+    assert.equal(empty.output().stdout, emptyMessage);
+    await assert.rejects(stat(join(root, '.gubern')));
+  }
+
+  // Estado existente sem reviewers.yaml continua falhando fechado.
+  await mkdir(join(root, '.gubern'), { mode: 0o700 });
+  const missingRegistry = capture(root, env);
+  assert.equal(await runCli(['review', 'list'], missingRegistry.io), 1);
+  assert.match(missingRegistry.output().stderr, /Registry de reviewers não encontrado/);
+
+  const reviewersPath = join(root, '.gubern', 'reviewers.yaml');
+  await writeFile(reviewersPath, [
+    'version: 1', 'reviewers:',
+    '  - id: reviewer-a', '    workspace_id: firmvs', '    profile_id: review-worker',
+    '  - id: reviewer-b', '    workspace_id: firmvs', '    profile_id: security-worker',
+    '  - id: reviewer-c', '    workspace_id: dialogix', '    profile_id: review-worker', '',
+  ].join('\n'), { mode: 0o600 });
+
+  // Registra também dialogix (já usado acima via env) no registry de workspaces:
+  // o setup padrão só traz firmvs; dialogix entra para o filtro sem casamento.
+  const registryWithSecond = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'mundo', display_name: 'Mundo', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_MUNDO',
+        default_branch: 'main', context_sources: [], policy: 'mundo-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithSecond);
+
+  const listOutput = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return run.output().stdout;
+  };
+  const all = await listOutput(['review', 'list']);
+  assert.match(all, /reviewer-a\s+firmvs\s+review-worker/);
+  assert.match(all, /reviewer-b\s+firmvs\s+security-worker/);
+  assert.match(all, /reviewer-c\s+dialogix\s+review-worker/);
+  const byWorkspace = await listOutput(['review', 'list', '--workspace', 'firmvs']);
+  assert.match(byWorkspace, /reviewer-a\s+firmvs\s+review-worker/);
+  assert.match(byWorkspace, /reviewer-b\s+firmvs\s+security-worker/);
+  assert.doesNotMatch(byWorkspace, /reviewer-c/);
+  assert.equal(await listOutput(['review', 'list', '--workspace', 'mundo']), 'Nenhum reviewer corresponde ao filtro.\n');
+
+  // A filtragem não escreve o registry nem cria registros de revisão.
+  const reviewersBefore = await readFile(reviewersPath, 'utf8');
+  await listOutput(['review', 'list', '--workspace', 'firmvs']);
+  assert.equal(await readFile(reviewersPath, 'utf8'), reviewersBefore);
+  await assert.rejects(readdir(join(root, '.gubern', 'reviews')));
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['review', 'list', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para review list/);
+  const unknownWorkspace = capture(root, env);
+  assert.equal(await runCli(['review', 'list', '--workspace', 'unconfigured'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['review', 'list', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['review', 'list', '--risk', 'L1'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /review list aceita somente --config e --workspace/);
+  const runWithWorkspace = capture(root, env);
+  assert.equal(await runCli(['review', 'run', 'task_123', '--reviewer', 'reviewer-a', '--report', '123e4567-e89b-42d3-a456-426614174111', '--workspace', 'firmvs'], runWithWorkspace.io), 1);
+  assert.match(runWithWorkspace.output().stderr, /review run aceita --config, --reviewer e --report/);
+});
+
 test('skill list and validate read the private metadata registry without installing or running skills', async (t) => {
   const root = await setup(t);
   const registryPath = join(root, '.gubern', 'skills.yaml');

@@ -33,10 +33,16 @@ workers que dependam de LLM remoto aguardam Connector Manager e egress mediado.
 ## Resultado e autoridade
 
 ```bash
-gubern review list
+gubern review list [--workspace <id>]
 gubern review run <task-id> --reviewer <id> --report <report-id>
 gubern review show <review-id>
 ```
+
+`review list --workspace <id>` é somente leitura: valida o workspace no registry
+configurado, aplica o filtro exato sobre os reviewers já validados por
+`loadReviewerProfiles` e não cria estado em projeto vazio — `run`/`show`/`history`
+mantêm a preparação de estado existente. Estado existente sem `reviewers.yaml`
+continua falhando fechado.
 
 O worker retorna somente findings estruturados: ID, severidade, título, path, linha opcional,
 resumo curto e flag `blocking`. A saída completa do processo não é persistida. O registro
