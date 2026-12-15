@@ -24,6 +24,7 @@ import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { evaluateAuditGaps } from './audit-gaps.js';
+import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
@@ -76,6 +77,7 @@ const HELP = [
   '  ledger freshness         Show source observation age against a supplied threshold (read-only)',
   '  ledger verify            Verify the local hash-chained event ledger (read-only)',
   '  ledger gaps              Report legacy audit gaps across plans, ledger and runtime sessions (read-only; never backfills evidence)',
+  '  ledger trace             Trace verified local events by exact correlation ID, metadata-only (read-only)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
@@ -144,6 +146,7 @@ const HELP = [
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
   '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
   '  --event-type <type>     Filter ledger list by exact event type (e.g. task.plan.created)',
+  '  --correlation <id>      Trace ledger events by exact correlation ID (required by ledger trace)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
@@ -163,6 +166,7 @@ const HELP = [
   '  gubern bridge brief dialogix --workspace mundo-das-dunas [--output json]',
   '  gubern ledger verify',
   '  gubern ledger gaps [--workspace firmvs] [--output json]',
+  '  gubern ledger trace --correlation <task-id> [--output json]',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list [--workspace firmvs]',
   '  gubern task list [--status draft] [--workspace firmvs]',
@@ -230,7 +234,7 @@ interface ParsedArgs {
 const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
-  'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type',
+  'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -866,7 +870,53 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     return;
   }
-  throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary, gubern ledger freshness, gubern ledger verify ou gubern ledger gaps.');
+  // `ledger trace` (GUB-017, Frente 54) é somente leitura: valida as opções
+  // fechadas e o correlation antes de ler, verifica a cadeia inteira por
+  // `readEventLedger` e projeta somente metadados dos eventos com aquele
+  // correlation exato. Correlação sem eventos é achado válido (exit 0);
+  // somente opção inválida ou ledger inválido falham fechado. Nenhum evento
+  // é gravado e nenhum estado é criado.
+  if (operation === 'trace' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'correlation', 'output'].includes(key))) {
+      throw new GubernError('ledger trace aceita somente --config, --correlation e --output json.');
+    }
+    const output = option(args, 'output');
+    if (output !== undefined && output !== 'json') {
+      throw new GubernError('ledger trace aceita somente --output json.');
+    }
+    const correlationId = option(args, 'correlation');
+    if (correlationId === undefined) {
+      throw new GubernError('ledger trace exige --correlation <id>.');
+    }
+    validateLedgerCorrelationId(correlationId);
+    await assertStateInsideProjectReadOnly(project);
+    const records = await readEventLedger(project.stateDirectory);
+    const trace = evaluateLedgerCorrelationTrace(records, correlationId);
+    if (output === 'json') {
+      io.stdout(JSON.stringify(trace, null, 2) + '\n');
+      return;
+    }
+    io.stdout('Trace da correlação ' + trace.correlation_id + ': ' + trace.total_events
+      + ' evento(s) (eventos verificados: ' + trace.events_checked
+      + '; somente leitura, sem payload).\n');
+    if (trace.total_events === 0) {
+      io.stdout('  Nenhum evento persistido com esta correlação.\n');
+      return;
+    }
+    io.stdout('  primeiro recorded_at: ' + trace.first_recorded_at
+      + '; último recorded_at: ' + trace.last_recorded_at
+      + '; duração derivada: ' + (trace.duration_seconds === null ? 'não derivável' : String(trace.duration_seconds) + 's')
+      + '.\n');
+    for (const event of trace.events) {
+      const parts: string[] = ['seq=' + String(event.sequence), event.event_type];
+      if (event.workspace_id !== undefined) parts.push('workspace=' + event.workspace_id);
+      parts.push('actor=' + event.actor.type + ':' + event.actor.id);
+      parts.push('occurred_at=' + event.occurred_at, 'recorded_at=' + event.recorded_at);
+      io.stdout('  ' + parts.join(' ') + '\n');
+    }
+    return;
+  }
+  throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary, gubern ledger freshness, gubern ledger verify, gubern ledger gaps ou gubern ledger trace.');
 }
 
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

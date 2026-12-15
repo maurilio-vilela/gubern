@@ -1262,6 +1262,144 @@ test('ledger gaps is read-only without creating state, reports legacy gaps and f
   assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
 });
 
+test('ledger trace is read-only without creating state, reports metadata-only trail and fails closed on invalid options or corrupt ledger', async (t) => {
+  const root = await setup(t);
+
+  type TraceReport = {
+    correlation_id: string; events_checked: number; total_events: number;
+    first_recorded_at: string | null; last_recorded_at: string | null;
+    duration_seconds: number | null; workspaces: string[];
+    counts_by_event_type: Record<string, number>; counts_by_workspace: Record<string, number>;
+    counts_by_actor: Record<string, number>;
+    events: {
+      sequence: number; event_type: string; occurred_at: string; recorded_at: string;
+      workspace_id?: string; actor: { type: string; id: string };
+    }[];
+    read_only: boolean;
+  };
+  const parseTrace = (stdout: string) => JSON.parse(stdout) as TraceReport;
+  const TASK_ID = 'task_33333333-3333-4333-8333-333333333333';
+
+  // Sem estado: correlação desconhecida relata zero eventos nos dois
+  // formatos, exit 0, sem criar .gubern.
+  const emptyJson = capture(root);
+  assert.equal(await runCli(['ledger', 'trace', '--correlation', TASK_ID, '--output', 'json'], emptyJson.io), 0);
+  const emptyReport = parseTrace(emptyJson.output().stdout);
+  assert.equal(emptyReport.total_events, 0);
+  assert.equal(emptyReport.events_checked, 0);
+  assert.deepEqual(emptyReport.events, []);
+  assert.equal(emptyReport.duration_seconds, null);
+  assert.equal(emptyReport.read_only, true);
+  const emptyHuman = capture(root);
+  assert.equal(await runCli(['ledger', 'trace', '--correlation', TASK_ID], emptyHuman.io), 0);
+  assert.match(emptyHuman.output().stdout, /0 evento\(s\)/);
+  assert.match(emptyHuman.output().stdout, /Nenhum evento persistido com esta correlação/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha, --output não-json, correlation ausente/inválido/repetida
+  // falham fechados antes de ler, sem criar estado.
+  for (const [args, pattern] of [
+    [[], /ledger trace exige --correlation/],
+    [['--correlation'], /precisa de um valor/],
+    [['--correlation', ''], /A opção --correlation precisa de um valor/],
+    [['--correlation', ' corr'], /Correlation ID inválido para ledger trace/],
+    [['--correlation', 'a'.repeat(129)], /Correlation ID inválido para ledger trace/],
+    [['--correlation', TASK_ID, '--workspace', 'firmvs'], /ledger trace aceita somente --config, --correlation e --output json/],
+    [['--correlation', TASK_ID, '--limit', '1'], /ledger trace aceita somente --config, --correlation e --output json/],
+    [['--correlation', TASK_ID, '--output', 'yaml'], /ledger trace aceita somente --output json/],
+    [['--correlation', TASK_ID, '--correlation', TASK_ID], /só pode ser informada uma vez/],
+    [['--correlation', TASK_ID, '--output', 'json', '--output', 'json'], /só pode ser informada uma vez/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli(['ledger', 'trace', ...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+    assert.equal(rejected.output().stdout, '');
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado com eventos: o trace reúne somente a correlação exata, em ordem
+  // de sequência, sem payload, e não escreve nada.
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const planned = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope for ledger trace read-only',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], planned.io), 0);
+  const planFiles = await readdir(join(root, '.gubern', 'plans'));
+  assert.equal(planFiles.length, 1);
+  const taskId = planFiles[0]!.replace(/\.json$/, '');
+  const stateDirectory = join(root, '.gubern');
+  await appendLedgerEvent(stateDirectory, {
+    event_type: 'task.transitioned',
+    workspace_id: 'firmvs',
+    correlation_id: taskId,
+    occurred_at: '2026-12-15T11:00:00.000Z',
+    payload: { status: 'ready', marker: 'trace-marker-value-must-not-leak' },
+  });
+  await appendLedgerEvent(stateDirectory, {
+    event_type: 'task.transitioned',
+    workspace_id: 'firmvs',
+    correlation_id: 'task_99999999-9999-4999-8999-999999999999',
+    payload: { status: 'ready' },
+  });
+  await appendLedgerEvent(stateDirectory, {
+    event_type: 'task.runtime.session.started',
+    workspace_id: 'dialogix',
+    correlation_id: taskId,
+    actor_type: 'agent',
+    actor_id: 'worker-1',
+    payload: { session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+  });
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const ledgerBefore = await readFile(ledgerPath, 'utf8');
+  const stateBefore = await readdir(join(root, '.gubern'));
+
+  const traced = capture(root);
+  assert.equal(await runCli(['ledger', 'trace', '--correlation', taskId, '--output', 'json'], traced.io), 0);
+  const report = parseTrace(traced.output().stdout);
+  assert.equal(report.correlation_id, taskId);
+  assert.equal(report.events_checked, 4);
+  assert.equal(report.total_events, 3);
+  assert.deepEqual(report.events.map((event) => event.sequence), [1, 2, 4]);
+  assert.deepEqual(report.events.map((event) => event.event_type), [
+    'task.plan.created', 'task.transitioned', 'task.runtime.session.started',
+  ]);
+  assert.deepEqual(report.workspaces, ['dialogix', 'firmvs']);
+  assert.deepEqual(report.counts_by_event_type, {
+    'task.plan.created': 1, 'task.runtime.session.started': 1, 'task.transitioned': 1,
+  });
+  assert.deepEqual(report.counts_by_workspace, { dialogix: 1, firmvs: 2 });
+  assert.deepEqual(report.counts_by_actor, { 'agent:worker-1': 1, 'cli:gubern-cli': 2 });
+  assert.equal(report.events[1]!.occurred_at, '2026-12-15T11:00:00.000Z');
+  assert.equal(typeof report.duration_seconds, 'number');
+  assert.ok(report.duration_seconds! >= 0);
+  assert.equal(traced.output().stdout.includes('trace-marker-value-must-not-leak'), false);
+  assert.equal(traced.output().stdout.includes('Envelope for ledger trace'), false);
+
+  const tracedHuman = capture(root);
+  assert.equal(await runCli(['ledger', 'trace', '--correlation', taskId], tracedHuman.io), 0);
+  assert.match(tracedHuman.output().stdout, /3 evento\(s\) \(eventos verificados: 4; somente leitura, sem payload\)/);
+  assert.match(tracedHuman.output().stdout, /seq=1 task\.plan\.created workspace=firmvs actor=cli:gubern-cli/);
+  assert.match(tracedHuman.output().stdout, /duração derivada:/);
+  assert.equal(tracedHuman.output().stdout.includes('trace-marker-value-must-not-leak'), false);
+
+  // Correlação desconhecida com estado existente: zero válido, sem escrita.
+  const unknown = capture(root);
+  assert.equal(await runCli(['ledger', 'trace', '--correlation', TASK_ID, '--output', 'json'], unknown.io), 0);
+  assert.equal(parseTrace(unknown.output().stdout).total_events, 0);
+
+  // Nada foi escrito pelo trace: ledger byte-idêntico e estado inalterado.
+  assert.equal(await readFile(ledgerPath, 'utf8'), ledgerBefore);
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+
+  // Ledger corrompido falha fechado antes de qualquer saída do trace.
+  await writeFile(ledgerPath, 'not-json\n');
+  const corrupt = capture(root);
+  assert.equal(await runCli(['ledger', 'trace', '--correlation', taskId, '--output', 'json'], corrupt.io), 1);
+  assert.match(corrupt.output().stderr, /JSON inválido/);
+  assert.equal(corrupt.output().stdout, '');
+});
+
 test('ledger freshness is read-only without creating state and fails closed on invalid options', async (t) => {
   const root = await setup(t);
 

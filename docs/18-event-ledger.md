@@ -24,6 +24,8 @@ gubern ledger freshness --stale-after 3600
 gubern ledger verify
 gubern ledger gaps
 gubern ledger gaps --workspace firmvs --output json
+gubern ledger trace --correlation task_11111111-1111-4111-8111-111111111111
+gubern ledger trace --correlation task_11111111-1111-4111-8111-111111111111 --output json
 ```
 
 A listagem retorna os eventos mais recentes em JSON. A verificação percorre a cadeia
@@ -80,6 +82,27 @@ auditadas no ledger por desenho (ADR-0027), portanto a ausência do evento de
 início não é lacuna para elas. O diagnóstico nunca grava evento de reparo,
 nunca preenche lacuna retroativamente (sem retrofabricação de evidência ou
 timestamps) e nunca transiciona tarefa ou sessão.
+
+`ledger trace` (Frente 54, GUB-017) é um tracing local somente leitura por
+`correlation_id` exato: aceita somente `--config`, `--correlation` (obrigatório)
+e `--output json` (cada um no máximo uma vez, validados antes de ler), usa a
+mesma assertiva somente leitura do `state_dir`, verifica a cadeia inteira por
+`readEventLedger` e reúne, em ordem de sequência, os eventos persistidos com
+aquele correlation — hoje, em geral, o Task ID gravado pelos produtores
+locais. Eventos sem `correlation_id` nunca são incluídos por inferência e a
+seleção é igualdade exata, sem filtro adicional. A saída é metadata-only: por
+evento, `sequence`, `event_type`, `occurred_at`, `recorded_at`,
+`workspace_id` quando persistido e ator (`type`/`id`), além de contadores por
+tipo de evento, workspace (eventos sem workspace contam como `unscoped`) e
+ator, workspaces envolvidos, primeiro/último `recorded_at` e duração derivada
+desses timestamps já persistidos — nunca medida de relógio; sem dois
+timestamps válidos e não decrescentes, a duração é `null`. Nenhum payload,
+objetivo ou conteúdo é copiado. O identificador do `--correlation` segue as
+mesmas regras gravadas no ledger (não vazio, sem espaços nas bordas, até 128
+caracteres, sem controles); projeto sem estado ou correlação sem eventos
+relata zero eventos com exit 0, sem criar `.gubern`, gravar evento ou
+transicionar tarefa/sessão; ledger inválido continua falhando fechado antes
+do trace.
 
 `summary` também verifica a cadeia e retorna contagem total, contagens por tipo/workspace e
 o primeiro/último horário registrado. O filtro aceita somente IDs sintaticamente válidos
