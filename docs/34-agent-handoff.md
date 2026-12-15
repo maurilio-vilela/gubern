@@ -3206,6 +3206,97 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   nenhuma autoridade, grant, credencial, rede, provider ou escrita fora do
   worktree da frente.
 
+### Registro da Frente 47 (leitura somente leitura em `runtime status` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runtime-status-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-runtime-status-readonly`, a partir de
+  `origin/main` `9a13672` (merge da PR #73, Frente 46).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 46: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (Portão P8) com os `claimed_paths` acima — nenhum
+  tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início da
+  frente; hot files ajustados no fechamento após `git fetch origin` e
+  merge sob `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A
+  registrado em `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern runtime status <session-id>` em `src/cli.ts` (ramo
+  `status` de `runtimeCommand`, movido para antes de
+  `ensureStateInsideProject`, que passou a ser chamado apenas para
+  `run`/`recover`/`retry`/`auto-retry`/`supervisor` e demais usos inválidos
+  restantes): aceita somente `--config`, no máximo uma vez (via
+  `loadProject`/`option`); aridade diferente de 2 falha fechado com o
+  `Uso inválido` existente antes da preparação de estado; Session ID
+  validado com o padrão UUID `[1-5]` de `src/runtime-session.ts`
+  (`SESSION_ID_PATTERN`) antes de qualquer leitura e antes da assertiva
+  de estado, com a mensagem já existente `Session ID inválido.`; leitura
+  com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em
+  projeto vazio — estado ausente (`ENOENT` do `realpath` em
+  `readRuntimeSessionRecord`), diretório `runtime-sessions/` ausente ou
+  sessão ausente falham fechado com a mensagem já limpa `Runtime Session
+  não encontrada: <id>.`, sem criar artefato (no ramo CLI, `ENOENT` de
+  estado/arquivo ausente é convertido para essa mesma mensagem limpa,
+  preservando os demais erros); saída inalterada (JSON do registro
+  persistido); `run`/`recover`/`retry`/`auto-retry`/`supervisor` mantêm
+  a preparação de estado existente; ajuda da CLI marcada `(read-only)`.
+  Sem mudança em `src/runtime-session.ts` ou `src/runtime-adapter.ts`:
+  `readRuntimeSessionRecord` já valida o padrão e já produz a mensagem
+  limpa de ausência do diretório. Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` com sessão ausente
+  falhando fechado, ID inválido/opção estranha/opções repetidas/uso
+  inválido falham fechados sem criar estado, estado sem
+  `runtime-sessions/` falha fechado sem criá-lo, estado existente exibe
+  o JSON da sessão persistida sem escrever artefato e sessão ausente no
+  mesmo estado falha fechado com a mesma mensagem limpa; demais
+  operações seguem cobertas pelos testes pré-existentes). Ponteiros em
+  `docs/22`, `docs/11` (GUB-017), `docs/25` (GUB-017), `README.md`, ajuda
+  da CLI e este handoff (sintaxe inalterada). Nenhum contrato em
+  `contracts/`, perfil, validação do registro ou autoridade foi alterado.
+- Validação: baseline sobre `9a13672` com `npm run check` verde (223
+  testes: 221 pass, 2 skips de probe registrados); teste focado
+  `runtime status` verde (1/1); pós-implementação com `npm run check`
+  verde em reexecução (224 testes: 222 pass, 2 skips de probe
+  registrados, 0 fail; uma execução completa anterior observou o flake
+  B11 já registrado nas Frentes 22–46, confirmado verde isolado,
+  `runtime-real-bridge.test.ts` 11/11 com o sandbox real),
+  typecheck e build incluídos — variação de skips de probe já registrada
+  nas Frentes 22–46 sob carga paralela do mesmo UID, sem alegação além
+  da evidência; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no
+  padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `runtimeCommand`, `src/runtime-session.ts` `readRuntimeSessionRecord`,
+  `test/cli.test.ts`, `docs/22`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi
+  lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a validação do registro de sessão nem a leitura do adapter
+  interno e `runtime status` deixa de criar o diretório de estado em
+  projeto vazio, alinhando-se aos demais ramos `show`/`list` somente
+  leitura (as operações de escrita preservam a preparação existente);
+  um `state_dir` que escape do projeto continua bloqueando a leitura
+  pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** Portão P8 (`automatic_retry` em perfil
+  real — executado pela Trilha B em frente própria supervisionada com
+  aprovação exata, fora desta frente), GUB-013 (implementação), GUB-012,
+  GUB-008 e GUB-016. Impacto de segurança/autorização e multi-workspace:
+  nenhum novo acesso — a exibição lê somente a própria sessão local já
+  exibível por `runtime status`; nenhuma autoridade, grant, credencial,
+  rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (matriz P1–P10) foi **executada** na Trilha B com aprovação
@@ -3223,21 +3314,20 @@ promoção do `gubern.runtime.v2` a obrigatório também permanecem
 **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria. Se a
 aprovação exata do P8 não estiver concedida, a iteração seguinte não
 fica ociosa: executa, conforme as regras de sprint, **uma** frente 100%
-local, independente e segura do backlog (Frentes 24–46 já entregaram as
+local, independente e segura do backlog (Frentes 24–47 já entregaram as
 fatias de GUB-004/006/009/010/011/017 registradas acima; a seguinte deve
-ser outra fatia local independente — p.ex. `gubern runtime status
-<session-id>` somente leitura sem criar estado, ramo `status` de
-`runtimeCommand` antes de `ensureStateInsideProject`, com
+ser outra fatia local independente — p.ex. `gubern skill validate`
+somente leitura sem criar estado, ramo `validate` de `skillCommand`
+antes de `ensureStateInsideProject`, com
 `assertStateInsideProjectReadOnly`, aceitando somente `--config` (no
-máximo uma vez) e o Session ID validado antes de qualquer leitura
-(padrão `SESSION_ID_PATTERN` de `src/runtime-session.ts`, UUID
-`[1-5]`); projeto vazio não ganha `.gubern` somente para mostrar uma
-sessão e estado ausente ou sessão ausente falha fechado sem criar
-artefato, preservando a mensagem já limpa `Runtime Session não
-encontrada: <id>.` de `readRuntimeSessionRecord`; `run`/`recover`/
-`retry`/`auto-retry`/`supervisor` mantêm a preparação de estado
-existente; **não** usar `connector list` como fatia segura, pois
-GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA),
+máximo uma vez) e aridade 1 validada antes de ler; projeto vazio não
+ganha `.gubern` somente para validar o registry local de skills
+(`loadSkillRegistry` já retorna vazio sem estado, precedente de
+`skill list`, e imprime o registry válido com 0 entradas) e estado
+existente sem `skills.yaml` continua falhando fechado sem criar
+artefato; `verify` mantém a preparação de estado existente (registra
+evento no ledger); **não** usar `connector list` como fatia segura,
+pois GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA),
 preservando todos os gates acima como pendentes no handoff.
 
 - **Objetivo (Portão P8, gated):** somente após aprovação humana exata
