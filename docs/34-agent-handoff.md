@@ -496,29 +496,98 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   local continua atrasado e sujo; deve ser reconciliado pelo operador antes de
   ser reutilizado.
 
+### Registro da Frente 12/13 (integração)
+
+- Definição: nenhuma Frente 12/13 estava definida nos documentos
+  versionados. O operador definiu nesta sessão, antes de qualquer escrita,
+  que a Frente 12/13 é integrar a implementação da Frente 11/13 (PR #36) à
+  `main` e que a Frente 13/13 é somente desenho da próxima candidata.
+- Entrega: merge exato da PR #36
+  (`feat/gub-005-front11-automatic-retry`, head
+  `d065cf3d8534e44d08d5b279266fa9ae3b3dfee7`) na `main` pelo operador-agente
+  com `--match-head-commit` travado nesse head; merge commit `75f60e7`.
+  Antes do merge: checks `validate (22)`, `validate (24)`, `validate (26)`
+  e GitGuardian verdes na PR e `npm run check` local no worktree da Frente
+  11 com 157 testes (156 pass, 1 skip registrado do E12), working tree
+  limpo e sincronizado com `origin/...`.
+- Orquestração: leitura inicial do handoff (atualizado no worktree da
+  Frente 11; o do checkout principal está desatualizado) e do estado
+  git/PRs delegada ao `explore` free em sessão nova; o agente principal
+  executou a confirmação de definição com o operador, a validação local do
+  tip, o merge exato e a criação do worktree da Frente 13/13. Nenhum
+  segredo foi enviado a subagentes; o checkout principal (atrasado 27
+  commits, com `AGENTS.md` modificado e `AGENTS.mdOB` não rastreado) não
+  foi tocado.
+
+### Registro da Frente 13/13 (desenho do supervisor de backoff)
+
+- Branch: `docs/gub-005-front13-backoff-supervisor-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-front13-backoff-supervisor-design`, a
+  partir de `origin/main` `75f60e7` (merge da PR #36, Frente 12/13).
+- Definição: operador fixou nesta sessão que a Frente 13/13 é somente
+  desenho (docs), sem código, do daemon/supervisor de fundo que observe o
+  vencimento do backoff sem redesenhar orçamento (opt-in [1, 3], padrão 2)
+  nem o portão fail-closed de `unknown` da ADR-0030. A candidata nomeada
+  pelo operador foi “daemon/supervisor de fundo para vencimento de
+  backoff”, a de menor risco entre as candidatas do handoff (não exige
+  worker real, não quebra compatibilidade v1 e não introduz
+  reconnect/resume).
+- Entrega: `docs/41` e ADR-0031 decidem o supervisor como
+  observador-disparador que delega 100% ao caminho existente de
+  `runtime auto-retry` — descoberta somente leitura de candidatas, tick
+  sequencial/determinístico com relógio injetável, ciclo de vida explícito
+  com instância única por estado e parada graciosa sem sinalizar workers,
+  log local metadata-only fora do Event Ledger, comportamento fail-closed
+  em falhas, Definition of Ready e matriz S1–S12 para a implementação
+  futura. Ponteiros em `docs/22`, `docs/40`, `docs/11`, `docs/25`,
+  `README.md` e blueprint/`docs/34`. Nenhum arquivo de `src/`, `test/`,
+  `contracts/` ou `config/` foi alterado; nenhum comando, serviço ou
+  processo de fundo foi criado, alegado como existente ou iniciado.
+- Validação: ver o fechamento desta sessão (comandos e resultados no
+  relatório/commit da frente). Limites residuais: o desenho não implementa
+  nem prova nada em runtime — orçamento/backoff/portão continuam os da
+  ADR-0030 valendo somente sobre o fake contratual; prova por worker real
+  auditado (`docs/39` §9), promoção do v2 a obrigatório, reconnect/resume
+  (GUB-016), provider worker (GUB-008) e gateway autenticado (GUB-013)
+  seguem frentes separadas. GUB-005 permanece parcial; o E12 segue com
+  skip neste host.
+- Orquestração: leitura inicial delegada ao `explore` free (sessão nova);
+  definição confirmada com o operador antes da implementação/integração
+  (duas confirmações: Frentes 12+13 e candidata da 13); o agente principal
+  executou diretamente o merge exato da PR #36, o worktree dedicado, o
+  desenho multi-documento, a auditoria e os gates, sem delegar escritas
+  ao `general` por se tratar de desenho/integração sob contrato, no mesmo
+  padrão das Frentes 10/11. A execução das Frentes 12 e 13/13 numa única
+  sessão foi instrução expressa do operador. Nenhum segredo foi enviado a
+  subagentes.
+
 ### Próxima workstream exata
 
-A pilha #29 → #30 → #31 → #32 → #33 está integrada à `main` (Frente 9/13), o
-desenho do retry automático também (merge da PR #35, Frente 10/13) e a sua
-implementação sobre o fake local está registrada na Frente 11/13 (PR própria
-ainda não integrada), e nenhuma Frente 12/13 está definida nos documentos
-versionados. Antes de implementar qualquer evolução posterior, o operador deve
-definir objetivo, escopo, write set e critérios de aceite da próxima frente, a
-partir da `main` integrada (após o merge da implementação da Frente 11/13).
-Candidatas conhecidas, cada uma exigindo definição própria: prova por worker
-real auditado (`docs/39` §9, condição para qualquer alegação sobre workers
-efetivos e única via para habilitar a política automática em perfis reais);
-promoção do protocolo `gubern.runtime.v2` a obrigatório (decisão com evidência
-de worker real); reconnect/resume e retomada de stdout (GUB-016);
-daemon/supervisor de fundo que observe o vencimento do backoff sem redesenhar
-orçamento nem portão. Não introduza prova por worker real, promoção do v2,
-daemon/supervisor, reconnect/resume, provider worker, gateway autenticado,
-execução remota, consulta externa de idempotência ou mudança de autoridade sem
-essa definição. Não declare exactly-once fora do worker fake contratual, prova
-de worker real, suporte de sandbox neste host nem GUB-005 completo. GUB-008,
-GUB-013 e GUB-016 continuam frentes separadas. Rode `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça commit/PR e
-pare ao concluir essa única frente.
+A numeração de 13 frentes está encerrada: a pilha #29 → #30 → #31 → #32 →
+#33 (Frente 9/13), o desenho do retry automático (PR #35, Frente 10/13), a
+sua implementação sobre o fake local (PR #36 integrada pelo merge
+`75f60e7`, Frentes 11/13 e 12/13) e o desenho do supervisor de vencimento
+de backoff (esta Frente 13/13, PR própria ainda não integrada) estão
+registrados. **Nenhuma frente seguinte está definida nos documentos
+versionados.** Antes de implementar qualquer evolução posterior, o
+operador deve definir objetivo, escopo, write set e critérios de aceite
+da próxima frente, a partir da `main` integrada (após o merge do desenho
+da Frente 13/13). Candidatas conhecidas, cada uma exigindo definição
+própria: implementar o supervisor de `docs/41` (seções 7/8, matriz S1–S12);
+prova por worker real auditado (`docs/39` §9, condição para qualquer
+alegação sobre workers efetivos e única via para habilitar a política
+automática em perfis reais); promoção do protocolo `gubern.runtime.v2` a
+obrigatório (decisão com evidência de worker real); reconnect/resume e
+retomada de stdout (GUB-016). Não introduza implementação do supervisor,
+auto-start/serviço de sistema, prova por worker real, promoção do v2,
+reconnect/resume, provider worker, gateway autenticado, execução remota,
+consulta externa de idempotência ou mudança de autoridade sem essa
+definição — a ADR-0031 isolada não autoriza código. Não declare
+supervisor em execução, exactly-once fora do worker fake contratual,
+prova de worker real, suporte de sandbox neste host nem GUB-005 completo.
+GUB-008, GUB-013 e GUB-016 continuam frentes separadas. Rode
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check`, faça commit/PR e pare ao concluir essa única frente.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -563,3 +632,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   e docs no worktree dedicado, sem delegar escritas ao `general` por se tratar
   de integração multi-arquivo sob contrato. Reavaliar esta regra quando a janela
   de 5h for restabelecida.
+- Registro das Frentes 12/13 e 13/13: o `explore` free explícito concluiu a
+  leitura do handoff atualizado (worktree da Frente 11), do estado git/PRs em
+  sessão nova; as definições (12 = integrar a PR #36; 13 = desenho do
+  supervisor de vencimento de backoff) foram confirmadas com o operador em
+  duas confirmações antes de qualquer escrita; o agente principal executou
+  diretamente o merge exato da PR #36, o desenho multi-documento sob contrato
+  e os gates no worktree dedicado, sem delegar escritas ao `general`, com as
+  Frentes 12 e 13/13 numa única sessão por instrução expressa do operador.
+  Reavaliar esta regra quando a janela de 5h for restabelecida.

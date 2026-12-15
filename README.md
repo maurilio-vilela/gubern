@@ -144,6 +144,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Explicit retry after interrupted — ADR-0028 design, Definition of Ready and implementation](docs/38-runtime-retry-after-interrupted.md)
 - [Worker effect identity — ADR-0029 protocol v2 design, Definition of Ready and implementation](docs/39-worker-effect-identity.md)
 - [Automatic retry budget/backoff — ADR-0030 design, Definition of Ready and fake-local implementation](docs/40-runtime-automatic-retry.md)
+- [Local backoff due-time supervisor — ADR-0031 design and Definition of Ready (no implementation yet)](docs/41-runtime-backoff-supervisor.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
