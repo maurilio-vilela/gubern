@@ -28,8 +28,13 @@ A listagem retorna os eventos mais recentes em JSON. A verificação percorre a 
 completa e valida sequência, hash anterior e hash de cada registro. `ledger verify`
 é somente leitura: aceita somente `--config`, usa a assertiva somente leitura do
 `state_dir` e, em projeto sem estado criado, verifica um ledger vazio válido sem
-criar `.gubern` nem escrever o ledger; `list`/`summary`/`freshness` mantêm a
-preparação de estado existente. `ledger list`
+criar `.gubern` nem escrever o ledger; `ledger summary` é somente leitura:
+aceita somente `--config` e `--workspace` (cada um no máximo uma vez), usa a
+mesma assertiva somente leitura do `state_dir` e, em projeto sem estado criado,
+resume um ledger vazio válido (`total_events: 0`, horários nulos e contagens
+vazias) sem criar `.gubern` nem escrever o ledger — `readEventLedger` sem estado
+já retorna vazio desde a leitura somente leitura de `ledger verify`;
+`list`/`freshness` mantêm a preparação de estado existente. `ledger list`
 aceita somente `--config`, `--limit`, `--workspace` e `--event-type` (cada um no
 máximo uma vez): o filtro é exato por workspace e/ou tipo de evento sobre os
 registros já verificados, preserva a ordem do ledger e aplica `--limit` depois do
@@ -39,8 +44,9 @@ A saída permanece `{total_events, filtered_events, returned, records}` — tota
 ledger, total após o filtro e registros retornados.
 
 `summary` também verifica a cadeia e retorna contagem total, contagens por tipo/workspace e
-o primeiro/último horário registrado. O filtro aceita somente IDs presentes no registry
-local de workspaces. A saída nunca inclui registros, payloads, IDs de evento ou hashes.
+o primeiro/último horário registrado. O filtro aceita somente IDs sintaticamente válidos
+e presentes no registry local de workspaces, falhando fechado antes de qualquer leitura
+de estado. A saída nunca inclui registros, payloads, IDs de evento ou hashes.
 O resumo é uma projeção local do ledger e não representa sincronização ou frescor de
 sistemas externos.
 

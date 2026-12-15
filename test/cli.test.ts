@@ -1094,6 +1094,77 @@ test('ledger verify is read-only without creating state and fails closed on inva
   assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
 });
 
+test('ledger summary is read-only without creating state and fails closed on invalid options', async (t) => {
+  const root = await setup(t);
+
+  type Summary = {
+    total_events: number; workspace_id: string | null;
+    first_recorded_at: string | null; last_recorded_at: string | null;
+    by_event_type: Record<string, number>; by_workspace: Record<string, number>;
+  };
+  const parseSummary = (stdout: string) => JSON.parse(stdout) as Summary;
+
+  // Sem estado, `ledger summary` não cria .gubern somente para resumir a
+  // cadeia: ledger vazio válido, nenhum diretório de estado criado.
+  const empty = capture(root);
+  assert.equal(await runCli(['ledger', 'summary'], empty.io), 0);
+  assert.deepEqual(parseSummary(empty.output().stdout), {
+    total_events: 0, workspace_id: null, first_recorded_at: null, last_recorded_at: null,
+    by_event_type: {}, by_workspace: {},
+  });
+  const emptyWorkspace = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--workspace', 'firmvs'], emptyWorkspace.io), 0);
+  assert.deepEqual(parseSummary(emptyWorkspace.output().stdout), {
+    total_events: 0, workspace_id: 'firmvs', first_recorded_at: null, last_recorded_at: null,
+    by_event_type: {}, by_workspace: {},
+  });
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha, workspace inválido/fora do registry e opções repetidas
+  // falham fechados, sem criar estado.
+  for (const [args, pattern] of [
+    [['--event-type', 'task.plan.created'], /ledger summary aceita somente --config e --workspace/],
+    [['--limit', '1'], /ledger summary aceita somente --config e --workspace/],
+    [['--workspace', 'Firmvs!'], /--workspace inválido para ledger summary/],
+    [['--workspace', 'unknown'], /não consta no registry/],
+    [['--workspace', 'firmvs', '--workspace', 'firmvs'], /só pode ser informada uma vez/],
+    [['--config', 'a.yaml', '--config', 'b.yaml'], /só pode ser informada uma vez/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli(['ledger', 'summary', ...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente: resume a cadeia sem escrever o ledger nem criar artefato.
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope for ledger summary read-only',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], plan.io), 0);
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const before = await readFile(ledgerPath, 'utf8');
+  const stateBefore = await readdir(join(root, '.gubern'));
+  const summed = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--workspace', 'firmvs'], summed.io), 0);
+  const summary = parseSummary(summed.output().stdout);
+  assert.equal(summary.total_events, 1);
+  assert.equal(summary.workspace_id, 'firmvs');
+  assert.deepEqual(summary.by_event_type, { 'task.plan.created': 1 });
+  assert.deepEqual(summary.by_workspace, { firmvs: 1 });
+  assert.equal(summed.output().stdout.includes('risk_level'), false);
+  const unscoped = capture(root);
+  assert.equal(await runCli(['ledger', 'summary'], unscoped.io), 0);
+  assert.equal(parseSummary(unscoped.output().stdout).total_events, 1);
+  assert.equal(parseSummary(unscoped.output().stdout).workspace_id, null);
+  const unknownWorkspace = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--workspace', 'unknown'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /não consta no registry/);
+  assert.equal(await readFile(ledgerPath, 'utf8'), before);
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+});
+
 test('ledger list filters by exact workspace and event type without writing events', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');

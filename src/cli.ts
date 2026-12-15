@@ -68,7 +68,7 @@ const HELP = [
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
   '  workspace validate <id> Validate local workspace readiness (root, Git, state) without writing',
   '  ledger list              List recent local audit events, optionally filtered by --workspace/--event-type (read-only)',
-  '  ledger summary           Summarize local audit events without payloads',
+  '  ledger summary           Summarize local audit events without payloads (read-only)',
   '  ledger freshness         Show source observation age against a supplied threshold',
   '  ledger verify            Verify the local hash-chained event ledger (read-only)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
@@ -709,10 +709,10 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
 
-  // `ledger verify` é somente leitura (fatia local do GUB-017): valida as
-  // opções antes de ler, usa a assertiva somente leitura sem criar estado e
-  // não escreve evento nem ledger. `list`/`summary`/`freshness` mantêm a
-  // preparação de estado existente abaixo.
+  // `ledger verify`/`summary` são somente leitura (fatias locais do GUB-017):
+  // validam as opções antes de ler, usam a assertiva somente leitura sem
+  // criar estado e não escrevem evento nem ledger. `list`/`freshness` mantêm
+  // a preparação de estado existente abaixo.
   if (operation === 'verify' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => key !== 'config')) {
       throw new GubernError('ledger verify aceita somente --config.');
@@ -721,6 +721,25 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     const result = await verifyEventLedger(project.stateDirectory);
     io.stdout('Integridade OK: ' + result.event_count + ' evento(s) verificado(s).\n');
     io.stdout('Hash atual: ' + (result.head_hash ?? 'ledger vazio') + '\n');
+    return;
+  }
+  if (operation === 'summary' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
+      throw new GubernError('ledger summary aceita somente --config e --workspace.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para ledger summary.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const records = await readEventLedger(project.stateDirectory);
+    io.stdout(JSON.stringify(summarizeEventRecords(records, workspaceId), null, 2) + '\n');
     return;
   }
 
@@ -759,18 +778,6 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       returned: selected.length,
       records: selected,
     }, null, 2) + '\n');
-    return;
-  }
-  if (operation === 'summary' && args.positionals.length === 1) {
-    const workspaceId = option(args, 'workspace');
-    if (workspaceId !== undefined) {
-      const workspaces = await loadWorkspaces(project);
-      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
-        throw new GubernError('Workspace não consta no registry configurado.');
-      }
-    }
-    const records = await readEventLedger(project.stateDirectory);
-    io.stdout(JSON.stringify(summarizeEventRecords(records, workspaceId), null, 2) + '\n');
     return;
   }
   if (operation === 'freshness' && args.positionals.length === 1) {
