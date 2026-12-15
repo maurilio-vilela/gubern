@@ -146,6 +146,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Automatic retry budget/backoff — ADR-0030 design, Definition of Ready and fake-local implementation](docs/40-runtime-automatic-retry.md)
 - [Local backoff due-time supervisor — ADR-0031 design, Definition of Ready and fake-local implementation](docs/41-runtime-backoff-supervisor.md)
 - [Real worker audit proof criteria — ADR-0032 design for the pending phase-2 proof](docs/42-real-worker-audit-proof.md)
+- [Real worker qualification attempt — Front 17 class-A record: not qualified (no green probe, no real local v2 worker installed)](docs/43-real-worker-qualification.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
