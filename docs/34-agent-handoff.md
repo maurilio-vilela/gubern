@@ -671,37 +671,162 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   exactly-once fora do fake, suporte de sandbox neste host nem GUB-005
   completo.
 
+### Registro da Frente 16 (desenho da prova por worker real auditado)
+
+- Branch: `docs/gub-005-front16-real-worker-proof-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-front16-real-worker-proof-design`, a partir
+  de `origin/main` `8bda624bc7404c4be9e2aaa6bb67b1129c756e41` (merge da
+  PR #39). A PR #39 (head exato
+  `be977a45f39cfda210449c9c1d2afe085379a371`) foi mergeada nesta sessão de
+  retomada por autorização explícita do operador, após a sessão da Frente
+  15/15 não a ter autorizado: merge commit `8bda624`, checks das
+  `validate (22/24/26)` e GitGuardian verdes na PR. Na `main`, a tentativa
+  1 do CI falhou em 1/171 testes no Node 24 (`R5/R3`, contenção de ledger:
+  “Event Ledger está sendo atualizado por outro processo”); a árvore do
+  merge é idêntica à do head da PR e o rerun dos jobs falhos ficou verde —
+  flake intermitente registrado como risco residual, não introduzido por
+  um merge docs-only.
+- Definição: confirmada com o operador antes de qualquer escrita desta
+  frente — fase 1 somente de desenho (documentos), forma `docs/42` + ADR
+  própria, critérios para **ambas** as classes de worker (A local sem
+  rede/credenciais e B provider/GUB-008, com fronteiras explícitas) e
+  política de fase 2 exigindo probe de sandbox verde no host-alvo. A
+  execução nesta mesma sessão ocorreu por exceção expressa do operador ao
+  limite de uma workstream por sessão.
+- Entrega: `docs/42-real-worker-audit-proof.md` (definição operacional de
+  “worker real auditado” em 9 critérios de identidade/procedência/versão/
+  digest/instalação/auditor/evidência/escopo/re-auditoria, distinção das
+  classes fake/v1/A/B, critérios por classe, checklist de 12 itens contra
+  o contrato v2, política do probe verde, modelo de evidência independente
+  da CLI com o journal como cooperação e não prova, matriz P1–P10
+  rastreada a E1–E12/A1–A12/S1–S12 incluindo o portão P8 para retry
+  automático em perfil real, Definition of Ready completa da fase 2 e
+  não-alegações) e `docs/adr/ADR-0032-real-worker-audit-proof.md` (status
+  accepted somente como critérios de desenho; não autoriza fase 2,
+  provider/GUB-008, auth/egress/credenciais, promoção do v2 nem mudança
+  de autoridade). Ponteiros cirúrgicos sem mudança de status em `docs/39`
+  (§9), `docs/40`, `docs/41`, `docs/22`, `docs/11` (GUB-005/GUB-008),
+  `docs/25` (GUB-005), `README.md` (mapa) e
+  `scripts/validate-blueprint.sh` (documentos obrigatórios, seguindo o
+  padrão de `docs/41`/ADR-0031). Nenhum arquivo de `src/`, `test/`,
+  `contracts/` ou `config/` foi alterado.
+- Validação local no worktree: `npm run check` verde com 171 testes
+  (169 pass, 2 skips registrados E12/S12 — o probe real
+  `bwrap`/`prlimit` segue indisponível neste host por namespaces sob
+  `RLIMIT_NPROC`, sem alegação de sandbox); `bash
+  ./scripts/validate-blueprint.sh` verde; `git diff --check` verde sobre
+  este registro. O `package-lock.json` gerado pelo `npm install` local
+  não é versionado e foi removido sem commit.
+- Orquestração: o `explore` em sessão nova leu `docs/39` §9, GUB-008,
+  ADR-0028–0031/0011, `docs/21` e a fronteira fake/testes, e fundamentou o
+  desenho; o `general` escreveu `docs/42`, ADR-0032 e os ponteiros até o
+  limite de passos; o agente principal auditou integralmente os diffs e
+  os documentos novos, completou este handoff, executou os gates e o
+  git/PR/merge na mesma sessão. Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: desenho somente — nenhum worker concreto
+  foi qualificado, nenhum host com probe verde foi confirmado e nenhuma
+  prova foi executada. GUB-005 permanece parcial: exatamente-uma-
+  tentativa, retry automático e supervisor valem somente sobre o fake
+  contratual; classe B permanece bloqueada até a GUB-008 ser definida em
+  frente própria; neste host o probe segue indisponível (E12/S12 em
+  skip honesto); o flake `R5/R3` de contenção de ledger foi observado
+  uma vez no CI da `main` (rerun verde na mesma árvore) e deve ser
+  monitorado; a reconciliação do checkout principal local (atrasado e
+  sujo: `AGENTS.md` modificado, `AGENTS.mdOB` não rastreado) continua
+  pendência manual do operador — agentes não descartam essas mudanças.
+  Impacto de segurança/autorização e multi-workspace: nenhum — frente
+  exclusivamente documental, sem mudança de autoridade, dados, grants ou
+  escopo multi-tenant. Não declarar prova de worker real, exactly-once
+  fora do fake, suporte de sandbox neste host nem GUB-005 completo.
+
 ### Próxima workstream exata
 
-A numeração de 13 frentes está encerrada e as Frentes 14/14 e 15/15 estão
-registradas acima: a pilha #29 → #30 → #31 → #32 → #33 (Frente 9/13), o
-desenho do retry automático (PR #35, Frente 10/13), a sua implementação
-sobre o fake local (PR #36 integrada pelo merge `75f60e7`, Frentes 11/13 e
-12/13), o desenho do supervisor de vencimento de backoff (Frente 13/13,
-PR #37 integrada pelo merge `dc4e806`), a implementação do supervisor
-sobre o fake local (Frente 14/14, PR #38 integrada pelo merge `0ccc885`) e
-a integração dessa implementação (Frente 15/15) estão registrados.
-**Nenhuma frente seguinte está definida nos documentos versionados.**
-Antes de implementar qualquer evolução posterior, o operador deve definir
-objetivo, escopo, write set e critérios de aceite da próxima frente, a
-partir da `main` integrada (merge da Frente 15/15; o merge da PR deste
-registro de integração não foi autorizado naquela sessão — confirme o
-estado atual antes de integrá-la). Candidatas conhecidas, cada uma exigindo definição
-própria: prova por worker real auditado (`docs/39` §9, condição para
-qualquer alegação sobre workers efetivos e única via para habilitar a
-política automática em perfis reais; depende de GUB-008); promoção do
-protocolo `gubern.runtime.v2` a obrigatório (decisão com evidência de
-worker real, posterior à prova); reconnect/resume e retomada de stdout
-(GUB-016, definição própria de autenticação/autoridade/egress). Não
-introduza prova por worker real, promoção do v2, reconnect/resume,
-auto-start/serviço de sistema, provider worker, gateway autenticado,
-execução remota, consulta externa de idempotência ou mudança de
-autoridade sem essa definição. Não declare prova de worker real,
-exactly-once fora do worker fake contratual, suporte de sandbox neste
-host nem GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes
-separadas. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh`
-e `git diff --check`, faça commit/PR e pare ao concluir essa única
-frente definida.
+A numeração de 13 frentes está encerrada; as Frentes 14/14, 15/15 e 16
+estão registradas acima (Frente 16: desenho dos critérios da prova por
+worker real auditado em `docs/42`/ADR-0032, com a PR #39 mergeada pelo
+merge `8bda624`). **A próxima frente exata é a Frente 17 — qualificação
+do worker concreto e do host (pré-requisitos da prova real)**, definida
+abaixo a partir da `main` integrada; a sessão seguinte deve executá-la
+diretamente a partir desta definição, sem reexplorar o repositório.
+
+- **Objetivo:** nomear e qualificar **um** worker concreto (real e
+  auditável nos termos de `docs/42`) e **um** host-alvo com probe de
+  sandbox verde, preenchendo com evidência real o registro de
+  qualificação (`docs/42` seção 4) e o checklist do contrato v2 (`docs/42`
+  seção 6), e fixando o plano de instrumentação de evidência (`docs/42`
+  seção 8). Ao concluir, a fase 2 (execução da prova, matriz P1–P10 de
+  `docs/42` seção 9) fica executável sem redefinir critérios.
+- **Decisão de entrada (tomar antes de qualquer escrita):** o operador
+  escolhe a classe do candidato — **classe A** (worker local instalado,
+  sem rede e sem credenciais de host) ou **classe B** (worker de
+  provider, GUB-008). **Gate da classe B:** se a classe B for escolhida,
+  a Frente 17 **não** começa pela qualificação: antes é exigida a frente
+  própria de definição da GUB-008 (spike de compatibilidade sobre a
+  versão instalada e a documentação oficial, somente autenticação
+  suportada pelo provider — nunca contornar autenticação ou billing — e
+  política de egress mediada), concluída e aprovada pelo operador.
+  Critérios de `docs/42`/ADR-0032 não autorizam essa definição nem
+  qualquer implementação de provider.
+- **Escopo dentro:** (1) verificação do host-alvo com registro
+  metadata-only do resultado do probe (`probeSandboxTools`/`gubern runner
+  doctor` verde naquele host; binários presentes sem probe verde não
+  contam); (2) identidade concreta do worker — nome, procedência, versão
+  exata conferida com a versão instalada e a documentação oficial (sem
+  inventar IDs de modelo, flags ou capacidades OAuth), digest SHA-256 do
+  binário executado (ou commit de origem + digest do artefato, se
+  compilado de fonte), caminho/método de instalação e, para a classe A,
+  binário sob `/usr`, `/bin` ou `/sbin`; (3) checklist de `docs/42`
+  seção 6 preenchido item a item com a evidência de auditoria e os
+  limites/escopo da revisão registrados; (4) plano de instrumentação de
+  evidência da fase 2 (observação independente da saída da CLI, contagem
+  de sessões/spawns/efeitos/eventos) e Definition of Ready da fase 2
+  atualizada com valores concretos (worker, host, runtime, budget e
+  timeouts).
+- **Escopo fora:** nenhuma mudança em `src/`, `test/`, `contracts/` ou
+  `config/`; nenhuma execução da prova (matriz P1–P10 é a fase 2);
+  nenhuma implementação de provider/GUB-008, autenticação, egress,
+  credenciais ou vault; nenhuma promoção do v2 a obrigatório; nenhum
+  auto-start/serviço de sistema; nenhum reconnect/resume (GUB-016);
+  nenhuma consulta externa de idempotência; nenhuma mudança de Task
+  Envelope, scheduler, perfis de sandbox ou autoridade. Sem probe verde
+  no host-alvo, registrar o skip honesto com o motivo e não alegar
+  suporte de sandbox nem qualificar o worker para a fase 2.
+- **Write set proposto:** novo `docs/43-real-worker-qualification.md`
+  (registro de qualificação com a evidência metadata-only);
+  atualizações de ponteiro/status em `docs/42-real-worker-audit-proof.md`
+  (somente a referência ao registro), `docs/11-initial-backlog.md`,
+  `docs/25-project-management.md` e este handoff; `README.md` e
+  `scripts/validate-blueprint.sh` somente se os padrões atuais exigirem
+  listar o novo documento. Nada além disso.
+- **Critérios de aceite:** (1) registro identifica um worker concreto
+  com os 9 itens de `docs/42` seção 4 completos e verificáveis, sem
+  segredos; (2) probe verde comprovado **no host-alvo** e registrado
+  (ou, sem probe verde, qualificação expressamente não concluída, sem
+  alegação de suporte); (3) checklist da seção 6 de `docs/42` preenchido
+  com evidência por item e limites da revisão declarados; (4) plano de
+  instrumentação e Definition of Ready da fase 2 com valores concretos
+  (classe, worker, host, runtime, budget, timeout), incluindo o portão
+  P8 como decisão separada; (5) nenhum texto afirma prova executada,
+  worker real provado, exactly-once fora do fake, sandbox neste host nem
+  GUB-005 completo — GUB-005 segue parcial; (6) `npm run check`, `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado.
+- **Branch/worktree:** branch
+  `docs/gub-005-front17-real-worker-qualification`; worktree
+  `.Codex/worktrees/docs-gub-005-front17-real-worker-qualification`, a
+  partir da `main` integrada então vigente; nunca usar o checkout
+  principal local atrasado/sujo nem `/tmp`.
+- **Sequência:** Frente 17 (qualificação) → fase 2, frente própria de
+  implementação/execução da prova com a Definition of Ready de `docs/42`
+  seção 10 já concretizada pela Frente 17. Promoção do v2 a obrigatório,
+  GUB-013 (gateway autenticado) e GUB-016 (reconnect/resume) continuam
+  frentes separadas, cada uma com definição própria do operador. Ao
+  concluir a Frente 17, registrar o resultado neste handoff **e deixar a
+  definição exata da fase 2** (ou do desvio necessário) pronta para a
+  sessão seguinte, sem deixar PR aberto. Rode `npm run check`, `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check`, faça commit/PR
+  até o merge em `main` na mesma sessão e pare ao concluir essa única
+  frente definida.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -773,3 +898,23 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   este registro, sem delegar escritas ao `general` por se tratar de frente
   de integração git, no mesmo padrão das Frentes 9/13 e 12/13. Reavaliar
   esta regra quando a janela de 5h for restabelecida.
+- Regras permanentes do operador (registradas na retomada pós-Frente
+  15/15; não são a regra temporária do limite do Go acima e não dependem
+  dela): (i) **nunca deixar PR aberto para outra sessão** — toda frente
+  é conduzida até o merge em `main` na mesma sessão, com os gates verdes;
+  um bloqueio real comprovado deve ser reportado explicitamente na
+  sessão, nunca uma PR esquecida e aberta; (ii) **sempre deixar a
+  próxima frente exatamente definida neste handoff** (objetivo, escopo,
+  write set, critérios de aceite, decisões de entrada e validações) ao
+  concluir uma frente, para a sessão seguinte executar a partir da
+  definição pronta, sem reexplorar docs/ADRs/diffs.
+- Registro da Frente 16: o `explore` em sessão nova concluiu a leitura
+  de `docs/39` §9, GUB-008, ADR-0028–0031/0011, `docs/21` e a fronteira
+  fake/testes e fundamentou o desenho; a definição (fase 1 documental,
+  `docs/42` + ADR-0032, ambas as classes de worker, probe verde exigido
+  para a fase 2) foi confirmada com o operador antes de qualquer escrita
+  e executada na mesma sessão por exceção expressa dele; o `general`
+  escreveu `docs/42`, a ADR-0032 e os ponteiros até o limite de passos,
+  e o agente principal auditou integralmente diffs e documentos,
+  completou este handoff, rodou os gates e executou git/PR/merge na
+  mesma sessão, sem deixar PR aberta.

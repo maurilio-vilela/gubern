@@ -248,6 +248,17 @@ Ready. Atualização da Frente 11/13: a implementação sobre o fake local foi
 entregue (registro em `docs/40` seção 12); a prova por worker real auditado
 continua pendente e nenhuma alegação deste documento muda.
 
+Atualização da Frente 16: os critérios de auditoria do worker real e da
+prova da fase 2 foram desenhados em `docs/42`/ADR-0032 — definição
+operacional de “worker real auditado” (identidade, procedência, versão,
+digest, auditoria e re-auditoria), critérios por classe (A: worker local
+sem rede/credenciais; B: worker de provider, bloqueado até a GUB-008),
+checklist contra este contrato v2, política de probe verde no host-alvo,
+modelo de evidência independente da CLI, matriz P1–P10 e Definition of
+Ready da fase 2. Continua pendente: qualificar um worker concreto e um
+host com probe verde e executar a prova — nada foi implementado ou provado
+por esse desenho, e nenhuma alegação deste documento muda.
+
 ## 10. Registro da implementação (Frente 8/13)
 
 - Base empilhada equivalente confirmada sobre a pilha das PRs #29/#30/#31/#32 (Frente 7),
