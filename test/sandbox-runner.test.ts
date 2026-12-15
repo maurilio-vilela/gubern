@@ -194,6 +194,19 @@ test('runner registry requires a private local file and an executable in a syste
   await assert.rejects(loadRunnerProfiles(root), /permissões 0600/);
 });
 
+test('runner registry reads empty when the state directory does not exist yet and fails closed when it exists without the registry', async (t) => {
+  const missingRoot = await mkdtemp(join(tmpdir(), 'gubern-runner-profiles-missing-'));
+  t.after(async () => rm(missingRoot, { recursive: true, force: true }));
+  const missingState = join(missingRoot, 'does-not-exist');
+  assert.deepEqual(await loadRunnerProfiles(missingState), []);
+  const { stat: statFs } = await import('node:fs/promises');
+  await assert.rejects(statFs(missingState));
+
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runner-profiles-nofile-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  await assert.rejects(loadRunnerProfiles(root), /Registry de perfis não encontrado/);
+});
+
 test('runner rejects a worktree symlink and never invokes the process launcher', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gubern-runner-link-'));
   t.after(async () => rm(root, { recursive: true, force: true }));

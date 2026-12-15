@@ -847,17 +847,16 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
-
-  if (operation === 'doctor' && args.positionals.length === 1) {
-    const probe = await probeSandboxTools();
-    if (!probe.available) throw new GubernError(probe.detail);
-    io.stdout('Sandbox Linux disponível: ' + probe.detail + '\n');
-    io.stdout('Rede isolada, sistema base somente leitura, worktree gravável e limites de processo ativos.\n');
-    return;
-  }
-
+  // `runner profiles` é somente leitura (fatia local do GUB-017): valida as
+  // opções antes de ler, usa a assertiva somente leitura sem criar estado e
+  // não despacha nem transiciona. Perfis runner não têm `workspace_id`,
+  // portanto não há filtro `--workspace` nesta fatia. `doctor`/`run`
+  // mantêm a preparação de estado existente abaixo.
   if (operation === 'profiles' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
+      throw new GubernError('runner profiles aceita somente --config.');
+    }
+    await assertStateInsideProjectReadOnly(project);
     const profiles = await loadRunnerProfiles(project.stateDirectory);
     if (profiles.length === 0) {
       io.stdout('Nenhum perfil autorizado. Edite .gubern/runner-profiles.yaml com permissões 0600.\n');
@@ -870,6 +869,16 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
         + String(profile.memory_mb).padEnd(8) + ' ' + String(profile.process_limit).padEnd(5) + ' '
         + String(profile.file_size_mb).padEnd(9) + ' ' + profile.max_output_bytes + '\n');
     }
+    return;
+  }
+
+  await ensureStateInsideProject(project);
+
+  if (operation === 'doctor' && args.positionals.length === 1) {
+    const probe = await probeSandboxTools();
+    if (!probe.available) throw new GubernError(probe.detail);
+    io.stdout('Sandbox Linux disponível: ' + probe.detail + '\n');
+    io.stdout('Rede isolada, sistema base somente leitura, worktree gravável e limites de processo ativos.\n');
     return;
   }
 

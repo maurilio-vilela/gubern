@@ -212,7 +212,17 @@ export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
 }
 
 export async function loadRunnerProfiles(stateDirectory: string): Promise<readonly RunnerProfile[]> {
-  const stateRoot = await realpath(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura em projeto vazio):
+    // nenhum perfil configurado, sem criar estado. Os demais chamadores
+    // preparam o estado antes e não dependem deste ENOENT. Um estado
+    // existente sem `runner-profiles.yaml` continua falhando fechado abaixo.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const profilePath = join(stateRoot, PROFILE_FILE);
   let info;
   try { info = await lstat(profilePath); }
