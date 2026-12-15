@@ -67,6 +67,13 @@ gubern runtime retry <session-id> --profile local-agent-bridge --confirm-process
 gubern runtime auto-retry <session-id> --profile local-agent-bridge
 ```
 
+`runtime status <session-id>` é somente leitura (fatia local do GUB-017): aceita
+somente `--config` (no máximo uma vez) e valida aridade e Session ID (UUID `[1-5]`)
+antes de ler, sem criar `.gubern` em projeto vazio; estado ausente, diretório de
+sessões ausente ou sessão ausente falham fechado sem criar artefato. `run`,
+`recover`, `retry`, `auto-retry` e `supervisor` mantêm a preparação de estado
+existente.
+
 A tarefa precisa estar `queued`, elegível no DAG e possuir worktree gerenciado. A CLI
 mantém o lock exclusivo durante a sessão. Ctrl+C solicita cancelamento do processo e o
 sandbox envia SIGTERM/SIGKILL ao grupo. A API do adapter também expõe `start`, `stream`,

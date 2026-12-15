@@ -103,7 +103,7 @@ const HELP = [
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
-  '  runtime status <session> Show a persisted Runtime Session record',
+  '  runtime status <session> Show a persisted Runtime Session record (read-only)',
   '  runtime recover <session> Mark a v2/v3 session interrupted after explicit operator confirmation',
   '  runtime retry <session>  Dispatch one new attempt from an interrupted v2/v3 session (explicit confirmations)',
   '  runtime auto-retry <session> Dispatch one automatic attempt from an interrupted v2 session (profile opt-in budget/backoff)',
@@ -2053,15 +2053,37 @@ async function runtimeCommand(
     return;
   }
 
-  await ensureStateInsideProject(project);
-  if (operation === 'status' && args.positionals.length === 2) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) {
+  // `runtime status` é somente leitura (fatia local do GUB-017): valida
+  // aridade, opção e Session ID antes de ler, usa a assertiva somente
+  // leitura sem criar estado e falha fechado (sem artefato) quando
+  // estado/sessão não existem. `run`/`recover`/`retry`/`auto-retry`/
+  // `supervisor` mantêm a preparação de estado existente abaixo.
+  if (operation === 'status') {
+    if (args.positionals.length !== 2) {
+      throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id>, recover <session-id> --confirm-process-stopped yes, retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes, auto-retry <session-id> --profile <id> ou supervisor start|stop|status.');
+    }
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
       throw new GubernError('runtime status aceita somente --config.');
     }
-    const record = await readRuntimeSessionRecord(project.stateDirectory, args.positionals[1]!);
+    const sessionId = args.positionals[1]!;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
+      throw new GubernError('Session ID inválido.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    let record;
+    try {
+      record = await readRuntimeSessionRecord(project.stateDirectory, sessionId);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new GubernError('Runtime Session não encontrada: ' + sessionId + '.');
+      }
+      throw error;
+    }
     io.stdout(JSON.stringify(record, null, 2) + '\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
 
   if (operation === 'recover' && args.positionals.length === 2) {
     for (const key of args.options.keys()) {

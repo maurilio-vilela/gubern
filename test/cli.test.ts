@@ -1876,6 +1876,66 @@ test('task show is read-only without creating state and fails closed on invalid 
   assert.deepEqual(await readdir(join(root, '.gubern', 'plans')), plansBefore);
 });
 
+test('runtime status is read-only without creating state and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+  const sessionId = '31111111-1111-4111-8111-111111111111';
+
+  // Sem estado, `runtime status` não cria .gubern somente para mostrar uma
+  // sessão: sessão ausente falha fechado com a mensagem já limpa, sem
+  // artefato criado.
+  const empty = capture(root);
+  assert.equal(await runCli(['runtime', 'status', sessionId], empty.io), 1);
+  assert.match(empty.output().stderr, /Runtime Session não encontrada: 31111111-1111-4111-8111-111111111111/);
+  assert.equal(empty.output().stdout, '');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // ID inválido, opção estranha, opções repetidas e uso inválido falham
+  // fechados antes de qualquer leitura, sem criar estado.
+  for (const [args, pattern] of [
+    [['runtime', 'status', 'not-a-session-id'], /Session ID inválido/],
+    [['runtime', 'status', sessionId, '--workspace', 'firmvs'], /runtime status aceita somente --config/],
+    [['runtime', 'status', sessionId, '--limit', '1'], /runtime status aceita somente --config/],
+    [['runtime', 'status', sessionId, '--config', 'a.yaml', '--config', 'b.yaml'], /só pode ser informada uma vez/],
+    [['runtime', 'status'], /Uso inválido/],
+    [['runtime', 'status', sessionId, 'extra'], /Uso inválido/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli([...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente sem diretório de sessões: falha fechado sem criá-lo.
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  const noSessions = capture(root);
+  assert.equal(await runCli(['runtime', 'status', sessionId], noSessions.io), 1);
+  assert.match(noSessions.output().stderr, /Runtime Session não encontrada/);
+  await assert.rejects(stat(join(root, '.gubern', 'runtime-sessions')));
+
+  // Estado existente com sessão persistida: exibe o JSON sem escrever
+  // artefato; sessão ausente no mesmo estado falha fechado com a mesma
+  // mensagem limpa.
+  await mkdir(join(root, '.gubern', 'runtime-sessions'), { recursive: true, mode: 0o700 });
+  const record = {
+    schema_version: 1, protocol: 'gubern.runtime.v1', session_id: sessionId,
+    task_id: 'task_11111111-1111-4111-8111-111111111111', workspace_id: 'firmvs',
+    profile_id: 'worker', command_sha256: 'a'.repeat(64), status: 'succeeded',
+    started_at: '2026-12-12T12:00:00.000Z',
+  };
+  const recordPath = join(root, '.gubern', 'runtime-sessions', sessionId + '.json');
+  await writeFile(recordPath, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
+  const stateBefore = await readdir(join(root, '.gubern'));
+  const shown = capture(root);
+  assert.equal(await runCli(['runtime', 'status', sessionId], shown.io), 0, shown.output().stderr);
+  assert.deepEqual(JSON.parse(shown.output().stdout), record);
+  const missing = capture(root);
+  assert.equal(await runCli(['runtime', 'status', '33333333-3333-4333-8333-333333333333'], missing.io), 1);
+  assert.match(missing.output().stderr, /Runtime Session não encontrada/);
+  assert.equal(await readFile(recordPath, 'utf8'), JSON.stringify(record, null, 2) + '\n');
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+  assert.deepEqual(await readdir(join(root, '.gubern', 'runtime-sessions')), [sessionId + '.json']);
+});
+
 test('report blocks worktrees containing sensitive files and releases its task lock', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
