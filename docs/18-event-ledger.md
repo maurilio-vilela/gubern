@@ -25,7 +25,11 @@ gubern ledger verify
 ```
 
 A listagem retorna os eventos mais recentes em JSON. A verificação percorre a cadeia
-completa e valida sequência, hash anterior e hash de cada registro. `ledger list`
+completa e valida sequência, hash anterior e hash de cada registro. `ledger verify`
+é somente leitura: aceita somente `--config`, usa a assertiva somente leitura do
+`state_dir` e, em projeto sem estado criado, verifica um ledger vazio válido sem
+criar `.gubern` nem escrever o ledger; `list`/`summary`/`freshness` mantêm a
+preparação de estado existente. `ledger list`
 aceita somente `--config`, `--limit`, `--workspace` e `--event-type` (cada um no
 máximo uma vez): o filtro é exato por workspace e/ou tipo de evento sobre os
 registros já verificados, preserva a ordem do ledger e aplica `--limit` depois do

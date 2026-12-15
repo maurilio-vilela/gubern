@@ -70,7 +70,7 @@ const HELP = [
   '  ledger list              List recent local audit events, optionally filtered by --workspace/--event-type (read-only)',
   '  ledger summary           Summarize local audit events without payloads',
   '  ledger freshness         Show source observation age against a supplied threshold',
-  '  ledger verify            Verify the local hash-chained event ledger',
+  '  ledger verify            Verify the local hash-chained event ledger (read-only)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
@@ -707,14 +707,24 @@ async function recordLocalEvent(
 
 async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+
+  // `ledger verify` é somente leitura (fatia local do GUB-017): valida as
+  // opções antes de ler, usa a assertiva somente leitura sem criar estado e
+  // não escreve evento nem ledger. `list`/`summary`/`freshness` mantêm a
+  // preparação de estado existente abaixo.
   if (operation === 'verify' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
+      throw new GubernError('ledger verify aceita somente --config.');
+    }
+    await assertStateInsideProjectReadOnly(project);
     const result = await verifyEventLedger(project.stateDirectory);
     io.stdout('Integridade OK: ' + result.event_count + ' evento(s) verificado(s).\n');
     io.stdout('Hash atual: ' + (result.head_hash ?? 'ledger vazio') + '\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
   if (operation === 'list' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => !['config', 'limit', 'workspace', 'event-type'].includes(key))) {
       throw new GubernError('ledger list aceita somente --config, --limit, --workspace e --event-type.');

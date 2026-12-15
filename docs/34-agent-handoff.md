@@ -2571,6 +2571,83 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   alcançável por `runner doctor`; nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 40 (leitura somente leitura em `ledger verify` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-verify-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-verify-readonly`, a partir de
+  `origin/main` `fa3524f` (merge da PR #64, Frente 39).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 39: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` em `idle` sem `claimed_paths` e nenhuma mensagem
+  `[ABERTA]` em `inbox-sprint.md` no início da frente; claim da Trilha A
+  registrado em `.Codex/coord/claim-sprint.md`; hot files ajustados no
+  fechamento após `git fetch origin && git rebase origin/main` e merge
+  sob `./.Codex/coord/with-merge-lock.sh`.
+- Entrega: `gubern ledger verify` em `src/cli.ts` (ramo `verify` de
+  `ledgerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`; leitura da
+  localização do estado com `assertStateInsideProjectReadOnly`, **sem
+  criar `.gubern`** em projeto vazio — `list`/`summary`/`freshness`
+  mantêm a preparação de estado existente; mensagens e saída inalteradas;
+  nenhum evento, registry ou ledger escrito) e `readLedgerContent` em
+  `src/event-ledger.ts` retorna `''` quando o diretório de estado ainda
+  não existe (`ENOENT` do `realpath`), sem criar estado — mesmo padrão
+  já usado para diretório `events/` ou arquivo do ledger ausentes; os
+  chamadores que escrevem preparam o estado antes (`appendLedgerEvent`
+  resolve o `realpath` do estado antes de ler) e não dependem desse
+  `ENOENT`; um ledger existente inválido continua falhando fechado na
+  verificação da cadeia. Testes novos em `test/event-ledger.test.ts`
+  (leitura/verificação sem estado: ledger vazio válido, nenhum diretório
+  criado) e em `test/cli.test.ts` (integração: projeto vazio sem criar
+  `.gubern` com saída de ledger vazio, opção estranha `--workspace` e
+  `--config` repetido falham fechados sem criar estado, estado existente
+  verificado com ledger e diretório inalterados; adulteração continua
+  detectada pelo teste pré-existente). Ponteiros em `docs/18`, `docs/11`
+  (GUB-017), `docs/25` (GUB-017), ajuda da CLI (`read-only`) e este
+  handoff (sintaxe inalterada). Nenhum contrato em `contracts/`, perfil,
+  cadeia de hash ou autoridade foi alterado.
+- Validação: baseline sobre `fa3524f` com `npm run check` verde (215
+  testes: 212 pass, 3 skips de probe registrados); pós-implementação com
+  `npm run check` verde (217 testes: 214 pass, 3 skips de probe
+  registrados, 0 fail), typecheck e build incluídos — a execução de
+  fechamento reobservou o flake B11 já registrado nas Frentes 22–39
+  (probe fechado sob carga paralela do mesmo UID), confirmado verde
+  isolado (`runtime-real-bridge.test.ts` 11/11 com o sandbox real) e na
+  reexecução completa (216 pass, 1 skip, 0 fail), sem alegação além da
+  evidência; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes ao fechar a frente. O `package-lock.json` do `npm install` local
+  não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `ledgerCommand`, `src/event-ledger.ts` `readLedgerContent`,
+  `test/cli.test.ts`, `test/event-ledger.test.ts`, `docs/18`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a verificação da cadeia (um ledger inválido continua falhando
+  fechado) e `ledger verify` deixa de criar o diretório de estado em
+  projeto vazio, alinhando-se a `runner doctor`/`runner profiles`
+  (`list`/`summary`/`freshness` preservam a preparação existente); um
+  `state_dir` que escape do projeto continua bloqueando a leitura pela
+  assertiva somente leitura. **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados):** fase 2 P1–P10 (só após aprovação exata,
+  exclusivamente no contêiner persistente `gubern-qual-front21` como UID
+  2000), Portão P8 (`automatic_retry` em perfil real), GUB-013, GUB-012,
+  GUB-008 e GUB-016. Impacto de segurança/autorização e multi-workspace:
+  nenhum novo acesso — a verificação lê somente a própria cadeia local já
+  verificável por `ledger verify`; nenhuma autoridade, grant, credencial,
+  rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 As Frentes 14/14–37 estão registradas acima. A Frente 23 demonstrou,
@@ -2625,16 +2702,19 @@ fatia local de GUB-004, e a Frente 38,
 leitura somente leitura sem criar estado em `runner profiles` como
 fatia local de GUB-017, e a Frente 39,
 leitura somente leitura sem criar estado em `runner doctor` como
+fatia local de GUB-017, e a Frente 40,
+leitura somente leitura sem criar estado em `ledger verify` como
 fatia local de GUB-017; a seguinte
-deve ser outra fatia local independente — p.ex. `gubern ledger verify`
-somente leitura sem criar estado (ramo `verify` de `ledgerCommand`
-antes de `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`
-e aceitando somente `--config`: a verificação é somente leitura sobre o
-ledger local, portanto `summary`/`freshness`/`list` mantêm a
+deve ser outra fatia local independente — p.ex. `gubern ledger summary`
+somente leitura sem criar estado (ramo `summary` de `ledgerCommand`
+antes de `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
+aceitando somente `--config` e `--workspace` com o workspace validado
+contra o registry configurado como hoje: o resumo é projeção somente
+leitura sobre o ledger local — `readEventLedger` sem estado já retorna
+vazio desde a Frente 40 —, portanto `freshness`/`list` mantêm a
 preparação/filtros existentes e projeto vazio não ganha `.gubern`
-somente para verificar a cadeia; conferir o comportamento de
-`verifyEventLedger` sem estado no mesmo padrão fail-closed das
-Frentes 24–39; **não** usar `connector list` como fatia segura, pois
+somente para resumir a cadeia, com a saída de ledger vazio inalterada;
+**não** usar `connector list` como fatia segura, pois
 GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) — após ler somente os arquivos-alvo dessa
 fatia), preservando todos os gates acima como pendentes no handoff.
 
