@@ -1224,6 +1224,74 @@ test('ledger freshness is read-only without creating state and fails closed on i
   assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
 });
 
+test('ledger list is read-only without creating state in an empty project', async (t) => {
+  const root = await setup(t);
+
+  type Listed = {
+    total_events: number;
+    filtered_events: number;
+    returned: number;
+    records: unknown[];
+  };
+  const parseListed = (stdout: string) => JSON.parse(stdout) as Listed;
+  const emptyListing = { total_events: 0, filtered_events: 0, returned: 0, records: [] };
+
+  // Sem estado, `ledger list` não cria .gubern somente para listar:
+  // saída de ledger vazio inalterada, com ou sem filtros.
+  for (const args of [
+    [],
+    ['--limit', '5'],
+    ['--workspace', 'firmvs'],
+    ['--event-type', 'task.plan.created'],
+    ['--workspace', 'firmvs', '--event-type', 'task.plan.created', '--limit', '1'],
+  ]) {
+    const listedRun = capture(root);
+    assert.equal(await runCli(['ledger', 'list', ...args], listedRun.io), 0);
+    assert.deepEqual(parseListed(listedRun.output().stdout), emptyListing);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha, limite inválido, workspace inválido/fora do registry,
+  // tipo inválido e opções repetidas falham fechados, sem criar estado.
+  for (const [args, pattern] of [
+    [['--limit', '0'], /--limit precisa ser um inteiro entre 1 e 200/],
+    [['--limit', '201'], /--limit precisa ser um inteiro entre 1 e 200/],
+    [['--status', 'draft'], /ledger list aceita somente --config, --limit, --workspace e --event-type/],
+    [['--workspace', 'Firmvs!'], /--workspace inválido para ledger list/],
+    [['--workspace', 'unknown'], /não consta no registry/],
+    [['--event-type', 'task'], /--event-type inválido para ledger list/],
+    [['--limit', '1', '--limit', '1'], /só pode ser informada uma vez/],
+    [['--workspace', 'firmvs', '--workspace', 'firmvs'], /só pode ser informada uma vez/],
+    [['--event-type', 'task.plan.created', '--event-type', 'task.plan.created'], /só pode ser informada uma vez/],
+    [['--config', 'a.yaml', '--config', 'b.yaml'], /só pode ser informada uma vez/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli(['ledger', 'list', ...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente: lista sem escrever o ledger nem criar artefato.
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope for ledger list read-only',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], plan.io), 0);
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const before = await readFile(ledgerPath, 'utf8');
+  const stateBefore = await readdir(join(root, '.gubern'));
+  const listedRun = capture(root);
+  assert.equal(await runCli(['ledger', 'list', '--workspace', 'firmvs'], listedRun.io), 0);
+  assert.equal(parseListed(listedRun.output().stdout).total_events, 1);
+  assert.equal(parseListed(listedRun.output().stdout).returned, 1);
+  const unknownWorkspace = capture(root);
+  assert.equal(await runCli(['ledger', 'list', '--workspace', 'unknown'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /não consta no registry/);
+  assert.equal(await readFile(ledgerPath, 'utf8'), before);
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+});
+
 test('ledger list filters by exact workspace and event type without writing events', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
