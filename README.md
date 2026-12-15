@@ -149,6 +149,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Real worker audit proof criteria — ADR-0032 design for the pending phase-2 proof](docs/42-real-worker-audit-proof.md)
 - [Real worker qualification attempt — Fronts 17/18 class-A records: not qualified (no green probe, no real local v2 worker installed); Front 19 implements the defined `gubern-agent-bridge` source (ADR-0033), still unqualified; Front 22 fixes the probe baseline to count tasks (ADR-0034), probe green by real code in the persistent container and installed bridge run behind the sandbox on the initial attempt, full behind-sandbox checklist still pending — not qualified](docs/43-real-worker-qualification.md)
 - [Authorization gateway — ADR-0035 design only: single fail-closed decision point, bound human confirmation, X1–X12 cross-denial matrix; no implementation, grants, vault, provider or external effect](docs/44-authorization-gateway-design.md)
+- [Phase-2 execution — P1–P10 matrix run with exact human approval only in the persistent `gubern-qual-front21` container: P1–P7/P10 PASS with independent counters, P9 not demonstrable (no real v1 worker exists), P8 preserved as a pending human gate; valid only for bridge 0.1.0 in this arrangement](docs/45-phase2-p1-p10-execution.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 

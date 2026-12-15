@@ -405,10 +405,21 @@ Este desenho **não**:
   perderam o PENDENTE com essa ressalva; a fase 2 continua frente
   própria **PENDENTE DE APROVAÇÃO HUMANA** e nenhuma alegação além
   do demonstrado muda.
-- **Fase 2 — execução da prova:** somente após desbloqueio e
-  requalificação com probe verde e worker auditado (desvio exato em
-  `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz
-  P1–P10 como exigência.
+- **Fase 2 — execução da prova (Trilha B, 2026-12-15):** executada com
+  aprovação humana exata, somente no contêiner persistente
+  `gubern-qual-front21` (UID 2000, restart limpo, build `fa3524f`).
+  Resultado (`docs/45`): **P1–P7 e P10 PASS** com contadores
+  independentes por arquivo; **P9 não demonstrável** (nenhum worker
+  real v1 existe; sem alegação — wire v1 segue coberto no host sobre o
+  fake); **P8 não executado**, preservado como portão humano. Ressalvas:
+  P4 usou fixture negativa rotulada atrás do sandbox real (o bridge
+  auditado não emite frames malformados de saída); a prova vale somente
+  para o bridge 0.1.0 `fdb11cb6…c5b` neste arranjo. Nenhuma promoção
+  do v2, nenhum `automatic_retry` em perfil real, nenhuma mudança de
+  código/contrato/autoridade. GUB-005 permanece parcial.
+- **Fase 2 — execução da prova (registro anterior à execução):** a
+  matriz P1–P10 era exigência, não registro (desvio exato em
+  `docs/43` seção 9 e em `docs/34-agent-handoff.md`).
 - **Portão P8 (automático em perfil real):** decisão própria do operador,
   com evidência da prova, nunca consequência automática do verde.
 - **Promoção do v2, GUB-008, GUB-013, GUB-016:** frentes separadas, cada

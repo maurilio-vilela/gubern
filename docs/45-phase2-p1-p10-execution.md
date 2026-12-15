@@ -1,0 +1,55 @@
+# 45 — Execução da fase 2 (matriz P1–P10) no contêiner persistente
+
+- **Estado:** Executada em 2026-12-15, na Trilha B supervisionada, com **aprovação humana explícita e exata do operador** para esta fase neste contêiner. Resultados por cenário abaixo; **Portão P8 não executado nem habilitado** — continua **PENDENTE DE APROVAÇÃO HUMANA** com a evidência desta matriz.
+- **Workstream:** worktree `.Codex/worktrees/human-gub005-phase2-proof`, branch `docs/human-gub005-phase2-p1-p10-proof`, a partir de `origin/main` `fa3524f` (merge da PR #64, Frente 39).
+- **Referências:** [42 — Critérios de auditoria e matriz P1–P10](42-real-worker-audit-proof.md) (§9), [43 — Qualificação](43-real-worker-qualification.md) (§§6, 14–15), ADR-0029/`docs/39`, ADR-0032, ADR-0034.
+
+## 1. Arranjo e pré-condições (P10/P7)
+
+Execução exclusiva no contêiner Docker local persistente nomeado `gubern-qual-front21` (imagem `node:22-bookworm-slim`, usuário dedicado `gubernqual` UID 2000, flags já aprovadas `systempaths`/`seccomp`/`apparmor=unconfined`; sem `--privileged`, sem `--pid=host`, sem pacote/init adicional). Nenhum acesso a `firmvs`, `dialogix-vps`, host produtivo ou `/usr` do host local. Restart limpo antes de medir (zumbis do PID 1 `sleep`, `docs/43` §13.2). Build vigente da `main` (`fa3524f`) copiado por `docker cp` para o contêiner; harness e fixtures somente dentro do contêiner, fora do repositório.
+
+| Pré-condição | Evidência |
+|---|---|
+| P10 — identidade do worker | SHA-256 `/usr/local/bin/gubern-agent-bridge` = `fdb11cb6144e221961fedef219bd77c90a24ebce391f901986cff70b48ab8c5b` e `--version` = `0.1.0`, conferidos **antes e depois** de todos os cenários (idênticos) |
+| P7 — probe verde pelo código real | `probeSandboxTools` importado: `available:true` (início e fim); `gubern runner doctor` exit 0 (início e fim), na fixture `fixture-probe` |
+| Método de evidência | Contadores independentes lidos **por arquivo** após cada passo (sessões em `runtime-sessions/`, linhas de `.gubern-worker/effects.ndjson`, fases do journal, linhas do ledger da fixture) — nunca a saída autodeclarada; cada cenário é um processo Node separado |
+
+Perfil fixture com o executável **instalado**, `args ["--protocol","gubern.runtime.v2"]`, `protocol_version: 2`, `process_limit: 64`. Todas as tentativas do adapter executaram o worker **atrás do sandbox real do contrato** (`bwrap`+`prlimit`, `--unshare-net`), sem injeção de host. O mecanismo de semente/interrupção é o mesmo da Frente 23 (`docs/43` §15, decisão 2): sessão `interrupted` produzida pelo adapter real (lock do ledger + `recover` com confirmação literal, **zero spawn** provado por contadores), semente da tentativa 1 pelo próprio bridge instalado diretamente — o comportamento sob prova atrás do sandbox é o **retry** pelo adapter real.
+
+## 2. Resultados por cenário (P1–P10)
+
+| ID | Cenário | Resultado e contadores independentes | Veredito |
+|---|---|---|---|
+| P1 | `interrupted` por `recover` humano + retry manual; efeito `completed` reconciliado não reexecutado | Semente `started→completed` (efeitos=1) → retry: eventos `reconciliation→result→session_end`, `succeeded`, attestation `contract worker`, `completed_count=1`; **efeitos=1 e journal inalterados** (mesma `effect_key` executada exatamente uma vez em toda a cadeia; `started` antes do efeito); sessões=2, ledger=5 | **PASS** |
+| P2 | `failed` reexecutado exatamente uma vez; segunda reexecução falha fechado | Semente `started→failed` (efeitos=0, diretório removido) → retry: `failed_count=1`, `succeeded`, attestation `contract worker`; **exatamente uma reexecução** sob a mesma chave: efeitos 0→1, journal `started→failed→started→completed`; nova tentativa de retry na ponta terminal **rejeitada** ("terminal conhecido (succeeded) e não é retryable") com contadores inalterados; sessões=2, ledger=5 | **PASS** |
+| P3 | `unknown` bloqueado sem confirmação; reconciliação sem novo efeito | Semente orgânica (kill após `started`, 1ª tentativa, efeitos=0) → retry sem `--confirm-unknown-effects yes` **rejeitado no portão** com contadores inalterados (sessões=1, efeitos=0) → com as duas confirmações: `unknown_count=1`/`completed_count=0`, `succeeded`; **efeitos=0 e journal inalterado** (só `started`); sessões=2, ledger=5 | **PASS** |
+| P4 | Frames inválidos fail-closed (6 vetores) | Todos terminaram em **`protocol_error`**, com **efeitos=0, journal ausente, nenhum plano/tarefa criado** e **sessão terminal não reutilizável** (retry na ponta rejeitado: "terminal conhecido (protocol_error)"): eco de escopo divergente (v4), chave duplicada no result (v4), chave malformada no tool (v4), reconciliação em tentativa inicial (v4), reconciliação tardia em retry (v4, sessões=2), campos v2 em sessão de protocolo v1 (schema_version 2, wire v1) | **PASS** (ressalva da fixture abaixo) |
+| P5 | Replay/restart/ledger | `p5a→p5b` (processos separados): replay de `run` com `replayed=true`, **mesma sessão**, contadores idênticos (sessões=1, efeitos=1, ledger=2, journal inalterado); `p5c→p5d` (processos separados): replay de `retry` sobre a tentativa existente com `replayed=true`, **mesma tentativa**, contadores idênticos (sessões=2, efeitos=1, ledger=5) — cadeia, journal e auditoria `runtime:v4:*` preservados entre processos; **divergência** na chave `runtime:v4:start:*` com payload alterado **rejeitada** ("Idempotency key já utilizada com conteúdo diferente.") e ledger inalterado | **PASS** |
+| P6 | Ciclo completo v4 e metadata-only | Sessão inicial v4 com `dispatch_id` e `effect_scope` (64 hex), eventos `tool→result→session_end`, attestation `none`; retry v4 com `attempt_id` (`aef448d8…e0`), `attempt_number=2`, `retry_of_session_id` = base, eventos `reconciliation→result→session_end`, resumo de reconciliação persistido e attestation `contract worker`; varredura dos 6 diretórios de estado (ledger + registros de sessão): **zero ocorrências** de texto de objetivo/argumento ou path de host (`/home/`, `gubernqual`, `worktrees/`) | **PASS** |
+| P7 | Worker real atrás do sandbox real do host-alvo | Pré-condição verde reconferida no início e no fim (import `available:true`; `runner doctor` exit 0); **todas** as tentativas do adapter acima executaram o bridge instalado atrás de `bwrap`+`prlimit` reais no contêiner | **PASS** |
+| P8 | Retry automático em perfil real | **NÃO EXECUTADO.** Portão próprio e explícito: o verde de P1–P7 não habilita nada; nenhum perfil real ganhou bloco `automatic_retry`, nenhum `runtime auto-retry`/supervisor foi executado sobre worker real | **PENDENTE DE APROVAÇÃO HUMANA** (decisão separada com esta evidência) |
+| P9 | Compatibilidade v1 | **Não demonstrável com worker real v1:** nenhum worker real v1 instalado existe (o bridge implementa v2). O wire v1 byte-idêntico permanece coberto no host sobre o fake (E11/E2); nesta execução, sessão de protocolo v1 **rejeitou campos v2** (P4, `v1-v2-fields`). Nenhuma garantia de efeitos para v1 — inalterada | **NÃO DEMONSTRÁVEL** (bloqueio exato registrado; sem alegação) |
+| P10 | Re-verificação da identidade na execução | Digest e versão conferidos no início e reconferidos ao final, **idênticos** ao registro da qualificação (`docs/43` §15); nenhuma mudança de worker/arranjo durante a prova | **PASS** |
+
+Síntese: **P1–P7 e P10 PASS com contadores independentes coerentes; P9 não demonstrável (nenhum worker real v1 existe) sem alegação; P8 preservado como portão humano.** Nenhum contador divergiu em nenhum passo; qualquer divergência teria sido registrada como falha do cenário.
+
+## 3. Ressalvas e limites honestos
+
+1. **P4 usa fixture negativa rotulada.** O bridge auditado nunca emite frames malformados de saída a partir de um request válido (limite já registrado na Frente 23, `docs/43` §15 decisão 2). Os 6 vetores de P4 exercitaram o **fail-closed do adapter real atrás do sandbox real** usando uma fixture `gubern-phase2-rogue` (Python stdlib, somente dentro do contêiner, instalada em `/usr/local/bin` por exigência do contrato de executáveis e **removida ao final** — `/usr/local/bin` ao final contém apenas os binários da imagem e o bridge, digest inalterado). A evidência é do comportamento do **control plane**, não de um worker real defeituoso; a cobertura do parser sobre o fake no host (E6) permanece complementar.
+2. **Escopo da prova:** os resultados valem **somente para o `gubern-agent-bridge` 0.1.0 (digest `fdb11cb6…c5b`) neste arranjo** (contêiner persistente nomeado, UID 2000, flags registradas). O journal é **cooperação** do worker, não prova isolada; a não-repetição é evidenciada pelos arquivos contados pelo harness. Nenhuma garantia para workers v1/arbitrários/outros hosts.
+3. **GUB-005 permanece parcial.** Esta execução não promove `gubern.runtime.v2` a obrigatório, não habilita `automatic_retry` em perfil real (P8), não implementa reconnect/resume (GUB-016), provider worker (GUB-008), gateway (GUB-013) ou vault (GUB-012) — todos seguem frentes separadas com aprovações próprias.
+4. **Operação do contêiner:** restart limpo antes de medir (zumbis do PID 1 `sleep`); nenhum restart entre cenários na mesma sequência e nenhum probe falhou nesta execução — sem converter isso em alegação de suporte além do arranjo. Flakes previamente registrados no host (B11/E12 sob carga paralela, `docs/43` §14.3) não se aplicam a esta sequência no contêiner.
+5. **Nenhum segredo** foi lido ou delegado; nenhum `.gubern` real do host foi tocado; efeitos somente em fixtures dentro do contêiner. O contêiner **não foi destruído** (mantido UP, instalação do bridge reconferida ao final; fixture rogue removida).
+
+## 4. Critérios de aceite (da definição da fase 2 no handoff)
+
+1. **Aprovação humana exata registrada:** cumprido — operador aprovou expressamente a execução da fase 2 P1–P10 neste contêiner nesta sessão (2026-12-15).
+2. **Pré-condições P10/P7 reconferidas:** cumprido — §1 (início e fim).
+3. **P1–P10 com contadores coerentes ou bloqueio exato sem alegações:** cumprido — §2 (P9 com bloqueio exato registrado).
+4. **Nenhum artefato fora do contêiner e nenhum gate humano promovido:** cumprido — harness/fixtures só no contêiner; P8, GUB-008/012/013/016 e promoção do v2 intocados.
+5. **Gates no worktree dedicado:** `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes (resultados no registro do handoff), sem `package-lock.json` versionado. Nenhum arquivo de `src/`, `test/`, `contracts/` ou `config/` foi alterado — nenhum gap de código foi demonstrado, portanto nenhuma ADR de código foi necessária.
+
+## 5. Próxima frente
+
+- **Portão P8 (decisão humana própria):** com esta evidência, o operador pode decidir, em frente separada e com aprovação exata, se habilita `automatic_retry` em perfil real neste mesmo arranjo — incluindo a execução dos cenários automáticos correspondentes (orçamento/backoff/portão `unknown` sobre worker real) antes de qualquer alegação. Esta execução **não** o habilita.
+- **Frentes preservadas:** GUB-008 (definição prévia obrigatória para classe B), GUB-012, GUB-013 (implementação do desenho de `docs/44`), GUB-016 e promoção do v2 — cada uma com definição e aprovação próprias.
