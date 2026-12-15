@@ -364,10 +364,6 @@ test('runtime list filters by workspace read-only and fails closed on invalid fi
   const badStatus = capture(root, env);
   assert.equal(await runCli(['runtime', 'list', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para runtime list/);
-  // Os demais históricos seguem sem --workspace nesta fatia.
-  const reviewHistoryWithWorkspace = capture(root, env);
-  assert.equal(await runCli(['review', 'history', '--workspace', 'firmvs'], reviewHistoryWithWorkspace.io), 1);
-  assert.match(reviewHistoryWithWorkspace.output().stderr, /review history aceita somente --config, --task, --status e --limit/);
 });
 
 test('runner runs filters by workspace read-only and fails closed on invalid filters', async (t) => {
@@ -584,6 +580,117 @@ test('gate checks filters by workspace read-only and fails closed on invalid fil
   const badStatus = capture(root, env);
   assert.equal(await runCli(['gate', 'checks', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para gate checks/);
+});
+
+test('review history filters by workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };
+  const emptyMessage = 'Nenhuma revisão registrada.\n';
+
+  // Estado vazio filtrado e sem filtro são somente leitura e não criam .gubern.
+  for (const args of [['review', 'history'], ['review', 'history', '--workspace', 'firmvs']]) {
+    const empty = capture(root, env);
+    assert.equal(await runCli(args, empty.io), 0, empty.output().stderr);
+    assert.equal(empty.output().stdout, emptyMessage);
+    await assert.rejects(stat(join(root, '.gubern')));
+  }
+
+  // Registra dialogix/mundo no registry (o setup padrão só traz firmvs) para
+  // o filtro por workspace, o sem casamento e o workspace não configurado.
+  const registryWithOthers = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'mundo', display_name: 'Mundo', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_MUNDO',
+        default_branch: 'main', context_sources: [], policy: 'mundo-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithOthers);
+
+  const state = join(root, '.gubern');
+  const reviewsDir = join(state, 'reviews');
+  await mkdir(reviewsDir, { recursive: true, mode: 0o700 });
+  const taskA = 'task_11111111-1111-4111-8111-111111111111';
+  const taskB = 'task_22222222-2222-4222-8222-222222222222';
+  const reviewA = '61111111-1111-4111-8111-111111111111';
+  const reviewB = '62222222-2222-4222-8222-222222222222';
+  const reviewC = '63333333-3333-4333-8333-333333333333';
+  const put = async (id: string, task: string, workspace: string, status: 'running' | 'completed', started: string) =>
+    writeFile(join(reviewsDir, id + '.json'), JSON.stringify({
+      schema_version: 1, protocol: 'gubern.review.v1', review_id: id, task_id: task, workspace_id: workspace,
+      report_id: '71111111-1111-4111-8111-111111111111', reviewer_id: 'reviewer', profile_id: 'worker',
+      command_sha256: 'c'.repeat(64), status, runner_status: status === 'running' ? 'not_started' : 'completed',
+      exit_code: status === 'running' ? null : 0, duration_ms: status === 'running' ? 0 : 1,
+      started_at: started, ...(status === 'completed' ? { finished_at: started } : {}), findings: [],
+    }), { mode: 0o600 });
+  // Datas distintas: a ordenação decrescente põe dialogix primeiro, então o
+  // teste de --limit prova que o limite é aplicado depois do filtro.
+  await put(reviewA, taskA, 'firmvs', 'running', '2026-12-12T12:00:00.000Z');
+  await put(reviewB, taskB, 'dialogix', 'completed', '2026-12-14T12:00:00.000Z');
+  await put(reviewC, taskB, 'firmvs', 'completed', '2026-12-13T12:00:00.000Z');
+
+  const listOutput = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return run.output().stdout;
+  };
+  const all = await listOutput(['review', 'history']);
+  assert.match(all, new RegExp(reviewA));
+  assert.match(all, new RegExp(reviewB));
+  assert.match(all, new RegExp(reviewC));
+  const byWorkspace = await listOutput(['review', 'history', '--workspace', 'firmvs']);
+  assert.match(byWorkspace, new RegExp(reviewA));
+  assert.match(byWorkspace, new RegExp(reviewC));
+  assert.doesNotMatch(byWorkspace, new RegExp(reviewB));
+  const dialogix = await listOutput(['review', 'history', '--workspace', 'dialogix']);
+  assert.match(dialogix, new RegExp(reviewB));
+  assert.doesNotMatch(dialogix, new RegExp(reviewA));
+  const combinedStatus = await listOutput(['review', 'history', '--workspace', 'firmvs', '--status', 'completed']);
+  assert.match(combinedStatus, new RegExp(reviewC));
+  assert.doesNotMatch(combinedStatus, new RegExp(reviewA));
+  assert.doesNotMatch(combinedStatus, new RegExp(reviewB));
+  const combinedTask = await listOutput(['review', 'history', '--workspace', 'firmvs', '--task', taskA]);
+  assert.match(combinedTask, new RegExp(reviewA));
+  assert.doesNotMatch(combinedTask, new RegExp(reviewC));
+  const limited = await listOutput(['review', 'history', '--workspace', 'firmvs', '--limit', '1']);
+  assert.match(limited, new RegExp(reviewC));
+  assert.doesNotMatch(limited, new RegExp(reviewB));
+  assert.match(limited, /Exibindo 1 de 2 revisões correspondentes/);
+  assert.equal(await listOutput(['review', 'history', '--workspace', 'mundo']), 'Nenhuma revisão corresponde ao filtro.\n');
+
+  // A filtragem não escreve nem remove registros persistidos.
+  const before = await readFile(join(reviewsDir, reviewB + '.json'), 'utf8');
+  await listOutput(['review', 'history', '--workspace', 'firmvs']);
+  assert.equal(await readFile(join(reviewsDir, reviewB + '.json'), 'utf8'), before);
+  assert.equal((await readdir(reviewsDir)).length, 3);
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['review', 'history', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para review history/);
+  const unknownFilterWorkspace = capture(root, env);
+  assert.equal(await runCli(['review', 'history', '--workspace', 'unconfigured'], unknownFilterWorkspace.io), 1);
+  assert.match(unknownFilterWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['review', 'history', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['review', 'history', '--risk', 'low'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /review history aceita somente --config, --task, --status, --limit e --workspace/);
+  const badStatus = capture(root, env);
+  assert.equal(await runCli(['review', 'history', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
+  assert.match(badStatus.output().stderr, /--status inválido para review history/);
 });
 
 test('doctor and workspace list report local readiness without exposing the path', async (t) => {
