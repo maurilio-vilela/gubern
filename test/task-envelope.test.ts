@@ -7,6 +7,7 @@ import {
   TASK_ENVELOPE_REQUIRED_KEYS,
   TASK_ENVELOPE_STATUSES,
   buildTaskPlanDag,
+  filterTaskPlans,
   validateTaskEnvelope,
   type TaskPlan,
 } from '../src/task-scheduler.js';
@@ -197,6 +198,32 @@ test('plan DAG projection is empty on no plans and fails closed on invalid graph
   ]), /Ciclo detectado/);
   assert.throws(() => buildTaskPlanDag([dagPlan({ task_id: a.task_id, dependencies: [b.task_id, b.task_id] }), b]), /dependências duplicadas/);
   assert.throws(() => buildTaskPlanDag([dagPlan({ task_id: 'not-a-task-id' })]), /Task ID inválido/);
+});
+
+test('plan list filter selects by exact status and workspace preserving order, failing closed on invalid values', () => {
+  const draftFirmvs = dagPlan({ task_id: 'task_11111111-1111-4111-8111-111111111111', status: 'draft', created_at: '2026-12-15T00:00:00.000Z' });
+  const readyFirmvs = dagPlan({ task_id: 'task_22222222-2222-4222-8222-222222222222', status: 'ready', created_at: '2026-12-15T01:00:00.000Z' });
+  const draftOther = dagPlan({
+    task_id: 'task_33333333-3333-4333-8333-333333333333', status: 'draft', workspace_id: 'dialogix',
+    created_at: '2026-12-15T02:00:00.000Z',
+  });
+  const plans = [draftFirmvs, readyFirmvs, draftOther];
+  assert.deepEqual(filterTaskPlans(plans), [...plans]);
+  assert.deepEqual(filterTaskPlans(plans, {}).map((plan) => plan.task_id),
+    [draftFirmvs.task_id, readyFirmvs.task_id, draftOther.task_id]);
+  assert.deepEqual(filterTaskPlans(plans, { status: 'draft' }).map((plan) => plan.task_id),
+    [draftFirmvs.task_id, draftOther.task_id]);
+  assert.deepEqual(filterTaskPlans(plans, { workspace_id: 'dialogix' }).map((plan) => plan.task_id),
+    [draftOther.task_id]);
+  assert.deepEqual(filterTaskPlans(plans, { status: 'draft', workspace_id: 'firmvs' }).map((plan) => plan.task_id),
+    [draftFirmvs.task_id]);
+  assert.deepEqual(filterTaskPlans(plans, { status: 'queued' }), []);
+  assert.throws(() => filterTaskPlans(plans, { status: 'approved' as TaskPlan['status'] }), /Filtro de status inválido/);
+  assert.throws(() => filterTaskPlans(plans, { workspace_id: 'Firmvs' }), /Filtro de workspace inválido/);
+  assert.throws(() => filterTaskPlans(plans, { workspace_id: '-firmvs' }), /Filtro de workspace inválido/);
+  // A entrada não é alterada nem reordenada pela projeção.
+  assert.deepEqual(plans.map((plan) => plan.task_id),
+    [draftFirmvs.task_id, readyFirmvs.task_id, draftOther.task_id]);
 });
 
 test('validator enforces timestamps and the strict ADR-0025 transition metadata', async () => {
