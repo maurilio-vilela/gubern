@@ -75,7 +75,7 @@ const HELP = [
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
   '  task list                List persisted tasks and lifecycle states, optionally filtered by --status/--workspace (read-only)',
-  '  task show <task>         Show one task and its dependencies',
+  '  task show <task>         Show one task and its dependencies (read-only)',
   '  task ready <task>        Mark a reviewed draft as ready',
   '  task queue <task>        Put a ready task in the dependency-aware queue',
   '  task cancel <task>       Cancel a draft, ready or queued task',
@@ -2451,10 +2451,21 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
-
-  if (operation === 'show' && args.positionals.length === 2) {
-    const plan = await getTaskPlan(project.stateDirectory, args.positionals[1]!);
+  // `task show` é somente leitura (fatia local do GUB-004): valida opção e
+  // Task ID antes de ler, usa a assertiva somente leitura sem criar estado e
+  // falha fechado (sem artefato) quando estado/plano não existem. As
+  // transições mantêm a preparação de estado existente.
+  if (operation === 'show') {
+    if (args.positionals.length !== 2) {
+      throw new GubernError('Uso inválido. Execute gubern task list, show <task-id>, ready <task-id>, queue <task-id>, cancel <task-id> ou scheduler.');
+    }
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
+      throw new GubernError('task show aceita somente --config.');
+    }
+    const taskId = args.positionals[1]!;
+    if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
+    await assertStateInsideProjectReadOnly(project);
+    const plan = await getTaskPlan(project.stateDirectory, taskId);
     io.stdout(JSON.stringify({
       task_id: plan.task_id,
       workspace_id: plan.workspace_id,
@@ -2467,6 +2478,8 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     }, null, 2) + '\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
 
   if (['ready', 'queue', 'cancel'].includes(operation ?? '') && args.positionals.length === 2) {
     const taskId = args.positionals[1]!;

@@ -3119,6 +3119,93 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   `review show`; nenhuma autoridade, grant, credencial, rede, provider ou
   escrita fora do worktree da frente.
 
+### Registro da Frente 46 (leitura somente leitura em `task show` sem criar estado — fatia local do GUB-004)
+
+- Branch: `feat/gub-004-task-show-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-show-readonly`, a partir de
+  `origin/main` `f9ffb17` (merge da PR #72, Frente 45).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 45: fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova. Coordenação com a Trilha B: `claim-human.md`
+  ativo (Portão P8) com os `claimed_paths` acima — nenhum tocado; nenhuma
+  mensagem `[ABERTA]` em `inbox-sprint.md` no início da frente; hot files
+  ajustados no fechamento após `git fetch origin` e merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern task show <task-id>` em `src/cli.ts` (ramo `show` de
+  `manageTasks` somente leitura, movido para antes de
+  `ensureStateInsideProject`, que passou a ser chamado apenas para as
+  transições `ready`/`queue`/`cancel` e demais usos inválidos restantes):
+  aceita somente `--config`, no máximo uma vez (via `loadProject`/`option`);
+  Task ID validado com `TASK_ID_PATTERN` antes de qualquer leitura e antes
+  da assertiva de estado; leitura da localização do estado com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em projeto
+  vazio — estado ausente, diretório `plans/` ausente ou plano ausente
+  falham fechado com a mensagem já limpa `Plano não encontrado: <id>.` de
+  `readPlanFile`/`getTaskPlan` (que não cria diretório com `create=false`),
+  sem criar artefato; uso inválido de `show` (aridade diferente de 2) falha
+  fechado com o `Uso inválido` existente antes da preparação de estado; um
+  plano existente inválido continua falhando fechado na validação do
+  envelope; saída inalterada (projeção JSON de
+  `task_id`/`workspace_id`/`status`/`dependencies`/`created_at`/
+  `updated_at`/`risk_level`/`acceptance_count`); transições mantêm a
+  preparação de estado existente; ajuda da CLI marcada `(read-only)`. Sem
+  mudança em `src/task-scheduler.ts`: `getTaskPlan` já não cria estado e já
+  produz a mensagem limpa de ausência. Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` com plano ausente falhando
+  fechado, ID inválido/opção estranha/opções repetidas/uso inválido falham
+  fechados sem criar estado, estado sem `plans/` falha fechado sem criá-lo,
+  estado existente exibe a projeção do plano criado pelo fluxo normal de
+  `plan` sem escrever artefato nem transicionar e plano ausente no mesmo
+  estado falha fechado; transições seguem cobertas pelos testes
+  pré-existentes). Ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25`
+  (GUB-004), `README.md`, ajuda da CLI e este handoff (sintaxe inalterada).
+  Nenhum contrato em `contracts/`, perfil, validação do envelope ou
+  autoridade foi alterado.
+- Validação: baseline sobre `f9ffb17` com `npm run check` observando o
+  flake já registrado do supervisor S12 (`created` vs `failed-closed` sob
+  carga paralela do mesmo UID, Frentes 22–45), confirmado verde isolado
+  (`runtime-backoff-supervisor.test.ts` 14/14); teste focado `task show`
+  verde (1/1); pós-implementação com `npm run check` verde (223 testes:
+  220 pass, 3 skips de probe registrados, 0 fail), typecheck e build
+  incluídos — variação de skips de probe já registrada nas Frentes 22–45
+  sob carga paralela do mesmo UID, sem alegação além da evidência;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `manageTasks`, `src/task-scheduler.ts` `getTaskPlan`/`readPlanFile`,
+  `test/cli.test.ts`, `docs/20`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi lido
+  ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime seguem pendentes; esta
+  fatia não altera a validação do envelope nem a leitura do `plan show`
+  (que já era somente leitura) e `task show` deixa de criar o diretório de
+  estado em projeto vazio, alinhando-se aos demais ramos `show`/`list`
+  somente leitura (as transições preservam a preparação existente); um
+  `state_dir` que escape do projeto continua bloqueando a leitura pela
+  assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** Portão P8 (`automatic_retry` em perfil real — executado
+  pela Trilha B em frente própria supervisionada com aprovação exata, fora
+  desta frente), GUB-013 (implementação), GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso —
+  a exibição lê somente o próprio plano local já exibível por `task show`;
+  nenhuma autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (matriz P1–P10) foi **executada** na Trilha B com aprovação
@@ -3136,19 +3223,21 @@ promoção do `gubern.runtime.v2` a obrigatório também permanecem
 **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria. Se a
 aprovação exata do P8 não estiver concedida, a iteração seguinte não
 fica ociosa: executa, conforme as regras de sprint, **uma** frente 100%
-local, independente e segura do backlog (Frentes 24–45 já entregaram as
+local, independente e segura do backlog (Frentes 24–46 já entregaram as
 fatias de GUB-004/006/009/010/011/017 registradas acima; a seguinte deve
-ser outra fatia local independente — p.ex. `gubern task show <task-id>`
-somente leitura sem criar estado, ramo `show` de `taskCommand` antes de
-`ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
-aceitando somente `--config` (no máximo uma vez) e o Task ID validado
-antes de qualquer leitura; projeto vazio não ganha `.gubern` somente para
-mostrar uma tarefa e estado ausente ou tarefa ausente falha fechado sem
-criar artefato, preservando a mensagem já limpa `Plano não encontrado:
-<id>.` de `readPlanFile`/`getTaskPlan`; as transições `ready`/`queue`/
-`cancel` mantêm a preparação de estado existente; **não** usar
-`connector list` como fatia segura, pois GUB-012 permanece PENDENTE DE
-APROVAÇÃO HUMANA),
+ser outra fatia local independente — p.ex. `gubern runtime status
+<session-id>` somente leitura sem criar estado, ramo `status` de
+`runtimeCommand` antes de `ensureStateInsideProject`, com
+`assertStateInsideProjectReadOnly`, aceitando somente `--config` (no
+máximo uma vez) e o Session ID validado antes de qualquer leitura
+(padrão `SESSION_ID_PATTERN` de `src/runtime-session.ts`, UUID
+`[1-5]`); projeto vazio não ganha `.gubern` somente para mostrar uma
+sessão e estado ausente ou sessão ausente falha fechado sem criar
+artefato, preservando a mensagem já limpa `Runtime Session não
+encontrada: <id>.` de `readRuntimeSessionRecord`; `run`/`recover`/
+`retry`/`auto-retry`/`supervisor` mantêm a preparação de estado
+existente; **não** usar `connector list` como fatia segura, pois
+GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA),
 preservando todos os gates acima como pendentes no handoff.
 
 - **Objetivo (Portão P8, gated):** somente após aprovação humana exata

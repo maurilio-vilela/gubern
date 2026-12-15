@@ -1809,6 +1809,73 @@ test('review show is read-only without creating state and fails closed on invali
   assert.deepEqual(await readdir(join(root, '.gubern', 'reviews')), [reviewId + '.json']);
 });
 
+test('task show is read-only without creating state and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const taskId = 'task_11111111-1111-4111-8111-111111111111';
+
+  // Sem estado, `task show` não cria .gubern somente para mostrar uma tarefa:
+  // plano ausente falha fechado com a mensagem já limpa, sem artefato criado.
+  const empty = capture(root, env);
+  assert.equal(await runCli(['task', 'show', taskId], empty.io), 1);
+  assert.match(empty.output().stderr, /Plano não encontrado: task_11111111-1111-4111-8111-111111111111/);
+  assert.equal(empty.output().stdout, '');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // ID inválido, opção estranha, opções repetidas e uso inválido falham
+  // fechados antes de qualquer leitura, sem criar estado.
+  for (const [args, pattern] of [
+    [['task', 'show', 'not-a-task-id'], /Task ID inválido/],
+    [['task', 'show', taskId, '--workspace', 'firmvs'], /task show aceita somente --config/],
+    [['task', 'show', taskId, '--limit', '1'], /task show aceita somente --config/],
+    [['task', 'show', taskId, '--status', 'draft'], /task show aceita somente --config/],
+    [['task', 'show', taskId, '--config', 'a.yaml', '--config', 'b.yaml'], /só pode ser informada uma vez/],
+    [['task', 'show'], /Uso inválido/],
+    [['task', 'show', taskId, 'extra'], /Uso inválido/],
+  ] as const) {
+    const rejected = capture(root, env);
+    assert.equal(await runCli([...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente sem diretório de planos: falha fechado sem criá-lo.
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  const noPlans = capture(root, env);
+  assert.equal(await runCli(['task', 'show', taskId], noPlans.io), 1);
+  assert.match(noPlans.output().stderr, /Plano não encontrado/);
+  await assert.rejects(stat(join(root, '.gubern', 'plans')));
+
+  // Estado existente com plano persistido (criado pelo fluxo normal de plan):
+  // exibe a projeção conhecida sem escrever artefato nem transicionar; plano
+  // ausente no mesmo estado falha fechado com a mesma mensagem limpa.
+  const create = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Show read-only task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Shown without writing',
+  ], create.io), 0, create.output().stderr);
+  const createdId = create.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(createdId);
+  const persisted = JSON.parse(await readFile(join(root, '.gubern', 'plans', createdId + '.json'), 'utf8')) as Record<string, unknown>;
+  const plansBefore = await readdir(join(root, '.gubern', 'plans'));
+  const shown = capture(root, env);
+  assert.equal(await runCli(['task', 'show', createdId], shown.io), 0, shown.output().stderr);
+  assert.deepEqual(JSON.parse(shown.output().stdout), {
+    task_id: createdId,
+    workspace_id: 'firmvs',
+    status: 'draft',
+    dependencies: [],
+    created_at: persisted.created_at,
+    updated_at: null,
+    risk_level: 'L1',
+    acceptance_count: 1,
+  });
+  const missing = capture(root, env);
+  assert.equal(await runCli(['task', 'show', taskId], missing.io), 1);
+  assert.match(missing.output().stderr, /Plano não encontrado/);
+  assert.deepEqual(JSON.parse(await readFile(join(root, '.gubern', 'plans', createdId + '.json'), 'utf8')), persisted);
+  assert.deepEqual(await readdir(join(root, '.gubern', 'plans')), plansBefore);
+});
+
 test('report blocks worktrees containing sensitive files and releases its task lock', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
