@@ -3,10 +3,16 @@
 ## Comandos
 
 ```bash
-gubern skill list
+gubern skill list [--workspace <id>]
 gubern skill validate
 gubern skill verify <workspace> <name>
 ```
+
+`skill list --workspace <id>` é somente leitura: filtra por workspace exato
+validado no registry configurado, sem criar `.gubern` em projeto vazio, sem
+escrever o registry e sem registrar eventos de verificação; uma skill com
+workspace não configurado continua falhando fechado antes do filtro, e um
+estado existente sem `skills.yaml` continua falhando fechado.
 
 `gubern init` cria `.gubern/skills.yaml` vazio com permissão `0600`. A configuração é local
 e separada por instalação. Cada entrada identifica a skill e workspace, versão ou commit,

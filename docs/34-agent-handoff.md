@@ -1827,9 +1827,92 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   configurado; nenhuma autoridade, grant, credencial, rede, provider ou
   escrita fora do worktree da frente.
 
+### Registro da Frente 31 (filtro somente leitura em `skill list` — fatia local do GUB-011)
+
+- Branch: `feat/gub-011-skill-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-011-skill-list-filter`, a partir de
+  `origin/main` `6875418` (merge da PR #54, Frente 30).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 30: fatia 100% local e
+  independente do GUB-011 (skill registry), sem escrita/transição/
+  dispatch, sem rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterSkillEntries` em `src/skill-registry.ts` (projeção
+  pura sobre as skills já validadas por `loadSkillRegistry`: filtro
+  exato por `workspace_id`, ordem preservada, falha fechada em workspace
+  fora do contrato) e `loadSkillRegistry` retorna `[]` quando o
+  diretório de estado ainda não existe (`ENOENT` do `realpath`), sem
+  criar estado — o caminho de `skill validate`/`verify` prepara o
+  estado antes e não depende desse `ENOENT`; um estado existente sem
+  `skills.yaml` continua falhando fechado com o erro de registry não
+  encontrado. `gubern skill list [--workspace <id>]` em `src/cli.ts`
+  (ramo `list` de `skillCommand` somente leitura: aceita somente
+  `--config` e `--workspace`, cada um no máximo uma vez; workspace
+  validado sintaticamente e contra o registry configurado, mesmo
+  precedente de `review list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `validate`/`verify` mantêm a preparação de estado existente; a
+  recusa pré-existente de skill com workspace não configurado é
+  preservada e avaliada sobre todas as skills antes do filtro;
+  mensagens distintas para estado vazio (`Nenhuma skill registrada.
+  …`, preservada) e filtro sem casamento (`Nenhuma skill corresponde
+  ao filtro.`); nenhum registry ou ledger de verificação escrito).
+  Testes novos em `test/skill-registry.test.ts` (projeção pura:
+  nenhum/workspace/sem casamento/vazio, inválidos fail-closed; leitura
+  vazia sem estado) e em `test/cli.test.ts` (integração: vazio filtrado
+  e sem filtro read-only sem criar `.gubern`, estado sem `skills.yaml`
+  fail-closed, sem filtro, por workspace, sem casamento, registry
+  persistido inalterado e nenhum ledger criado, workspace
+  inválido/fora do registry, opção repetida e desconhecida falham
+  fechados, `skill validate --workspace` continua recusado, skill com
+  workspace não configurado falha fechado antes do filtro). Ponteiros
+  em `docs/27`, `docs/11` (GUB-011), `docs/25` (GUB-011), `README.md` e
+  ajuda da CLI. Nenhum contrato em `contracts/`, perfil, scheduler ou
+  autoridade foi alterado; `skill validate`/`verify` permanecem como
+  estavam.
+- Validação: baseline sobre `6875418` com `npm run check` verde (202
+  testes: 202 pass, 0 skipped); pós-implementação com `npm run check`
+  verde em reexecução (205 testes: 203 pass, 2 skips de probe
+  registrados, 0 fail), typecheck e build incluídos — a primeira
+  execução completa pós-implementação observou o flake do supervisor
+  `created` vs `failed-closed` já registrado nas Frentes 22–30,
+  confirmado verde isolado 14/14 com o sandbox real; testes focados
+  `skill-registry` + `cli` verdes (60/60); `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/skill-registry.ts`, `src/cli.ts`
+  `skillCommand`, `test/skill-registry.test.ts`, `test/cli.test.ts`,
+  `docs/27`, `docs/11`, `docs/25`); agente principal implementou
+  sequencialmente e executou os gates. Nenhum segredo foi lido ou
+  delegado.
+- Limites e riscos residuais: GUB-011 permanece implementado localmente
+  como metadata registry; proveniência assinada, revisão semântica e
+  instalação continuam pendentes; esta fatia não altera a verificação
+  de checksum nem a validação do registry (um registry inválido
+  continua bloqueando a leitura antes do filtro) e `skill list` deixa
+  de criar o diretório de estado em projeto vazio, alinhando-se a
+  `review list`/`gate list` (`validate`/`verify` preservam a
+  preparação existente). **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados):** fase 2 P1–P10 (só após aprovação
+  exata, exclusivamente no contêiner persistente `gubern-qual-front21`
+  como UID 2000), Portão P8 (`automatic_retry` em perfil real), GUB-013,
+  GUB-012, GUB-008 e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum novo acesso — o filtro lê somente o próprio
+  registry local já legível por `skill list` sem filtro, com workspace
+  exigido no registry configurado e skills de outros workspaces
+  excluídas do resultado filtrado; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–30 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–31 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -1861,15 +1944,20 @@ fatia local de GUB-006, e a Frente 29, filtro somente leitura em
 `gate list --workspace <id>` reusando `filterQualityGates` como fatia
 local de GUB-009, e a Frente 30, filtro somente leitura em
 `review list --workspace <id>` reusando `filterReviewerProfiles` como
-fatia local de GUB-010; a seguinte deve ser outra fatia local
-independente — p.ex. filtro somente leitura em `skill list --workspace
-<id>` (projeção pura em `src/skill-registry.ts` sobre as skills já
-validadas por `loadSkillRegistry`, workspace validado no registry,
-sem escrita/transição/dispatch nem criação de estado — verificar antes
-o comportamento de `loadSkillRegistry`/`skillCommand` sem estado criado
-e a validação existente de workspace de todas as skills, no mesmo padrão
-das Frentes 28–30) — após ler somente os arquivos-alvo dessa fatia),
-preservando todos os gates acima como pendentes no handoff.
+fatia local de GUB-010, e a Frente 31, filtro somente leitura em
+`skill list --workspace <id>` reusando `filterSkillEntries` como
+fatia local de GUB-011; a seguinte deve ser outra fatia local
+independente — p.ex. filtro somente leitura em `runtime list --workspace
+<id>` (estender os filtros de histórico já existentes
+`--task`/`--status`/`--limit` com workspace exato validado no registry
+configurado, sem dispatch/transição/provider nem leitura
+cross-workspace além do próprio estado local — verificar antes o
+comportamento de `parseHistoryFilters`/`selectHistory` e de
+`listRuntimeSessionRecords` sem estado criado, no mesmo padrão
+fail-closed das Frentes 24–31; **não** usar `connector list` como
+fatia segura, pois GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) —
+após ler somente os arquivos-alvo dessa fatia), preservando todos os
+gates acima como pendentes no handoff.
 
 - **Objetivo (fase 2, gated):** executar a matriz P1–P10 de
   `docs/42` §9 somente dentro do contêiner persistente nomeado

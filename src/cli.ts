@@ -9,7 +9,7 @@ import { createGateCheckId, filterQualityGates, listGateCheckRecords, loadQualit
 import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, readExecutionReport, saveExecutionReport } from './execution-report.js';
 import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, listReviewRecords, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
 import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.js';
-import { loadSkillRegistry } from './skill-registry.js';
+import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
@@ -93,7 +93,7 @@ const HELP = [
   '  review run <task>        Run a read-only reviewer for a specific report',
   '  review show <review-id>  Show a stored review and findings',
   '  review history           List recent review metadata',
-  '  skill list               List approved and proposed workspace skill metadata',
+  '  skill list               List approved and proposed workspace skill metadata, optionally filtered by --workspace (read-only)',
   '  skill validate           Validate the private local skill registry',
   '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
   '  connector list          List proposed workspace-scoped connector definitions',
@@ -1445,8 +1445,49 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 
 async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+
+  // `skill list` é somente leitura (fatia local do GUB-011): valida as
+  // opções e o workspace antes de ler, usa a assertiva somente leitura sem
+  // criar estado e aplica `filterSkillEntries` sobre as skills já
+  // validadas por `loadSkillRegistry`, preservando a recusa de skill com
+  // workspace não configurado. `validate`/`verify` mantêm a preparação de
+  // estado existente abaixo.
+  if (operation === 'list' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
+      throw new GubernError('skill list aceita somente --config e --workspace.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para skill list.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    const workspaceIds = new Set((await loadWorkspaces(project)).map((workspace) => workspace.id));
+    if (workspaceId !== undefined && !workspaceIds.has(workspaceId)) {
+      throw new GubernError('Workspace não consta no registry configurado.');
+    }
+    const allSkills = await loadSkillRegistry(project.stateDirectory);
+    const unknownWorkspace = allSkills.find((skill) => !workspaceIds.has(skill.workspace_id));
+    if (unknownWorkspace) throw new GubernError('Skill ' + unknownWorkspace.name + ' referencia workspace não configurado: ' + unknownWorkspace.workspace_id + '.');
+    const skills = filterSkillEntries(allSkills, {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+    });
+    if (skills.length === 0) {
+      io.stdout(workspaceId !== undefined && allSkills.length > 0
+        ? 'Nenhuma skill corresponde ao filtro.\n'
+        : 'Nenhuma skill registrada. Configure .gubern/skills.yaml após revisar origem, pin, checksum e licença.\n');
+      return;
+    }
+    io.stdout('SKILL                  WORKSPACE       STATUS      RISK     SCRIPTS\n');
+    for (const skill of skills) {
+      io.stdout(skill.name.padEnd(23) + ' ' + skill.workspace_id.padEnd(15) + ' '
+        + skill.status.padEnd(11) + ' ' + skill.risk.padEnd(8) + (skill.scripts ? 'yes' : 'no') + '\n');
+    }
+    io.stdout('Listagem exibe metadados; não instala, carrega ou executa skills.\n');
+    return;
+  }
+
+  await ensureStateInsideProject(project);
   const verifying = operation === 'verify';
   if ((!['list', 'validate'].includes(operation ?? '') && !verifying)
     || args.positionals.length !== (verifying ? 3 : 1)
