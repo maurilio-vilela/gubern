@@ -1,4 +1,4 @@
-# 43 — Qualificação do worker concreto e do host (Frentes 17 e 18, classe A)
+# 43 — Qualificação do worker concreto e do host (Frentes 17, 18 e 20, classe A)
 
 > **Estado:** registro da Frente 17, executada sobre a `main` `e29544e`
 > pela classe **A (local neste host)**, classe escolhida pelo operador
@@ -39,6 +39,19 @@
 > mas **não instalado nem qualificado**: faltam a instalação sob `/usr`
 > num host-alvo com probe verde e a auditoria completa (Frente 20).
 > Nenhuma alegação muda: a fase 2 continua **não executável**.
+>
+> **Atualização da Frente 20 (§12):** a requalificação foi tentada num
+> **contêiner Docker descartável aprovado** (criado só para esta
+> frente e destruído ao final), onde o bridge foi instalado sob
+> `/usr/local/bin` com digest/versão conferidos e comportamento
+> **direto** demonstrado como UID 1000 — mas o vetor do probe falhou
+> no contêiner (`EAGAIN` sob o teto `--nproc` derivado do `/proc` do
+> contêiner; `EPERM` ao montar `/proc` com `--unshare-pid` sobre o
+> `/proc` mascarado do Docker) e o probe pelo **código real**
+> (`probeSandboxTools`/`gubern runner doctor`) e o adapter v4 atrás
+> do sandbox **não** foram executados no contêiner (Node.js fora do
+> conjunto de pacotes autorizado). Conclusão: **não qualificado**;
+> nenhuma alegação muda e a fase 2 continua **não executável**.
 
 ## 1. Decisão de entrada, método e limites da auditoria
 
@@ -245,8 +258,8 @@ fase 2 não está pronta enquanto qualquer um deles persistir.
 |---|---|
 | Objetivo observável | Worker real auditado executa P1–P10 (`docs/42` §9) no host-alvo com probe verde, com os contadores da seção 6 confirmando o checklist da seção 5; divergência = falha registrada |
 | Classe | **A** (local, sem rede, sem credenciais) — decisão de entrada da Frente 17, mantida para a fase 2 |
-| Worker concreto | **PENDENTE — não qualificado, mas agora nomeado para implementação:** `gubern-agent-bridge` definido pelo agente na Frente 18 (§10.4) — programa Python 3 (biblioteca padrão) a implementar integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6) em frente própria (Frente 19), a instalar sob `/usr` e auditar na requalificação (Frente 20), com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Até lá, nenhum programa instalado satisfaz este campo; interpretadores genéricos e o fake de teste **não** o satisfazem. **Atualização da Frente 19:** a fonte do programa existe e está testada (§11), mas ele continua **não instalado e não auditado** — este campo permanece PENDENTE até a requalificação (Frente 20) |
-| Host-alvo | **PENDENTE nos dois arranjos examinados.** Este host (§2): probe VERMELHO/indisponível (`available: false` executado). VPS substituto examinado só por leitura na Frente 18 (§10.2): Linux `6.8.0-155-generic` x86_64, acesso UID 0, `prlimit` 2.39.3 presente e **`bwrap` ausente** de `/usr/bin`, `/bin` e `/usr/local/bin` — probe pelo código real não executado lá (UID 0 é recusado pelo probe e nenhum código foi enviado ao host). O host da requalificação/fase 2 precisa de usuário ≠ 0, `bwrap`/`prlimit` sob os diretórios do probe e probe verde **executado** nele |
+| Worker concreto | **PENDENTE — não qualificado, mas agora nomeado para implementação:** `gubern-agent-bridge` definido pelo agente na Frente 18 (§10.4) — programa Python 3 (biblioteca padrão) a implementar integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6) em frente própria (Frente 19), a instalar sob `/usr` e auditar na requalificação (Frente 20), com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Até lá, nenhum programa instalado satisfaz este campo; interpretadores genéricos e o fake de teste **não** o satisfazem. **Atualização da Frente 19:** a fonte do programa existe e está testada (§11), mas ele continua **não instalado e não auditado** — este campo permanece PENDENTE até a requalificação (Frente 20) **Atualização da Frente 20:** o programa foi **instalado uma única vez sob `/usr/local/bin` num contêiner Docker descartável aprovado**, com digest `fdb11cb6…c5b` e versão `0.1.0` conferidos e comportamento **direto** (sem sandbox) demonstrado como UID 1000 (§12); a instalação foi **destruída com o contêiner** e o comportamento atrás do sandbox do contrato, o probe pelo código real e os itens de adapter v4 no contêiner **não** foram demonstrados — este campo permanece **PENDENTE/não qualificado** até a requalificação corretiva num host-alvo persistente (§12) |
+| Host-alvo | **PENDENTE nos três arranjos examinados.** Este host (§2): probe VERMELHO/indisponível (`available: false` executado). VPS substituto examinado só por leitura na Frente 18 (§10.2): Linux `6.8.0-155-generic` x86_64, acesso UID 0, `prlimit` 2.39.3 presente e **`bwrap` ausente** de `/usr/bin`, `/bin` e `/usr/local/bin` — probe pelo código real não executado lá (UID 0 é recusado pelo probe e nenhum código foi enviado ao host). **Contêiner descartável da Frente 20 (§12):** Debian 12, UID 1000 criado no contêiner, `bwrap` 0.8.0/`prlimit` 2.38.1/`python3` 3.11.2 presentes, mas o vetor exato do probe falhou (`EAGAIN` sob `--nproc` derivado do `/proc` do contêiner; `EPERM` ao montar `/proc` com `--unshare-pid` sobre o `/proc` mascarado do Docker) e o probe pelo código real não foi executado lá (Node fora do conjunto autorizado); o contêiner foi destruído. O host da requalificação/fase 2 precisa de usuário ≠ 0, `bwrap`/`prlimit` sob os diretórios do probe, runtime do código real presente e probe verde **executado pelo código real** nele |
 | Runtime/perfil e limites (os do exemplo vigente em `config/runtime-worker-profile.example.yaml`, a materializar num perfil real só na frente da fase 2) | `protocol_version: 2`; `timeout_seconds: 1800`; `cpu_seconds: 1200`; `memory_mb: 4096`; `process_limit: 64`; `file_size_mb: 512`; `max_output_bytes: 1048576`. **Sem** bloco `automatic_retry` (P8 é portão separado — abaixo) |
 | Budget/custo | Classe A local: nenhum custo de provider/billing; nenhum valor monetário é afirmado. O uso reportado pelo worker, se houver métricas, é registrado metadata-only como dado do worker, sem verificação de custo |
 | Timeouts | Os do perfil acima; nenhum timeout adicional é decidido aqui |
@@ -484,3 +497,290 @@ host com probe verde — esses continuam pendentes da requalificação.
 - Nenhuma alegação de exactly-once fora dos testes diretos e via adapter
   deste programa, nenhum suporte de sandbox alegado neste host e
   GUB-005 permanece parcial.
+
+## 12. Registro da Frente 20 — requalificação em contêiner descartável tentada e não concluída
+
+A Frente 20 executou a requalificação definida no handoff sob
+**aprovação humana explícita exata do operador, antes de qualquer
+escrita**, e concluiu que ela **não se completou** no arranjo
+aprovado: o bridge foi instalado e exercitado diretamente num
+contêiner Docker descartável, mas o sandbox do contrato não pôde ser
+demonstrado nele e o probe pelo código real não foi executado nele.
+O registro histórico das §§1–11 permanece intacto; esta seção é o
+registro novo. Nenhuma alegação muda: sem probe verde pelo código
+real num host-alvo persistente e sem o checklist atrás do sandbox do
+contrato, a fase 2 continua **não executável** e GUB-005 permanece
+parcial.
+
+### 12.1 Arranjo aprovado, comando exato e instalação efêmera
+
+Limites aprovados e cumpridos nesta frente: host-alvo **somente** um
+contêiner Docker local efêmero criado para esta requalificação e
+destruído ao final (`docker rm -f`); **proibido** acessar `firmvs` ou
+`dialogix-vps` (nenhum acesso foi feito) e proibido instalar/escrever
+em `/usr` do host `nb-mauriliovilela` (nenhuma escrita em `/usr` do
+host foi feita); acesso e pacotes somente **dentro** do contêiner via
+`docker exec`, instalando apenas `bubblewrap`, `util-linux` e
+`python3` (dependências automáticas do apt), criando o usuário
+não-root UID 1000 para o probe e usando somente as flags de runtime
+estritamente necessárias aos user namespaces do `bwrap` em Docker;
+instalação aprovada somente dentro do contêiner, com o SHA-256
+conferido. Write set estritamente documental: este documento
+(`docs/43`, inclusive a §7), `docs/42` §12, `docs/11`, `docs/25` e
+`docs/34-agent-handoff.md` (com a próxima frente exata definida).
+
+Comando `docker run` exato do contêiner usado (registrado
+literalmente conforme a aprovação):
+
+```bash
+docker run -d --name gubern-front20-requal --security-opt seccomp=unconfined --security-opt apparmor=unconfined debian:bookworm-slim sleep infinity
+```
+
+- Imagem: `debian:bookworm-slim`, digest
+  `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e`;
+  contêiner `gubern-front20-requal` (`7f4b040ab9ef…`), sistema
+  `Debian GNU/Linux 12 (bookworm)`, kernel do host
+  `Linux 7.0.0-42-generic x86_64` (`uname -srm` dentro do contêiner).
+- Tentativas suplementares de arranjo, registradas sem insistência:
+  dois `docker run` com `--userns=auto` e com
+  `--userns=keep-id:uid=1000,gid=1000` (mesmas demais flags/imagem)
+  foram rejeitados pelo daemon com `invalid USER mode` (saída 125) e
+  **não criaram contêiner algum**; nenhuma outra variante foi tentada
+  — em particular, nem `--privileged` nem `--pid=host`, que não estavam
+  no conjunto aprovado e contornariam a restrição de `/proc`
+  mascarado em vez de demonstrar o contrato.
+- Pacotes (via `docker exec`, `apt-get update` +
+  `apt-get install -y --no-install-recommends bubblewrap util-linux python3`):
+
+  | Item | Evidência no contêiner |
+  |---|---|
+  | `bwrap` | `/usr/bin/bwrap`, bubblewrap `0.8.0` (`0.8.0-2+deb12u1`), pacote `bubblewrap`, SHA-256 `85580dd52ed366ece8844e90fa75ac7c4de8802963071344e123221fb9f6f11e` |
+  | `prlimit` | `/usr/bin/prlimit`, util-linux `2.38.1` (`2.38.1-5+deb12u4`), pacote `util-linux`, SHA-256 `c8c5b515524d968b1296d062028a1eaf5eaf5d3c9d090a9db4824dc2f0845e71` |
+  | `python3` | `/usr/bin/python3` → `python3.11`, Python `3.11.2`, pacote `python3-minimal`/`python3`, SHA-256 `9bee109da0dce17a7c9eeaca9f420cc6770a9fe143b9382d73bd22fe59b21a5f` |
+  | `node`/`nodejs` | **ausentes** no contêiner (`command -v` vazio) — fora do conjunto de pacotes autorizado; ver §12.2 |
+
+- Usuário: `useradd -m -u 1000 -s /bin/sh probe` →
+  `uid=1000(probe) gid=1000(probe)`; todas as execuções do probe e do
+  bridge foram como esse usuário (`docker exec --user 1000:1000`).
+- Instalação aprovada (somente no contêiner):
+  `docker cp workers/gubern-agent-bridge/gubern-agent-bridge gubern-front20-requal:/usr/local/bin/gubern-agent-bridge`,
+  `chmod 0755`; SHA-256 no contêiner
+  `fdb11cb6144e221961fedef219bd77c90a24ebce391f901986cff70b48ab8c5b`
+  (idêntico ao da fonte e ao registrado na §11.1) e
+  `--version` → `gubern-agent-bridge 0.1.0`.
+- Destruição: ao final, `docker rm -f gubern-front20-requal` (e
+  nenhum contêiner `gubern-front20-requal-userns` existia); a
+  listagem posterior por esse nome retornou vazia. Fixtures, scripts
+  de harness e workspaces de demonstração viviam somente dentro do
+  contêiner e foram destruídos com ele; nenhum perfil real foi
+  versionado.
+
+### 12.2 Probe no contêiner: código real não executado; vetor fiel bloqueado por duas causas independentes
+
+**O probe pelo código real (`probeSandboxTools`/`gubern runner
+doctor`, a partir do build deste repositório) não foi executado no
+contêiner.** O padrão do código anterior exige um runtime Node.js
+para rodar esse código, e Node.js está **fora** do conjunto de
+pacotes cuja instalação foi autorizada para o contêiner (§12.1);
+instalá-lo ou copiá-lo para dentro teria excedido a aprovação.
+Portanto **nenhum probe verde pelo código real é alegado** neste
+arranjo, e a réplica abaixo — por mais fiel que seja ao vetor — não
+converte nada em verde, no mesmo padrão honesto das §§2/10. No host,
+o código real segue como antes: o baseline desta frente no worktree
+dedicado sobre a `main` `3088830` registrou `probeSandboxTools`
+indisponível (`available: false`, tetos derivados `--nproc=252` no
+E12 e `--nproc=255` no B11 daquela execução; 182 testes, 179 pass,
+3 skips E12/S12/B11), sem alegação de sandbox.
+
+Foi executado como UID 1000, dentro do contêiner, uma **réplica fiel
+em Python do vetor exato** de `probeSandboxTools`
+(`src/sandbox-runner.ts`): baseline = contagem de processos do UID
+1000 em `/proc` do contêiner (**1**), teto `--nproc=9:9`
+(baseline + o `process_limit: 8` fixo do probe), demais limites
+idênticos (`--cpu=5:5`, `--as=536870912:536870912`,
+`--fsize=1048576:1048576`, `--nofile=128:128`) e os mesmos argumentos
+de `baseSandboxArguments`, executando `/usr/bin/true` num diretório
+temporário do tipo `gubern-sandbox-probe-*`. Sysctls observados no
+contêiner: `kernel.unprivileged_userns_clone=1`,
+`user.max_user_namespaces=55127`. Resultados:
+
+| Execução (UID 1000, no contêiner) | Resultado |
+|---|---|
+| Vetor exato do probe (`prlimit` com `--nproc=9:9` + `bwrap` completo + `/usr/bin/true`) | **exit 1** — `bwrap: Creating new namespace failed: Resource temporarily unavailable` |
+| Mesmo vetor **sem** `--nproc` | **exit 1** — `bwrap: Can't mount proc on /newroot/proc: Operation not permitted` |
+| `prlimit` (com `--nproc=9:9`) + `/usr/bin/true` direto, sem `bwrap` | exit 0 (nenhum clone de namespace envolvido) |
+| Argumentos completos do `bwrap` **sem** `--proc` (e sem `prlimit`) | exit 0 |
+| `bwrap` mínimo com `--unshare-user --unshare-pid` **sem** `--proc` | exit 0 |
+| `bwrap` mínimo só com `--unshare-user` **com** `--proc /proc` | exit 0 |
+| `bwrap` mínimo com `--unshare-user --unshare-pid` **com** `--proc /proc` (+`--dev /dev`) | **exit 1** — `Can't mount proc on /newroot/proc: Operation not permitted` |
+
+Estreitamento (bissecção somente-leitura do mesmo vetor, executando
+apenas `/usr/bin/true`, como nas frentes anteriores): remover
+individualmente `--cap-drop ALL`, `--size`/`--tmpfs`, `--new-session`
+ou `--die-with-parent` **não** mudou o `EPERM` de montar `/proc`;
+remover só `--proc` o elimina. Leitura, com as duas causas
+independentes e cada uma suficiente:
+
+- **(B1) Teto `--nproc` (`EAGAIN` na criação de namespaces).** O
+  baseline derivado do `/proc` **do contêiner** é 1 (teto 9), mas a
+  contagem do kernel para o UID real 1000 — que no arranjo aprovado
+  é o mesmo UID 1000 do host (237 processos visíveis do UID no
+  `/proc` do host no instante da coleta, fora do `/proc` do
+  contêiner) — já excede esse teto quando o `bwrap` clona
+  namespaces sob `prlimit`. É a mesma classe de explicação já
+  registrada nas §§2/10 para este host, agora com baseline de
+  contêiner em vez de baseline de host; registrada como inferência
+  forte a partir dos contadores observados e do `EAGAIN`, não como
+  contagem do kernel diretamente lida. Elevar o teto ou trocar a
+  fonte do baseline seria mudar o probe/o contrato — **não** foi
+  feito.
+- **(B2) `--unshare-pid` + `--proc /proc` (`EPERM` ao montar
+  `/proc`).** Sem o teto, a criação de namespaces passa, mas montar
+  um `proc` novo para o PID namespace aninhado é negado no
+  contêiner: o `/proc` do contêiner carrega sobreposições mascaradas
+  do Docker (visíveis no `mountinfo` do contêiner, ex.:
+  `/proc/bus`, `/proc/fs`, `/proc/irq` e arquivos `/null` em
+  `/proc/kcore` etc.), condição sob a qual o kernel recusa montar
+  `proc` revelador num namespace de PID descendente. É uma
+  propriedade do **arranjo Docker**, não uma prova sobre hosts sem
+  esse mascaramento — e nenhum contorno (`--privileged`,
+  `--pid=host`, remoção de `--proc` ou de `--unshare-pid` do
+  contrato) foi usado para alegar suporte, porque cada um alteraria
+  o sandbox do contrato ou excederia as flags aprovadas.
+
+Consequência, sem ambiguidade: **não há probe verde neste arranjo**
+— nem pelo código real (não executado no contêiner), nem pela
+réplica fiel (bloqueada por B1 e, isolada dela, por B2). Os sucessos
+diagnósticos (sem `--nproc`, sem `--proc`, sem `prlimit`) **não**
+convertem o probe em verde nem são alegação de suporte de sandbox,
+pelo mesmo critério das §§2/10.
+
+### 12.3 Bridge instalado: identidade efêmera e comportamento direto (sem sandbox)
+
+Registro dos 9 itens de `docs/42` §4 **para a instalação efêmera
+desta frente** (preenchido quanto ao objeto que existiu no
+contêiner; a conclusão de qualificação está em §12.4):
+
+| # | Critério de `docs/42` §4 | Estado nesta frente (contêiner efêmero) |
+|---|---|---|
+| 1 | Identidade | `gubern-agent-bridge`, classe **A** — programa instalado em `/usr/local/bin/gubern-agent-bridge` somente dentro do contêiner descartável (§12.1) |
+| 2 | Procedência | Fonte versionada `workers/gubern-agent-bridge/gubern-agent-bridge` neste repositório (Frente 19/ADR-0033, §11.1), copiada por `docker cp`; ferramentas de sistema por pacotes Debian registrados em §12.1 (`dpkg -S`) |
+| 3 | Versão exata | `gubern-agent-bridge 0.1.0` auto-reportada e conferida no contêiner; `bwrap` 0.8.0, `prlimit` 2.38.1, Python 3.11.2 auto-reportados |
+| 4 | Digest SHA-256 | Bridge `fdb11cb6144e221961fedef219bd77c90a24ebce391f901986cff70b48ab8c5b` conferido dentro do contêiner (== §11.1); digests das ferramentas em §12.1 |
+| 5 | Instalação | `/usr/local/bin/gubern-agent-bridge` executável **somente no contêiner efêmero, já destruído** — não é uma instalação num host-alvo persistente da fase 2 |
+| 6 | Auditor | Agente principal (arquitetura/git/QA) da Frente 20, sobre a `main` `3088830`, em 2026-12-15; execução direta pelo agente principal, sem subagentes e sem segredos |
+| 7 | Evidência | Esta seção: comandos de instalação/digest/versão, réplica do probe e bissecção (§12.2), cenários diretos com contadores (§12.3) |
+| 8 | Escopo/limites | Sem revisão linha a linha da fonte além da auditoria já registrada (B6/§11.2), sem probe pelo código real nem adapter no contêiner, sem sandbox do contrato (B1/B2), sem rede/credenciais/provider; fixtures somente nos workspaces temporários do contêiner |
+| 9 | Re-auditoria | A própria **destruição** do contêiner, qualquer mudança de digest/versão/arranjo/host ou do runtime Python invalida este registro para fins de fase 2; uma fase 2 exigirá instalação persistente re-auditada num host-alvo nomeado |
+
+Comportamento **direto** (subprocesso, **sem** sandbox e sem adapter)
+do programa instalado, como UID 1000, com escopo-fixture
+`effect_scope = b*64` (chave esperada independente
+`SHA-256(escopo ":" "append-record")` =
+`f2a433677ee934b133ab4a1e4f8db251d35239fd4f389e8295f77b9343abb0f3`).
+Contadores lidos pelo harness após cada execução, fora dos frames do
+worker: linhas de `.gubern-worker/effects.ndjson` (efeitos por chave),
+fases/linhas de `.gubern-worker/effect-journal.jsonl`,
+`.gubern-worker` ausente nos malformados, e **0** sessões de runtime,
+**0** spawns de host do adapter e **0** eventos de ledger no
+contêiner — nenhum estado `.gubern` de runtime foi criado; o harness
+executou o bridge instalado **12** vezes como subprocesso direto
+(5 cenários com frames abaixo, 5 entradas malformadas, 1 argumento
+inválido, 1 `--version`):
+
+| Cenário direto no contêiner | Observado (frames = subprocessos; efeitos/journal = arquivos lidos pelo harness) |
+|---|---|
+| Tentativa inicial | exit 0; frames `tool` (completed, chave esperada) + `result` (succeeded, escopo ecoado, `effect_keys=[chave]`); journal `started→completed`; **efeitos=1** |
+| Retry com `completed` | exit 0; primeiro frame `reconciliation` (`completed`), sem `tool`; journal inalterado (2 linhas); **efeitos=1** (sem repetição) |
+| Inicial com efeito forçado a falhar (`effects.ndjson` como diretório) | exit 0; `tool`/`result` failed; journal `started→failed`; **efeitos=0** |
+| Retry sobre `failed` (diretório removido) | exit 0; `reconciliation` (`failed`) primeiro, depois `tool` completed; journal `started→failed→started→completed`; **efeitos=1** sob a mesma chave |
+| Retry sobre journal só com `started` (`unknown`) | exit 0; `reconciliation` (`unknown`) primeiro, sem `tool`; journal inalterado (1 linha); **efeitos=0** |
+| Malformados: JSON inválido, `protocol` v1, stdin vazio, sem `effect_scope`, retry sem `attempt_id` | todos exit 2, stdout vazio, **`.gubern-worker` não criado** |
+| `--bogus` / `--version` | exit 2 sem stdout / exit 0 com `gubern-agent-bridge 0.1.0` |
+
+Leitura contra o checklist da §5 (`docs/42` §6), **somente no
+âmbito direto neste contêiner**: os itens 1–9 ficaram demonstrados
+**diretamente e sem sandbox** (eco de escopo no `result`; chave por
+operação conferida contra o valor independente e escopo malformado
+rejeitado; journal `started` antes do desfecho no arquivo;
+desfecho/`unknown` pelo journal; reconciliação como primeiro frame
+com um desfecho por chave; `completed` sem novo efeito; `failed`
+uma vez; `unknown` sem novo efeito no nível do bridge; entradas
+malformadas fail-closed no programa). Os itens 4, 8 e 9 têm ainda a
+contraparte de adapter no host (B8–B10/E5–E6, sem sandbox real), que
+este contêiner **não** reproduziu. Os itens **10 (sessão v4 /
+`runtime:v4:*`) e 11 (`effect_attestation`) não foram demonstrados
+no contêiner**: sem Node não houve adapter, sessão ou ledger nele
+(contadores zero acima); no host eles seguem demonstrados somente
+via adapter com hosts/probe injetados (B7–B10), com o B11 de sandbox
+real em skip honesto pelo probe do host. Item 12 preservado: o
+journal é cooperação do worker; a contagem de efeitos acima veio dos
+arquivos de efeito lidos pelo harness após os subprocessos, nunca da
+saída autodeclarada da CLI — e nada disso é apresentado como prova
+atrás do sandbox do contrato, que B1/B2 bloquearam. Nenhuma rede ou
+credencial foi usada nestes cenários (programa sem módulos de
+rede/segredos, auditoria B6 da §11.2); operação **sem rede atrás do
+sandbox** (namespace de rede do contrato) permanece não demonstrada
+neste arranjo.
+
+### 12.4 Critérios de aceite da Frente 20 e veredito
+
+- **(1) Host nomeado + instalação aprovada com digest/versão
+  conferidos:** cumprido **para o contêiner efêmero nomeado** desta
+  frente (§12.1), com o contêiner destruído ao final — uma instalação
+  destruída não qualifica host algum para a fase 2.
+- **(2) Probe verde pelo código real, ou bloqueio honesto:** probe
+  pelo código real **não executado** no contêiner (Node fora do
+  conjunto autorizado) e réplica fiel do vetor **bloqueada** por duas
+  causas independentes nomeadas (B1 `EAGAIN` sob `--nproc`; B2
+  `EPERM` em `--unshare-pid`+`--proc` sobre o `/proc` mascarado do
+  Docker), §12.2. Nenhuma alegação de sandbox.
+- **(3) Tabela dos 9 itens completa e checklist demonstrado atrás do
+  sandbox com contadores:** tabela preenchida para a instalação
+  efêmera (§12.3); checklist demonstrado **somente direto, sem
+  sandbox e sem adapter** nos itens 1–9, e **não** demonstrado no
+  contêiner nos itens 10–11 e em nenhum item **atrás do sandbox do
+  contrato** (B1/B2). Contadores independentes coerentes dentro do
+  âmbito direto declarado (efeitos/journal por arquivo; sessões,
+  spawns de host e eventos de ledger zero no contêiner).
+- **(4) §7 sem PENDENTE somente se (1)–(3) verdes:** **não** — os
+  campos worker/host da §7 permanecem **PENDENTE** com os bloqueios
+  nomeados (instalação destruída, probe verde pelo código real não
+  obtido no contêiner, sandbox do contrato bloqueado).
+- **(5) Gates:** baseline e pós-mudança registrados em
+  `docs/34-agent-handoff.md` (frente documental; contagens de testes
+  inalteradas, sem `package-lock.json` versionado).
+
+**Veredito: não qualificado.** A Frente 20 deixa evidência nova e
+útil — a instalação aprovada confere digest/versão e o programa
+instalado se comporta conforme o contrato v2 em execução direta
+numa imagem Debian limpa como UID 1000 — mas não fecha nenhum dos
+dois bloqueios que as Frentes 17/18 já haviam nomeado no host
+(probe verde pelo código real; demonstração atrás do sandbox do
+contrato), apenas os reproduz num arranjo Docker efêmero por causas
+adicionais e independentes (B1/B2). A fase 2 (P1–P10) continua não
+executável e nenhuma frente posterior está autorizada por este
+registro.
+
+### 12.5 O que esta frente não fez (fronteiras)
+
+- Nenhum acesso a `firmvs`, `dialogix-vps` ou qualquer host
+  produtivo; nenhuma instalação/escrita em `/usr` do host local
+  `nb-mauriliovilela`; nenhuma elevação que alterasse probe, tetos
+  de processos, argumentos de sandbox ou qualquer contrato — as
+  variantes executadas foram diagnósticas e rotuladas como tais.
+- Nenhuma mudança em `src/`, `test/`, `contracts/`, `config/`,
+  `README.md` ou `scripts/validate-blueprint.sh`; nenhum perfil real
+  versionado; nenhum comando `runtime` sobre estado real e nenhum
+  `.gubern` real tocado; nenhum segredo lido ou delegado.
+- Nenhuma execução de P1–P10 (fase 2), nenhum `automatic_retry` em
+  perfil real (P8 intocado), nenhuma promoção do v2 a obrigatório,
+  nenhum provider/rede/credencial/egress (GUB-008/GUB-013), nenhum
+  reconnect/resume (GUB-016), nenhum auto-start/serviço de sistema.
+- A frente corretiva exata está definida em
+  `docs/34-agent-handoff.md` (“Próxima workstream exata”): uma nova
+  requalificação somente com decisão de entrada nova do operador
+  sobre o arranjo (runtime Node do código real presente no host-alvo
+  descartável/persistente aprovado **e** ausência do mascaramento de
+  `/proc` em contêiner — ou arranjo equivalente aprovado — sem
+  alterar probe/contrato), antes de qualquer alegação de qualificado.
