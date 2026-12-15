@@ -3883,6 +3883,99 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   do consumidor; nenhuma autoridade, grant, credencial, rede, provider ou
   escrita no produtor foi criada.
 
+### Registro da Frente 54 (tracing local por `correlation_id` — fatia do GUB-017)
+
+- Branch: `feat/gub-017-ledger-trace`; worktree:
+  `.Codex/worktrees/sprint-gub017-ledger-trace`, a partir de `origin/main`
+  `80d2c46` (merge da PR #81, Frente 53).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 53
+  (Frente 54 — GUB-017 tracing local por `correlation_id`, Camada 1b). Nenhuma
+  micro-PR de flag trivial. Decisões de entrada registradas antes do código e
+  em `docs/18`/`docs/30`: (1) somente leitura quanto ao estado — o trace nunca
+  cria `.gubern`, nunca grava evento e nunca transiciona tarefa/sessão;
+  projeto sem estado ou correlação sem eventos relata zero eventos com exit 0,
+  no padrão de `ledger gaps`; (2) identificação exata e fail-closed —
+  `--correlation` obrigatório, validado pelas mesmas regras de identificador
+  do ledger (não vazio, sem espaços nas bordas, até 128 caracteres, sem
+  controles) e opções fechadas (`--config`/`--correlation`/`--output json`,
+  cada uma no máximo uma vez) antes de ler; o ledger é verificado inteiro
+  pela cadeia antes do trace e eventos sem `correlation_id` nunca são
+  incluídos por inferência; (3) saída metadata-only — por evento:
+  `sequence`, `event_type`, `occurred_at`, `recorded_at`, `workspace_id`
+  quando persistido e ator (`type`/`id`); contadores por tipo/workspace
+  (sem workspace: `unscoped`)/ator, workspaces envolvidos e primeiro/último
+  `recorded_at` derivados só dos registros verificados; a duração é derivada
+  dos `recorded_at` persistidos do primeiro e do último evento correspondente
+  (em ordem de sequência), nunca medida de relógio, e é `null` sem dois
+  timestamps válidos e não decrescentes; nenhum payload, objetivo ou conteúdo
+  é copiado. Coordenação com a Trilha B: `claim-human.md` ativo na Fatia 1 do
+  GUB-012 com aprovação própria (`claimed_paths`:
+  `contracts/connector-grant.schema.json`, `src/connector-grants.ts`,
+  `test/connector-grants.test.ts`, `docs/48-connector-grants-design.md`,
+  `docs/adr/ADR-0037-connector-grants.md`,
+  `scripts/validate-blueprint.sh`) — nenhum desses paths foi tocado
+  (`scripts/validate-blueprint.sh` intacto; o blueprint verde não exige
+  listar os módulos novos desta frente). Claim da Trilha A registrado e
+  encerrado em `.Codex/coord/claim-sprint.md`. Sem subagentes pagos e sem
+  reexploração ampla — leitura direta do handoff, estado git/PRs, backlog,
+  coordenação e somente os arquivos-alvo (`src/event-ledger.ts`,
+  `src/audit-gaps.ts` como padrão, `src/cli.ts` ramo `ledger`,
+  `test/audit-gaps.test.ts`/`test/cli.test.ts`, `docs/18`, `docs/30`).
+  Nenhum segredo foi lido ou delegado.
+- Entrega: módulo puro novo `src/ledger-trace.ts`
+  (`evaluateLedgerCorrelationTrace` sobre `LedgerRecord[]` já verificado e
+  `validateLedgerCorrelationId`, sem duplicar leitura/verificação do ledger)
+  e comando somente leitura `gubern ledger trace --correlation <id>
+  [--config] [--output json]` em `src/cli.ts` (opção `correlation` no
+  conjunto de opções permitidas, assertiva somente leitura, forma texto
+  revisável ou JSON com `correlation_id`, `events_checked`, `total_events`,
+  primeiro/último `recorded_at`, `duration_seconds`, `workspaces`, contadores
+  e `events` metadata-only; ajuda da CLI). Testes: `test/ledger-trace.test.ts`
+  (5 puros: seleção exata em ordem com contadores e duração derivada de 150s,
+  desconhecido/vazio com zero válido, `unscoped` e evento único com duração
+  0, timestamps inválidos/decrescentes com duração `null`, validação
+  fail-closed do identificador) e teste de CLI novo (sem estado sem criar
+  `.gubern` nos dois formatos; opções ausentes/estranhas/repetidas e
+  correlation inválido falham fechados sem saída; estado com plano real e
+  eventos anexados devolve só a correlação exata em sequência `[1,2,4]` com
+  contadores conferentes e sem o marcador de payload; ledger byte-idêntico
+  após o trace; ledger corrompido falha fechado sem saída). Documentação:
+  seção do trace em `docs/18` (contrato completo e comandos) e seção em
+  `docs/30`; ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md` e este
+  handoff. Nenhum contrato em `contracts/`, schema, parser, lifecycle,
+  sandbox ou formato do ledger foi alterado; `ledger list/summary/freshness/
+  verify/gaps` permanecem intactos.
+- Validação: baseline sobre `80d2c46` com `npm run check` verde (282 testes:
+  279 pass, 3 skips registrados de probe); testes focados
+  `ledger-trace`+`cli` verdes (82/82); `npm run check` pós-implementação em
+  reexecução com **288 testes (286 pass, 0 fail, 2 skips registrados de
+  probe)**, typecheck e build incluídos — a primeira execução completa
+  pós-implementação observou o flake S12 do supervisor (`created` vs
+  `failed-closed`) já registrado nas Frentes 22–53, confirmado verde isolado
+  (14/14 com o sandbox real), e a segunda o flake E12 fechado no probe sob
+  carga do mesmo UID, confirmado verde isolado (15/15), sem alegação além da
+  evidência; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes. O `package-lock.json` do `npm install` local não é versionado e foi
+  removido sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing distribuído,
+  produtores externos, gateway autenticado, alertas externos/agendados e
+  custo/billing verificado seguem pendentes e nenhum foi simulado; a duração
+  é derivada somente dos `recorded_at` persistidos dos eventos daquela
+  correlação (não mede tempo de execução entre sistemas) e vira `null` quando
+  esses timestamps não sustentam derivação. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados pela Trilha A):** integração
+  CLI/vault do GUB-013 (Fatia 1 já integrada pela Trilha B), GUB-012 (em
+  execução na Trilha B com aprovação própria em paths exclusivos
+  reivindicados), GUB-008, GUB-016 e a promoção do `gubern.runtime.v2` a
+  obrigatório; fase 2 P1–P10 e Portão P8 foram executados pela Trilha B com
+  aprovações exatas próprias (`docs/45`/`46`), somente no contêiner
+  persistente nomeado. Impacto de segurança/autorização e multi-workspace:
+  nenhum acesso novo — o trace lê somente o ledger local já verificável por
+  `ledger verify`/`list` e projeta metadados dos eventos da correlação
+  solicitada; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita foi criada.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -3890,54 +3983,64 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 54 — tracing local por
-`correlation_id` (GUB-017, Camada 1b)**: novo comando somente leitura
-`gubern ledger trace --correlation <id> [--config] [--output json]` que,
-sobre o ledger já verificado pela cadeia (`readEventLedger`), reúne os
-eventos com aquele `correlation_id` já persistido (hoje, em geral, o Task ID
-gravado pelos produtores locais) numa trilha ordenada por `sequence`, com
-contadores por tipo de evento/workspace/ator, primeiro/último
-`recorded_at` e duração derivada — sem copiar payload, sem criar estado e
-sem gravar evento. Os arquivos quentes compartilhados (`docs/11`/`25`/`34`,
-`README.md`, `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase
-final sob merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
+A próxima workstream exata da Trilha A é a **Frente 55 — alertas
+operacionais locais (GUB-017, Camada 1b)**: novo comando somente leitura
+`gubern alerts --stale-after <s> [--config] [--output json]` que compõe, sem
+escrever nada, os diagnósticos locais já existentes — inspeção de
+recuperação (`inspectRecoveryState`: sessões/runtime e execuções runner não
+finais, locks locais), lacunas de auditoria (`evaluateAuditGaps` sobre planos
+validados, ledger verificado e sessões carregáveis) e frescor de fontes
+(`summarizeSourceFreshness`) — e relata alertas operacionais com códigos
+estáveis: `runtime_session_stale` (sessão não final `starting`/`running`/
+`waiting` com `started_at` além do limiar), `runner_run_stale` (execução
+runner `running` além do limiar), `local_lock_present` (cada lock local) e
+`local_lock_stale` (lock com `started_at` além do limiar), `audit_gaps_present`
+(um alerta agregado quando há lacunas, com total e contadores por código) e
+`source_stale`/`source_future_dated` (por entrada de frescor). Os arquivos
+quentes compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
+respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 54 (registrar antes de escrever
-código): (1) somente leitura quanto ao estado — o trace nunca cria
-`.gubern`, nunca grava evento e nunca transiciona tarefa/sessão; projeto sem
-estado ou sem eventos com aquele correlation relata zero eventos em saída
-válida (exit `0`), no padrão de `ledger gaps`; (2) identificação exata e
-fail-closed — `--correlation` validado com as mesmas regras de identificador
-do ledger (não vazio, sem espaços nas bordas, ≤128, sem controles) e opções
-fechadas (`--config`/`--correlation`/`--output json`, cada uma no máximo uma
-vez) antes de ler; ledger inválido continua falhando fechado antes do trace;
-eventos sem `correlation_id` nunca são incluídos por inferência; (3) saída
-metadata-only — por evento: `sequence`, `event_type`, `occurred_at`,
-`recorded_at`, `workspace_id` quando persistido e ator (`type`/`id`);
-contadores por tipo/workspace/ator e workspaces envolvidos derivados só dos
-registros verificados; nenhum payload, objetivo ou conteúdo é copiado;
-duração é derivada dos timestamps já persistidos, nunca medida de relógio.
-Escopo dentro (proposta a detalhar na frente): módulo puro novo
-`src/ledger-trace.ts` (`evaluateLedgerCorrelationTrace` sobre
-`LedgerRecord[]` já verificado, sem duplicar a leitura/verificação do
-ledger) com testes puros; comando `ledger trace` em `src/cli.ts` usando a
-assertiva somente leitura existente (forma texto revisável ou
-`--output json`), ajuda da CLI; registro em `docs/18` e seção em `docs/30`;
-ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md` e este handoff.
-Escopo fora: tracing distribuído/produtores externos, gateway autenticado,
-alertas externos/agendados, cost/billing verificado, qualquer escrita,
-reparo/backfill e as frentes gated acima. Critérios de aceite: matriz
-determinística verde (trace de plano/sessão existentes devolve os eventos
-na ordem do ledger com contadores conferentes; correlation desconhecido e
-ledger vazio relatam zero sem criar estado; correlation/opções inválidas,
-repetidas ou estranhas e ledger corrompido falham fechados antes/depois da
-leitura conforme a decisão, sem escrita; saída sem payload conferida),
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`
-verdes no worktree dedicado, sem `package-lock.json` versionado, e este
-handoff atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-017-ledger-trace`, worktree sob
+Decisões de entrada obrigatórias da Frente 55 (registrar antes de escrever
+código): (1) somente leitura quanto ao estado — o comando nunca cria
+`.gubern`, nunca grava evento, nunca transiciona tarefa/sessão e nunca remove
+locks; projeto sem estado relata zero alertas em saída válida (exit 0), no
+padrão de `ledger gaps`/`ledger trace`, com as fontes vazias declaradas;
+(2) limiar e opções fail-closed — `--stale-after` obrigatório, inteiro entre
+1 e 31536000 (mesma faixa de `ledger freshness`), e opções fechadas
+(`--config`/`--stale-after`/`--output json`, cada uma no máximo uma vez)
+validadas antes de ler; qualquer fonte inválida (inspeção de recuperação,
+grafo de planos, cadeia do ledger, registros de sessão) continua falhando
+fechado antes dos alertas, inclusive fora de qualquer subconjunto;
+(3) relógio explícito e idades derivadas — o avaliador puro recebe `now`
+injetável (a CLI passa o relógio atual somente neste comando, precedente de
+`ledger freshness`) e toda idade é derivada de timestamps já persistidos
+(`started_at` de sessões/execuções/locks) contra esse `now`; timestamps
+ilegíveis não geram alerta de stale por idade (o lock continua relatado como
+presente) e nenhum processo é sinalizado nem tem vida alegada a partir de
+PID. Escopo dentro (proposta a detalhar na frente): módulo puro novo
+`src/operational-alerts.ts` (`evaluateOperationalAlerts` sobre
+`RecoveryInspection`, o relatório de `evaluateAuditGaps` e as entradas de
+`summarizeSourceFreshness`, com `now` e limiar injetados e ordenação
+determinística de alertas e contadores) com testes puros de relógio fixo;
+comando `alerts` em `src/cli.ts` reusando os carregadores somente leitura
+existentes (sem duplicar inspeção, gaps ou frescor), ajuda da CLI; registro
+em `docs/35` e ponteiro em `docs/30`; ponteiros em `docs/11` (GUB-017),
+`docs/25`, `README.md` e este handoff. Escopo fora: notificações externas,
+agendamento/daemon, escrita, reparo, remoção de locks, auto-retry,
+tracing distribuído, custo/billing verificado e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (puros: sessão/runner
+antigos além do limiar geram stale e dentro do limiar não; lock presente e
+stale com/sem `started_at`; gaps agregado com contadores; fonte stale/
+future-dated; ordenação estável; CLI: sem estado zero alertas sem criar
+`.gubern`, limiar/opções inválidas, repetidas ou estranhas e fonte corrompida
+falham fechados sem escrita, saída sem payload conferida), `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff
+atualizado com o registro da frente e a seguinte exatamente definida.
+Branch/worktree sugeridos: `feat/gub-017-operational-alerts`, worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
 
@@ -3982,7 +4085,7 @@ os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 54 (GUB-017 tracing local por `correlation_id`) → demais
+  para a Trilha A, Frente 55 (GUB-017 alertas operacionais locais) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
