@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gubern.local/contracts/connector-grant.schema.json",
+  "title": "GUBERN local connector grant lifecycle (GUB-012 Fatia 1)",
+  "description": "Contrato somente local e em memória: emissão aprovada por humano, revogação, expiração, registro e auditoria de connector grants. O grant guarda apenas secret_ref opaco; não há vault, OAuth, MCP, rede nem resolução de segredo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issuance"],
+  "properties": {
+    "issuance": { "$ref": "#/$defs/issuance" },
+    "approval": { "$ref": "#/$defs/approval" },
+    "revocation": { "$ref": "#/$defs/revocation" },
+    "record": { "$ref": "#/$defs/record" },
+    "result": { "$ref": "#/$defs/result" },
+    "audit_event": { "$ref": "#/$defs/audit_event" }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "nullable_tenant_id": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "action": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+){0,11}$" },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "domain": { "enum": ["tenant", "product_master", "gubern_owner"] },
+    "bounded_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Texto sem caracteres de controle; o motor recusa qualquer valor com aparência de segredo (Bearer, token=, chave privada, credencial em URL)."
+    },
+    "secret_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$",
+      "description": "Referência opaca ao cofre; nunca o segredo. O motor não resolve nem lê o valor."
+    },
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/action" },
+      "description": "Scopes concedidos pelo provider. Não são capacidades expostas: a política do AuthorizationGateway reduz por workspace/departamento/ferramenta/finalidade e separa leitura de escrita."
+    },
+    "issuance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version", "grant_id", "connection_id", "secret_ref", "not_before", "expires_at", "issuer",
+        "audience", "resource", "provider_scopes", "agent_id", "sponsor_id", "domain", "product_id",
+        "tenant_id", "workspace_id", "department_id", "requested_by"
+      ],
+      "description": "Pedido de emissão. connection_id deve ser o id de um conector do catálogo (status proposed) no mesmo workspace e com domínio de autoridade compatível. Validade máxima de 30 dias.",
+      "properties": {
+        "version": { "const": 1 },
+        "grant_id": { "$ref": "#/$defs/id" },
+        "connection_id": { "$ref": "#/$defs/id" },
+        "secret_ref": { "$ref": "#/$defs/secret_ref" },
+        "not_before": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "issuer": { "$ref": "#/$defs/bounded_text" },
+        "audience": { "$ref": "#/$defs/bounded_text" },
+        "resource": { "$ref": "#/$defs/bounded_text" },
+        "provider_scopes": { "$ref": "#/$defs/scopes" },
+        "agent_id": { "$ref": "#/$defs/id" },
+        "sponsor_id": { "$ref": "#/$defs/id" },
+        "domain": { "$ref": "#/$defs/domain" },
+        "product_id": { "$ref": "#/$defs/id" },
+        "tenant_id": { "$ref": "#/$defs/nullable_tenant_id" },
+        "workspace_id": { "$ref": "#/$defs/id" },
+        "department_id": { "$ref": "#/$defs/id" },
+        "requested_by": { "$ref": "#/$defs/id" }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approval_id", "approver_type", "approved_by", "approved_at", "expires_at", "issuance_hash"],
+      "description": "Confirmação humana vinculada ao SHA-256 canônico da emissão; validade máxima de 1 hora; approved_by nunca pode ser o agent_id do grant.",
+      "properties": {
+        "approval_id": { "$ref": "#/$defs/id" },
+        "approver_type": { "const": "human" },
+        "approved_by": { "$ref": "#/$defs/id" },
+        "approved_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "issuance_hash": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "revocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grant_id", "revoked_by", "reason"],
+      "properties": {
+        "grant_id": { "$ref": "#/$defs/id" },
+        "revoked_by": { "$ref": "#/$defs/id" },
+        "reason": {
+          "enum": ["operator_request", "security_incident", "connector_removed", "policy_change", "rotation"]
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grant_id", "connection_id", "secret_ref", "not_before", "expires_at", "issuer", "audience",
+        "resource", "provider_scopes", "agent_id", "sponsor_id", "domain", "product_id", "tenant_id",
+        "workspace_id", "department_id", "issuance_hash", "issued_at", "requested_by", "approved_by",
+        "revoked_at", "revoked_by", "revocation_reason"
+      ],
+      "properties": {
+        "grant_id": { "$ref": "#/$defs/id" },
+        "connection_id": { "$ref": "#/$defs/id" },
+        "secret_ref": { "$ref": "#/$defs/secret_ref" },
+        "not_before": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "issuer": { "$ref": "#/$defs/bounded_text" },
+        "audience": { "$ref": "#/$defs/bounded_text" },
+        "resource": { "$ref": "#/$defs/bounded_text" },
+        "provider_scopes": { "$ref": "#/$defs/scopes" },
+        "agent_id": { "$ref": "#/$defs/id" },
+        "sponsor_id": { "$ref": "#/$defs/id" },
+        "domain": { "$ref": "#/$defs/domain" },
+        "product_id": { "$ref": "#/$defs/id" },
+        "tenant_id": { "$ref": "#/$defs/nullable_tenant_id" },
+        "workspace_id": { "$ref": "#/$defs/id" },
+        "department_id": { "$ref": "#/$defs/id" },
+        "issuance_hash": { "$ref": "#/$defs/sha256" },
+        "issued_at": { "$ref": "#/$defs/timestamp" },
+        "requested_by": { "$ref": "#/$defs/id" },
+        "approved_by": { "$ref": "#/$defs/id" },
+        "revoked_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "revoked_by": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "revocation_reason": {
+          "enum": ["operator_request", "security_incident", "connector_removed", "policy_change", "rotation", null]
+        }
+      }
+    },
+    "reason": {
+      "enum": [
+        "issued", "already_issued", "revoked", "already_revoked", "expired", "invalid_issuance",
+        "plaintext_secret_denied", "connector_mismatch", "connector_deprecated", "workspace_mismatch",
+        "domain_mismatch", "validity_invalid", "approval_required", "approval_invalid", "approval_expired",
+        "self_issuance_denied", "grant_conflict", "grant_not_found", "capacity_exceeded", "invalid_revocation"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "reason", "grant", "invalidation_failures", "audit_sequence"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "grant": { "anyOf": [{ "$ref": "#/$defs/record" }, { "type": "null" }] },
+        "invalidation_failures": { "type": "integer", "minimum": 0 },
+        "audit_sequence": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "audit_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence", "at", "operation", "grant_id", "connection_id", "workspace_id", "actor",
+        "issuance_hash", "result", "reason"
+      ],
+      "description": "Evento append-only; nunca contém secret_ref, segredo ou payload.",
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1 },
+        "at": { "$ref": "#/$defs/timestamp" },
+        "operation": { "enum": ["issue", "revoke", "expire"] },
+        "grant_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "connection_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "workspace_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "actor": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
+        "issuance_hash": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "result": { "enum": ["ok", "deny"] },
+        "reason": { "$ref": "#/$defs/reason" }
+      }
+    }
+  }
+}
