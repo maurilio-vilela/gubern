@@ -22,6 +22,8 @@ gubern ledger summary
 gubern ledger summary --workspace firmvs
 gubern ledger freshness --stale-after 3600
 gubern ledger verify
+gubern ledger gaps
+gubern ledger gaps --workspace firmvs --output json
 ```
 
 A listagem retorna os eventos mais recentes em JSON. A verificação percorre a cadeia
@@ -54,6 +56,30 @@ fora do registry configurado ou tipo fora do formato `domínio.acao` gravável
 falha fechado, sem escrever eventos.
 A saída permanece `{total_events, filtered_events, returned, records}` — total do
 ledger, total após o filtro e registros retornados.
+
+`ledger gaps` (Frente 52, GUB-017) é um diagnóstico local somente leitura de
+lacunas legadas auditáveis: cruza, sem escrever nada, os planos persistidos
+validados, o ledger já verificado pela cadeia e os registros de Runtime
+Session já carregáveis, e relata referências pendentes entre os artefatos.
+Aceita somente `--config`, `--workspace` e `--output json` (cada um no máximo
+uma vez, validados antes de ler); o workspace é exato e conferido contra o
+registry configurado, e o filtro é aplicado depois da validação completa das
+três fontes — fonte inválida fora do filtro continua falhando fechado (exit
+não-zero), enquanto lacuna encontrada é achado relatado com exit 0. Em
+projeto sem estado, relata zero lacunas sem criar `.gubern`. Cada achado
+carrega um código estável (`plan_missing_creation_event`,
+`creation_event_without_plan`, `creation_event_workspace_mismatch`,
+`session_missing_start_event`, `start_event_without_session`,
+`session_without_plan`, `session_workspace_mismatch`), os identificadores já
+persistidos envolvidos e as duas fontes comparadas, com contadores por
+código e por workspace; nenhum payload, objetivo ou conteúdo de plano é
+copiado para a saída. O vínculo plano↔criação usa o `correlation_id` do
+evento `task.plan.created` e o vínculo sessão↔início usa o `session_id` do
+payload do evento `task.runtime.session.started`; sessões v1 não são
+auditadas no ledger por desenho (ADR-0027), portanto a ausência do evento de
+início não é lacuna para elas. O diagnóstico nunca grava evento de reparo,
+nunca preenche lacuna retroativamente (sem retrofabricação de evidência ou
+timestamps) e nunca transiciona tarefa ou sessão.
 
 `summary` também verifica a cadeia e retorna contagem total, contagens por tipo/workspace e
 o primeiro/último horário registrado. O filtro aceita somente IDs sintaticamente válidos

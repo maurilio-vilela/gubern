@@ -17,6 +17,19 @@ gubern ledger summary
 gubern ledger summary --workspace firmvs
 ```
 
+## Lacunas de auditoria (`ledger gaps`)
+
+`gubern ledger gaps` complementa o resumo com um diagnóstico somente leitura
+que cruza planos persistidos, o ledger verificado e as sessões de runtime já
+carregáveis, relatando lacunas legadas entre os artefatos (`docs/18`, Frente
+52). A saída inclui contadores das fontes verificadas, contagens por código
+e por workspace e a lista ordenada de achados com código estável,
+identificadores já persistidos e fontes comparadas — sem payloads, objetivos
+de plano ou hashes. Lacunas são achados relatados, nunca reparados: o
+comando não grava eventos, não retrofabrica evidência nem timestamps e não
+cria estado; qualquer fonte inválida falha fechado antes do filtro exato de
+`--workspace`.
+
 ## Limites
 
 - O resumo percorre todo o ledger validado, limitado ao teto existente de 16 MiB.

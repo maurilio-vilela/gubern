@@ -3692,6 +3692,107 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   autoridade, grant, credencial, rede, provider ou escrita fora do worktree
   da frente.
 
+### Registro da Frente 52 (diagnóstico local de lacunas legadas auditáveis — fatia do GUB-017)
+
+- Branch: `feat/gub-017-audit-gaps`; worktree:
+  `.Codex/worktrees/feat-gub-017-audit-gaps`, a partir de `origin/main`
+  `cac2a8c` (merge da PR #79, Frente 51). PR:
+  [#80](https://github.com/maurilio-vilela/gubern/pull/80).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 51
+  (Frente 52 — GUB-017 lacunas legadas auditáveis, Camada 1b). Nenhuma
+  micro-PR de flag trivial. Decisões de entrada registradas antes do código e
+  em `docs/18`: (1) somente leitura quanto ao estado — o diagnóstico nunca
+  cria `.gubern`, nunca grava evento de reparo, nunca preenche lacuna
+  retroativa (sem retrofabricação de evidência/timestamps) e nunca
+  transiciona tarefa/sessão; projeto sem estado relata zero lacunas no padrão
+  de `ledger verify/summary`; (2) cada lacuna carrega código estável, os
+  identificadores já persistidos envolvidos e as duas fontes comparadas, sem
+  copiar payload, objetivo ou conteúdo de plano para a saída; custo/uso não
+  é mencionado (nada a rotular `unverified` nesta fatia — nenhum dado de
+  billing é exibido); (3) o filtro `--workspace` é exato, validado no
+  registry antes de ler e aplicado depois da validação completa das três
+  fontes — fonte inválida fora do filtro continua falhando fechada (exit
+  não-zero), no padrão de `plan dag --workspace`; lacuna encontrada é achado
+  relatado com exit 0. Vínculos fixados a partir dos produtores reais:
+  plano↔criação pelo `correlation_id` do evento `task.plan.created`
+  (`makePlan` em `src/cli.ts`; o payload não carrega `task_id`) e
+  sessão↔início pelo `session_id` do payload do evento
+  `task.runtime.session.started` (`startedEvent` em
+  `src/runtime-session.ts`); sessões v1 não são auditadas no ledger por
+  desenho (ADR-0027/`auditRuntimeSessionReplay` retorna cedo), portanto a
+  ausência do início não é lacuna para elas. Coordenação com a Trilha B:
+  `claim-human.md` idle no início (Fatia 1 do GUB-013 já integrada na PR #78,
+  `ee86428`); nenhum `claimed_path` dela foi tocado (sem
+  `contracts/authorization-gateway.schema.json`, `src/authorization-gateway.ts`,
+  `test/authorization-gateway.test.ts`, `docs/44` nem ADR-0035); a mensagem
+  `[ABERTA]` de 23:01 em `inbox-sprint.md` foi marcada `[LIDA]` e respondida
+  em `inbox-human.md`. Arquivos quentes (`docs/11`/`25`/`34`, `README.md`,
+  `src/cli.ts`) reconciliados via fetch/rebase sob merge lock no fechamento.
+  Claim da Trilha A registrado e encerrado em `.Codex/coord/claim-sprint.md`.
+  Sem subagentes pagos — leitura direta do handoff/backlog/gestão e dos
+  arquivos-alvo, com um `explore` free (`opencode/deepseek-v4.1-flash-free`,
+  após o padrão Go bater o limite de 5h) produzindo o mapa de APIs
+  ledger/planos/sessões; implementação direta do agente principal no worktree
+  dedicado. Nenhum segredo foi lido ou delegado.
+- Entrega: novo módulo puro `src/audit-gaps.ts` (`evaluateAuditGaps` sobre
+  `TaskPlan[]` de `listTaskPlans`, `LedgerRecord[]` já verificado por
+  `readEventLedger` e `RuntimeSessionRecord[]` de
+  `listRuntimeSessionRecords`: códigos `plan_missing_creation_event`,
+  `creation_event_without_plan` e `creation_event_workspace_mismatch` no par
+  plano↔ledger, `session_missing_start_event` (somente `schema_version>=2`),
+  `start_event_without_session`, `session_without_plan` e
+  `session_workspace_mismatch` no par sessão↔ledger/plano; duplicatas do
+  mesmo vínculo são um único achado; ordenação determinística por
+  código/workspace/task/session; contadores por código e por workspace;
+  relatório com `read_only: true` e `evidence_backfilled: false` constantes,
+  sem payload/objetivo na saída) e comando somente leitura
+  `gubern ledger gaps [--config] [--workspace <id>] [--output json]` em
+  `src/cli.ts` (opções fechadas e `--output` validados antes de ler; carrega
+  e valida integralmente as três fontes antes do filtro; formato humano
+  metadata-only e JSON com o relatório). Documentação: contrato completo e
+  decisões em `docs/18` (comando e parágrafo do `ledger gaps`) e seção nova
+  em `docs/30`; ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md`,
+  ajuda da CLI e este handoff. Nenhum contrato em `contracts/`, lifecycle,
+  sandbox ou formato do ledger foi alterado; `scripts/validate-blueprint.sh`
+  não precisou de alteração (nenhum documento/contrato novo exigido).
+- Validação: testes puros novos 5/5 (`test/audit-gaps.test.ts`: projeto
+  vazio e trio consistente com zero lacunas, par plano↔criação com dedup,
+  mismatches de workspace nos dois pares, sessão v2 sem início com isenção
+  v1 e órfãos inversos `start_event_without_session`/`session_without_plan`,
+  filtro exato pós-comparação com contadores pré-filtro, ordem determinística
+  independente da entrada e não-mutação das entradas, saída sem objetivo/
+  payload) e teste de CLI novo verde (`ledger gaps is read-only...`: vazio
+  human/JSON sem criar `.gubern`; opções estranhas, `--output` não-json,
+  workspace inválido/fora do registry e repetidas falham fechadas sem
+  escrita; estado consistente com zero lacunas; estado legado simulado —
+  plano persistido com ledger esvaziado — relatado como
+  `plan_missing_creation_event` sem o objetivo na saída; referência inversa
+  via `appendLedgerEvent` relatada como `creation_event_without_plan`;
+  artefatos byte-idênticos após o diagnóstico); `npm run check` com 281
+  testes (280 pass, 0 fail, 1 skip registrado de probe E12/S12/B11 na rodada
+  limpa; a primeira rodada local e as primeiras rodadas de CI 22/24 exibiram
+  os flakes já documentados de probe real sob carga do mesmo UID —
+  `failed-closed` vs `created` em S12, spawn recusado em E12/B11 — com
+  reruns dos jobs falhos verdes na mesma árvore, sem alegação além da
+  evidência); `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes. O `package-lock.json` do `npm install` local não é versionado e
+  foi removido sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído, produtores externos, gateway autenticado e alertas externos
+  seguem pendentes; as lacunas relatadas exigem reconciliação manual pelo
+  operador (nenhum reparo/backfill é oferecido); sessões v1 e eventos
+  legados sem `correlation_id`/`session_id` são relatados apenas pelo vínculo
+  que carregam (criação sem vínculo vira `creation_event_without_plan` sem
+  `task_id`). **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** integração CLI/vault do GUB-013 (Fatia 1 já
+  integrada pela Trilha B), GUB-012, GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso novo — o diagnóstico lê somente os
+  artefatos locais já carregáveis pelas consultas existentes, com filtro
+  exato por workspace validado no registry; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -3699,59 +3800,60 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 52 — diagnóstico local
-somente leitura de lacunas legadas auditáveis (GUB-017, Camada 1b)**: novo
-avaliador puro que cruza, sem escrever nada, os registros locais já
-legíveis (envelopes persistidos, Event Ledger verificado e sessões de
-runtime) e relata lacunas com proveniência — por exemplo plano persistido
-sem evento de criação correspondente no ledger, sessão sem início auditável,
-referência pendente entre artefatos — rotulando cada achado com sua fonte e
-nunca retrofabricando evidência, reparo ou timestamp. A implementação do
-GUB-013 segue em execução na Trilha B com aprovação L4 explícita do
-operador (Fatia 1, paths exclusivos em `claim-human.md`:
-`contracts/authorization-gateway.schema.json`, `src/authorization-gateway.ts`,
-`test/authorization-gateway.test.ts`, `docs/44`, ADR-0035), que a Trilha A
-não toca nem aprova; os arquivos quentes compartilhados (`docs/11`/`25`/`34`,
+A próxima workstream exata da Trilha A é a **Frente 53 — brief local somente
+leitura do Context Bridge (GUB-015, Camada 1e)**: novo comando
+`gubern bridge brief <producer> --workspace <consumer> [--config]
+[--output json]` que compõe, numa única leitura auditável, os dois artefatos
+já publicados e já legíveis separadamente por `bridge capabilities` e
+`bridge metrics` — as capabilities publicadas pelo produtor e as métricas
+agregadas publicadas — reutilizando exatamente os grants separados por
+permissão já existentes (`project.capabilities.read` e
+`project.metrics.read` via `authorizeContextBridgeRead`) e os mesmos parsers
+validados (`readPublishedCapabilities`/`readPublishedMetrics` em
+`src/context-bridge.ts`). A Fatia 1 do GUB-013 foi integrada pela Trilha B
+(PR #78, `ee86428`); os arquivos quentes compartilhados (`docs/11`/`25`/`34`,
 `README.md`, `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase
-final sob merge lock. GUB-012, GUB-008, GUB-016 e a promoção do v2 permanecem
-**PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 52 (registrar antes de escrever
-código): (1) somente leitura quanto ao estado — o diagnóstico nunca cria
-`.gubern`, nunca grava evento de reparo, nunca preenche lacuna retroativa e
-nunca transiciona tarefa/sessão; estado vazio válido relata zero lacunas sem
-criar artefato, no padrão de `ledger verify/summary` somente-leitura;
-(2) cada lacuna carrega códigos estáveis ordenados, os identificadores já
-persistidos envolvidos e a fonte da comparação (arquivo validado vs. evento
-do ledger vs. sessão), sem copiar payload, objetivo ou conteúdo de plano
-para a saída; custo/uso, quando mencionado, permanece `unverified` (dado
-reportado pelo worker, nunca billing oficial); (3) filtro de workspace, se
-incluído, é exato e validado no registry antes de ler, aplicado depois da
-validação completa das fontes — fonte inválida fora do filtro continua
-falhando fechado, no padrão de `plan dag --workspace`.
-Escopo dentro (proposta a detalhar na frente): módulo puro
-`src/audit-gaps.ts` (comparação determinística e metadata-only entre
-`listTaskPlans`, o ledger já verificado por `readEventLedger` e os registros
-de Runtime Session já carregáveis, com motivos ordenados por lacuna e
-contadores por tipo/workspace), comando
-`gubern ledger gaps [--config] [--workspace <id>] [--output json]` somente
-leitura (opções fechadas validadas antes de ler; exit não-zero somente em
-fonte inválida — lacunas encontradas são achado relatado, não erro de uso,
-decisão a registrar na frente), testes puros e de CLI da matriz abaixo, e
-ponteiros em `docs/17` ou no documento de observabilidade vigente,
-`docs/11` (GUB-017), `docs/25`, `README.md`, ajuda da CLI e este handoff.
-Escopo fora: reparo/backfill de eventos, retrofabricação de evidência ou
-timestamps, tracing distribuído, produtores externos, gateway autenticado,
-alertas externos/rede, provider/modelo concreto, GUB-008/012/013/016 e
-qualquer escrita em estado. Critérios de aceite: matriz determinística
-verde (projeto vazio sem criar `.gubern`; plano sem evento de criação,
-sessão sem início auditável e par consistente relatados com códigos
-estáveis e fontes; filtro de workspace exato; fonte inválida e opções
-inválidas/repetidas falham fechadas sem escrita; artefatos byte-idênticos
-após a execução), `npm run check`, `bash ./scripts/validate-blueprint.sh`
-e `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
-versionado, e este handoff atualizado com o registro da frente e a seguinte
-exatamente definida.
-Branch/worktree sugeridos: `feat/gub-017-audit-gaps`, worktree sob
+final sob merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
+`.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016 e a promoção do v2
+permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria.
+Decisões de entrada obrigatórias da Frente 53 (registrar antes de escrever
+código): (1) fail-closed simétrico — qualquer uma das duas permissões
+negadas nega o brief inteiro antes de qualquer leitura de artefato; nenhum
+grant novo, implícito ou cruzado entre workspaces/permissões é criado ou
+aceito (grants continuam iniciando vazios na preparação de estado existente);
+(2) composição sem fabricação — o brief contém somente o que os dois
+artefatos publicados contêm, já validados pelos parsers existentes (seção
+ausente, não publicada ou malformada falha fechada pelo leitor existente,
+nunca é preenchida com valores presumidos); custo/uso, se ecoado das
+métricas publicadas, permanece dado reportado `unverified`, nunca billing
+oficial; (3) auditoria metadata-only no padrão dos eventos existentes
+`contextbridge.capabilities.read`/`contextbridge.metrics.read` (contagens e
+identificadores já persistidos, sem conteúdo além do publicado e autorizado
+para aquele consumer), sem escrita em workspace de produtor/consumidor além
+do evento de auditoria local já previsto pelos comandos atuais.
+Escopo dentro (proposta a detalhar na frente): comando `bridge brief` em
+`src/cli.ts` reutilizando `authorizeContextBridgeRead`/
+`loadContextBridgeAccess` e os dois leitores de `src/context-bridge.ts`
+(tipo próprio somente se a composição exigir, sem duplicar parsers),
+ajuda da CLI, testes de CLI da matriz abaixo (padrão de fixture dos testes
+atuais de bridge em `test/cli.test.ts`/`test/context-bridge.test.ts`),
+registro em `docs/33`/`docs/36` (documentos vigentes das leituras locais de
+capabilities/metrics) e ponteiros em `docs/11` (GUB-015), `docs/25`,
+`README.md` e este handoff.
+Escopo fora: gateway autenticado/multiusuário, work requests, publicação de
+novos artefatos ou produtores externos/rede, grants além dos dois exatos já
+existentes, briefs distribuídos/agendados, GUB-008/012/013 (integração
+CLI/vault)/016 e qualquer escrita em workspace de produtor/consumidor além
+da auditoria local existente. Critérios de aceite: matriz determinística
+verde (brief completo com os dois grants exatos devolve capabilities e
+métricas publicadas sem inventar campos; falta de qualquer grant, grant de
+outro workspace ou de outra permissão, workspace fora do registry, opções
+inválidas/repetidas e artefato malformado/não publicado falham fechados sem
+leitura parcial silenciosa; evento de auditoria metadata-only conferido),
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+verdes no worktree dedicado, sem `package-lock.json` versionado, e este
+handoff atualizado com o registro da frente e a seguinte exatamente definida.
+Branch/worktree sugeridos: `feat/gub-015-bridge-brief`, worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
 
@@ -3796,7 +3898,7 @@ os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
   partir da `main` integrada então vigente.
 - **Sequência:** a implementação do GUB-013 está em execução na Trilha B
   com aprovação L4 explícita (Fatia 1, paths exclusivos reivindicados);
-  para a Trilha A, Frente 52 (GUB-017 lacunas legadas auditáveis) → demais
+  para a Trilha A, Frente 53 (GUB-015 brief local do Context Bridge) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
