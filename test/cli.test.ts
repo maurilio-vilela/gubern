@@ -1684,6 +1684,71 @@ test('report inventories managed worktree changes with hashes without persisting
   await assert.rejects(readFile(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock')));
 });
 
+test('report show is read-only without creating state and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+  const reportId = '11111111-1111-4111-8111-111111111111';
+
+  // Sem estado, `report show` não cria .gubern somente para mostrar um
+  // relatório: relatório ausente falha fechado, sem artefato criado.
+  const empty = capture(root);
+  assert.equal(await runCli(['report', 'show', reportId], empty.io), 1);
+  assert.match(empty.output().stderr, /Relatório não encontrado: 11111111-1111-4111-8111-111111111111/);
+  assert.equal(empty.output().stdout, '');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // ID inválido, opção estranha, opções repetidas e uso inválido falham
+  // fechados antes de qualquer leitura, sem criar estado.
+  for (const [args, pattern] of [
+    [['report', 'show', 'not-a-report-id'], /Report ID inválido/],
+    [['report', 'show', reportId, '--workspace', 'firmvs'], /report show aceita somente --config/],
+    [['report', 'show', reportId, '--limit', '1'], /report show aceita somente --config/],
+    [['report', 'show', reportId, '--config', 'a.yaml', '--config', 'b.yaml'], /só pode ser informada uma vez/],
+    [['report'], /Uso inválido/],
+    [['report', 'show', reportId, 'extra'], /Uso inválido/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli([...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente sem diretório de relatórios: falha fechado sem criá-lo.
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  const noReports = capture(root);
+  assert.equal(await runCli(['report', 'show', reportId], noReports.io), 1);
+  assert.match(noReports.output().stderr, /Relatório não encontrado/);
+  await assert.rejects(stat(join(root, '.gubern', 'reports')));
+
+  // Estado existente com relatório: exibe o JSON persistido sem escrever
+  // artefato; relatório ausente no mesmo estado falha fechado.
+  await mkdir(join(root, '.gubern', 'reports'), { recursive: true, mode: 0o700 });
+  const record = {
+    schema_version: 1,
+    report_id: reportId,
+    task_id: 'task_22222222-2222-4222-8222-222222222222',
+    workspace_id: 'firmvs',
+    branch: 'main',
+    base_commit: 'a'.repeat(40),
+    head_commit: 'b'.repeat(40),
+    generated_at: '2026-12-15T00:00:00.000Z',
+    changed_file_count: 0,
+    total_bytes: 0,
+    files: [],
+  };
+  const recordPath = join(root, '.gubern', 'reports', reportId + '.json');
+  await writeFile(recordPath, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
+  const stateBefore = await readdir(join(root, '.gubern'));
+  const shown = capture(root);
+  assert.equal(await runCli(['report', 'show', reportId], shown.io), 0, shown.output().stderr);
+  assert.deepEqual(JSON.parse(shown.output().stdout), record);
+  const missing = capture(root);
+  assert.equal(await runCli(['report', 'show', '33333333-3333-4333-8333-333333333333'], missing.io), 1);
+  assert.match(missing.output().stderr, /Relatório não encontrado/);
+  assert.equal(await readFile(recordPath, 'utf8'), JSON.stringify(record, null, 2) + '\n');
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+  assert.deepEqual(await readdir(join(root, '.gubern', 'reports')), [reportId + '.json']);
+});
+
 test('report blocks worktrees containing sensitive files and releases its task lock', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');

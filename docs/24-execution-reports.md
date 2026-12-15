@@ -10,7 +10,11 @@ sistema desativada.
 
 O relatório contém branch, commits base/head e, para cada caminho alterado, status Git,
 tipo, tamanho e SHA-256. Não copia conteúdo dos arquivos. `gubern report show <report-id>`
-valida e exibe o JSON privado salvo em `.gubern/reports/`.
+valida e exibe o JSON privado salvo em `.gubern/reports/`. É somente leitura: aceita
+somente `--config` (no máximo uma vez) e valida o Report ID UUID antes de qualquer
+leitura, sem criar `.gubern` em projeto vazio; estado ausente ou relatório ausente
+falha fechado sem criar artefato. A criação (`report <task-id>`) mantém a preparação
+de estado existente.
 O report é escrito com `fsync` do arquivo, rename atômico e `fsync` do diretório antes de
 ser informado como salvo.
 
