@@ -390,21 +390,77 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   (`AGENTS.md` modificado e `AGENTS.mdOB` não rastreado); não foi tocado nesta frente e
   deve ser reconciliado pelo operador antes de ser reutilizado.
 
+### Registro da Frente 10/13
+
+- Branch: `docs/gub-005-front10-automatic-retry-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-front10-automatic-retry-design`, a partir de
+  `origin/main` `f445772` (merge da PR #34, head `b2890e9`, autorizado
+  explicitamente pelo operador nesta sessão e executado com
+  `--match-head-commit` travado nesse head; a branch de origem da PR #34 permanece
+  intacta). PR deste desenho aberta contra a `main`; o merge dela não foi
+  autorizado nesta sessão.
+- Definição: nenhuma Frente 10/13 estava definida nos documentos versionados. O
+  operador definiu nesta sessão que a Frente 10/13 é somente o desenho/ADR do
+  retry automático (orçamento/backoff), sem implementação, com os limites:
+  nenhuma mudança de autoridade/RBAC/grants/Task Envelope; nenhuma alegação de
+  exactly-once fora do fake contratual nem de GUB-005 completo; compatibilidade
+  v1 intacta; sem rede/provider/egress; aceite pelos gates do repositório; base na
+  `main` integrada via merge da PR #34. O checkout principal local (atrasado, com
+  `AGENTS.md` modificado e `AGENTS.mdOB` não rastreado) não foi tocado.
+- Entrega: `docs/40` e ADR-0030 decidem o significado de “automático” sem daemon
+  (decisão derivada dos registros, ocasionada por invocação do control plane),
+  elegibilidade somente para cadeias v2 com ponta `interrupted` pós-`recover`,
+  orçamento opt-in por perfil em [1, 3] (padrão 2) derivado da cadeia, backoff
+  determinístico `min(900s, 30s × 2^(k−1))` sem jitter, portão fail-closed em que
+  qualquer efeito `unknown` aborta antes dos efeitos e termina a cadeia, e a
+  Definition of Ready/matriz A1–A12 da implementação futura (somente fake local).
+  Registros em `README.md`, `scripts/validate-blueprint.sh`, `docs/25` e ponteiros
+  em `docs/38`/`docs/39`. Nenhum arquivo de `src/`, `test/`, `contracts/` ou
+  `config/` foi alterado e nenhum comando ou flag é alegado como existente.
+- Validação: `npm run check` neste worktree com 145 testes (144 pass, 1 skip
+  registrado do E12 — probe real `bwrap`/`prlimit` indisponível para o adapter
+  neste host, sem alegação de sandbox verificado); `bash
+  ./scripts/validate-blueprint.sh` verde incluindo `docs/40`/ADR-0030; `git diff
+  --check` verde. O `package-lock.json` gerado pelo `npm install` local deste
+  worktree não é versionado e foi removido sem commit.
+- Orquestração: a leitura inicial do handoff e do estado git/PRs foi delegada ao
+  `explore` free; a definição da frente (objetivo, escopo/limites e base via merge
+  da PR #34) foi confirmada com o operador antes de qualquer implementação; o
+  agente principal executou a auditoria, as operações de git/GitHub (fetch, merge
+  exato da PR #34, worktree dedicado), o desenho e os gates. Nenhum segredo foi
+  enviado a subagentes.
+- Limites e riscos residuais: esta ADR decide desenho, não autoriza código — o
+  retry automático implementado continua inexistente/proibido até frente posterior
+  sobre `docs/40` seção 7/8, primeiro sobre o fake local; a prova por worker real
+  auditado de `docs/39` §9 continua pendente e o verde futuro sobre o fake não a
+  substitui. GUB-005 permanece parcial e exactly-once vale somente para o fake
+  contratual; o E12 segue com skip neste host. Promoção de
+  `gubern.runtime.v2` a obrigatório, reconnect/resume (GUB-016), provider worker
+  (GUB-008), gateway autenticado (GUB-013) e qualquer daemon seguem frentes
+  separadas. O checkout principal local continua atrasado e sujo; deve ser
+  reconciliado pelo operador antes de ser reutilizado.
+
 ### Próxima workstream exata
 
-A pilha #29 → #30 → #31 → #32 → #33 já está integrada à `main` (Frente 9/13), e nenhuma
-Frente 10/13 está definida nos documentos versionados. Antes de implementar qualquer
-evolução posterior (`docs/39` §9: retry automático com decisão própria de
-orçamento/backoff e prova por worker real auditado; promoção do protocolo
-`gubern.runtime.v2` a obrigatório; reconnect/resume e retomada de stdout são GUB-016), o
-operador deve definir objetivo, escopo, write set e critérios de aceite da próxima frente,
-a partir da `main` integrada (após o merge deste registro da Frente 9/13). Não introduza
-retry automático/backoff, reconnect/resume, provider worker, gateway autenticado,
-execução remota, consulta externa de idempotência ou mudança de autoridade sem essa
-definição. Não declare exactly-once fora do worker fake contratual nem GUB-005 completo.
-GUB-008, GUB-013 e GUB-016 continuam frentes separadas. Rode `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça commit/PR e pare ao
-concluir essa única frente.
+A pilha #29 → #30 → #31 → #32 → #33 está integrada à `main` (Frente 9/13) e o seu
+registro também (merge da PR #34). O desenho do retry automático foi fechado na
+Frente 10/13 (ADR-0030/`docs/40`, somente desenho, em PR própria ainda não
+integrada), e nenhuma Frente 11/13 está definida nos documentos versionados.
+Antes de implementar qualquer evolução posterior, o operador deve definir
+objetivo, escopo, write set e critérios de aceite da próxima frente, a partir da
+`main` integrada (após o merge do registro da Frente 10/13). Candidatas
+conhecidas, cada uma exigindo definição própria: implementar o retry automático
+sobre o fake local executando `docs/40` seções 7/8 (sem daemon, somente perfis
+v2, portão `unknown` fail-closed); prova por worker real auditado (`docs/39` §9,
+condição para qualquer alegação sobre workers efetivos); promoção do protocolo
+`gubern.runtime.v2` a obrigatório (decisão com evidência de worker real);
+reconnect/resume e retomada de stdout (GUB-016). Não implemente retry automático,
+daemon/supervisor, reconnect/resume, provider worker, gateway autenticado,
+execução remota, consulta externa de idempotência ou mudança de autoridade sem
+essa definição. Não declare exactly-once fora do worker fake contratual nem
+GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes separadas. Rode
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`,
+faça commit/PR e pare ao concluir essa única frente.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -435,3 +491,9 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   diretamente a validação local do tip, os retargets, os merges autorizados e a auditoria
   de CI, sem delegar escritas ao `general`. Reavaliar esta regra quando a janela de 5h
   for restabelecida.
+- Registro da Frente 10/13: o `explore` free explícito concluiu a leitura inicial do
+  handoff e do estado git/PRs; a definição da frente foi confirmada com o operador
+  antes da implementação e o agente principal executou diretamente o desenho
+  (arquitetura), o merge autorizado da PR #34, o worktree dedicado e os gates, sem
+  delegar escritas ao `general` por se tratar de desenho multi-arquivo auditado pelo
+  principal. Reavaliar esta regra quando a janela de 5h for restabelecida.
