@@ -351,6 +351,19 @@ Este desenho **não**:
   sessão v4; instalação, auditoria dos 9 itens da §4, checklist da §6 e
   probe verde seguem para a requalificação (Frente 20, `docs/43` §11).
   Nenhuma alegação desta seção muda.
+- **Frente 20 — requalificação em contêiner descartável:** tentada em
+  contêiner Docker efêmero aprovado (destruído ao final) e concluída
+  como **não qualificado** (`docs/43` seção 12): o
+  `gubern-agent-bridge` foi instalado sob `/usr/local/bin` no
+  contêiner com digest/versão conferidos e comportamento direto
+  demonstrado como UID 1000, mas o vetor do probe falhou no
+  contêiner (`EAGAIN` sob o teto `--nproc` derivado do `/proc` do
+  contêiner; `EPERM` ao montar `/proc` com `--unshare-pid` sobre o
+  `/proc` mascarado do Docker) e o probe pelo código real e o adapter
+  v4 atrás do sandbox não foram executados lá (Node fora do conjunto
+  de pacotes autorizado). Nenhuma alegação desta seção muda; os
+  campos da Definition of Ready em `docs/43` §7 seguem PENDENTE até
+  a requalificação corretiva (Frente 21 no handoff).
 - **Fase 2 — execução da prova:** somente após desbloqueio e
   requalificação com probe verde e worker auditado (desvio exato em
   `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz
