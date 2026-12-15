@@ -48,7 +48,9 @@ ou dependência adicional: a conformidade é entre schema, validador runtime e f
 Campos ausentes ou desconhecidos, valores inválidos e estados legados fora do lifecycle atual
 falham fechados. `gubern plan show <task-id>` retorna um envelope completo e `gubern plan list`
 retorna um array JSON ordenado. Ambos são read-only e não criam `.gubern`; somente as formas
-posicionais exatas são subcomandos. O planner GUB-004 e qualquer dispatch continuam separados.
+posicionais exatas são subcomandos. A primeira fatia local do planner GUB-004 é somente a
+projeção DAG somente leitura abaixo; decomposição automática, proposta de runtime e qualquer
+dispatch continuam separados e não são autorizados por esta documentação.
 
 ## Dependências e integridade do DAG
 
@@ -61,6 +63,15 @@ O plano aceita `--depends-on <task-id>` repetido. Na criação, toda dependênci
 A leitura da lista e o scheduler validam referências, fronteiras de workspace e ciclos do
 grafo. O DAG é validado novamente antes de uma transição para `ready`. Alterar diretamente
 os JSONs locais pode invalidar o grafo e bloquear a consulta até a correção.
+
+`gubern plan dag` (somente leitura; aceita apenas `--config` e `--output json`) projeta esse
+grafo já validado em níveis topológicos determinísticos: nível 0 sem dependências, nível `n`
+com dependências em níveis menores, desempate por `created_at` e Task ID. Cada nó expõe
+workspace, estado, risco, objetivo, `dependencies`, `blocked_by` (dependências ainda não
+`completed`, mesma semântica do scheduler) e `level`. A forma texto é a revisão legível antes
+do dispatch; `--output json` emite `{total_tasks, level_count, levels, nodes}`. A projeção não
+cria estado, não transiciona tarefas, não despacha workers e falha fechada sobre envelope ou
+grafo inválido pela mesma validação da lista de planos.
 
 ## Fila e elegibilidade
 
@@ -103,6 +114,7 @@ manual e nunca autoriza replay (ADR-0025).
 ```bash
 gubern plan show <task-id>
 gubern plan list
+gubern plan dag [--output json]
 gubern task list
 gubern task show <task-id>
 gubern task ready <task-id>
@@ -115,6 +127,8 @@ gubern task scheduler
 
 - Dependência inexistente, duplicada, cancelada ou de outro workspace é rejeitada.
 - Ciclos e referências inconsistentes bloqueiam leitura/scheduler.
+- `plan dag` atribui níveis topológicos determinísticos com `blocked_by` coerente, sem escrita;
+  duplicidade, referência ausente, cross-workspace e ciclo falham fechados na projeção pura.
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.

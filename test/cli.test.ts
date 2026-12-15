@@ -1486,6 +1486,89 @@ test('plan list is read-only on empty state and plan show fails closed without c
   await assert.rejects(stat(join(root, '.gubern')));
 });
 
+test('plan dag prints a read-only topological projection and fails closed on invalid options', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const empty = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag'], empty.io), 0);
+  assert.match(empty.output().stdout, /Nenhuma tarefa persistida/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  const emptyJson = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--output', 'json'], emptyJson.io), 0);
+  assert.deepEqual(JSON.parse(emptyJson.output().stdout), { total_tasks: 0, level_count: 0, levels: [], nodes: [] });
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const create = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    const id = run.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+    assert.ok(id);
+    return id;
+  };
+  const firstId = await create(['plan', 'First DAG task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'First level']);
+  const secondId = await create([
+    'plan', 'Second DAG task', '--workspace', 'firmvs', '--risk', 'L0',
+    '--accept', 'Second level', '--depends-on', firstId,
+  ]);
+  const thirdId = await create([
+    'plan', 'Third DAG task', '--workspace', 'firmvs', '--risk', 'L2',
+    '--accept', 'Third level', '--depends-on', secondId,
+  ]);
+  // Objetivo que apenas começa com "dag" continua criando plano.
+  const objectiveId = await create([
+    'plan', 'dag review notes', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'Objective still creates',
+  ]);
+
+  const text = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag'], text.io), 0, text.output().stderr);
+  assert.equal(text.output().stderr, '');
+  const out = text.output().stdout;
+  assert.match(out, /Plano DAG \(somente leitura/);
+  assert.match(out, /Nível 0 \(2 tarefas\)/);
+  assert.match(out, /Nível 1 \(1 tarefa\)/);
+  assert.match(out, /Nível 2 \(1 tarefa\)/);
+  assert.ok(out.indexOf(firstId) < out.indexOf(secondId), 'parent precedes child');
+  assert.ok(out.indexOf(secondId) < out.indexOf(thirdId), 'child precedes grandchild');
+  assert.match(out, new RegExp('bloqueado por: ' + firstId.replace(/[-]/g, '\\-')));
+  assert.match(out, /Total: 4 tarefas em 3 níveis/);
+  assert.ok(!out.includes(root));
+
+  const json = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--output', 'json'], json.io), 0);
+  const dag = JSON.parse(json.output().stdout) as {
+    total_tasks: number; level_count: number;
+    levels: string[][]; nodes: Array<Record<string, unknown>>;
+  };
+  assert.equal(dag.total_tasks, 4);
+  assert.equal(dag.level_count, 3);
+  assert.deepEqual(dag.levels[1], [secondId]);
+  assert.deepEqual(dag.levels[2], [thirdId]);
+  assert.ok(dag.levels[0]?.includes(firstId) && dag.levels[0]?.includes(objectiveId));
+  const second = dag.nodes.find((node) => node.task_id === secondId);
+  assert.deepEqual(second?.dependencies, [firstId]);
+  assert.deepEqual(second?.blocked_by, [firstId]);
+  assert.equal(second?.level, 1);
+  // A leitura DAG não altera os envelopes persistidos.
+  const persistedSecond = JSON.parse(await readFile(join(root, '.gubern', 'plans', secondId + '.json'), 'utf8'));
+  assert.equal(persistedSecond.status, 'draft');
+
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'firmvs'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /plan dag aceita somente --config e --output json/);
+  const badOutput = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--output', 'yaml'], badOutput.io), 1);
+  assert.match(badOutput.output().stderr, /plan dag aceita somente --output json/);
+
+  // Envelope corrompido continua falhando fechado pela mesma leitura validada.
+  const planFile = join(root, '.gubern', 'plans', firstId + '.json');
+  const parsed = JSON.parse(await readFile(planFile, 'utf8')) as Record<string, unknown>;
+  parsed.agent_hint = 'bypass';
+  await writeFile(planFile, JSON.stringify(parsed, null, 2) + '\n', { mode: 0o600 });
+  const corrupt = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag'], corrupt.io), 1);
+  assert.match(corrupt.output().stderr, /campo desconhecido/);
+});
+
 test('plan reads fail closed on corrupted envelopes and recover after manual correction', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };

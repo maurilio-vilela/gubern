@@ -21,7 +21,7 @@ import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
-import { getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
+import { buildTaskPlanDag, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies } from './task-scheduler.js';
 import {
   acquireRunnerLock,
   createRunnerRunId,
@@ -115,6 +115,7 @@ const HELP = [
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
   '  plan list                Print all persisted task envelopes as a JSON array (read-only)',
+  '  plan dag                 Print a read-only topological DAG projection by level (review before dispatch)',
   '  help                    Show this help',
   '',
   'Plan options:',
@@ -139,7 +140,7 @@ const HELP = [
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
   'Notes:',
-  '  Only the exact forms "plan list" and "plan show <task-id>" read envelopes;',
+  '  Only the exact forms "plan list", "plan show <task-id>" and "plan dag" read state;',
   '  any other arguments after "plan" are treated as the objective.',
   '',
   'Example:',
@@ -173,6 +174,7 @@ const HELP = [
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
   '  gubern plan show task_11111111-1111-4111-8111-111111111111',
   '  gubern plan list',
+  '  gubern plan dag [--output json]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -2436,6 +2438,39 @@ async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {
   const plans = await listTaskPlans(project.stateDirectory);
   io.stdout(JSON.stringify(plans, null, 2) + '\n');
 }
+async function showPlanDag(args: ParsedArgs, io: CliIO): Promise<void> {
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+    throw new GubernError('plan dag aceita somente --config e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError('plan dag aceita somente --output json.');
+  }
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const dag = buildTaskPlanDag(await listTaskPlans(project.stateDirectory));
+  if (output === 'json') {
+    io.stdout(JSON.stringify(dag, null, 2) + '\n');
+    return;
+  }
+  if (dag.total_tasks === 0) {
+    io.stdout('Nenhuma tarefa persistida.\nO plano DAG está vazio; nenhuma execução ou dispatch foi iniciado.\n');
+    return;
+  }
+  const lines = ['Plano DAG (somente leitura; nenhuma execução ou dispatch):'];
+  for (let level = 0; level < dag.level_count; level += 1) {
+    const ids = dag.levels[level]!;
+    lines.push('Nível ' + level + ' (' + ids.length + (ids.length === 1 ? ' tarefa' : ' tarefas') + '):');
+    for (const node of dag.nodes.filter((item) => item.level === level)) {
+      const objective = node.objective.replace(/\s+/g, ' ').trim();
+      lines.push('  - ' + node.task_id + ' [' + node.workspace_id + ' · ' + node.status + ' · ' + node.risk_level + '] ' + objective);
+      lines.push('    depende de: ' + (node.dependencies.length > 0 ? node.dependencies.join(', ') : '-'));
+      lines.push('    bloqueado por: ' + (node.blocked_by.length > 0 ? node.blocked_by.join(', ') : '-'));
+    }
+  }
+  lines.push('Total: ' + dag.total_tasks + (dag.total_tasks === 1 ? ' tarefa' : ' tarefas') + ' em ' + dag.level_count + (dag.level_count === 1 ? ' nível.' : ' níveis.'));
+  io.stdout(lines.join('\n') + '\n');
+}
 export async function runCli(
   argv: string[],
   overrides: Partial<CliIO> = {},
@@ -2490,9 +2525,10 @@ export async function runCli(
     if (command === 'runtime') { await runtimeCommand(args, io, createRuntimeAdapter); return 0; }
     if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
     if (command === 'plan') {
-      // Somente as formas exatas ["list"] e ["show", <task-id>] leem envelopes;
+      // Somente as formas exatas ["list"], ["show", <task-id>] e ["dag"] leem estado;
       // qualquer outro positional continua sendo o objetivo de criação do plano.
       if (args.positionals.length === 1 && args.positionals[0] === 'list') { await listPlanEnvelopes(args, io); return 0; }
+      if (args.positionals.length === 1 && args.positionals[0] === 'dag') { await showPlanDag(args, io); return 0; }
       if (args.positionals.length === 2 && args.positionals[0] === 'show') { await showPlanEnvelope(args, io); return 0; }
       await makePlan(args, io);
       return 0;
