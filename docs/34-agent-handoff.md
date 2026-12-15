@@ -3522,6 +3522,88 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   e falha fechado em qualquer divergência de workspace; nenhuma autoridade,
   grant, credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 50 (resolução local de capabilities e orçamento — fatia do GUB-014)
+
+- Branch: `feat/gub-014-route-resolve`; worktree:
+  `.Codex/worktrees/feat-gub-014-route-resolve`, a partir de `origin/main`
+  `9896d80` (merge da PR #76, Frente 49).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 49
+  (Frente 50 — GUB-014 local, Camada 1c). Nenhuma micro-PR de flag trivial.
+  Decisões de entrada registradas antes do código e em `docs/29`:
+  (1) candidate refs opacas são exibidas somente com `--output json` ao
+  operador local (`safeReference` já rejeita padrões de credencial); a forma
+  texto mostra só contadores/posição ordinal e `route list` continua
+  omitindo os valores; (2) forma `gubern route resolve <perfil-logico>
+  [--task <task-id>] [--config] [--output json]`, somente leitura quanto ao
+  estado, sem selecionar provider/modelo concreto nem despachar;
+  (3) sem `--task` o orçamento é declarado ausente (nunca inferido); com
+  `--task`, o teto do envelope é validado e ecoado somente como teto
+  declarado, com custo `unverified` e reserva `none`. Coordenação com a
+  Trilha B: `claim-human.md` ativo na Fatia 1 do GUB-013 (aprovação L4 do
+  operador, paths exclusivos `contracts/authorization-gateway.schema.json`,
+  `src/authorization-gateway.ts`, `test/authorization-gateway.test.ts`,
+  `docs/44`, ADR-0035) — nenhum desses paths foi tocado, nem
+  `scripts/validate-blueprint.sh` além da validação de fechamento; arquivos
+  quentes (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`) reconciliados via
+  fetch/rebase sob merge lock no fechamento. Claim da Trilha A registrado e
+  encerrado em `.Codex/coord/claim-sprint.md`; nenhuma mensagem `[ABERTA]`
+  pendente em `inbox-sprint.md`. Sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, backlog, gestão de projeto e somente
+  os arquivos-alvo (`src/model-routing.ts`, `src/cli.ts` route/integration,
+  `src/task-scheduler.ts`, `src/integration-evaluation.ts`,
+  `config/model-routing.yaml`, `docs/29`, `docs/20`).
+- Entrega: novo módulo puro `src/route-resolution.ts`
+  (`resolveLogicalRoute`: perfil lógico resolve deterministicamente para a
+  capability do catálogo; candidates na ordem do catálogo como referências
+  opacas — selecionado = primeiro, fallbacks = seguintes; revalidação
+  defensiva de candidates/risco/budget com motivos ordenados
+  `invalid_candidate_set`, `invalid_task_risk_level`, `invalid_task_budget`,
+  `high_risk_unknown_provider_quota`, `no_candidates`; capability support,
+  habilitação do provider, quota e custo sempre `unverified`;
+  `dispatch_authorized: false` e `reservation_persisted: false` constantes);
+  comando somente leitura `gubern route resolve` em `src/cli.ts` (opções
+  fechadas `--config`/`--task`/`--output json`, validadas antes de ler;
+  perfil não catalogado e catálogo inválido falham fechados na carga; sem
+  `--task` não cria estado; com `--task` usa a assertiva somente leitura;
+  exit `0` somente em `resolved_unverified`, no padrão de
+  `integration evaluate`). Documentação: `docs/29` (semântica completa e as
+  três decisões), ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md`,
+  ajuda da CLI e este handoff. Nenhum contrato em `contracts/`, schema do
+  catálogo/envelope, regra obrigatória do catálogo, lifecycle, sandbox ou
+  ledger foi alterado.
+- Validação: testes puros novos 7/7 (`test/route-resolution.test.ts`:
+  resolução sem tarefa com orçamento ausente, teto declarado com tarefa L2,
+  `unresolved` sem candidates, bloqueio L3/L4 por quota desconhecida com
+  precedência sobre `unresolved`, budget/risco inválidos nunca ecoados como
+  teto nem reserva, candidate set inválido, flags copiadas sem mutar
+  entradas) e teste de CLI novo verde (`route resolve is read-only...`:
+  sem estado não cria `.gubern`, refs somente no JSON, inválidos antes de
+  ler, L4 bloqueado em JSON parseável com exit não-zero, planos
+  byte-idênticos, catálogo inválido falha fechado); `npm run check` com
+  243 testes (240 pass, 3 skipped registrados de probe E12/S12/B11 sob
+  carga paralela do mesmo UID — flakes já registrados nas Frentes 22–49,
+  sem alegação além da evidência), typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e foi
+  removido sem commit, no padrão anterior. Checks remotos da PR verdes
+  (validate 22/24/26 + GitGuardian) confirmados antes do merge.
+- Limites e riscos residuais: GUB-014 permanece parcial — quota oficial,
+  reserva persistida, teto efetivo com tabela de preços, validação de
+  capability no dispatch e fallback executado continuam pendentes e não
+  foram simulados; a resolução é somente local e `unverified` quanto a
+  suporte/habilitação/quota/custo, e o veredito positivo nunca autoriza
+  dispatch. **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** GUB-012, GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; a implementação do GUB-013 está em
+  execução na Trilha B com aprovação L4 explícita em paths exclusivos
+  reivindicados, fora desta frente. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso novo — a resolução lê somente o catálogo
+  local já carregável por `route list/validate` e, com `--task`, o próprio
+  envelope persistido já legível pelas consultas existentes; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do worktree
+  da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -3529,59 +3611,62 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais e o
-`gubern.runtime.v2` não foi promovido. A próxima workstream exata é a
-**implementação do gateway de autorização (GUB-013)** sobre o desenho de
-`docs/44` + ADR-0035 — **PENDENTE DE APROVAÇÃO HUMANA (L4)**: esta
-definição não a aprova nem a executa. GUB-012, GUB-008, GUB-016 e a
-promoção do v2 também permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada
-um em frente própria. Se a aprovação exata de GUB-013 não estiver
-concedida, a iteração seguinte não fica ociosa nem abre micro-PR de
-flag/suboperação somente-leitura: executa, conforme as regras de sprint
-(Camada 1c), a **Frente 50 — resolução de capabilities e orçamento locais
-do GUB-014**: novo avaliador puro sobre o catálogo local já validado
-(`src/model-routing.ts`, `config/model-routing.yaml`, `docs/29`) e o
-envelope persistido, expondo uma decisão fundamentada e auditável **sem
-chamadas externas, sem dispatch e sem persistir reserva**: perfil lógico
-explícito resolve deterministicamente para a capability do catálogo (nunca
-para um ID de modelo concreto); candidates são tratados na ordem do
-catálogo como referências opacas (selecionado = primeiro, fallbacks =
-seguintes, com motivos estáveis por regra), sempre rotulados `unverified`
-quanto a suporte de capability, habilitação e quota — o catálogo
-deliberadamente não interpreta esses IDs nem confirma provider
-instalado/habilitado/autenticado; o orçamento do envelope
-(`max_estimated_cost`/`currency`/`max_runtime_seconds`/`max_model_calls`)
-é validado como teto declarado, e sem tabela de preços versionada o custo
-permanece explicitamente não-verificado (nenhuma reserva persistida nem
-estimativa apresentada como fatura/quota oficial, nos termos de `docs/06`);
-tarefas de risco alto (L3/L4 do envelope) falham fechadas enquanto
-quota/política do provider for desconhecida, aplicando a regra já
-declarada no catálogo
-`fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks`.
-Decisões de entrada obrigatórias da Frente 50 (registrar antes de escrever
-código): (1) política de exibição das referências de candidates — `route
-list` hoje as omite deliberadamente; a resolução precisa decidir e
-documentar se expõe índices/refs somente ao operador local via `--output
-json` ou apenas contadores, sem vazar segredos (refs validadas já rejeitam
-padrões de credencial em `safeReference`); (2) forma exata do comando
-(proposta: `gubern route resolve <perfil-logico> [--task <task-id>]
-[--config] [--output json]`, somente leitura quanto ao estado, nunca
-selecionando provider/modelo real nem despachando); (3) se a vinculação
-por `--task` é exigida para budget/risco ou se o perfil sozinho basta com
-orçamento ausente declarado — nunca inferir teto. Escopo fora:
-provider/model ID concreto, dispatch, fallback executado, reserva
-persistida, billing/quota oficiais, rede/egress, GUB-008, e qualquer
-alteração das regras obrigatórias do catálogo. Critérios de aceite: matriz
-determinística verde (perfil inválido, catálogo inválido continua falhando
-fechado na carga, sem candidates = não-resolvido honesto, ordem de fallback
-estável, L3/L4 bloqueado por quota desconhecida, budget ausente/inválido
-nunca tratado como reservado), `npm run check`, `bash
+A próxima workstream exata da Trilha A é a **Frente 51 — proposta
+estruturada de decomposição do plano (GUB-004, Camada 1a)**: novo avaliador
+puro sobre passos estruturados fornecidos pelo operador, propondo tarefas
+revisáveis com dependências validadas, análise de risco declarada e
+proposta lógica offline de perfil/capability contra o catálogo local —
+sem persistir envelope, sem mintar Task ID, sem decomposição automática
+por linguagem natural e sem dispatch. A implementação do GUB-013 segue em
+execução na Trilha B com aprovação L4 explícita do operador (Fatia 1,
+paths exclusivos em `claim-human.md`: `contracts/authorization-gateway.schema.json`,
+`src/authorization-gateway.ts`, `test/authorization-gateway.test.ts`,
+`docs/44`, ADR-0035), que a Trilha A não toca nem aprova; os arquivos
+quentes compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
+GUB-012, GUB-008, GUB-016 e a promoção do v2 permanecem
+**PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria.
+Decisões de entrada obrigatórias da Frente 51 (registrar antes de escrever
+código): (1) a decomposição é **estruturada e fornecida pelo operador**
+(chaves estáveis de passo, objetivo, dependências por chave, risco,
+critérios de aceite e budget por passo) — decomposição automática a partir
+de texto livre continua pendente e nunca é simulada; (2) a proposta não
+persiste nada e não cunha Task IDs: passos mantêm chaves simbólicas e a
+criação posterior continua pelo fluxo existente `gubern plan` por passo,
+com revisão humana antes de `ready`/`queue`; (3) o perfil lógico por passo
+é opcional e, quando presente, validado contra o catálogo local
+(`src/model-routing.ts`/`docs/29`), com capability sempre `unverified`
+(nos termos da Frente 50, sem selecionar provider/modelo concreto).
+Escopo dentro (proposta a detalhar na frente): módulo puro
+`src/plan-decomposition.ts` (validação fail-closed de forma fechada por
+passo: chave única, dependências por chave conhecida e sem ciclo com
+níveis topológicos determinísticos, risco/budget/critérios pelo mesmo
+contrato do envelope, risco geral = máximo dos passos, flags de política
+do perfil copiadas sem efeito de execução), leitura do arquivo de proposta
+somente dentro do projeto (arquivo regular não-symlink com teto de
+tamanho, JSON estrito, no padrão dos carregadores locais existentes),
+comando `gubern plan decompose --file <path-dentro-do-projeto>
+[--config] [--output json]` somente leitura quanto ao estado (nunca cria
+`.gubern`, nunca persiste envelope, nunca transiciona nem despacha; exit
+não-zero em proposta inválida), testes puros e de CLI da matriz abaixo, e
+ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25`, `README.md`, ajuda
+da CLI e este handoff. Escopo fora: decomposição automática/NLP, persistência
+de envelopes, cunhagem de Task ID, edição de planos existentes, dispatch,
+fallback executado, reserva, provider/modelo concreto, rede/egress,
+GUB-008/012/013/016 e qualquer alteração de schema do envelope ou das
+regras do catálogo. Critérios de aceite: matriz determinística verde
+(passo sem objetivo/critérios, chave duplicada, dependência desconhecida,
+dependência de si mesmo, ciclo, risco/budget inválidos pelo contrato do
+envelope, perfil não catalogado, arquivo fora do projeto/symlink/JSON
+inválido — todos falham fechados sem criar estado; proposta válida expõe
+níveis, risco geral, capability `unverified` por passo e permanece
+byte-idêntica sem persistir nada), `npm run check`, `bash
 ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
 dedicado, sem `package-lock.json` versionado, e este handoff atualizado
 com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-014-route-resolve`, worktree sob
-`.Codex/worktrees/` a partir da `main` integrada então vigente. GUB-012,
-GUB-008, GUB-016, a promoção do v2 e a implementação do GUB-013 permanecem
-**PENDENTE DE APROVAÇÃO HUMANA**, preservados como pendentes no handoff.
+Branch/worktree sugeridos: `feat/gub-004-plan-decomposition`, worktree sob
+`.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
+os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar
@@ -3622,11 +3707,12 @@ GUB-008, GUB-016, a promoção do v2 e a implementação do GUB-013 permanecem
   `feat/gub-013-authorization-gateway` (Trilha A) ou com prefixo
   `human-` (Trilha B), worktree dedicado sob `.Codex/worktrees/`, a
   partir da `main` integrada então vigente.
-- **Sequência:** se GUB-013 (L4) não estiver aprovado, Frente 50
-  (GUB-014 local) → demais fatias locais da fila do sprint → GUB-013
-  implementação (**PENDENTE DE APROVAÇÃO HUMANA L4**) e demais frentes
-  gated (GUB-012, GUB-008, GUB-016, promoção do v2), cada uma com
-  definição e aprovação próprias. Ao concluir a frente
+- **Sequência:** a implementação do GUB-013 está em execução na Trilha B
+  com aprovação L4 explícita (Fatia 1, paths exclusivos reivindicados);
+  para a Trilha A, Frente 51 (GUB-004 decomposição estruturada) → demais
+  fatias locais da fila do sprint → demais frentes gated (GUB-012,
+  GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
+  próprias. Ao concluir a frente
   executada, registrar o resultado neste handoff **e deixar a frente
   seguinte exatamente definida** (ou o bloqueio honesto), sem deixar PR
   aberta. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh`

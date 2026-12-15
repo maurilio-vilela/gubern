@@ -14,6 +14,7 @@ import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
+import { resolveLogicalRoute } from './route-resolution.js';
 import { authorizeContextBridgeRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
 import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
@@ -102,6 +103,7 @@ const HELP = [
   '  connector validate      Validate the private local connector catalog',
   '  route list              List logical model routes without candidate IDs',
   '  route validate          Validate routing policy metadata; does not dispatch',
+  '  route resolve <profile> Resolve a logical profile against the local catalog (read-only; never dispatches or reserves)',
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
@@ -1809,12 +1811,66 @@ async function integrationCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
 }
 
+// `route resolve` é somente leitura quanto ao estado (GUB-014): resolve um
+// perfil lógico contra o catálogo local já validado pelo avaliador puro de
+// `route-resolution.ts`, opcionalmente vinculado a um envelope persistido
+// para declarar teto de orçamento e risco. Nunca seleciona provider/modelo
+// concreto, nunca despacha, nunca persiste reserva e rotula capability,
+// habilitação, quota e custo como `unverified`; ver docs/29.
+async function routeResolveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern route resolve <perfil-logico> [--task <task-id>].');
+  }
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'task')) {
+    throw new GubernError('route resolve aceita somente --config, --task e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
+  const profile = args.positionals[1]!;
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) throw new GubernError('Perfil lógico inválido.');
+  const taskId = option(args, 'task');
+  if (taskId !== undefined && !TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  const routes = await loadModelRoutingConfig(project.projectRoot);
+  const route = routes.find((candidate) => candidate.profile === profile);
+  if (!route) throw new GubernError('Perfil lógico não catalogado: ' + profile + '.');
+  let task = null;
+  if (taskId !== undefined) {
+    await assertStateInsideProjectReadOnly(project);
+    task = await getTaskPlan(project.stateDirectory, taskId);
+  }
+  const resolution = resolveLogicalRoute({ route, task });
+  if (output === 'json') {
+    io.stdout(JSON.stringify(resolution, null, 2) + '\n');
+  } else {
+    io.stdout('Resolução de rota | perfil ' + resolution.logical_profile + ' | capability ' + resolution.capability
+      + ' | estado ' + resolution.status + '\n');
+    io.stdout('Motivos: ' + (resolution.reasons.length > 0 ? resolution.reasons.join(', ') : 'nenhum') + '\n');
+    io.stdout('Candidates: ' + resolution.candidate_count
+      + (resolution.selected_candidate_ref === null ? '' : ' | selecionado: candidate #1 (ordem do catálogo) | fallbacks: ' + resolution.fallback_candidate_refs.length) + '\n');
+    io.stdout('Capability, habilitação do provider e quota: unverified (nenhuma chamada externa foi feita).\n');
+    io.stdout(resolution.budget.source === 'absent'
+      ? 'Orçamento: ausente (sem --task; nenhum teto foi inferido) | custo: unverified | reserva: none\n'
+      : 'Orçamento declarado: ' + resolution.budget.max_estimated_cost + ' ' + resolution.budget.currency
+        + ' | tempo máx. ' + resolution.budget.max_runtime_seconds + 's | chamadas máx. ' + (resolution.budget.max_model_calls ?? 'não declarado')
+        + ' | custo: unverified | reserva: none\n');
+    if (resolution.task_id !== null) {
+      io.stdout('Tarefa: ' + resolution.task_id + ' | workspace ' + resolution.workspace_id + ' | risco ' + resolution.risk_level + '\n');
+    }
+    io.stdout('Candidate refs são exibidas somente em --output json. Nenhum provider/modelo foi selecionado nem contatado, nenhum dispatch ou reserva foi feito e nenhuma referência foi tratada como suporte verificado.\n');
+  }
+  if (resolution.status !== 'resolved_unverified') {
+    throw new GubernError('Resolução de rota ' + resolution.status + ': ' + resolution.reasons.join(', ') + '.');
+  }
+}
+
 async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals[0] === 'resolve') { await routeResolveCommand(args, io); return; }
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
   if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
-    throw new GubernError('Uso inválido. Execute gubern route list ou route validate.');
+    throw new GubernError('Uso inválido. Execute gubern route list, route validate ou route resolve <perfil-logico>.');
   }
   const routes = await loadModelRoutingConfig(project.projectRoot);
   if (operation === 'validate') {

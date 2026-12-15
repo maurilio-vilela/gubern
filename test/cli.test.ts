@@ -1995,6 +1995,144 @@ test('integration evaluate is read-only, blocks deterministically on impeding ev
   assert.match(blocked.output().stderr, /Avaliação de integração blocked: required_gate_failed/);
 });
 
+test('route resolve is read-only, resolves deterministically without dispatch or reservation, and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const routingYaml = [
+    'version: 1',
+    'routes:',
+    '  architecture-planning:',
+    '    capability: high_reasoning',
+    '    candidates: []',
+    '    require_independent_review: true',
+    '  complex-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-complex]',
+    '    require_independent_review: true',
+    '  routine-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-a, adapter-b]',
+    '  tests-and-documentation:',
+    '    capability: coding_and_validation',
+    '    candidates: []',
+    '  independent-review:',
+    '    capability: code_review_and_security_analysis',
+    '    candidates: []',
+    '    require_different_runtime_or_model: true',
+    'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled',
+    '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data',
+    '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials',
+    '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason',
+    '',
+  ].join('\n');
+  await writeFile(join(root, 'config', 'model-routing.yaml'), routingYaml);
+
+  // Sem --task e sem estado: resolve somente contra o catálogo local, sem
+  // criar .gubern; refs de candidates aparecem somente no JSON.
+  const resolvedText = capture(root, env);
+  assert.equal(await runCli(['route', 'resolve', 'routine-engineering'], resolvedText.io), 0, resolvedText.output().stderr);
+  assert.match(resolvedText.output().stdout, /estado resolved_unverified/);
+  assert.match(resolvedText.output().stdout, /selecionado: candidate #1/);
+  assert.match(resolvedText.output().stdout, /unverified/);
+  assert.match(resolvedText.output().stdout, /Orçamento: ausente/);
+  assert.match(resolvedText.output().stdout, /reserva: none/);
+  assert.doesNotMatch(resolvedText.output().stdout, /adapter-a/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const resolvedJson = capture(root, env);
+  assert.equal(await runCli(['route', 'resolve', 'routine-engineering', '--output', 'json'], resolvedJson.io), 0, resolvedJson.output().stderr);
+  const resolution = JSON.parse(resolvedJson.output().stdout) as Record<string, unknown>;
+  assert.equal(resolution.status, 'resolved_unverified');
+  assert.equal(resolution.selected_candidate_ref, 'adapter-a');
+  assert.deepEqual(resolution.fallback_candidate_refs, ['adapter-b']);
+  assert.equal(resolution.capability_support, 'unverified');
+  assert.equal(resolution.quota_state, 'unverified');
+  assert.equal(resolution.dispatch_authorized, false);
+  assert.equal(resolution.reservation_persisted, false);
+  assert.deepEqual(resolution.budget, {
+    source: 'absent', max_estimated_cost: null, currency: null,
+    max_runtime_seconds: null, max_model_calls: null,
+    cost_verification: 'unverified', reservation: 'none',
+  });
+
+  // Perfil sem candidates: unresolved honesto, JSON parseável com exit não-zero.
+  const unresolved = capture(root, env);
+  assert.equal(await runCli(['route', 'resolve', 'tests-and-documentation', '--output', 'json'], unresolved.io), 1);
+  const unresolvedResolution = JSON.parse(unresolved.output().stdout) as Record<string, unknown>;
+  assert.equal(unresolvedResolution.status, 'unresolved');
+  assert.deepEqual(unresolvedResolution.reasons, ['no_candidates']);
+  assert.equal(unresolvedResolution.selected_candidate_ref, null);
+  assert.match(unresolved.output().stderr, /Resolução de rota unresolved: no_candidates/);
+
+  // Inválidos falham fechados antes de ler estado; nada é criado.
+  const missingTaskId = 'task_11111111-1111-4111-8111-111111111111';
+  for (const [args, pattern] of [
+    [['route', 'resolve'], /Uso inválido/],
+    [['route', 'resolve', 'routine-engineering', 'extra'], /Uso inválido/],
+    [['route', 'resolve', 'Routine_Engineering'], /Perfil lógico inválido/],
+    [['route', 'resolve', 'unknown-profile'], /Perfil lógico não catalogado: unknown-profile/],
+    [['route', 'resolve', 'routine-engineering', '--workspace', 'firmvs'], /route resolve aceita somente/],
+    [['route', 'resolve', 'routine-engineering', '--output', 'yaml'], /--output aceita somente o valor json/],
+    [['route', 'resolve', 'routine-engineering', '--task', missingTaskId, '--task', missingTaskId], /só pode ser informada uma vez/],
+    [['route', 'resolve', 'routine-engineering', '--task', 'not-a-task-id'], /Task ID inválido/],
+    [['route', 'resolve', 'routine-engineering', '--task', missingTaskId], /Plano não encontrado: task_11111111-1111-4111-8111-111111111111/],
+  ] as const) {
+    const rejected = capture(root, env);
+    assert.equal(await runCli([...args], rejected.io), 1, JSON.stringify(args));
+    assert.match(rejected.output().stderr, pattern, JSON.stringify(args));
+    assert.equal(rejected.output().stdout, '');
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Com --task L2: o teto declarado do envelope é ecoado, sem reserva; o
+  // plano persistido permanece byte-idêntico. Com --task L4: bloqueado.
+  const state = join(root, '.gubern');
+  await mkdir(join(state, 'plans'), { recursive: true, mode: 0o700 });
+  const putPlan = async (id: string, riskLevel: string) => {
+    const content = JSON.stringify({
+      task_id: id, workspace_id: 'firmvs', objective: 'Resolve a logical route locally',
+      status: 'draft', dependencies: [], context_refs: [], constraints: [],
+      acceptance_criteria: ['deterministic resolution'], risk_level: riskLevel,
+      budget: { max_estimated_cost: 10, currency: 'USD', max_runtime_seconds: 600, max_model_calls: 5 },
+      created_at: '2026-12-15T10:00:00.000Z',
+    }) + '\n';
+    await writeFile(join(state, 'plans', id + '.json'), content, { mode: 0o600 });
+    return content;
+  };
+  const lowRiskId = missingTaskId;
+  const highRiskId = 'task_22222222-2222-4222-8222-222222222222';
+  const lowRiskBefore = await putPlan(lowRiskId, 'L2');
+  const highRiskBefore = await putPlan(highRiskId, 'L4');
+
+  const withTask = capture(root, env);
+  assert.equal(await runCli(['route', 'resolve', 'routine-engineering', '--task', lowRiskId], withTask.io), 0, withTask.output().stderr);
+  assert.match(withTask.output().stdout, /Orçamento declarado: 10 USD \| tempo máx\. 600s \| chamadas máx\. 5/);
+  assert.match(withTask.output().stdout, /risco L2/);
+
+  const blocked = capture(root, env);
+  assert.equal(await runCli(['route', 'resolve', 'routine-engineering', '--task', highRiskId, '--output', 'json'], blocked.io), 1);
+  const blockedResolution = JSON.parse(blocked.output().stdout) as Record<string, unknown>;
+  assert.equal(blockedResolution.status, 'blocked');
+  assert.deepEqual(blockedResolution.reasons, ['high_risk_unknown_provider_quota']);
+  assert.equal((blockedResolution.budget as Record<string, unknown>).reservation, 'none');
+  assert.match(blocked.output().stderr, /Resolução de rota blocked: high_risk_unknown_provider_quota/);
+  assert.equal(await readFile(join(state, 'plans', lowRiskId + '.json'), 'utf8'), lowRiskBefore);
+  assert.equal(await readFile(join(state, 'plans', highRiskId + '.json'), 'utf8'), highRiskBefore);
+
+  // Catálogo inválido continua falhando fechado na carga, sem decisão.
+  await writeFile(join(root, 'config', 'model-routing.yaml'), routingYaml.replace('  - validate_model_capabilities_at_dispatch\n', ''));
+  const invalidCatalog = capture(root, env);
+  assert.equal(await runCli(['route', 'resolve', 'routine-engineering'], invalidCatalog.io), 1);
+  assert.match(invalidCatalog.output().stderr, /routing_rules deve conter/);
+  assert.equal(invalidCatalog.output().stdout, '');
+});
+
 test('runtime status is read-only without creating state and fails closed on invalid input', async (t) => {
   const root = await setup(t);
   const sessionId = '31111111-1111-4111-8111-111111111111';
