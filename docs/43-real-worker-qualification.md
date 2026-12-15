@@ -1,4 +1,4 @@
-# 43 — Qualificação do worker concreto e do host (Frentes 17, 18, 20, 21 e 22, classe A)
+# 43 — Qualificação do worker concreto e do host (Frentes 17, 18, 20, 21, 22 e 23, classe A)
 
 > **Estado:** registro da Frente 17, executada sobre a `main` `e29544e`
 > pela classe **A (local neste host)**, classe escolhida pelo operador
@@ -83,6 +83,18 @@
 > Conclusão: **ainda não qualificado** — reconciliação, attestation e
 > malformados *atrás do sandbox* não foram demonstrados no contêiner;
 > a fase 2 continua **não executável**.
+>
+> **Atualização da Frente 23 (§15):** o restante do checklist foi
+> demonstrado **atrás do sandbox do contrato** no mesmo contêiner
+> persistente, com o bridge **instalado**, pelo adapter real (host e
+> probe reais, sem injeção): reconciliação `completed`/`failed`/
+> `unknown` em retry v4 com contadores independentes coerentes,
+> `effect_attestation` restrita ao retry reconciliado, portão de
+> confirmação de `unknown` sem novo efeito e malformados de
+> entrada/args fail-closed sem efeito nem journal novo. Os campos
+> worker/host da §7 perderam o PENDENTE **somente neste arranjo**;
+> a fase 2 (P1–P10) e o Portão P8 seguem **PENDENTE DE APROVAÇÃO
+> HUMANA** — não executados nem promovidos nesta frente.
 
 ## 1. Decisão de entrada, método e limites da auditoria
 
@@ -289,13 +301,13 @@ fase 2 não está pronta enquanto qualquer um deles persistir.
 |---|---|
 | Objetivo observável | Worker real auditado executa P1–P10 (`docs/42` §9) no host-alvo com probe verde, com os contadores da seção 6 confirmando o checklist da seção 5; divergência = falha registrada |
 | Classe | **A** (local, sem rede, sem credenciais) — decisão de entrada da Frente 17, mantida para a fase 2 |
-| Worker concreto | **PENDENTE — não qualificado, mas agora nomeado para implementação:** `gubern-agent-bridge` definido pelo agente na Frente 18 (§10.4) — programa Python 3 (biblioteca padrão) a implementar integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6) em frente própria (Frente 19), a instalar sob `/usr` e auditar na requalificação (Frente 20), com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Até lá, nenhum programa instalado satisfaz este campo; interpretadores genéricos e o fake de teste **não** o satisfazem. **Atualização da Frente 19:** a fonte do programa existe e está testada (§11), mas ele continua **não instalado e não auditado** — este campo permanece PENDENTE até a requalificação (Frente 20) **Atualização da Frente 20:** o programa foi **instalado uma única vez sob `/usr/local/bin` num contêiner Docker descartável aprovado**, com digest `fdb11cb6…c5b` e versão `0.1.0` conferidos e comportamento **direto** (sem sandbox) demonstrado como UID 1000 (§12); a instalação foi **destruída com o contêiner** e o comportamento atrás do sandbox do contrato, o probe pelo código real e os itens de adapter v4 no contêiner **não** foram demonstrados — este campo permanece **PENDENTE/não qualificado** até a requalificação corretiva num host-alvo persistente (§12) **Atualização da Frente 21:** o programa foi **instalado persistentemente sob `/usr/local/bin` no contêiner nomeado `gubern-qual-front21` (mantido UP, não destruído)**, com o mesmo digest `fdb11cb6…c5b`/versão `0.1.0` conferidos após restart e comportamento **direto** demonstrado como UID 2000 (§13); o comportamento atrás do sandbox do contrato e os itens de adapter v4 no contêiner **não** foram demonstrados (probe pelo código real vermelho por B3, §13.2) — este campo permanece **PENDENTE/não qualificado** (§13) **Atualização da Frente 22:** a correção B3 do probe (ADR-0034) não altera o programa nem seu digest; a tentativa inicial do programa **instalado** foi executada atrás do sandbox do contrato pelo adapter real no contêiner persistente (sessão v4, efeito único, §14), mas reconciliação/attestation/malformados atrás do sandbox não foram demonstrados — este campo permanece **PENDENTE/não qualificado** (§14) |
-| Host-alvo | **PENDENTE nos arranjos examinados.** Este host (§2): probe VERMELHO/indisponível (`available: false` executado). VPS substituto examinado só por leitura na Frente 18 (§10.2): Linux `6.8.0-155-generic` x86_64, acesso UID 0, `prlimit` 2.39.3 presente e **`bwrap` ausente** de `/usr/bin`, `/bin` e `/usr/local/bin` — probe pelo código real não executado lá (UID 0 é recusado pelo probe e nenhum código foi enviado ao host). **Contêiner descartável da Frente 20 (§12):** Debian 12, UID 1000 criado no contêiner, `bwrap` 0.8.0/`prlimit` 2.38.1/`python3` 3.11.2 presentes, mas o vetor exato do probe falhou (`EAGAIN` sob `--nproc` derivado do `/proc` do contêiner; `EPERM` ao montar `/proc` com `--unshare-pid` sobre o `/proc` mascarado do Docker) e o probe pelo código real não foi executado lá (Node fora do conjunto autorizado); o contêiner foi destruído. O host da requalificação/fase 2 precisa de usuário ≠ 0, `bwrap`/`prlimit` sob os diretórios do probe, runtime do código real presente e probe verde **executado pelo código real** nele. **Atualização da Frente 21 (§13) — quarto arranjo examinado, ainda PENDENTE:** contêiner persistente `gubern-qual-front21` (Debian 12/`node:22-bookworm-slim`, UID 2000 dedicado, Node v22.24.0/`bwrap` 0.8.0/`prlimit` 2.38.1/`python3` 3.11.2, mantido UP): B1/B2 do arranjo anterior corrigidos (vetor fiel completo exit 0), mas o probe **pelo código real** (Node) segue VERMELHO por B3 (`Can't fork for pid 1: EAGAIN` — tasks do Node vs baseline por processos +8) e o adapter atrás do sandbox falhou fechado no portão do probe; o host da requalificação/fase 2 continua precisando de probe verde **executado pelo código real** nele — correção do probe é frente própria de código (handoff). **Atualização da Frente 22 (§14) — probe verde obtido, qualificação ainda PENDENTE:** no mesmo contêiner persistente `gubern-qual-front21`, após a correção por tasks (ADR-0034) e restart limpo, o probe pelo código real retornou `available:true` (import) e `gubern runner doctor` exit 0, e o adapter real executou o bridge instalado atrás do sandbox na tentativa inicial; o campo permanece **PENDENTE** porque o checklist completo atrás do sandbox (reconciliação/attestation/malformados) não foi demonstrado no contêiner (§14) |
+| Worker concreto | **PENDENTE — não qualificado, mas agora nomeado para implementação:** `gubern-agent-bridge` definido pelo agente na Frente 18 (§10.4) — programa Python 3 (biblioteca padrão) a implementar integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6) em frente própria (Frente 19), a instalar sob `/usr` e auditar na requalificação (Frente 20), com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Até lá, nenhum programa instalado satisfaz este campo; interpretadores genéricos e o fake de teste **não** o satisfazem. **Atualização da Frente 19:** a fonte do programa existe e está testada (§11), mas ele continua **não instalado e não auditado** — este campo permanece PENDENTE até a requalificação (Frente 20) **Atualização da Frente 20:** o programa foi **instalado uma única vez sob `/usr/local/bin` num contêiner Docker descartável aprovado**, com digest `fdb11cb6…c5b` e versão `0.1.0` conferidos e comportamento **direto** (sem sandbox) demonstrado como UID 1000 (§12); a instalação foi **destruída com o contêiner** e o comportamento atrás do sandbox do contrato, o probe pelo código real e os itens de adapter v4 no contêiner **não** foram demonstrados — este campo permanece **PENDENTE/não qualificado** até a requalificação corretiva num host-alvo persistente (§12) **Atualização da Frente 21:** o programa foi **instalado persistentemente sob `/usr/local/bin` no contêiner nomeado `gubern-qual-front21` (mantido UP, não destruído)**, com o mesmo digest `fdb11cb6…c5b`/versão `0.1.0` conferidos após restart e comportamento **direto** demonstrado como UID 2000 (§13); o comportamento atrás do sandbox do contrato e os itens de adapter v4 no contêiner **não** foram demonstrados (probe pelo código real vermelho por B3, §13.2) — este campo permanece **PENDENTE/não qualificado** (§13) **Atualização da Frente 22:** a correção B3 do probe (ADR-0034) não altera o programa nem seu digest; a tentativa inicial do programa **instalado** foi executada atrás do sandbox do contrato pelo adapter real no contêiner persistente (sessão v4, efeito único, §14), mas reconciliação/attestation/malformados atrás do sandbox não foram demonstrados — este campo permanece **PENDENTE/não qualificado** (§14) **Atualização da Frente 23 (§15):** reconciliação `completed`/`failed`/`unknown`, `effect_attestation` e malformados de entrada/args do programa **instalado** foram demonstrados atrás do sandbox do contrato pelo adapter real no mesmo contêiner persistente (§15); este campo perde o PENDENTE **somente neste arranjo** (digest/versão inalterados), sem executá-lo como fase 2 — a execução P1–P10 permanece frente própria **PENDENTE DE APROVAÇÃO HUMANA** |
+| Host-alvo | **PENDENTE nos arranjos examinados.** Este host (§2): probe VERMELHO/indisponível (`available: false` executado). VPS substituto examinado só por leitura na Frente 18 (§10.2): Linux `6.8.0-155-generic` x86_64, acesso UID 0, `prlimit` 2.39.3 presente e **`bwrap` ausente** de `/usr/bin`, `/bin` e `/usr/local/bin` — probe pelo código real não executado lá (UID 0 é recusado pelo probe e nenhum código foi enviado ao host). **Contêiner descartável da Frente 20 (§12):** Debian 12, UID 1000 criado no contêiner, `bwrap` 0.8.0/`prlimit` 2.38.1/`python3` 3.11.2 presentes, mas o vetor exato do probe falhou (`EAGAIN` sob `--nproc` derivado do `/proc` do contêiner; `EPERM` ao montar `/proc` com `--unshare-pid` sobre o `/proc` mascarado do Docker) e o probe pelo código real não foi executado lá (Node fora do conjunto autorizado); o contêiner foi destruído. O host da requalificação/fase 2 precisa de usuário ≠ 0, `bwrap`/`prlimit` sob os diretórios do probe, runtime do código real presente e probe verde **executado pelo código real** nele. **Atualização da Frente 21 (§13) — quarto arranjo examinado, ainda PENDENTE:** contêiner persistente `gubern-qual-front21` (Debian 12/`node:22-bookworm-slim`, UID 2000 dedicado, Node v22.24.0/`bwrap` 0.8.0/`prlimit` 2.38.1/`python3` 3.11.2, mantido UP): B1/B2 do arranjo anterior corrigidos (vetor fiel completo exit 0), mas o probe **pelo código real** (Node) segue VERMELHO por B3 (`Can't fork for pid 1: EAGAIN` — tasks do Node vs baseline por processos +8) e o adapter atrás do sandbox falhou fechado no portão do probe; o host da requalificação/fase 2 continua precisando de probe verde **executado pelo código real** nele — correção do probe é frente própria de código (handoff). **Atualização da Frente 22 (§14) — probe verde obtido, qualificação ainda PENDENTE:** no mesmo contêiner persistente `gubern-qual-front21`, após a correção por tasks (ADR-0034) e restart limpo, o probe pelo código real retornou `available:true` (import) e `gubern runner doctor` exit 0, e o adapter real executou o bridge instalado atrás do sandbox na tentativa inicial; o campo permanece **PENDENTE** porque o checklist completo atrás do sandbox (reconciliação/attestation/malformados) não foi demonstrado no contêiner (§14) **Atualização da Frente 23 (§15):** no mesmo contêiner persistente, após restart limpo, o probe pelo código real foi reconferido verde (import `available:true`, baseline por tasks=12; `gubern runner doctor` exit 0) e o checklist completo atrás do sandbox foi demonstrado (§15); este campo perde o PENDENTE **somente neste arranjo** — qualquer mudança de digest/versão/host/arranjo re-exige re-auditoria (item 9/P10), e executar a fase 2 nele segue **PENDENTE DE APROVAÇÃO HUMANA** |
 | Runtime/perfil e limites (os do exemplo vigente em `config/runtime-worker-profile.example.yaml`, a materializar num perfil real só na frente da fase 2) | `protocol_version: 2`; `timeout_seconds: 1800`; `cpu_seconds: 1200`; `memory_mb: 4096`; `process_limit: 64`; `file_size_mb: 512`; `max_output_bytes: 1048576`. **Sem** bloco `automatic_retry` (P8 é portão separado — abaixo) |
 | Budget/custo | Classe A local: nenhum custo de provider/billing; nenhum valor monetário é afirmado. O uso reportado pelo worker, se houver métricas, é registrado metadata-only como dado do worker, sem verificação de custo |
 | Timeouts | Os do perfil acima; nenhum timeout adicional é decidido aqui |
 | Instrumentação | Seção 6 deste documento (contadores independentes + P10) |
-| Aprovações | Explícita do operador para executar a fase 2; separadamente, decisão do **portão P8** para qualquer retry automático em perfil real — verde de P1–P7 não habilita nada |
+| Aprovações | **PENDENTE DE APROVAÇÃO HUMANA** (Frente 23, §15): aprovação explícita e exata do operador para executar a fase 2 neste arranjo; separadamente, decisão do **portão P8** para qualquer retry automático em perfil real — verde de P1–P7 não habilita nada, e a qualificação da Frente 23 não os aprova nem os executa |
 | Caminhos proibidos | `.gubern` real fora de fixtures; qualquer segredo; mudanças de Task Envelope, scheduler, `src/sandbox-runner.ts` ou autoridade sem gap demonstrado e ADR própria; declarar a prova, exactly-once fora do fake ou GUB-005 completo |
 | Condição de parada | Provar somente o que os cenários observarem, para o worker/host registrados; sem probe verde, registrar o skip e parar |
 
@@ -1377,4 +1389,178 @@ separadas, não executadas nem promovidas nesta frente.
   instalação persistente reconferida. Seus zumbis de monitor `bwrap`
   sob o PID 1 `sleep` continuam exigindo restart antes de novas
   medições (§13.2). A frente seguinte exata está definida em
+  `docs/34-agent-handoff.md` (“Próxima workstream exata”).
+
+## 15. Registro da Frente 23 — checklist atrás do sandbox demonstrado (qualificado neste arranjo; fase 2 não executada)
+
+A Frente 23 executou a frente exata definida no handoff da Frente 22:
+demonstrar, somente dentro do contêiner persistente local
+`gubern-qual-front21` e com o `gubern-agent-bridge` **instalado**
+atrás do sandbox **do contrato** pelo adapter real, os itens que a
+Frente 22 deixara sem demonstração atrás do sandbox — sem executar a
+fase 2 (P1–P10), sem promover o Portão P8 e sem declarar GUB-005
+completo. O registro histórico das §§1–14 permanece intacto.
+
+Decisões de entrada registradas (sessão autônoma de sprint, operador
+ausente; nenhuma ampliação da definição da frente):
+
+1. **Arranjo:** reutilizado exclusivamente o contêiner persistente
+   nomeado já aprovado (`gubern-qual-front21`, UID 2000
+   `gubernqual`), com restart limpo antes de medir (zumbis do PID 1
+   `sleep`, §13.2) e digest/versão do bridge reconferidos antes e
+   depois. Nenhum pacote, init ou flag adicional
+   (`--privileged`/`--pid=host` proibidos e não usados); nenhum acesso
+   a `firmvs`, `dialogix-vps`, host produtivo ou `/usr` do host local;
+   nenhuma VM nova.
+2. **Mecanismo de retry sem forjar registros de sessão:** a sessão
+   `interrupted` foi produzida pelo **adapter real** — `start` com o
+   lock do ledger presente persiste a sessão v4 `starting` e falha ao
+   anexar o evento `started` (mesmo padrão determinístico das suítes
+   B8–B10 do repositório); removido o lock, `recover` com confirmação
+   literal leva a ponta a `interrupted`. Antes da semente, os
+   contadores provam **zero spawn** (sessões=1, efeitos=0, journal
+   ausente). A semente da tentativa 1 reproduz, executando o **próprio
+   bridge instalado diretamente**, os estados que uma tentativa 1
+   deixa — os mesmos que a tentativa inicial atrás do sandbox já
+   demonstrou deixar (§14.4 e §15.2 inicial): `completed`
+   determinístico; `failed` forçando o append do efeito a falhar
+   (`effects.ndjson` como diretório, padrão B3, removido antes do
+   retry); `unknown` por tentativa **orgânica** — subprocesso direto
+   observado pelo journal, `SIGSTOP`+`SIGKILL` assim que `started`
+   apareceu (1ª tentativa, efeitos=0), ou seja, o estado de um worker
+   morto após `started` e sem desfecho. O comportamento sob prova
+   atrás do sandbox é o **retry** (reconciliação, attestation,
+   portões) pelo adapter real com host/probe reais e sem injeção.
+   Malformados: args inválidos via perfil pelo adapter e stdin
+   malformado via `runSandboxedCommand` real, com controle válido no
+   mesmo vetor. Frames malformados *emitidos pelo worker* atrás do
+   sandbox não são produzíveis pelo bridge instalado via adapter
+   (um request válido nunca os gera); o parser do GUBERN para frames
+   inválidos de saída segue coberto no host sobre o fake (E6) e **não**
+   é alegado como demonstrado atrás do sandbox.
+3. **Write set:** predominantemente documental (`docs/43`, `docs/42`
+   §12, `docs/11`, `docs/25`, handoff); harness/fixtures somente
+   dentro do contêiner, fora do repositório. Nenhum arquivo de
+   `src/`, `test/`, `contracts/` ou `config/` foi alterado; o bridge
+   não foi reinstalado nem alterado.
+
+### 15.1 Pré-condição: probe verde reconferido no contêiner limpo
+
+Após restart limpo e cópia do build vigente da `main` para dentro do
+contêiner, como UID 2000: digest do bridge
+`fdb11cb6144e221961fedef219bd77c90a24ebce391f901986cff70b48ab8c5b` e
+versão `0.1.0` conferidos; `probeSandboxTools` importado retornou
+`available:true` (baseline por tasks=12, `bwrap`/`prlimit` reais) e
+`gubern runner doctor` exit 0. Os cenários §15.2 executaram em
+sequência nessa sessão limpa (cada `start`/`retry` do adapter
+re-executa o probe real); ao final, probe reconferido verde e digest
+idêntico.
+
+### 15.2 Cenários atrás do sandbox (contadores lidos por arquivo)
+
+Harness somente dentro do contêiner, como UID 2000, perfil fixture
+com o executável **instalado** `/usr/local/bin/gubern-agent-bridge`,
+`args ["--protocol","gubern.runtime.v2"]`, `protocol_version: 2`,
+`process_limit: 64`. Contadores após cada passo: sessões em
+`runtime-sessions/`, linhas de efeitos e fases do journal em
+`.gubern-worker/` do worktree da fixture, linhas do ledger da
+fixture — nunca a saída autodeclarada.
+
+| Cenário | Observado atrás do sandbox |
+|---|---|
+| Inicial (linha de base) | sessão v4 `succeeded`, eventos `tool→result→session_end`, `effect_attestation=none`; sessões=1, efeitos=1, journal `started→completed`, ledger=2 linhas |
+| Retry sobre `completed` | sessão `interrupted` real (ledger=2, efeitos=0, sem journal) → semente direta `started→completed` (efeitos=1) → retry: eventos `reconciliation→result→session_end`, `succeeded`, `effect_attestation=contract worker`, `completed_count=1`; efeitos=1 e journal inalterados (nunca reexecutado); sessões=2, ledger=5 |
+| Retry sobre `failed` | semente direta com efeito forçado a falhar (journal `started→failed`, efeitos=0; diretório removido) → retry: `reconciliation→tool→result→session_end`, `succeeded`, `contract worker`, `failed_count=1`; exatamente uma reexecução sob a mesma chave: efeitos=1, journal `started→failed→started→completed`; sessões=2, ledger=5 |
+| Retry sobre `unknown` | semente orgânica `started` sem desfecho nem efeito (kill após `started`); sem `--confirm-unknown-effects yes` o retry foi **rejeitado no portão** com contadores inalterados (sessões=1, efeitos=0); com as duas confirmações: `reconciliation→result→session_end`, `succeeded`, `contract worker`, `unknown_count=1`/`completed_count=0`; efeitos=0 e journal inalterado (`started`); sessões=2, ledger=5 |
+| Args inválidos (`--bogus` no perfil) | adapter atrás do sandbox: sessão `failed`, evento `session_end`; sessões=1, efeitos=0, journal ausente — fail-closed sem efeito novo |
+| Stdin malformado (direto atrás de `bwrap`/`prlimit` reais) | controle válido no mesmo vetor: `completed`, efeitos=1, journal `started→completed`; JSON inválido, protocolo v1, sem `effect_scope` e retry sem `attempt_id`: todos `failed` exit 2, stdout=0 bytes, efeitos=0, journal ausente |
+
+### 15.3 Leitura do checklist (`docs/42` §6) atrás do sandbox
+
+Itens 1–8 demonstrados atrás do sandbox do contrato com o programa
+instalado: escopo estável ecoado e persistido (1), chave derivada por
+operação validada (2), journal `started` durável antes do efeito (3),
+desfecho pós-efeito e ausência de desfecho como `unknown` (4),
+reconciliação como primeiro frame do retry com um desfecho por chave
+(5), `completed` nunca reexecutado (6), `failed` reexecutado uma vez
+sob a mesma chave (7) e `unknown` bloqueando sem as confirmações
+literais e sem novo efeito (8). Item 9: entradas malformadas (frames
+de entrada e args) fail-closed atrás do sandbox sem efeito/journal
+novo, com a ressalva registrada na decisão 2 para frames inválidos
+*de saída*. Item 10: sessão v4 com `effect_scope` persistido e
+auditoria `runtime:v4:*` (ledger da fixture contado por arquivo:
+2 linhas após a interrupção, 5 após cada retry reconciliado). Item
+11: `effect_attestation=none` na inicial e `contract worker` somente
+nos retries reconciliados terminados por result válido. Item 12
+preservado: o journal é cooperação do worker; a evidência de
+não-repetição vem dos arquivos contados pelo harness. A operação sem
+rede atrás do sandbox decorre do vetor do contrato
+(`--unshare-net`, §14.3/`docs/21`) somado à auditoria de imports do
+bridge sem rede (B6) — nenhuma alegação além desse arranjo.
+
+### 15.4 Tabela dos 9 itens (`docs/42` §4) revalidada
+
+Instalação persistente e objeto inalterados desde a §13.3 (digest
+`fdb11cb6…c5b`, versão `0.1.0`, fonte versionada da Frente 19/ADR-0033,
+instalação somente no contêiner nomeado mantido UP). Acrescenta-se
+agora: item 5 (instalação) também com probe verde pelo código real
+reconfirmado (§15.1) e checklist atrás do sandbox demonstrado
+(§15.2–15.3); item 6 (auditor) passa a registrar também o agente
+principal da Frente 23, em sessão autônoma de sprint sem subagentes
+pagos e sem segredos em 2026-12-15; item 9 (re-auditoria) inalterado —
+qualquer mudança de digest/versão/arranjo invalida este registro para
+fins de fase 2, que reconfere P10 antes de executar.
+
+### 15.5 Critérios de aceite e veredito
+
+- **(1) Probe verde reconferido ou bloqueio nomeado:** cumprido —
+  §15.1 (restart limpo; import e doctor verdes pelo código real).
+- **(2) Reconciliação/attestation/malformados atrás do sandbox com
+  contadores coerentes, ou bloqueio:** cumprido com a ressalva
+  explícita do item 9 para frames de saída (§15.2–15.3) — nenhum
+  contador divergiu em nenhum passo.
+- **(3) Tabela dos 9 itens revalidada:** cumprido — §15.4.
+- **(4) §7 sem PENDENTE somente se verdes:** cumprido somente neste
+  arranjo — os campos worker/host da §7 perderam o PENDENTE com a
+  ressalva "somente neste arranjo"; o campo Aprovações permanece
+  **PENDENTE DE APROVAÇÃO HUMANA**.
+- **(5) Gates:** `npm run check`,
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` no
+  worktree dedicado (resultados no handoff), sem `package-lock.json`
+  versionado.
+
+**Veredito: qualificado neste arranjo.** O worker concreto
+`gubern-agent-bridge` **instalado** no contêiner persistente nomeado
+demonstrou, atrás do sandbox do contrato pelo adapter real, o
+checklist v2 completo ao alcance do programa (reconciliação nos três
+desfechos, attestation restrita, portões de confirmação e
+malformados de entrada/args fail-closed), com probe verde pelo código
+real reconferido na mesma sessão limpa. Isto **não** executa a fase 2:
+a matriz P1–P10 continua frente própria **PENDENTE DE APROVAÇÃO
+HUMANA**, o Portão P8 continua decisão humana separada com a evidência
+da prova, e GUB-005 permanece parcial — exatamente-uma-tentativa vale
+para o comportamento demonstrado deste programa neste arranjo, com o
+journal como cooperação e não prova isolada.
+
+### 15.6 O que esta frente não fez (fronteiras)
+
+- Nenhuma execução da matriz P1–P10 (fase 2, **PENDENTE DE APROVAÇÃO
+  HUMANA**), nenhuma habilitação de `automatic_retry` em perfil real
+  (Portão P8 intocado e **PENDENTE DE APROVAÇÃO HUMANA**), nenhuma
+  promoção do v2 a obrigatório, nenhum provider/rede/credencial/
+  egress (GUB-008/GUB-013/GUB-012), nenhum reconnect/resume (GUB-016).
+- Nenhum acesso a `firmvs`, `dialogix-vps` ou host produtivo; nenhuma
+  escrita em `/usr` do host local; nenhuma instalação fora do
+  contêiner nomeado; nenhum pacote/init/flag adicional no contêiner.
+- Nenhuma mudança de probe, adapter, scheduler, Task Envelope, perfis,
+  contratos ou autoridade; nenhum comando `runtime` sobre estado real
+  do host e nenhum `.gubern` real tocado; nenhum segredo lido ou
+  delegado.
+- O contêiner `gubern-qual-front21` **não foi destruído**: foi
+  reiniciado limpo antes da medição e deixado UP ao final com a
+  instalação reconferida (digest idêntico). Seus zumbis de monitor sob
+  o PID 1 `sleep` continuam exigindo restart antes de novas medições
+  (§13.2); nesta sequência única sem restart entre cenários nenhum
+  probe falhou, sem converter isso em alegação de suporte além do
+  arranjo executado. A frente seguinte exata está definida em
   `docs/34-agent-handoff.md` (“Próxima workstream exata”).

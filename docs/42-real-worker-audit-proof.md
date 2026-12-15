@@ -392,6 +392,19 @@ Este desenho **não**:
   inválidos fail-closed *atrás do sandbox* não foram demonstrados no
   contêiner, e os campos da Definition of Ready em `docs/43` §7 seguem
   PENDENTE. Nenhuma alegação desta seção muda.
+- **Frente 23 — checklist atrás do sandbox demonstrado:** no mesmo
+  contêiner persistente `gubern-qual-front21` (restart limpo, probe
+  pelo código real reconferido verde), o bridge **instalado** demonstrou
+  atrás do sandbox do contrato, pelo adapter real e com contadores
+  independentes por arquivo, reconciliação `completed`/`failed`/
+  `unknown` em retry v4 (com portão de confirmação de `unknown` sem
+  novo efeito), `effect_attestation` restrita ao retry reconciliado e
+  malformados de entrada/args fail-closed sem efeito/journal novo
+  (`docs/43` §15). Conclusão: **qualificado somente neste arranjo** —
+  os campos worker/host da Definition of Ready em `docs/43` §7
+  perderam o PENDENTE com essa ressalva; a fase 2 continua frente
+  própria **PENDENTE DE APROVAÇÃO HUMANA** e nenhuma alegação além
+  do demonstrado muda.
 - **Fase 2 — execução da prova:** somente após desbloqueio e
   requalificação com probe verde e worker auditado (desvio exato em
   `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz
