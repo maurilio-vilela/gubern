@@ -36,6 +36,7 @@ required = [
     "docs/adr/ADR-0033-real-bridge-worker.md", "workers/gubern-agent-bridge/gubern-agent-bridge", "test/runtime-real-bridge.test.ts",
     "docs/adr/ADR-0034-sandbox-probe-task-baseline.md",
     "docs/44-authorization-gateway-design.md", "docs/adr/ADR-0035-authorization-gateway.md",
+    "contracts/authorization-gateway.schema.json", "src/authorization-gateway.ts", "test/authorization-gateway.test.ts",
     "docs/45-phase2-p1-p10-execution.md", "docs/46-p8-real-automatic-retry.md",
     "docs/47-integration-evaluation.md", "docs/adr/ADR-0036-local-integration-evidence-evaluation.md", "src/integration-evaluation.ts",
     "test/integration-evaluation.test.ts",

@@ -3848,3 +3848,44 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   gates e executou git/PR/merge na mesma sessão, sem deixar PR
   aberta. Reavaliar esta regra quando a janela de 5h for
   restabelecida.
+
+## Trilha B — GUB-013 Fatia 1: motor local do Authorization Gateway (2026-12-15)
+
+- **Entrega:** Fatia 1 aprovada explicitamente pelo operador em risco L4, implementada na
+  branch `feat/human-gub013-authz-gateway-core`, worktree
+  `.Codex/worktrees/human-gub013-authz-gateway-core`; commit de implementação rebaseado
+  `03a0150`. O contrato `contracts/authorization-gateway.schema.json`, o motor
+  `src/authorization-gateway.ts` e a suíte `test/authorization-gateway.test.ts` implementam
+  `docs/44` §§3–5 e ADR-0035 sem integração com CLI, vault, OAuth, rede ou hosts externos.
+- **Decisão e segurança:** `AuthorizationGateway.authorize(input)` é o ponto único
+  fail-closed. Os domínios `tenant`, `product_master` e `gubern_owner` não são
+  intercambiáveis; Dialogix/FIRMVS, tenant, identidade, workspace, departamento, conexão,
+  issuer, audience, resource, grant e política têm binding exato. Roles ADMIN/CEO e Context
+  Bridge não são bypass. A política reduz scopes amplos por leitura/escrita, ferramenta e
+  finalidade. Regras ambíguas, ferramentas genéricas de SQL/shell remoto/proxy administrativo,
+  auto-elevação, alteração da própria política e downgrade dos pisos L3/L4 são negados.
+- **Aprovação e auditoria:** L3/L4 usam SHA-256 sobre JSON canônico e hash vinculado a
+  requisição, payload, política, grant, recurso, aprovador, validade, contexto e idempotency
+  key. Somente allows são cacheados; revogação e expiração invalidam explicitamente o cache.
+  A trilha sequencial é append-only e imutável em memória, sem payload ou segredos. Somente
+  `secret_ref` opaco é aceito. Não se alega persistência da trilha, autenticação real da
+  pessoa aprovadora nem validação pelo destino externo nessa fatia.
+- **Validações:** `npm run check` verde (incluindo os 24 testes focados do gateway; os probes
+  preexistentes S12/E12/B11 podem apenas fazer o skip honesto já documentado em `docs/43`
+  §14.3), `bash ./scripts/validate-blueprint.sh` verde e `git diff --check` limpo. O blueprint
+  passa a exigir contrato, motor e teste do gateway.
+- **Impacto multi-workspace/autorização:** nenhum estado de `.gubern/`, credencial, grant real
+  ou dado de cliente foi lido ou gravado; nenhum workspace ganha acesso implícito a outro.
+  `GUB-013` permanece **parcial** até integração CLI/vault. `GUB-008`, `GUB-012`, `GUB-016`,
+  promoção do v2 e fase 2 não foram alterados; `src/cli.ts` e `test/cli.test.ts` ficaram intactos.
+- **Próxima frente exatamente definida (não autorizada nesta entrega):** desenho da Fatia 2
+  de integração CLI/vault de `GUB-013`, somente documental e condicionado a nova aprovação L4
+  exata. Partir do motor da Fatia 1 já integrado e da CLI vigente; fixar a fronteira entre
+  decisão e execução, autenticação da pessoa aprovadora, persistência append-only da auditoria,
+  formato real de `secret_ref`/grant e invalidação entre processos, sem emitir grants nem ativar
+  OAuth/rede. Write set do desenho: `docs/44-authorization-gateway-design.md`,
+  `docs/adr/ADR-0035-authorization-gateway.md` e os ponteiros `docs/11`, `docs/25`, `docs/34`;
+  não editar `src/cli.ts`, `test/cli.test.ts`, vault, GUB-008/012/016 ou hosts externos. Aceite:
+  contrato de integração e matriz de testes futuros revistados, comandos/flags somente se
+  verificados na CLI instalada, nenhuma capacidade real alegada, `npm run check`, blueprint e
+  `git diff --check` verdes. A implementação posterior desse desenho exigirá aprovação própria.
