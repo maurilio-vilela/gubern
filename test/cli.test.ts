@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, readdir, stat } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
+import { appendLedgerEvent } from '../src/event-ledger.js';
 import { computeSkillDigest } from '../src/skill-integrity.js';
 import { transitionTask } from '../src/task-scheduler.js';
 
@@ -517,6 +518,86 @@ test('ledger records safe plan metadata, lists events and detects tampering', as
   const invalid = capture(root);
   assert.equal(await runCli(['ledger', 'verify'], invalid.io), 1);
   assert.match(invalid.output().stderr, /Hash inválido/);
+});
+
+test('ledger list filters by exact workspace and event type without writing events', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope for ledger list filter',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], plan.io), 0);
+  const stateDirectory = join(root, '.gubern');
+  await appendLedgerEvent(stateDirectory, {
+    event_type: 'workspace.discovery.completed', workspace_id: 'firmvs', payload: { fixture_marker: 'discovery' },
+  });
+  await appendLedgerEvent(stateDirectory, {
+    event_type: 'task.plan.created', payload: { fixture_marker: 'unscoped-plan' },
+  });
+  const ledgerPath = join(stateDirectory, 'events', 'ledger.ndjson');
+  const persistedBefore = await readFile(ledgerPath, 'utf8');
+
+  const runList = async (args: string[]) => {
+    const result = capture(root);
+    const exit = await runCli(['ledger', 'list', ...args], result.io);
+    return { exit, ...result.output() };
+  };
+  const listed = (stdout: string) => JSON.parse(stdout) as {
+    total_events: number;
+    filtered_events: number;
+    returned: number;
+    records: { sequence: number; event: { event_type: string; workspace_id?: string } }[];
+  };
+
+  const unfiltered = await runList([]);
+  assert.equal(unfiltered.exit, 0, unfiltered.stderr);
+  assert.deepEqual(
+    { total: listed(unfiltered.stdout).total_events, filtered: listed(unfiltered.stdout).filtered_events, returned: listed(unfiltered.stdout).returned },
+    { total: 3, filtered: 3, returned: 3 },
+  );
+
+  const byWorkspace = await runList(['--workspace', 'firmvs']);
+  assert.equal(byWorkspace.exit, 0, byWorkspace.stderr);
+  assert.deepEqual(listed(byWorkspace.stdout).records.map((record) => record.sequence), [1, 2]);
+  assert.equal(listed(byWorkspace.stdout).filtered_events, 2);
+  assert.equal(listed(byWorkspace.stdout).total_events, 3);
+
+  const byType = await runList(['--event-type', 'task.plan.created']);
+  assert.equal(byType.exit, 0, byType.stderr);
+  assert.deepEqual(listed(byType.stdout).records.map((record) => record.sequence), [1, 3]);
+
+  const combinedLimited = await runList(['--workspace', 'firmvs', '--event-type', 'task.plan.created', '--limit', '1']);
+  assert.equal(combinedLimited.exit, 0, combinedLimited.stderr);
+  assert.deepEqual(listed(combinedLimited.stdout).records.map((record) => record.sequence), [1]);
+  assert.equal(listed(combinedLimited.stdout).filtered_events, 1);
+
+  const latestMatching = await runList(['--event-type', 'task.plan.created', '--limit', '1']);
+  assert.equal(latestMatching.exit, 0, latestMatching.stderr);
+  assert.deepEqual(listed(latestMatching.stdout).records.map((record) => record.sequence), [3]);
+  assert.equal(listed(latestMatching.stdout).filtered_events, 2);
+
+  const noMatch = await runList(['--workspace', 'firmvs', '--event-type', 'task.lifecycle.transitioned']);
+  assert.equal(noMatch.exit, 0, noMatch.stderr);
+  assert.deepEqual(listed(noMatch.stdout).records, []);
+  assert.equal(listed(noMatch.stdout).filtered_events, 0);
+
+  for (const [args, pattern] of [
+    [['--workspace', 'unknown'], /não consta no registry/],
+    [['--workspace', 'Firmvs!'], /--workspace inválido para ledger list/],
+    [['--event-type', 'task'], /--event-type inválido para ledger list/],
+    [['--event-type', 'Task.Plan.Created'], /--event-type inválido para ledger list/],
+    [['--status', 'draft'], /ledger list aceita somente/],
+    [['--workspace', 'firmvs', '--workspace', 'firmvs'], /só pode ser informada uma vez/],
+    [['--event-type', 'task.plan.created', '--event-type', 'task.plan.created'], /só pode ser informada uma vez/],
+  ] as const) {
+    const rejected = await runList([...args]);
+    assert.equal(rejected.exit, 1, `${args.join(' ')}: ${rejected.stdout}`);
+    assert.match(rejected.stderr, pattern);
+  }
+
+  assert.equal(await readFile(ledgerPath, 'utf8'), persistedBefore);
 });
 
 test('ledger stores only allowlisted plan metadata', async (t) => {

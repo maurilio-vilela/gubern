@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendLedgerEvent, readEventLedger, summarizeSourceFreshness } from '../src/event-ledger.js';
+import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeSourceFreshness } from '../src/event-ledger.js';
 
 test('source provenance is stored outside payload and freshness uses latest receipt per source', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'gubern-ledger-source-'));
@@ -88,6 +88,37 @@ test('runtime v2/v3 idempotency keys protect timestamps, actor and correlation w
     assert.equal(replay.duplicate, true);
     assert.equal((await readEventLedger(state)).length, 1);
   }
+});
+
+test('ledger list filter selects by exact workspace and event type preserving order, failing closed on invalid values', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'gubern-ledger-list-filter-'));
+  t.after(async () => rm(state, { recursive: true, force: true }));
+  await appendLedgerEvent(state, {
+    event_type: 'task.plan.created', workspace_id: 'firmvs', payload: { sequence_hint: 1 },
+  });
+  await appendLedgerEvent(state, {
+    event_type: 'workspace.discovery.completed', workspace_id: 'dialogix', payload: { sequence_hint: 2 },
+  });
+  await appendLedgerEvent(state, {
+    event_type: 'task.plan.created', payload: { sequence_hint: 3 },
+  });
+  await appendLedgerEvent(state, {
+    event_type: 'task.runtime.session.started', workspace_id: 'firmvs', payload: { sequence_hint: 4 },
+  });
+  const records = await readEventLedger(state);
+  const sequences = (selected: readonly { event: { payload: Readonly<Record<string, unknown>> } }[]) =>
+    selected.map((record) => record.event.payload.sequence_hint);
+  assert.deepEqual(sequences(filterEventRecords(records)), [1, 2, 3, 4]);
+  assert.deepEqual(sequences(filterEventRecords(records, { workspace_id: 'firmvs' })), [1, 4]);
+  assert.deepEqual(sequences(filterEventRecords(records, { event_type: 'task.plan.created' })), [1, 3]);
+  assert.deepEqual(sequences(filterEventRecords(records, { workspace_id: 'firmvs', event_type: 'task.plan.created' })), [1]);
+  assert.deepEqual(filterEventRecords(records, { workspace_id: 'dialogix', event_type: 'task.plan.created' }), []);
+  assert.deepEqual(filterEventRecords([], { workspace_id: 'firmvs' }), []);
+  assert.throws(() => filterEventRecords(records, { workspace_id: 'Firmvs!' }), /Filtro de workspace inválido para ledger list/);
+  assert.throws(() => filterEventRecords(records, { workspace_id: '' }), /Filtro de workspace inválido para ledger list/);
+  assert.throws(() => filterEventRecords(records, { event_type: 'task' }), /Filtro de tipo de evento inválido para ledger list/);
+  assert.throws(() => filterEventRecords(records, { event_type: 'Task.Plan.Created' }), /Filtro de tipo de evento inválido para ledger list/);
+  assert.throws(() => filterEventRecords(records, { event_type: 'task..created' }), /Filtro de tipo de evento inválido para ledger list/);
 });
 
 test('source provenance is all-or-nothing and freshness rejects invalid thresholds', async (t) => {

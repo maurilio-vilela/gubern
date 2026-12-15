@@ -54,7 +54,7 @@ gubern init
 gubern doctor
 gubern workspace list
 gubern workspace validate <workspace-id>
-gubern ledger list --limit 20
+gubern ledger list --limit 20 [--workspace <id>] [--event-type <type>]
 gubern ledger verify
 gubern plan <objective> [--output json]
 gubern plan show <task-id>
