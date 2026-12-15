@@ -622,20 +622,71 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   fiação CLI, o teste de integração CLI, a documentação e os gates no
   worktree dedicado. Nenhum segredo foi enviado a subagentes.
 
+### Registro da Frente 15/15 (integração)
+
+- Branch: `docs/gub-005-front15-integration-handoff`; worktree:
+  `.Codex/worktrees/docs-gub-005-front15-integration-handoff`, a partir de
+  `origin/main` `0ccc885` (merge da PR #38, Frente 14/14). PR deste registro
+  aberta contra a `main`; o merge dela não foi autorizado nesta sessão.
+- Definição: nenhuma frente seguinte estava definida nos documentos
+  versionados. O operador definiu nesta sessão, antes de qualquer escrita,
+  que a Frente 15/15 é integrar a implementação da Frente 14/14 (PR #38) à
+  `main`, sem feature nova: merge exato do head aprovado
+  `5127e3c4b1ca770d1e50c4dd2428878725f899ee` com `--match-head-commit`,
+  write set limitado a este handoff e sem tocar o checkout principal local
+  (atrasado, com `AGENTS.md` modificado e `AGENTS.mdOB` não rastreado).
+  Prova por worker real, promoção do v2, reconnect/resume (GUB-016),
+  provider worker (GUB-008), gateway autenticado (GUB-013) e
+  auto-start/serviço de sistema seguem fora de escopo, dependentes de
+  definições próprias.
+- Entrega: merge commit `0ccc885fa70aa6f4ff3f9283bebfb4151e19dcec`, pais
+  `dc4e806` + `5127e3c`; árvore idêntica à do head da PR #38
+  (`d496dc4a290e1cf7ddada06750263421b0a81a13`) — a integração não alterou
+  conteúdo. Antes do merge: PR #38 `OPEN`, `MERGEABLE`/`CLEAN`, checks
+  `validate (22)`, `validate (24)`, `validate (26)` e GitGuardian verdes;
+  a branch de origem permanece intacta.
+- Validação: `npm run check` local no worktree da Frente 15/15 sobre
+  `0ccc885` com 171 testes (169 pass, 2 skips registrados: E12 e S12 —
+  probe real `bwrap`/`prlimit` indisponível neste host, sem alegação de
+  sandbox verificado); `bash ./scripts/validate-blueprint.sh` verde; CI
+  `Documentation and CLI validation` verde na `main` para `0ccc885`
+  (run `49557219533`); `git diff --check` verde sobre este registro. O
+  `package-lock.json` gerado pelo `npm install` local deste worktree não é
+  versionado e foi removido sem commit.
+- Orquestração: a leitura inicial do handoff (versão da PR #38; o do
+  checkout principal está desatualizado) e do estado git/PRs foi delegada
+  ao `explore` free em sessão nova; a definição da Frente 15/15 foi
+  confirmada com o operador antes de qualquer escrita; o agente principal
+  executou a revalidação do head exato e dos checks, o merge travado, o
+  worktree dedicado, a validação local do tip integrado e este registro.
+  Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: nenhuma mudança de código, contrato,
+  autorização, multi-workspace, Task Envelope ou autoridade nesta
+  frente — apenas o merge autorizado e este registro. GUB-005 permanece
+  parcial: exatamente-uma-tentativa, retry automático e supervisor valem
+  somente sobre o fake contratual; prova por worker real auditado
+  (`docs/39` §9), promoção do v2, reconnect/resume, auto-start e
+  reconciliação do checkout principal local seguem pendentes de
+  definições próprias do operador. Não declarar prova de worker real,
+  exactly-once fora do fake, suporte de sandbox neste host nem GUB-005
+  completo.
+
 ### Próxima workstream exata
 
-A numeração de 13 frentes está encerrada e a Frente 14/14 está registrada
-acima: a pilha #29 → #30 → #31 → #32 → #33 (Frente 9/13), o desenho do
-retry automático (PR #35, Frente 10/13), a sua implementação sobre o fake
-local (PR #36 integrada pelo merge `75f60e7`, Frentes 11/13 e 12/13), o
-desenho do supervisor de vencimento de backoff (Frente 13/13, PR #37
-integrada pelo merge `dc4e806`) e a implementação do supervisor sobre o
-fake local (Frente 14/14, PR própria ainda não integrada) estão
-registrados. **Nenhuma frente seguinte está definida nos documentos
-versionados.** Antes de implementar qualquer evolução posterior, o
-operador deve definir objetivo, escopo, write set e critérios de aceite
-da próxima frente, a partir da `main` integrada (após o merge da
-Frente 14/14). Candidatas conhecidas, cada uma exigindo definição
+A numeração de 13 frentes está encerrada e as Frentes 14/14 e 15/15 estão
+registradas acima: a pilha #29 → #30 → #31 → #32 → #33 (Frente 9/13), o
+desenho do retry automático (PR #35, Frente 10/13), a sua implementação
+sobre o fake local (PR #36 integrada pelo merge `75f60e7`, Frentes 11/13 e
+12/13), o desenho do supervisor de vencimento de backoff (Frente 13/13,
+PR #37 integrada pelo merge `dc4e806`), a implementação do supervisor
+sobre o fake local (Frente 14/14, PR #38 integrada pelo merge `0ccc885`) e
+a integração dessa implementação (Frente 15/15) estão registrados.
+**Nenhuma frente seguinte está definida nos documentos versionados.**
+Antes de implementar qualquer evolução posterior, o operador deve definir
+objetivo, escopo, write set e critérios de aceite da próxima frente, a
+partir da `main` integrada (merge da Frente 15/15; o merge da PR deste
+registro de integração não foi autorizado naquela sessão — confirme o
+estado atual antes de integrá-la). Candidatas conhecidas, cada uma exigindo definição
 própria: prova por worker real auditado (`docs/39` §9, condição para
 qualquer alegação sobre workers efetivos e única via para habilitar a
 política automática em perfis reais; depende de GUB-008); promoção do
@@ -713,3 +764,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   fiação CLI/docs e os gates sequencialmente no worktree dedicado, após
   o merge exato da PR #37 pelo agente principal. Reavaliar esta regra
   quando a janela de 5h for restabelecida.
+- Registro da Frente 15/15: o `explore` free explícito concluiu a leitura
+  do handoff e do estado git/PRs em sessão nova; a definição (integrar a
+  PR #38 por merge exato, write set limitado a este handoff) foi
+  confirmada com o operador antes de qualquer escrita; o agente principal
+  executou diretamente a revalidação do head exato/checks, o merge travado
+  da PR #38, o worktree dedicado, a validação local do tip integrado e
+  este registro, sem delegar escritas ao `general` por se tratar de frente
+  de integração git, no mesmo padrão das Frentes 9/13 e 12/13. Reavaliar
+  esta regra quando a janela de 5h for restabelecida.
