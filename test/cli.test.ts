@@ -1623,6 +1623,87 @@ test('plan list filters by status and workspace read-only and fails closed on in
   assert.match(badOption.output().stderr, /plan list aceita somente --config, --status e --workspace/);
 });
 
+test('task list filters by status and workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  // Estado vazio filtrado continua somente leitura e sem criar .gubern.
+  const empty = capture(root, env);
+  assert.equal(await runCli(['task', 'list', '--status', 'draft', '--workspace', 'firmvs'], empty.io), 0, empty.output().stderr);
+  assert.equal(empty.output().stdout, 'Nenhuma tarefa persistida no GUBERN.\n');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const create = async (objective: string): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(['plan', objective, '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Listed'], run.io), 0, run.output().stderr);
+    const id = run.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+    assert.ok(id);
+    return id;
+  };
+  const firstId = await create('First task filter task');
+  const secondId = await create('Second task filter task');
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', firstId], ready.io), 0, ready.output().stderr);
+
+  const listOutput = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return run.output().stdout;
+  };
+  const all = await listOutput(['task', 'list']);
+  assert.ok(all.includes(firstId));
+  assert.ok(all.includes(secondId));
+  assert.match(all, /Total: 2 tarefa\(s\)\./);
+  const draftOnly = await listOutput(['task', 'list', '--status', 'draft']);
+  assert.ok(draftOnly.includes(secondId));
+  assert.ok(!draftOnly.includes(firstId));
+  assert.match(draftOnly, /Total: 1 tarefa\(s\)\./);
+  const readyOnly = await listOutput(['task', 'list', '--status', 'ready']);
+  assert.ok(readyOnly.includes(firstId));
+  assert.ok(!readyOnly.includes(secondId));
+  const byWorkspace = await listOutput(['task', 'list', '--workspace', 'firmvs']);
+  assert.ok(byWorkspace.includes(firstId));
+  assert.ok(byWorkspace.includes(secondId));
+  const combined = await listOutput(['task', 'list', '--workspace', 'firmvs', '--status', 'ready']);
+  assert.ok(combined.includes(firstId));
+  assert.ok(!combined.includes(secondId));
+  assert.equal(await listOutput(['task', 'list', '--status', 'queued']), 'Nenhuma tarefa corresponde ao filtro.\n');
+  // A filtragem não escreve nem transiciona os envelopes persistidos.
+  const persistedFirst = JSON.parse(await readFile(join(root, '.gubern', 'plans', firstId + '.json'), 'utf8'));
+  const persistedSecond = JSON.parse(await readFile(join(root, '.gubern', 'plans', secondId + '.json'), 'utf8'));
+  assert.equal(persistedFirst.status, 'ready');
+  assert.equal(persistedSecond.status, 'draft');
+
+  const badStatus = capture(root, env);
+  assert.equal(await runCli(['task', 'list', '--status', 'approved'], badStatus.io), 1);
+  assert.match(badStatus.output().stderr, /--status inválido para task list/);
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['task', 'list', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para task list/);
+  const unknownWorkspace = capture(root, env);
+  assert.equal(await runCli(['task', 'list', '--workspace', 'dialogix'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['task', 'list', '--status', 'draft', '--status', 'ready'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['task', 'list', '--risk', 'L1'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /task list aceita somente --config, --status e --workspace/);
+
+  // O grafo continua validado antes do filtro: um ciclo bloqueia a leitura filtrada.
+  const secondPath = join(root, '.gubern', 'plans', secondId + '.json');
+  const secondPlan = JSON.parse(await readFile(secondPath, 'utf8')) as { dependencies: string[] };
+  secondPlan.dependencies = [firstId];
+  await writeFile(secondPath, JSON.stringify(secondPlan, null, 2), { mode: 0o600 });
+  const firstPath = join(root, '.gubern', 'plans', firstId + '.json');
+  const firstPlan = JSON.parse(await readFile(firstPath, 'utf8')) as { dependencies: string[] };
+  firstPlan.dependencies = [secondId];
+  await writeFile(firstPath, JSON.stringify(firstPlan, null, 2), { mode: 0o600 });
+  const cyclic = capture(root, env);
+  assert.equal(await runCli(['task', 'list', '--status', 'draft'], cyclic.io), 1);
+  assert.match(cyclic.output().stderr, /Ciclo detectado/);
+});
+
 test('plan dag prints a read-only topological projection and fails closed on invalid options', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };

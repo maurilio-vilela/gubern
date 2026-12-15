@@ -275,10 +275,11 @@ export interface TaskPlanListFilter {
   readonly workspace_id?: string;
 }
 
-// Filtro somente leitura de `plan list` (segunda fatia local do GUB-004):
-// não escreve estado, não transiciona nem despacha; preserva a ordem já
-// validada de `listTaskPlans` (created_at/Task ID) e falha fechada em
-// status ou workspace fora do contrato do envelope.
+// Filtro somente leitura de `plan list` (segunda fatia local do GUB-004),
+// reusado por `task list` (terceira fatia): não escreve estado, não
+// transiciona nem despacha; preserva a ordem já validada de
+// `listTaskPlans` (created_at/Task ID) e falha fechada em status ou
+// workspace fora do contrato do envelope.
 export function filterTaskPlans(
   plans: readonly TaskPlan[],
   filter: TaskPlanListFilter = {},

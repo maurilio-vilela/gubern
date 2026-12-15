@@ -1525,9 +1525,82 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   workspace; nenhuma autoridade, grant, credencial, rede, provider
   ou escrita fora do worktree da frente.
 
+### Registro da Frente 27 (filtro somente leitura em `task list` — terceira fatia local do GUB-004)
+
+- Branch: `feat/gub-004-task-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-list-filter`, a partir de
+  `origin/main` `6b9112f` (merge da PR #50, Frente 26).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 26: terceira fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova.
+- Entrega: `gubern task list [--status <status>] [--workspace <id>]` em
+  `src/cli.ts` (ramo `list` de `manageTasks` somente leitura: aceita
+  somente `--config`, `--status` e `--workspace`, cada um no máximo uma
+  vez; status validado contra `TASK_ENVELOPE_STATUSES`; workspace
+  validado sintaticamente e contra o registry configurado, mesmo
+  precedente de `plan list`/`ledger list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** — as demais
+  operações de `task` mantêm a preparação de estado existente; reaplica
+  `filterTaskPlans` sobre os planos já validados por `listTaskPlans`,
+  preservando colunas/ordem, com `Total:` contando as linhas filtradas e
+  mensagens distintas para estado vazio (`Nenhuma tarefa persistida no
+  GUBERN.`) e filtro sem casamento (`Nenhuma tarefa corresponde ao
+  filtro.`); nenhum envelope escrito ou transicionado). Comentário de
+  `filterTaskPlans` em `src/task-scheduler.ts` atualizado para o reuso.
+  Testes em `test/cli.test.ts` (integração: vazio filtrado read-only sem
+  criar `.gubern`, sem filtro, por status, por workspace, combinados,
+  sem casamento, persistidos inalterados, status/workspace inválidos,
+  workspace fora do registry, opção repetida e desconhecida falham
+  fechados, grafo em ciclo continua bloqueando antes do filtro).
+  Ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25` (GUB-004),
+  `README.md` e ajuda da CLI. Nenhum contrato em `contracts/`, perfil,
+  scheduler de fila ou autoridade foi alterado; `task scheduler`/`show` e
+  as transições permanecem como estavam.
+- Validação: baseline sobre `6b9112f` com `npm run check` verde (192
+  testes: 190 pass, 2 skips de probe); teste focado `task list` verde
+  (2/2, incluindo o ciclo pré-existente); pós-implementação com
+  `npm run check` verde em reexecução (193 testes: 193 pass, 0 skipped;
+  execução de fechamento verde com 191 pass + 2 skips de probe) —
+  execuções completas desta frente reobservaram flakes já registrados
+  nas Frentes 22–26 (no supervisor, `created` vs `failed-closed`,
+  confirmado verde isolado 14/14 com S12 executando o sandbox real; no
+  B11 fechado no probe sob carga paralela do mesmo UID, confirmado
+  verde isolado 11/11 com o sandbox real), sem alegação além da evidência;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `manageTasks`/`listPlanEnvelopes`,
+  `src/task-scheduler.ts`, `test/cli.test.ts`, `docs/20`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou
+  os gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não altera a validação do grafo (um grafo inválido continua
+  bloqueando a leitura antes do filtro) e `task list` deixa de criar o
+  diretório de estado em projeto vazio, alinhando-se a `plan list` (as
+  demais operações de `task` preservam a preparação existente).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o filtro lê somente o próprio estado local já legível
+  por `task list`/`plan list` sem filtro, com workspace exigido no
+  registry configurado; nenhuma autoridade, grant, credencial, rede,
+  provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–26 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–27 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -1549,11 +1622,14 @@ fase 2 não estiver concedida, a iteração seguinte não fica ociosa:
 executa, conforme as regras de sprint, **uma** frente 100% local,
 independente e segura do backlog (a Frente 24 entregou a primeira fatia
 local de GUB-004, a Frente 25 a segunda, filtro somente leitura em
-`plan list`, e a Frente 26, filtro somente leitura em `ledger list`
+`plan list`, a Frente 26, filtro somente leitura em `ledger list`
 por workspace/event-type como observabilidade/auditoria local de
-GUB-017; a seguinte deve ser outra fatia local independente — p.ex.
-filtro somente leitura em `task list --status/--workspace` reusando
-`filterTaskPlans`, sem escrita/transição/dispatch — após ler somente
+GUB-017, e a Frente 27, filtro somente leitura em `task list`
+`--status/--workspace` reusando `filterTaskPlans` como terceira fatia
+local de GUB-004; a seguinte deve ser outra fatia local independente —
+p.ex. filtro somente leitura em `worktree list --workspace <id>`
+(validado no registry, sem escrita/transição/dispatch nem criação de
+estado, com `lstat` somente nos registros filtrados) — após ler somente
 os arquivos-alvo dessa fatia), preservando todos os gates acima como
 pendentes no handoff.
 
