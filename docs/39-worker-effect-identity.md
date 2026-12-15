@@ -244,8 +244,9 @@ tomada com evidência de worker real, não por esta fatia.
 Atualização da Frente 10/13: o desenho dessa decisão (orçamento/backoff
 determinístico, opt-in por perfil v2, portão fail-closed de reconciliação
 `unknown`) foi fechado em `docs/40`/ADR-0030, somente como desenho/Definition of
-Ready. A implementação sobre o fake local e a prova por worker real auditado
-continuam pendentes; nenhuma alegação deste documento muda.
+Ready. Atualização da Frente 11/13: a implementação sobre o fake local foi
+entregue (registro em `docs/40` seção 12); a prova por worker real auditado
+continua pendente e nenhuma alegação deste documento muda.
 
 ## 10. Registro da implementação (Frente 8/13)
 

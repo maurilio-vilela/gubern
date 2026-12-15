@@ -6,9 +6,11 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   acquireRunnerLock,
   loadRunnerProfiles,
+  normalizedAutomaticRetryPolicy,
   probeSandboxTools,
   runnerCommandFingerprint,
   runSandboxedCommand,
+  type AutomaticRetryPolicy,
   type RunnerProfile,
   type RunnerResult,
   type RunnerResultStatus,
@@ -26,6 +28,7 @@ import {
   createRuntimeDispatchIdentity,
   createRuntimeEffectScope,
   createRuntimeReconciliationHash,
+  countAutomaticAttempts,
   GUBERN_RUNTIME_PROTOCOL,
   GUBERN_RUNTIME_PROTOCOL_V2,
   hasAttemptLineage,
@@ -146,9 +149,34 @@ export interface RuntimeRetryOptions extends RuntimeStartOptions {
   readonly confirm_unknown_effects: string | undefined;
 }
 
+export interface RuntimeAutoRetryOptions extends RuntimeStartOptions {}
+
+/**
+ * Desfecho de `runtime auto-retry` (ADR-0030): tentativa criada/repetida, ou
+ * resultado informativo sem escrita (não devido / orçamento esgotado). Perfil
+ * v1, política ausente/inválida e ponta não interrupted são erros fail-closed.
+ */
+export type RuntimeAutoRetryResult =
+  | { readonly outcome: 'attempt'; readonly handle: RuntimeSessionHandle }
+  | {
+    readonly outcome: 'not-due';
+    readonly previous: DurableRuntimeSessionRecord;
+    readonly due_at: string;
+    readonly delay_seconds: number;
+    readonly automatic_attempt_number: number;
+    readonly max_automatic_attempts: number;
+  }
+  | {
+    readonly outcome: 'exhausted';
+    readonly previous: DurableRuntimeSessionRecord;
+    readonly automatic_attempts: number;
+    readonly max_automatic_attempts: number;
+  };
+
 export interface RuntimeAdapter {
   start(options: RuntimeStartOptions): Promise<RuntimeSessionHandle>;
   retry(previousSessionId: string, options: RuntimeRetryOptions): Promise<RuntimeSessionHandle>;
+  autoRetry(previousSessionId: string, options: RuntimeAutoRetryOptions): Promise<RuntimeAutoRetryResult>;
   stream(handle: RuntimeSessionHandle): AsyncIterable<RuntimeEvent>;
   status(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord>;
   cancel(handle: RuntimeSessionHandle): Promise<RuntimeSessionRecord>;
@@ -409,6 +437,26 @@ function profileProtocolVersion(profile: RunnerProfile): 1 | 2 {
   return profile.protocol_version ?? 1;
 }
 
+const AUTOMATIC_RETRY_BASE_DELAY_SECONDS = 30;
+const AUTOMATIC_RETRY_MAX_DELAY_SECONDS = 900;
+
+/** Atraso determinístico da k-ésima tentativa automática (ADR-0030 §4.4), sem jitter. */
+function automaticRetryDelaySeconds(ordinal: number): number {
+  return Math.min(
+    AUTOMATIC_RETRY_MAX_DELAY_SECONDS,
+    AUTOMATIC_RETRY_BASE_DELAY_SECONDS * (2 ** (ordinal - 1)),
+  );
+}
+
+function automaticRetryPoliciesMatch(left: RunnerProfile, right: RunnerProfile): boolean {
+  try {
+    return JSON.stringify(normalizedAutomaticRetryPolicy(left.automatic_retry) ?? null)
+      === JSON.stringify(normalizedAutomaticRetryPolicy(right.automatic_retry) ?? null);
+  } catch {
+    return false;
+  }
+}
+
 class SandboxRuntimeExecutionHost implements RuntimeExecutionHost {
   async execute(
     options: RuntimeExecutionOptions,
@@ -534,13 +582,16 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
   private readonly sessions = new Map<string, ActiveRuntimeSession>();
   private readonly host: RuntimeExecutionHost;
   private readonly sandboxProbe: () => Promise<SandboxProbe>;
+  private readonly now: () => string;
 
   constructor(
     host: RuntimeExecutionHost = new SandboxRuntimeExecutionHost(),
     sandboxProbe: () => Promise<SandboxProbe> = probeSandboxTools,
+    now: () => string = () => new Date().toISOString(),
   ) {
     this.host = host;
     this.sandboxProbe = sandboxProbe;
+    this.now = now;
   }
 
   private async validatedStartContext(options: RuntimeStartOptions): Promise<{
@@ -569,6 +620,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       || approvedProfile.executable !== options.profile.executable
       || JSON.stringify(approvedProfile.args) !== JSON.stringify(options.profile.args)
       || profileProtocolVersion(approvedProfile) !== profileProtocolVersion(options.profile)
+      || !automaticRetryPoliciesMatch(approvedProfile, options.profile)
       || !Number.isSafeInteger(options.profile.timeout_seconds)
       || options.profile.timeout_seconds < 1
       || options.profile.timeout_seconds > approvedProfile.timeout_seconds
@@ -644,7 +696,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         task_id: options.task.task_id,
         workspace_id: options.task.workspace_id,
         profile_id: options.profile.id,
-        started_at: new Date().toISOString(),
+        started_at: this.now(),
         dispatch_id: identity.dispatch_id,
         request_sha256: identity.request_sha256,
         replayed: false,
@@ -681,6 +733,34 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       throw new Error('Retry exige --confirm-unknown-effects yes para aceitar a repetição de efeitos anteriores desconhecidos.');
     }
     const { constrainedProfile, identity } = await this.validatedStartContext(options);
+    const result = await this.createRetryAttempt({
+      previousSessionId, options, constrainedProfile, identity, automatic: false,
+    });
+    if (result.outcome !== 'attempt') {
+      throw new Error('Resultado inesperado do retry manual; nenhuma nova sessão foi criada por este caminho.');
+    }
+    return result.handle;
+  }
+
+  async autoRetry(
+    previousSessionId: string,
+    options: RuntimeAutoRetryOptions,
+  ): Promise<RuntimeAutoRetryResult> {
+    const { constrainedProfile, identity } = await this.validatedStartContext(options);
+    return this.createRetryAttempt({
+      previousSessionId, options, constrainedProfile, identity, automatic: true,
+    });
+  }
+
+  private async createRetryAttempt(input: {
+    readonly previousSessionId: string;
+    readonly options: RuntimeStartOptions;
+    readonly constrainedProfile: RunnerProfile;
+    readonly identity: RuntimeDispatchIdentity;
+    readonly automatic: boolean;
+  }): Promise<RuntimeAutoRetryResult> {
+    const { previousSessionId, constrainedProfile, identity } = input;
+    const options = input.options;
     const stateDirectory = options.state_directory;
     const ineligible = (record: DurableRuntimeSessionRecord): string => !isRuntimeSessionTerminal(record)
       ? 'Runtime Session anterior não está interrupted; após confirmar o término, use gubern runtime recover '
@@ -713,10 +793,59 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     const existingAttempt = chain.find((record) => hasAttemptLineage(record)
       && record.retry_of_session_id === previous.session_id);
     if (existingAttempt) {
+      if (input.automatic
+        && !(existingAttempt.schema_version === 4 && 'retry_trigger' in existingAttempt
+          && existingAttempt.retry_trigger === 'automatic')) {
+        const tip = chain.at(-1)!;
+        throw new Error('Já existe uma tentativa manual criada a partir desta sessão; o retry automático não cria outra a partir dela. '
+          + 'Invoque runtime auto-retry na ponta ' + tip.session_id + ' se ela estiver interrupted.');
+      }
       await auditRuntimeSessionReplay(stateDirectory, existingAttempt);
-      return handleFromRecord(existingAttempt, true, stateDirectory);
+      return { outcome: 'attempt', handle: handleFromRecord(existingAttempt, true, stateDirectory) };
     }
     if (previous.status !== 'interrupted') throw new Error(ineligible(previous));
+    let automaticPolicy: AutomaticRetryPolicy | undefined;
+    let automaticInfo: { readonly ordinal: number; readonly budget: number } | undefined;
+    if (input.automatic) {
+      if (profileProtocolVersion(constrainedProfile) !== 2) {
+        throw new Error('Retry automático exige um perfil gubern.runtime.v2; perfis v1 permanecem somente com o retry manual.');
+      }
+      try {
+        automaticPolicy = normalizedAutomaticRetryPolicy(constrainedProfile.automatic_retry);
+      } catch {
+        throw new Error('Política de retry automático inválida para este perfil; nenhuma nova sessão foi criada.');
+      }
+      if (!automaticPolicy) {
+        throw new Error('Retry automático desabilitado para este perfil (sem bloco automatic_retry); use o runtime retry manual.');
+      }
+      const automaticAttempts = countAutomaticAttempts(chain);
+      if (automaticAttempts >= automaticPolicy.max_automatic_attempts) {
+        return {
+          outcome: 'exhausted',
+          previous,
+          automatic_attempts: automaticAttempts,
+          max_automatic_attempts: automaticPolicy.max_automatic_attempts,
+        };
+      }
+      const recoveredMs = Date.parse(previous.recovered_at ?? '');
+      if (!Number.isFinite(recoveredMs)) {
+        throw new Error(ineligible(previous));
+      }
+      const ordinal = automaticAttempts + 1;
+      const delaySeconds = automaticRetryDelaySeconds(ordinal);
+      const dueMs = recoveredMs + delaySeconds * 1000;
+      if (Date.parse(this.now()) < dueMs) {
+        return {
+          outcome: 'not-due',
+          previous,
+          due_at: new Date(dueMs).toISOString(),
+          delay_seconds: delaySeconds,
+          automatic_attempt_number: ordinal,
+          max_automatic_attempts: automaticPolicy.max_automatic_attempts,
+        };
+      }
+      automaticInfo = { ordinal, budget: automaticPolicy.max_automatic_attempts };
+    }
     await verifyEventLedger(stateDirectory);
     if (await runtimeSessionMutationLockExists(stateDirectory, previous.session_id)) {
       throw new Error('Existe um lock de mutação residual para a Runtime Session anterior; inspecione o resíduo manualmente.');
@@ -737,11 +866,48 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       const concurrent = chain.find((record) => hasAttemptLineage(record)
         && record.retry_of_session_id === previous.session_id);
       if (concurrent) {
+        if (input.automatic
+          && !(concurrent.schema_version === 4 && 'retry_trigger' in concurrent
+            && concurrent.retry_trigger === 'automatic')) {
+          const tip = chain.at(-1)!;
+          throw new Error('Já existe uma tentativa manual criada a partir desta sessão; o retry automático não cria outra a partir dela. '
+            + 'Invoque runtime auto-retry na ponta ' + tip.session_id + ' se ela estiver interrupted.');
+        }
         await auditRuntimeSessionReplay(stateDirectory, concurrent);
         await releaseLock();
-        return handleFromRecord(concurrent, true, stateDirectory);
+        return { outcome: 'attempt', handle: handleFromRecord(concurrent, true, stateDirectory) };
       }
       if (previous.status !== 'interrupted') throw new Error(ineligible(previous));
+      if (input.automatic) {
+        const policy = automaticPolicy!;
+        const automaticAttempts = countAutomaticAttempts(chain);
+        if (automaticAttempts >= policy.max_automatic_attempts) {
+          await releaseLock();
+          return {
+            outcome: 'exhausted',
+            previous,
+            automatic_attempts: automaticAttempts,
+            max_automatic_attempts: policy.max_automatic_attempts,
+          };
+        }
+        const recoveredMs = Date.parse(previous.recovered_at ?? '');
+        if (!Number.isFinite(recoveredMs)) throw new Error(ineligible(previous));
+        const ordinal = automaticAttempts + 1;
+        const delaySeconds = automaticRetryDelaySeconds(ordinal);
+        const dueMs = recoveredMs + delaySeconds * 1000;
+        if (Date.parse(this.now()) < dueMs) {
+          await releaseLock();
+          return {
+            outcome: 'not-due',
+            previous,
+            due_at: new Date(dueMs).toISOString(),
+            delay_seconds: delaySeconds,
+            automatic_attempt_number: ordinal,
+            max_automatic_attempts: policy.max_automatic_attempts,
+          };
+        }
+        automaticInfo = { ordinal, budget: policy.max_automatic_attempts };
+      }
       const sandbox = await this.sandboxProbe();
       if (!sandbox.available || !sandbox.tools) {
         throw new Error(sandbox.detail || 'Sandbox indisponível; Runtime Adapter falhou fechado.');
@@ -757,7 +923,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         task_id: options.task.task_id,
         workspace_id: options.task.workspace_id,
         profile_id: options.profile.id,
-        started_at: new Date().toISOString(),
+        started_at: this.now(),
         dispatch_id: previous.dispatch_id,
         request_sha256: previous.request_sha256,
         replayed: false,
@@ -791,6 +957,13 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
           request_sha256: previous.request_sha256,
           limits: identity.limits,
           ...lineage,
+          ...(automaticInfo
+            ? {
+              retry_trigger: 'automatic' as const,
+              automatic_attempt_number: automaticInfo.ordinal,
+              automatic_retry_budget: automaticInfo.budget,
+            }
+            : {}),
           status: 'starting',
           started_at: handle.started_at,
         }
@@ -828,7 +1001,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
       await releaseLock().catch(() => undefined);
       throw error;
     }
-    return this.dispatchStartedSession(session);
+    return { outcome: 'attempt', handle: await this.dispatchStartedSession(session) };
   }
 
   private async dispatchStartedSession(session: ActiveRuntimeSession): Promise<RuntimeSessionHandle> {
@@ -927,7 +1100,12 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         if (!isRetry || frameIndex !== 0 || session.reconciliation !== undefined) {
           throw new Error('Frame de reconciliação fora do início de uma tentativa v2 de retry.');
         }
-        session.reconciliation = { effects: event.effects, reconciled_at: new Date().toISOString() };
+        session.reconciliation = { effects: event.effects, reconciled_at: this.now() };
+        if (session.record.schema_version === 4 && 'retry_trigger' in session.record
+          && session.record.retry_trigger === 'automatic'
+          && event.effects.some((effect) => effect.outcome === 'unknown')) {
+          throw new Error('Retry automático bloqueado: reconciliação com efeitos unknown; nenhum efeito foi aceito.');
+        }
         return;
       }
       if (isRetry && frameIndex === 0) {
@@ -1077,7 +1255,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         let candidate: DurableRuntimeSessionRecord = {
           ...session.record,
           status: result.status,
-          finished_at: new Date().toISOString(),
+          finished_at: this.now(),
           duration_ms: result.duration_ms,
           exit_code: result.exit_code,
           runner_status: result.runner_status,

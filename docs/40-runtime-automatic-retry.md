@@ -1,10 +1,9 @@
 # 40 — Retry automático local com orçamento e backoff
 
-> **Estado:** desenho e Definition of Ready fechados na Frente 10/13 pela ADR-0030.
-> Nenhuma implementação foi feita nesta frente: não há comando novo, nenhum código,
-> schema, perfil ou teste alterado, e o retry automático continua **proibido em código**
-> até que uma frente posterior o implemente sobre este desenho, primeiro apenas com o
-> worker fake contratual local. GUB-005 permanece parcial.
+> **Estado:** desenho e Definition of Ready fechados na Frente 10/13 pela ADR-0030;
+> menor fatia implementada na Frente 11/13 somente sobre o worker fake contratual
+> local (registro na seção 12). Nenhuma prova por worker real, daemon ou alegação
+> nova de efeitos foi feita; GUB-005 permanece parcial.
 
 ## 1. Resultado da menor fatia
 
@@ -412,9 +411,9 @@ fixture, não só pela saída da CLI.
 
 ## 10. Evolução posterior
 
-- **Implementação sobre o fake local** (próxima frente candidata, a definir pelo
-  operador): executar a seção 7/8 sem ampliar escopo — opt-in por perfil v2,
-  orçamento/backoff derivados, portão `unknown` fail-closed, nenhum daemon.
+- **Implementação sobre o fake local:** executada na Frente 11/13 (registro na
+  seção 12), sem ampliar escopo — opt-in por perfil v2, orçamento/backoff
+  derivados, portão `unknown` fail-closed, nenhum daemon.
 - **Prova por worker real auditado:** continua sendo a condição de `docs/39`
   seção 9 para qualquer alegação sobre workers efetivos e para habilitar a
   política automática em perfis reais; o verde de A1–A12 sobre o fake não a
@@ -447,4 +446,63 @@ fixture, não só pela saída da CLI.
   valendo somente para o fake contratual; o E12 segue sem alegação de sandbox
   verificado; retry automático implementado, prova por worker real, promoção do
   v2, reconnect/resume (GUB-016), provider worker (GUB-008) e gateway
+  autenticado (GUB-013) continuam fora desta fatia.
+
+## 12. Registro da implementação (Frente 11/13)
+
+- Base integrada confirmada: merge autorizado da PR #35 (`a9b5598`, head
+  `5630c50`) antes da implementação; a ADR-0030 isolada não autorizava código —
+  a implementação foi definida e autorizada pelo operador como a Frente 11/13,
+  executando as seções 7/8 sem ampliar escopo.
+- Comando `gubern runtime auto-retry <session-id> --profile <id>` (opções
+  fechadas `--config`/`--profile`; flags de confirmação manuais são rejeitadas),
+  sobre a mesma preparação de `runtime run`/`runtime retry`. O adapter ganhou
+  `autoRetry` sobre o núcleo compartilhado `createRetryAttempt` com o retry
+  manual — cadeia, fingerprint, replay, ledger, locks, probe, identidade v4,
+  `started` antes do host e fencing são os mesmos caminhos; o manual mantém
+  flags, mensagens e semântica inalterados.
+- Elegibilidade exatamente como na seção 4.2: ponta `interrupted` (logo, término
+  declarado em `runtime recover`), perfil v2 aprovado com o mesmo request,
+  política presente; resultados `not-due` e `exhausted` são devolvidos sem
+  escrita/probe/host, e v1/política ausente ou inválida falham fechados. A
+  contagem deriva das sessões `retry_trigger: "automatic"` da cadeia e é relida
+  sob o lock de execução, junto do vencimento; o relógio do adapter é injetável
+  (padrão: relógio real) e usado em `started_at`/`reconciled_at`/`finished_at`.
+- Política no perfil: parsing ocorreu somente em `RunnerProfile`
+  (`src/sandbox-runner.ts`), como exceção mínima registrada — sem qualquer
+  mudança de execução sandboxed. Bloco ausente = desabilitado; bloco presente
+  sem `max_automatic_attempts` = padrão 2; inteiro fora de [1, 3], campo
+  desconhecido ou bloco malformado rejeitam o registry (fail-closed, nunca
+  “corrigido para o padrão”). O adapter compara a política pedida com a do
+  perfil aprovado no registry, no mesmo ponto em que já comparava
+  `protocol_version`; o exemplo versionado documenta o bloco em comentário.
+- Marcação de origem: trio opcional e estrito (`retry_trigger`,
+  `automatic_attempt_number`, `automatic_retry_budget`) somente na sessão v4 de
+  retry automática, validado em `runtime-session.ts` e em
+  `contracts/runtime-session.schema.json` (`sessionV4Retry`, com cláusula
+  condicional), e refletido nos payloads `runtime:v4:*` via `attemptPayload`.
+  Registros manuais e históricos não ganham campos; nenhum código novo foi
+  necessário no Event Ledger — a comparação estrita existente já rejeita
+  divergência de payload em chave duplicada (provado em A10).
+- Portão `unknown`: em `validateEffectState`, uma tentativa automática que
+  reconcilia qualquer `unknown` lança erro de protocolo no frame de
+  reconciliação, antes de qualquer efeito aceito; o término persiste o resumo
+  com `effect_attestation: none` e a ponta terminal não é retryável por nenhuma
+  via. Para tentativas manuais, a semântica de `unknown` da ADR-0029 não mudou.
+- Matriz: A1–A10 em `test/runtime-automatic-retry.test.ts` (fake contratual com
+  journal anterior ao efeito e relógio injetado; contagens de sessões/eventos/
+  probe/host/efeitos observadas por instrumentação), parsing da política em
+  `test/sandbox-runner.test.ts`, e A11 em `test/runtime-restart.test.ts` (processo
+  CLI separado de verdade, com relógio injetado apenas pela fixture de teste via
+  variável de ambiente e bloco de política no perfil da fixture). A12 é o E12
+  existente e inalterado: neste ambiente o probe real segue indisponível, o skip
+  é explícito e nenhuma alegação de sandbox ou de worker real é feita.
+- Validação local da frente: `npm run check` com 157 testes (156 pass, 1 skip
+  registrado do E12 neste ambiente), typecheck e build verdes;
+  `validate-blueprint.sh` e `git diff --check` verdes.
+- GUB-005 permanece parcial: a garantia de não repetição vale somente para o
+  worker fake contratual que implementa journal + reconciliação; workers
+  v1/arbitrários/reais seguem sob o limite honesto de `docs/38` seção 8 e
+  `docs/39` seção 6. Daemon/reconnect/resume (GUB-016), prova por worker real
+  auditado, promoção do v2 a obrigatório, provider worker (GUB-008) e gateway
   autenticado (GUB-013) continuam fora desta fatia.

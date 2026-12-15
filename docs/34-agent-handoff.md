@@ -440,27 +440,85 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   separadas. O checkout principal local continua atrasado e sujo; deve ser
   reconciliado pelo operador antes de ser reutilizado.
 
+### Registro da Frente 11/13
+
+- Branch: `feat/gub-005-front11-automatic-retry`; worktree:
+  `.Codex/worktrees/feat-gub-005-front11-automatic-retry`, a partir de
+  `origin/main` `a9b5598` (merge da PR #35, head `5630c50`, autorizado
+  explicitamente pelo operador nesta sessão e executado com
+  `--match-head-commit` travado nesse head; a branch de origem da PR #35
+  permanece intacta). PR desta implementação aberta contra a `main`; o merge
+  dela não foi autorizado nesta sessão.
+- Definição: nenhuma Frente 11/13 estava definida nos documentos versionados. O
+  operador definiu nesta sessão que a Frente 11/13 é implementar o retry
+  automático sobre o fake local executando `docs/40` seções 7/8 (matriz A1–A12),
+  com o write set dessas seções acrescido da exceção mínima de parsing da
+  política em `src/sandbox-runner.ts`, nomes fixados (`runtime auto-retry`,
+  bloco `automatic_retry.max_automatic_attempts`, marcação
+  `retry_trigger: "automatic"`), sem mudança de autoridade/RBAC/grants/Task
+  Envelope, sem rede/provider/egress/daemon/reconnect/worker real, e base na
+  `main` integrada via merge da PR #35. A continuação nesta mesma sessão (em vez
+  do `/new` do Hard Stop) foi instrução expressa do operador. O checkout
+  principal local (atrasado, com `AGENTS.md` modificado e `AGENTS.mdOB` não
+  rastreado) não foi tocado.
+- Entrega: comando `runtime auto-retry` (opções fechadas `--config`/`--profile`,
+  sem confirmações manuais) sobre o núcleo compartilhado com o retry manual;
+  elegibilidade somente para cadeias v2 com ponta `interrupted` pós-`recover`;
+  orçamento opt-in [1, 3] (padrão 2) derivado da cadeia e relido sob lock;
+  backoff determinístico sem jitter com relógio injetável no adapter; portão em
+  que `unknown` na reconciliação aborta antes de efeitos e termina a cadeia;
+  trio estrito de origem automática na sessão v4 de retry e nos payloads
+  `runtime:v4:*` (sem mudança de código no Event Ledger); parsing da política
+  somente em `RunnerProfile`, com o bloco documentado no exemplo versionado.
+  Registro completo em `docs/40` seção 12; ponteiros em `docs/22`, `docs/38`,
+  `docs/39`, ADR-0030, `docs/25`, `docs/11`, `README.md` e blueprint/`docs/34`.
+- Validação: `npm run check` neste worktree com 157 testes (156 pass, 1 skip
+  registrado do E12 — probe real `bwrap`/`prlimit` indisponível para o adapter
+  neste host, sem alegação de sandbox verificado ou de worker real);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes. A12 é o
+  E12 existente e inalterado. O `package-lock.json` gerado pelo `npm install`
+  local deste worktree não é versionado e foi removido sem commit.
+- Orquestração: a leitura inicial do handoff, do estado git/PRs e do mapa de
+  código foi delegada ao `explore` free (sessão nova); a definição da frente
+  (objetivo, write set/exceção, nomes, limites e base via merge da PR #35) foi
+  confirmada com o operador antes da implementação; o agente principal executou
+  a auditoria, as operações de git/GitHub (fetch, merge exato da PR #35,
+  worktree dedicado), a implementação multi-arquivo sequencial, os testes e os
+  gates. Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: a garantia vale somente para o worker fake
+  contratual que implementa journal + reconciliação; workers v1/arbitrários/reais
+  seguem sob o limite honesto de `docs/38` seção 8 e `docs/39` seção 6, e a prova
+  por worker real auditado de `docs/39` §9 continua pendente — o verde sobre o
+  fake não a substitui nem habilita perfis reais. GUB-005 permanece parcial; o
+  E12 segue com skip neste host. Promoção de `gubern.runtime.v2` a obrigatório,
+  reconnect/resume (GUB-016), daemon/supervisor, provider worker (GUB-008) e
+  gateway autenticado (GUB-013) seguem frentes separadas. O checkout principal
+  local continua atrasado e sujo; deve ser reconciliado pelo operador antes de
+  ser reutilizado.
+
 ### Próxima workstream exata
 
-A pilha #29 → #30 → #31 → #32 → #33 está integrada à `main` (Frente 9/13) e o seu
-registro também (merge da PR #34). O desenho do retry automático foi fechado na
-Frente 10/13 (ADR-0030/`docs/40`, somente desenho, em PR própria ainda não
-integrada), e nenhuma Frente 11/13 está definida nos documentos versionados.
-Antes de implementar qualquer evolução posterior, o operador deve definir
-objetivo, escopo, write set e critérios de aceite da próxima frente, a partir da
-`main` integrada (após o merge do registro da Frente 10/13). Candidatas
-conhecidas, cada uma exigindo definição própria: implementar o retry automático
-sobre o fake local executando `docs/40` seções 7/8 (sem daemon, somente perfis
-v2, portão `unknown` fail-closed); prova por worker real auditado (`docs/39` §9,
-condição para qualquer alegação sobre workers efetivos); promoção do protocolo
-`gubern.runtime.v2` a obrigatório (decisão com evidência de worker real);
-reconnect/resume e retomada de stdout (GUB-016). Não implemente retry automático,
+A pilha #29 → #30 → #31 → #32 → #33 está integrada à `main` (Frente 9/13), o
+desenho do retry automático também (merge da PR #35, Frente 10/13) e a sua
+implementação sobre o fake local está registrada na Frente 11/13 (PR própria
+ainda não integrada), e nenhuma Frente 12/13 está definida nos documentos
+versionados. Antes de implementar qualquer evolução posterior, o operador deve
+definir objetivo, escopo, write set e critérios de aceite da próxima frente, a
+partir da `main` integrada (após o merge da implementação da Frente 11/13).
+Candidatas conhecidas, cada uma exigindo definição própria: prova por worker
+real auditado (`docs/39` §9, condição para qualquer alegação sobre workers
+efetivos e única via para habilitar a política automática em perfis reais);
+promoção do protocolo `gubern.runtime.v2` a obrigatório (decisão com evidência
+de worker real); reconnect/resume e retomada de stdout (GUB-016);
+daemon/supervisor de fundo que observe o vencimento do backoff sem redesenhar
+orçamento nem portão. Não introduza prova por worker real, promoção do v2,
 daemon/supervisor, reconnect/resume, provider worker, gateway autenticado,
 execução remota, consulta externa de idempotência ou mudança de autoridade sem
-essa definição. Não declare exactly-once fora do worker fake contratual nem
-GUB-005 completo. GUB-008, GUB-013 e GUB-016 continuam frentes separadas. Rode
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`,
-faça commit/PR e pare ao concluir essa única frente.
+essa definição. Não declare exactly-once fora do worker fake contratual, prova
+de worker real, suporte de sandbox neste host nem GUB-005 completo. GUB-008,
+GUB-013 e GUB-016 continuam frentes separadas. Rode `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça commit/PR e
+pare ao concluir essa única frente.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -497,3 +555,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   (arquitetura), o merge autorizado da PR #34, o worktree dedicado e os gates, sem
   delegar escritas ao `general` por se tratar de desenho multi-arquivo auditado pelo
   principal. Reavaliar esta regra quando a janela de 5h for restabelecida.
+- Registro da Frente 11/13: o `explore` free explícito concluiu a leitura do
+  handoff, do estado git/PRs e o mapa de código em sessão nova; a definição foi
+  confirmada com o operador antes da implementação (incluindo merge autorizado
+  da PR #35 e continuação na mesma sessão por instrução expressa) e o agente
+  principal implementou e auditou sequencialmente código, schema, perfil, testes
+  e docs no worktree dedicado, sem delegar escritas ao `general` por se tratar
+  de integração multi-arquivo sob contrato. Reavaliar esta regra quando a janela
+  de 5h for restabelecida.

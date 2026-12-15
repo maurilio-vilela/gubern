@@ -51,6 +51,29 @@ test('runner profile parser rejects shells, interpolated args and excessive limi
   assert.throws(() => parseRunnerProfiles(profileRegistry(profile({ max_output_bytes: 2 * 1024 * 1024 }))), /Limites inválidos/);
 });
 
+test('automatic retry policy parsing: opt-in, default 2, hard cap 3 and fail-closed invalid forms (ADR-0030)', () => {
+  const raw = (automatic_retry: unknown): unknown => ({ version: 1, profiles: [{ ...profile(), automatic_retry }] });
+  assert.equal(parseRunnerProfiles(profileRegistry(profile()))[0]?.automatic_retry, undefined);
+  assert.deepEqual(parseRunnerProfiles(raw({}))[0]?.automatic_retry, { max_automatic_attempts: 2 });
+  assert.deepEqual(parseRunnerProfiles(raw({ max_automatic_attempts: 1 }))[0]?.automatic_retry, { max_automatic_attempts: 1 });
+  assert.deepEqual(parseRunnerProfiles(raw({ max_automatic_attempts: 3 }))[0]?.automatic_retry, { max_automatic_attempts: 3 });
+  for (const invalid of [
+    { max_automatic_attempts: 0 },
+    { max_automatic_attempts: 4 },
+    { max_automatic_attempts: 1.5 },
+    { max_automatic_attempts: '2' },
+    { max_automatic_attempts: 2, unexpected: true },
+    { unexpected: true },
+    null,
+    'enabled',
+  ]) {
+    assert.throws(
+      () => parseRunnerProfiles(raw(invalid)),
+      /Política de retry automático inválida no perfil runner 0\./,
+    );
+  }
+});
+
 test('sandbox arguments disable network, keep system files read-only and bind only the managed worktree writable', () => {
   const args = buildSandboxArguments('/state/worktrees/firmvs/task_example', profile());
   assert.ok(args.includes('--unshare-net'));

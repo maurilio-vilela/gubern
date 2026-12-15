@@ -319,3 +319,9 @@ implicitamente pela Frente 6.
   daemon/reconnect) foi fechado como desenho/Definition of Ready. O retry manual
   continua sendo o único caminho implementado, e nenhum retry automático está
   implementado nem autorizado pelo desenho isolado.
+- Atualização pela Frente 11/13 (`docs/40` seção 12): o retry automático local
+  opt-in sobre cadeias v2 foi implementado somente sobre o fake contratual local,
+  compartilhando a resolução de cadeia, as confirmações herdadas apenas do
+  `recover` registrado e todas as guardas desta fatia; o `runtime retry` manual
+  permanece inalterado e continua sendo o único caminho que aceita efeitos
+  `unknown`. Nenhum worker real, daemon ou exactly-once fora do fake é alegado.

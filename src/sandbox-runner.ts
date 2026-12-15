@@ -27,12 +27,23 @@ const BLOCKED_EXECUTABLES = new Set([
   'chroot', 'nsenter', 'unshare', 'bwrap', 'prlimit',
 ]);
 
+/** Política opt-in de retry automático do perfil (ADR-0030); teto rígido do contrato: 1..3. */
+export interface AutomaticRetryPolicy {
+  readonly max_automatic_attempts: number;
+}
+
+export const AUTOMATIC_RETRY_DEFAULT_MAX_ATTEMPTS = 2;
+export const AUTOMATIC_RETRY_MIN_MAX_ATTEMPTS = 1;
+export const AUTOMATIC_RETRY_MAX_MAX_ATTEMPTS = 3;
+
 export interface RunnerProfile {
   readonly id: string;
   readonly executable: string;
   readonly args: readonly string[];
   /** Opt-in de protocolo NDJSON do runtime (ADR-0029); ausente significa a versão 1. */
   readonly protocol_version?: 1 | 2;
+  /** Opt-in de retry automático (ADR-0030); ausente significa desabilitado. Somente perfis v2 são elegíveis. */
+  readonly automatic_retry?: AutomaticRetryPolicy;
   readonly timeout_seconds: number;
   readonly cpu_seconds: number;
   readonly memory_mb: number;
@@ -109,6 +120,25 @@ function validateProfileId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value);
 }
 
+/**
+ * Normaliza a política automática de um perfil já construído (ADR-0030):
+ * ausente = desabilitado; bloco presente sem o campo = padrão do contrato;
+ * qualquer forma inválida falha fechado, nunca é corrigida para o padrão.
+ */
+export function normalizedAutomaticRetryPolicy(value: unknown): AutomaticRetryPolicy | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || Object.keys(value).some((key) => key !== 'max_automatic_attempts')) {
+    throw new Error('Política de retry automático inválida no perfil runner.');
+  }
+  const maximum = value.max_automatic_attempts === undefined
+    ? AUTOMATIC_RETRY_DEFAULT_MAX_ATTEMPTS
+    : value.max_automatic_attempts;
+  if (!isIntegerBetween(maximum, AUTOMATIC_RETRY_MIN_MAX_ATTEMPTS, AUTOMATIC_RETRY_MAX_MAX_ATTEMPTS)) {
+    throw new Error('Política de retry automático inválida no perfil runner.');
+  }
+  return { max_automatic_attempts: maximum };
+}
+
 export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
   if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.profiles) || value.profiles.length > MAX_PROFILE_COUNT) {
     throw new Error('Registry de runner inválido: esperado version: 1 e profiles em lista.');
@@ -120,13 +150,21 @@ export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
       'id', 'executable', 'args', 'timeout_seconds', 'cpu_seconds', 'memory_mb',
       'process_limit', 'file_size_mb', 'max_output_bytes',
     ]);
-    const optional = new Set(['protocol_version']);
+    const optional = new Set(['protocol_version', 'automatic_retry']);
     if (Object.keys(item).some((key) => !allowed.has(key) && !optional.has(key))
       || [...allowed].some((key) => !Object.hasOwn(item, key))) {
       throw new Error('Perfil runner ' + index + ' contém campos ausentes ou não reconhecidos.');
     }
     if (item.protocol_version !== undefined && item.protocol_version !== 1 && item.protocol_version !== 2) {
       throw new Error('Versão de protocolo inválida no perfil runner ' + index + '.');
+    }
+    let automaticRetry: AutomaticRetryPolicy | undefined;
+    if (item.automatic_retry !== undefined) {
+      try {
+        automaticRetry = normalizedAutomaticRetryPolicy(item.automatic_retry);
+      } catch {
+        throw new Error('Política de retry automático inválida no perfil runner ' + index + '.');
+      }
     }
     if (!validateProfileId(item.id) || ids.has(item.id)) throw new Error('ID de perfil runner inválido ou duplicado.');
     ids.add(item.id);
@@ -162,6 +200,7 @@ export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
       executable: item.executable,
       args: [...args],
       ...(item.protocol_version !== undefined ? { protocol_version: item.protocol_version as 1 | 2 } : {}),
+      ...(automaticRetry !== undefined ? { automatic_retry: automaticRetry } : {}),
       timeout_seconds: item.timeout_seconds,
       cpu_seconds: item.cpu_seconds,
       memory_mb: item.memory_mb,

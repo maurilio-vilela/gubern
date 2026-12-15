@@ -96,6 +96,7 @@ const HELP = [
   '  runtime status <session> Show a persisted Runtime Session record',
   '  runtime recover <session> Mark a v2/v3 session interrupted after explicit operator confirmation',
   '  runtime retry <session>  Dispatch one new attempt from an interrupted v2/v3 session (explicit confirmations)',
+  '  runtime auto-retry <session> Dispatch one automatic attempt from an interrupted v2 session (profile opt-in budget/backoff)',
   '  runtime list             List recent Runtime Session metadata',
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
@@ -150,6 +151,7 @@ const HELP = [
   '  gubern runtime status <session-id>',
   '  gubern runtime recover <session-id> --confirm-process-stopped yes',
   '  gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes',
+  '  gubern runtime auto-retry <session-id> --profile <id>',
   '  gubern runtime list',
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
   '  gubern recovery plan',
@@ -1747,6 +1749,74 @@ async function runtimeCommand(
     return;
   }
 
+  if (operation === 'auto-retry' && args.positionals.length === 2) {
+    for (const key of args.options.keys()) {
+      if (!['config', 'profile'].includes(key)) {
+        throw new GubernError('A opção --' + key + ' não é permitida em runtime auto-retry; confirmações manuais não se aplicam ao retry automático.');
+      }
+    }
+    const previousSessionId = args.positionals[1]!;
+    const profileId = requireText(option(args, 'profile'), '--profile');
+    const previous = await readRuntimeSessionRecord(project.stateDirectory, previousSessionId);
+    const prepared = await prepareRuntimeStart(project, previous.task_id, profileId);
+    const adapter = createAdapter();
+    const result = await adapter.autoRetry(previousSessionId, {
+      state_directory: project.stateDirectory,
+      worktree_path: prepared.worktreePath,
+      profile: prepared.profile,
+      task: prepared.runtimeTask,
+      plan_revision: prepared.planRevision,
+    });
+    if (result.outcome === 'not-due') {
+      io.stdout('Retry automático ainda não devido para a sessão ' + result.previous.session_id
+        + ': tentativa automática ' + result.automatic_attempt_number + '/' + result.max_automatic_attempts
+        + ' a partir de ' + result.due_at + ' (atraso de ' + result.delay_seconds + 's após a recuperação).\n');
+      io.stdout('Nenhuma sessão, evento, probe ou worker foi iniciado.\n');
+      return;
+    }
+    if (result.outcome === 'exhausted') {
+      io.stdout('Orçamento de retry automático esgotado para a sessão ' + result.previous.session_id
+        + ': ' + result.automatic_attempts + '/' + result.max_automatic_attempts + ' tentativas automáticas já criadas.\n');
+      throw new GubernError('Use gubern runtime retry ' + result.previous.session_id + ' --profile ' + prepared.profile.id
+        + ' --confirm-process-stopped yes --confirm-unknown-effects yes para decidir manualmente.');
+    }
+    const handle = result.handle;
+    io.stdout((handle.replayed ? 'Replay de tentativa automática de Runtime Session: ' : 'Nova tentativa automática de Runtime Session: ')
+      + handle.session_id + ' | sessão anterior: ' + previousSessionId + '\n');
+    const autoRecord = await adapter.status(handle);
+    io.stdout('Protocolo: gubern.runtime.v' + (autoRecord.schema_version === 4 ? 2 : 1) + ' | perfil: ' + prepared.profile.id + '\n');
+
+    const replayedRecord = handle.replayed ? await adapter.status(handle) : undefined;
+    if (replayedRecord && !isRuntimeSessionTerminal(replayedRecord)) {
+      io.stdout('A tentativa automática existente permanece não final; nenhum probe, sessão ou worker foi iniciado.\n');
+      io.stdout('Após confirmar que o processo terminou, use gubern runtime recover ' + handle.session_id
+        + ' --confirm-process-stopped yes.\n');
+      throw new GubernError('Runtime Session não final requer reconciliação explícita.');
+    }
+
+    await streamRuntimeEvents(adapter, handle, io);
+
+    const record = await adapter.status(handle);
+    await auditRuntimeSessionReplay(project.stateDirectory, record);
+    io.stdout('\nSessão: ' + record.status + ' | duração: ' + (record.duration_ms ?? 0) + ' ms\n');
+    io.stdout('Registro: .gubern/runtime-sessions/' + handle.session_id + '.json\n');
+    io.stdout('A tarefa permanece queued; resultado do agente não substitui gates nem revisão independente.\n');
+    if (record.status === 'interrupted') {
+      io.stdout('A incerteza foi preservada; nenhum novo dispatch foi iniciado por esta chamada.\n');
+      io.stdout('Após confirmar que o processo terminou, recupere a tentativa mais recente e invoque novamente '
+        + 'gubern runtime auto-retry ou gubern runtime retry ' + record.session_id + ' --profile ' + prepared.profile.id
+        + ' --confirm-process-stopped yes --confirm-unknown-effects yes.\n');
+      throw new GubernError('Runtime Session interrupted; recupere a tentativa mais recente antes de um novo retry.');
+    }
+    if (!isRuntimeSessionTerminal(record)) {
+      throw new GubernError('Persistência do terminal não confirmada; recupere a sessão explicitamente após inspecionar o processo.');
+    }
+    if (record.status !== 'succeeded') {
+      throw new GubernError('Runtime terminou com estado ' + record.status + '.');
+    }
+    return;
+  }
+
   if (operation === 'run' && args.positionals.length === 2) {
     for (const key of args.options.keys()) {
       if (!['config', 'profile'].includes(key)) throw new GubernError('A opção --' + key + ' não é permitida em runtime run.');
@@ -1798,7 +1868,7 @@ async function runtimeCommand(
     return;
   }
 
-  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id>, recover <session-id> --confirm-process-stopped yes ou retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes.');
+  throw new GubernError('Uso inválido. Execute gubern runtime run <task-id> --profile <id>, status <session-id>, recover <session-id> --confirm-process-stopped yes, retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes ou auto-retry <session-id> --profile <id>.');
 }
 
 async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {

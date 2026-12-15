@@ -59,8 +59,14 @@ const fakeProbe = async () => ({
   detail: 'fake local worker host; Bubblewrap is not exercised by this fixture',
 });
 
+const fakeNowMs = Number(process.env.GUBERN_RUNTIME_RESTART_FAKE_NOW_MS);
+
 void runCli(
   process.argv.slice(2),
   {},
-  () => new SandboxedNdjsonRuntimeAdapter(new LocalFakeWorkerHost(), fakeProbe),
+  () => new SandboxedNdjsonRuntimeAdapter(
+    new LocalFakeWorkerHost(),
+    fakeProbe,
+    () => new Date(Number.isFinite(fakeNowMs) && fakeNowMs > 0 ? fakeNowMs : Date.now()).toISOString(),
+  ),
 ).then((code) => { process.exitCode = code; });
