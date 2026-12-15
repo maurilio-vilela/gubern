@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gubern.local/contracts/authorization-gateway.schema.json",
+  "title": "GUBERN local authorization gateway decision input",
+  "description": "Contrato somente local da Fatia 1 de GUB-013. Descreve política, grants declarativos, requisição e confirmação humana; não representa emissão de grant, vault, OAuth, rede ou execução da ação autorizada.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "policy", "grants", "request"],
+  "properties": {
+    "version": { "const": 1 },
+    "policy": { "$ref": "#/$defs/policy" },
+    "grants": {
+      "type": "array",
+      "maxItems": 512,
+      "items": { "$ref": "#/$defs/grant" }
+    },
+    "request": { "$ref": "#/$defs/request" },
+    "approval": { "$ref": "#/$defs/approval" }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "nullable_tenant_id": {
+      "type": ["string", "null"],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "opaque_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$"
+    },
+    "action": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+){0,11}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+      "description": "Timestamp UTC canônico com milissegundos, validado também pelo motor."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "domain": {
+      "enum": ["tenant", "product_master", "gubern_owner"]
+    },
+    "operation": {
+      "enum": ["read", "write"]
+    },
+    "risk_level": {
+      "enum": ["L0", "L1", "L2", "L3", "L4"]
+    },
+    "bounded_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "secret_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$",
+      "description": "Referência opaca; o motor não resolve nem lê o segredo."
+    },
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/action" }
+    },
+    "policy_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connection_id", "tool", "operation", "purpose", "risk_level", "scopes"],
+      "properties": {
+        "connection_id": { "$ref": "#/$defs/id" },
+        "tool": { "$ref": "#/$defs/action" },
+        "operation": { "$ref": "#/$defs/operation" },
+        "purpose": { "$ref": "#/$defs/id" },
+        "risk_level": { "$ref": "#/$defs/risk_level" },
+        "scopes": { "$ref": "#/$defs/scopes" }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy_id", "revision", "agent_id", "sponsor_id", "domain", "product_id", "tenant_id", "workspace_id", "department_id", "agent_cannot_modify_own_policy", "rules"],
+      "properties": {
+        "policy_id": { "$ref": "#/$defs/id" },
+        "revision": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "agent_id": { "$ref": "#/$defs/id" },
+        "sponsor_id": { "$ref": "#/$defs/id" },
+        "domain": { "$ref": "#/$defs/domain" },
+        "product_id": { "$ref": "#/$defs/id" },
+        "tenant_id": { "$ref": "#/$defs/nullable_tenant_id" },
+        "workspace_id": { "$ref": "#/$defs/id" },
+        "department_id": { "$ref": "#/$defs/id" },
+        "agent_cannot_modify_own_policy": { "const": true },
+        "rules": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/policy_rule" }
+        }
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["grant_id", "connection_id", "secret_ref", "status", "not_before", "expires_at", "issuer", "audience", "resource", "provider_scopes", "agent_id", "sponsor_id", "domain", "product_id", "tenant_id", "workspace_id", "department_id"],
+      "properties": {
+        "grant_id": { "$ref": "#/$defs/id" },
+        "connection_id": { "$ref": "#/$defs/id" },
+        "secret_ref": { "$ref": "#/$defs/secret_ref" },
+        "status": { "enum": ["active", "revoked"] },
+        "not_before": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "issuer": { "$ref": "#/$defs/bounded_text" },
+        "audience": { "$ref": "#/$defs/bounded_text" },
+        "resource": { "$ref": "#/$defs/bounded_text" },
+        "provider_scopes": { "$ref": "#/$defs/scopes" },
+        "agent_id": { "$ref": "#/$defs/id" },
+        "sponsor_id": { "$ref": "#/$defs/id" },
+        "domain": { "$ref": "#/$defs/domain" },
+        "product_id": { "$ref": "#/$defs/id" },
+        "tenant_id": { "$ref": "#/$defs/nullable_tenant_id" },
+        "workspace_id": { "$ref": "#/$defs/id" },
+        "department_id": { "$ref": "#/$defs/id" }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "origin", "grant_id", "connection_id", "issuer", "audience", "resource", "agent_id", "sponsor_id", "roles", "domain", "product_id", "tenant_id", "workspace_id", "department_id", "tool", "operation", "purpose", "risk_level", "scope", "context", "payload", "idempotency_key"],
+      "properties": {
+        "request_id": { "$ref": "#/$defs/id" },
+        "origin": { "$ref": "#/$defs/id" },
+        "grant_id": { "$ref": "#/$defs/id" },
+        "connection_id": { "$ref": "#/$defs/id" },
+        "issuer": { "$ref": "#/$defs/bounded_text" },
+        "audience": { "$ref": "#/$defs/bounded_text" },
+        "resource": { "$ref": "#/$defs/bounded_text" },
+        "agent_id": { "$ref": "#/$defs/id" },
+        "sponsor_id": { "$ref": "#/$defs/id" },
+        "roles": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }
+        },
+        "domain": { "$ref": "#/$defs/domain" },
+        "product_id": { "$ref": "#/$defs/id" },
+        "tenant_id": { "$ref": "#/$defs/nullable_tenant_id" },
+        "workspace_id": { "$ref": "#/$defs/id" },
+        "department_id": { "$ref": "#/$defs/id" },
+        "tool": { "$ref": "#/$defs/action" },
+        "operation": { "$ref": "#/$defs/operation" },
+        "purpose": { "$ref": "#/$defs/id" },
+        "risk_level": { "$ref": "#/$defs/risk_level" },
+        "scope": { "$ref": "#/$defs/action" },
+        "context": { "$ref": "#/$defs/bounded_text" },
+        "payload": { "type": "object" },
+        "idempotency_key": {
+          "anyOf": [
+            { "$ref": "#/$defs/opaque_key" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approval_id", "approver_type", "approved_by", "approved_at", "expires_at", "risk_level", "mode", "payload_hash", "resource", "context", "idempotency_key", "action_hash"],
+      "properties": {
+        "approval_id": { "$ref": "#/$defs/id" },
+        "approver_type": { "const": "human" },
+        "approved_by": { "$ref": "#/$defs/id" },
+        "approved_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "risk_level": { "enum": ["L3", "L4"] },
+        "mode": { "enum": ["human_approval", "explicit_human_approval"] },
+        "payload_hash": { "$ref": "#/$defs/sha256" },
+        "resource": { "$ref": "#/$defs/bounded_text" },
+        "context": { "$ref": "#/$defs/bounded_text" },
+        "idempotency_key": { "$ref": "#/$defs/opaque_key" },
+        "action_hash": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed", "reason", "payload_hash", "effective_scopes", "cache_hit", "audit_sequence"],
+      "properties": {
+        "allowed": { "type": "boolean" },
+        "reason": {
+          "enum": ["allowed", "invalid_request", "policy_missing_or_invalid", "grant_missing_or_invalid", "grant_not_found", "grant_revoked", "grant_not_yet_valid", "grant_expired", "domain_mismatch", "product_mismatch", "tenant_mismatch", "identity_mismatch", "workspace_mismatch", "department_mismatch", "connection_mismatch", "issuer_mismatch", "audience_mismatch", "resource_mismatch", "tool_or_purpose_denied", "operation_or_risk_denied", "scope_denied", "generic_tool_denied", "self_policy_modification_denied", "plaintext_secret_denied", "approval_required", "approval_invalid", "approval_expired", "internal_error"]
+        },
+        "payload_hash": {
+          "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }]
+        },
+        "effective_scopes": {
+          "type": "array",
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/action" }
+        },
+        "cache_hit": { "type": "boolean" },
+        "audit_sequence": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "audit_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sequence", "decided_at", "request_id", "agent_id", "sponsor_id", "connection_id", "grant_id", "policy_id", "workspace_id", "department_id", "resource", "action", "payload_hash", "result", "reason", "origin", "cache_hit"],
+      "properties": {
+        "sequence": { "type": "integer", "minimum": 1 },
+        "decided_at": { "$ref": "#/$defs/timestamp" },
+        "request_id": { "type": ["string", "null"] },
+        "agent_id": { "type": ["string", "null"] },
+        "sponsor_id": { "type": ["string", "null"] },
+        "connection_id": { "type": ["string", "null"] },
+        "grant_id": { "type": ["string", "null"] },
+        "policy_id": { "type": ["string", "null"] },
+        "workspace_id": { "type": ["string", "null"] },
+        "department_id": { "type": ["string", "null"] },
+        "resource": { "type": ["string", "null"] },
+        "action": { "type": ["string", "null"] },
+        "payload_hash": {
+          "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }]
+        },
+        "result": { "enum": ["allow", "deny"] },
+        "reason": { "$ref": "#/$defs/decision/properties/reason" },
+        "origin": { "type": ["string", "null"] },
+        "cache_hit": { "type": "boolean" }
+      }
+    }
+  }
+}
