@@ -3348,6 +3348,98 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   e multi-workspace: nenhum — prova somente em fixtures dentro do
   contêiner nomeado; nenhum segredo lido ou delegado.
 
+### Registro da Frente 48 (leitura somente leitura em `skill validate` sem criar estado — fatia local do GUB-011)
+
+- Branch: `feat/gub-011-skill-validate-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-011-skill-validate-readonly`, a partir de
+  `origin/main` `3bc5a58` (merge da PR #74, Frente 47).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 47: fatia 100% local e
+  independente do GUB-011 (registry de skills), sem instalar/carregar/
+  executar skill, sem proveniência/revisão semântica, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (Portão P8) com os `claimed_paths` acima — nenhum
+  tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início da
+  frente; hot files ajustados no fechamento após `git fetch origin` e
+  rebase sobre a `main` então vigente, com merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern skill validate` em `src/cli.ts` (ramo `validate` de
+  `skillCommand`, movido para antes de `ensureStateInsideProject`, que
+  passou a ser chamado apenas para `verify` e demais usos inválidos
+  restantes): aceita somente `--config`, no máximo uma vez (via
+  `loadProject`/`option`); aridade diferente de 1 falha fechado com o
+  `Uso inválido` existente antes da preparação de estado; opção estranha
+  falha fechado com `skill validate aceita somente --config.` (mensagem
+  específica do ramo, substituindo o uso genérico anterior para opções
+  como `--workspace` neste ramo); leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em projeto
+  vazio — `loadSkillRegistry` já retorna vazio sem estado (precedente de
+  `skill list`, `ENOENT` do `realpath` do diretório de estado) e o
+  registry é validado com 0 entradas, com a saída inalterada `Registry de
+  skills válido: 0 entrada(s). Nenhuma skill foi instalada ou executada.`;
+  estado existente sem `skills.yaml` continua falhando fechado
+  (`Registry de skills não encontrado...`) sem criar artefato; preservada
+  a recusa de skill com workspace não configurado e a saída existente
+  para registry válido; `verify` mantém a preparação de estado existente
+  e o registro do evento de integridade no ledger; ajuda da CLI marcada
+  `(read-only)`. Sem mudança em `src/skill-registry.ts`: `loadSkillRegistry`
+  já retorna vazio sem estado e já falha fechado sem `skills.yaml` em
+  estado existente. Teste novo em `test/cli.test.ts` (integração: projeto
+  vazio valida 0 entradas sem criar `.gubern`, opção estranha/opções
+  repetidas/uso inválido falham fechados sem criar estado, estado sem
+  `skills.yaml` falha fechado sem criar artefato, estado existente valida
+  1 entrada sem escrever o registry nem criar ledger e skill com
+  workspace não configurado falha fechado; asserção pré-existente de
+  `skill validate --workspace` atualizada para a mensagem específica do
+  ramo; `verify` segue coberto pelos testes pré-existentes). Ponteiros em
+  `docs/27`, `docs/11` (GUB-011), `docs/25` (GUB-011), `README.md`, ajuda
+  da CLI e este handoff (sintaxe inalterada). Nenhum contrato em
+  `contracts/`, schema do registry ou autoridade foi alterado.
+- Validação: baseline sobre `3bc5a58` com `npm run check` observando o
+  flake já registrado do supervisor S12 (`created` vs `failed-closed` sob
+  carga paralela do mesmo UID, Frentes 22–47), confirmado verde isolado
+  (`runtime-backoff-supervisor.test.ts` 14/14); testes focados de skill
+  verdes (4/4: `skill list and validate`, `skill list filters`, novo
+  `skill validate is read-only...`, `skill verify`); pós-implementação
+  com `npm run check` verde (225 testes: 222 pass, 3 skips de probe
+  registrados, 0 fail — variação de skips de probe já registrada nas
+  Frentes 22–47 sob carga paralela do mesmo UID, sem alegação além da
+  evidência), typecheck e build incluídos; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao fechar a
+  frente. O `package-lock.json` do `npm install` local não é versionado e
+  foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `skillCommand`, `src/skill-registry.ts` `loadSkillRegistry`,
+  `test/cli.test.ts`, `docs/27`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi
+  lido ou delegado.
+- Limites e riscos residuais: GUB-011 permanece com proveniência assinada,
+  revisão semântica e instalação pendentes; esta fatia não altera o
+  schema/validação do registry nem a leitura de `skill list` (que já era
+  somente leitura) e `skill validate` deixa de criar o diretório de estado
+  em projeto vazio, alinhando-se aos demais ramos somente leitura (as
+  operações de escrita, em especial `verify`, preservam a preparação
+  existente); um `state_dir` que escape do projeto continua bloqueando a
+  leitura pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** Portão P8 (`automatic_retry` em perfil
+  real — executado pela Trilha B em frente própria supervisionada com
+  aprovação exata, fora desta frente), GUB-013 (implementação), GUB-012,
+  GUB-008 e GUB-016. Impacto de segurança/autorização e multi-workspace:
+  nenhum novo acesso — a validação lê somente o próprio registry local de
+  skills já validável por `skill validate`; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -3363,19 +3455,23 @@ promoção do v2 também permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada
 um em frente própria. Se a aprovação exata de GUB-013 não estiver
 concedida, a iteração seguinte não fica ociosa: executa, conforme as
 regras de sprint, **uma** frente 100% local, independente e segura do
-backlog (Frentes 24–43 já entregaram as fatias locais registradas acima;
-a seguinte deve ser outra fatia local independente — p.ex. `gubern skill validate`
-somente leitura sem criar estado, ramo `validate` de `skillCommand`
-antes de `ensureStateInsideProject`, com
-`assertStateInsideProjectReadOnly`, aceitando somente `--config` (no
-máximo uma vez) e aridade 1 validada antes de ler; projeto vazio não
-ganha `.gubern` somente para validar o registry local de skills e
-estado existente sem `skills.yaml` continua falhando fechado sem criar
-artefato; `verify` mantém a preparação de estado existente (registra
-evento no ledger); **não** usar
-`connector list` como fatia segura, pois GUB-012 permanece PENDENTE DE
-APROVAÇÃO HUMANA), preservando todos os gates acima como pendentes no
-handoff.
+backlog (Frentes 24–48 já entregaram as fatias locais registradas acima;
+a seguinte deve ser outra fatia local independente — p.ex. `gubern
+runtime supervisor status` somente leitura sem criar estado, suboperação
+`status` do ramo `supervisor` de `runtimeCommand` extraída para antes de
+`ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
+aceitando somente `--config` (no máximo uma vez, via
+`loadProject`/`option`) e as mensagens existentes de opção não permitida
+em `runtime supervisor status` e de `Uso inválido` para aridade/suboperação,
+validadas antes de ler; projeto vazio não ganha `.gubern` somente para
+consultar o supervisor — `readSupervisorStatus` hoje falha com `ENOENT`
+do `realpath` do estado ausente, convertido no ramo CLI para a saída já
+existente `Supervisor: não em execução`, sem criar artefato, e estado
+existente exibe o status persistido inalterado; `start`/`stop`/`run`
+mantêm a preparação de estado existente (stop gracioso e ciclo de vida do
+processo destacado não são somente leitura); **não** usar `connector
+list` como fatia segura, pois GUB-012 permanece PENDENTE DE APROVAÇÃO
+HUMANA), preservando todos os gates acima como pendentes no handoff.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar

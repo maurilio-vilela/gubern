@@ -14,6 +14,13 @@ escrever o registry e sem registrar eventos de verificação; uma skill com
 workspace não configurado continua falhando fechado antes do filtro, e um
 estado existente sem `skills.yaml` continua falhando fechado.
 
+`skill validate` é somente leitura: aceita somente `--config` (no máximo
+uma vez) e valida a aridade antes de ler, sem criar `.gubern` em projeto
+vazio — nesse caso o registry é validado com 0 entradas; uma skill com
+workspace não configurado continua falhando fechado e um estado existente
+sem `skills.yaml` continua falhando fechado sem criar artefato. Somente
+`skill verify` prepara o estado e registra o evento de integridade.
+
 `gubern init` cria `.gubern/skills.yaml` vazio com permissão `0600`. A configuração é local
 e separada por instalação. Cada entrada identifica a skill e workspace, versão ou commit,
 SHA-256 declarado, licença, origem, runtimes compatíveis, dependências, conflitos, risco,
