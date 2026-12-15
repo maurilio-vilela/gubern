@@ -88,7 +88,7 @@ const HELP = [
   '  gate check <task>        Run workspace gates in the managed task worktree',
   '  gate checks              List recent quality gate check metadata, optionally filtered by --workspace (read-only)',
   '  report <task>            Create a metadata-only worktree change report',
-  '  report show <report-id>  Show a stored change report',
+  '  report show <report-id>  Show a stored change report (read-only)',
   '  review list              List configured independent reviewers, optionally filtered by --workspace (read-only)',
   '  review run <task>        Run a read-only reviewer for a specific report',
   '  review show <review-id>  Show a stored review and findings',
@@ -1225,20 +1225,36 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 
 async function reportCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+
+  // `report show` é somente leitura (fatia local do GUB-017): valida opção e
+  // Report ID antes de ler, usa a assertiva somente leitura sem criar estado
+  // e falha fechado (sem artefato) quando estado/relatório não existem. A
+  // criação (`report <task-id>`) mantém a preparação de estado existente.
   if (operation === 'show' && args.positionals.length === 2) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('report show aceita somente --config.');
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
+      throw new GubernError('report show aceita somente --config.');
+    }
     const reportId = args.positionals[1]!;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reportId)) {
       throw new GubernError('Report ID inválido.');
     }
-    const record = await readExecutionReport(join(project.stateDirectory, 'reports', reportId + '.json'), project.stateDirectory);
+    await assertStateInsideProjectReadOnly(project);
+    let record;
+    try {
+      record = await readExecutionReport(join(project.stateDirectory, 'reports', reportId + '.json'), project.stateDirectory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new GubernError('Relatório não encontrado: ' + reportId + '.');
+      }
+      throw error;
+    }
     io.stdout(JSON.stringify(record, null, 2) + '\n');
     return;
   }
   if (operation && args.positionals.length === 1) {
     if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('report aceita somente --config.');
+    await ensureStateInsideProject(project);
     const taskId = operation;
     const plan = await getTaskPlan(project.stateDirectory, taskId);
     const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
