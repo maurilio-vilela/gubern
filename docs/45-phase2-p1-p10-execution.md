@@ -51,5 +51,5 @@ Síntese: **P1–P7 e P10 PASS com contadores independentes coerentes; P9 não d
 
 ## 5. Próxima frente
 
-- **Portão P8 (decisão humana própria):** com esta evidência, o operador pode decidir, em frente separada e com aprovação exata, se habilita `automatic_retry` em perfil real neste mesmo arranjo — incluindo a execução dos cenários automáticos correspondentes (orçamento/backoff/portão `unknown` sobre worker real) antes de qualquer alegação. Esta execução **não** o habilita.
+- **Portão P8 (decisão humana própria):** **executado em 2026-12-15** com aprovação humana exata, neste mesmo arranjo — registro em `docs/46-p8-real-automatic-retry.md` (4/4 cenários PASS: elegibilidade/backoff, portão `unknown`, orçamento esgotado e supervisor, todos com contadores independentes). Perfis reais fora deste contêiner permanecem somente-manuais e o v2 não foi promovido. (Texto anterior: com esta evidência, o operador poderia decidir, em frente separada e com aprovação exata, se habilitava `automatic_retry` em perfil real neste arranjo.)
 - **Frentes preservadas:** GUB-008 (definição prévia obrigatória para classe B), GUB-012, GUB-013 (implementação do desenho de `docs/44`), GUB-016 e promoção do v2 — cada uma com definição e aprovação próprias.

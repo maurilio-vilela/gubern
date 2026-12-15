@@ -36,7 +36,7 @@ required = [
     "docs/adr/ADR-0033-real-bridge-worker.md", "workers/gubern-agent-bridge/gubern-agent-bridge", "test/runtime-real-bridge.test.ts",
     "docs/adr/ADR-0034-sandbox-probe-task-baseline.md",
     "docs/44-authorization-gateway-design.md", "docs/adr/ADR-0035-authorization-gateway.md",
-    "docs/45-phase2-p1-p10-execution.md",
+    "docs/45-phase2-p1-p10-execution.md", "docs/46-p8-real-automatic-retry.md",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]
