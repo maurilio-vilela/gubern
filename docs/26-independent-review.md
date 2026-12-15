@@ -40,9 +40,15 @@ gubern review show <review-id>
 
 `review list --workspace <id>` é somente leitura: valida o workspace no registry
 configurado, aplica o filtro exato sobre os reviewers já validados por
-`loadReviewerProfiles` e não cria estado em projeto vazio — `run`/`show`/`history`
-mantêm a preparação de estado existente. Estado existente sem `reviewers.yaml`
+`loadReviewerProfiles` e não cria estado em projeto vazio — `run` mantém a
+preparação de estado existente. Estado existente sem `reviewers.yaml`
 continua falhando fechado.
+
+`review show <review-id>` é somente leitura: aceita somente `--config` (no
+máximo uma vez) e valida o Review ID UUID antes de qualquer leitura, sem
+criar `.gubern` em projeto vazio; estado ausente ou revisão ausente falha
+fechado sem criar artefato. A execução (`review run`) mantém a preparação de
+estado existente.
 
 O worker retorna somente findings estruturados: ID, severidade, título, path, linha opcional,
 resumo curto e flag `blocking`. A saída completa do processo não é persistida. O registro

@@ -1749,6 +1749,66 @@ test('report show is read-only without creating state and fails closed on invali
   assert.deepEqual(await readdir(join(root, '.gubern', 'reports')), [reportId + '.json']);
 });
 
+test('review show is read-only without creating state and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+  const reviewId = '61111111-1111-4111-8111-111111111111';
+
+  // Sem estado, `review show` não cria .gubern somente para mostrar uma
+  // revisão: revisão ausente falha fechado, sem artefato criado.
+  const empty = capture(root);
+  assert.equal(await runCli(['review', 'show', reviewId], empty.io), 1);
+  assert.match(empty.output().stderr, /Revisão não encontrada: 61111111-1111-4111-8111-111111111111/);
+  assert.equal(empty.output().stdout, '');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // ID inválido, opção estranha, opções repetidas e uso inválido falham
+  // fechados antes de qualquer leitura, sem criar estado.
+  for (const [args, pattern] of [
+    [['review', 'show', 'not-a-review-id'], /Review ID inválido/],
+    [['review', 'show', reviewId, '--workspace', 'firmvs'], /review show aceita somente --config/],
+    [['review', 'show', reviewId, '--limit', '1'], /review show aceita somente --config/],
+    [['review', 'show', reviewId, '--config', 'a.yaml', '--config', 'b.yaml'], /só pode ser informada uma vez/],
+    [['review'], /Uso inválido/],
+    [['review', 'show', reviewId, 'extra'], /Uso inválido/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli([...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente sem diretório de revisões: falha fechado sem criá-lo.
+  await mkdir(join(root, '.gubern'), { recursive: true, mode: 0o700 });
+  const noReviews = capture(root);
+  assert.equal(await runCli(['review', 'show', reviewId], noReviews.io), 1);
+  assert.match(noReviews.output().stderr, /Revisão não encontrada/);
+  await assert.rejects(stat(join(root, '.gubern', 'reviews')));
+
+  // Estado existente com revisão: exibe o JSON persistido sem escrever
+  // artefato; revisão ausente no mesmo estado falha fechado.
+  await mkdir(join(root, '.gubern', 'reviews'), { recursive: true, mode: 0o700 });
+  const record = {
+    schema_version: 1, protocol: 'gubern.review.v1', review_id: reviewId,
+    task_id: 'task_22222222-2222-4222-8222-222222222222', workspace_id: 'firmvs',
+    report_id: '71111111-1111-4111-8111-111111111111', reviewer_id: 'reviewer', profile_id: 'worker',
+    command_sha256: 'c'.repeat(64), status: 'completed', runner_status: 'completed',
+    exit_code: 0, duration_ms: 1, started_at: '2026-12-15T00:00:00.000Z',
+    finished_at: '2026-12-15T00:00:00.000Z', findings: [],
+  };
+  const recordPath = join(root, '.gubern', 'reviews', reviewId + '.json');
+  await writeFile(recordPath, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
+  const stateBefore = await readdir(join(root, '.gubern'));
+  const shown = capture(root);
+  assert.equal(await runCli(['review', 'show', reviewId], shown.io), 0, shown.output().stderr);
+  assert.deepEqual(JSON.parse(shown.output().stdout), record);
+  const missing = capture(root);
+  assert.equal(await runCli(['review', 'show', '63333333-3333-4333-8333-333333333333'], missing.io), 1);
+  assert.match(missing.output().stderr, /Revisão não encontrada/);
+  assert.equal(await readFile(recordPath, 'utf8'), JSON.stringify(record, null, 2) + '\n');
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+  assert.deepEqual(await readdir(join(root, '.gubern', 'reviews')), [reviewId + '.json']);
+});
+
 test('report blocks worktrees containing sensitive files and releases its task lock', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
