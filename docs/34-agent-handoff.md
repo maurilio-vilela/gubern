@@ -1598,9 +1598,84 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   registry configurado; nenhuma autoridade, grant, credencial, rede,
   provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 28 (filtro somente leitura em `worktree list` — fatia local do GUB-006)
+
+- Branch: `feat/gub-006-worktree-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-006-worktree-list-filter`, a partir de
+  `origin/main` `6c6c1d8` (merge da PR #51, Frente 27).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 27: fatia 100% local e
+  independente do GUB-006 (Git worktree manager), sem escrita/transição/
+  dispatch, sem rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterManagedWorktrees` em `src/worktree-manager.ts` (projeção
+  pura sobre os registros já validados por `listManagedWorktrees`: filtro
+  exato por `workspace_id`, ordem preservada, falha fechada em workspace
+  fora do contrato) e `listManagedWorktrees` retorna `[]` quando o
+  diretório de estado ainda não existe (`ENOENT`), sem criar estado — os
+  chamadores que executam/transicionam preparam o estado antes e não
+  dependem desse `ENOENT`; `gubern worktree list [--workspace <id>]` em
+  `src/cli.ts` (aceita somente `--config` e `--workspace`, cada um no
+  máximo uma vez; workspace validado sintaticamente e contra o registry
+  configurado, mesmo precedente de `plan list`/`task list`/`ledger list`;
+  leitura com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `create`/`remove` mantêm a preparação de estado existente; `lstat` de
+  presença somente nos registros filtrados; mensagens distintas para
+  estado vazio (`Nenhum worktree gerenciado pelo GUBERN.`) e filtro sem
+  casamento (`Nenhum worktree corresponde ao filtro.`); nenhum metadado
+  escrito ou transicionado). Testes novos em
+  `test/worktree-manager.test.ts` (projeção pura: nenhum/workspace/sem
+  casamento/vazio, inválidos fail-closed; listagem vazia sem estado) e em
+  `test/cli.test.ts` (integração: vazio filtrado e sem filtro read-only sem
+  criar `.gubern`, sem filtro, por workspace, sem casamento, metadados e
+  ledger persistidos inalterados, workspace inválido/fora do registry,
+  opção repetida e desconhecida falham fechados). Ponteiros em `docs/19`,
+  `docs/11` (GUB-006), `docs/25` (GUB-006), `README.md`,
+  `scripts/validate-blueprint.sh` (novo arquivo de teste) e ajuda da CLI.
+  Nenhum contrato em `contracts/`, perfil, scheduler ou autoridade foi
+  alterado; `worktree create`/`remove` permanecem como estavam.
+- Validação: baseline sobre `6c6c1d8` com `npm run check` verde (193
+  testes: 192 pass, 1 skip de probe registrado); pós-implementação com
+  `npm run check` verde (196 testes: 196 pass, 0 skipped), typecheck e
+  build incluídos — execuções completas de fechamento reobservaram o
+  flake B11 já registrado nas Frentes 22–27 (probe fechado sob carga
+  paralela do mesmo UID), confirmado verde isolado
+  (`runtime-real-bridge.test.ts` 11/11 com o sandbox real) e na primeira
+  execução completa pós-implementação, sem alegação além da evidência;
+  testes focados `worktree-manager` + `cli` verdes
+  (53/53, com o novo teste de integração executando Git real);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/worktree-manager.ts`, `src/cli.ts`
+  `manageWorktree`, `test/cli.test.ts`, `docs/19`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-006 permanece parcial como manager
+  completo (criação/remoção já existentes sem filtro novo); o filtro não
+  altera a validação dos metadados (um registro inválido continua
+  bloqueando a leitura antes do filtro) e `worktree list` deixa de criar
+  o diretório de estado em projeto vazio, alinhando-se a
+  `plan list`/`task list` (as demais operações de `worktree` preservam a
+  preparação existente). **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados):** fase 2 P1–P10 (só após aprovação
+  exata, exclusivamente no contêiner persistente `gubern-qual-front21`
+  como UID 2000), Portão P8 (`automatic_retry` em perfil real), GUB-013,
+  GUB-012, GUB-008 e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum novo acesso — o filtro lê somente o próprio
+  estado local já legível por `worktree list` sem filtro, com workspace
+  exigido no registry configurado; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–27 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–28 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -1626,12 +1701,16 @@ local de GUB-004, a Frente 25 a segunda, filtro somente leitura em
 por workspace/event-type como observabilidade/auditoria local de
 GUB-017, e a Frente 27, filtro somente leitura em `task list`
 `--status/--workspace` reusando `filterTaskPlans` como terceira fatia
-local de GUB-004; a seguinte deve ser outra fatia local independente —
-p.ex. filtro somente leitura em `worktree list --workspace <id>`
-(validado no registry, sem escrita/transição/dispatch nem criação de
-estado, com `lstat` somente nos registros filtrados) — após ler somente
-os arquivos-alvo dessa fatia), preservando todos os gates acima como
-pendentes no handoff.
+local de GUB-004, e a Frente 28, filtro somente leitura em
+`worktree list --workspace <id>` reusando `filterManagedWorktrees` como
+fatia local de GUB-006; a seguinte deve ser outra fatia local
+independente — p.ex. filtro somente leitura em `gate list --workspace
+<id>` (projeção pura em `src/gate-registry.ts` sobre os gates já
+validados por `loadQualityGates`, workspace validado no registry, sem
+escrita/transição/dispatch nem criação de estado — verificar antes o
+comportamento de `loadQualityGates`/`gateCommand` sem estado criado) —
+após ler somente os arquivos-alvo dessa fatia), preservando todos os
+gates acima como pendentes no handoff.
 
 - **Objetivo (fase 2, gated):** executar a matriz P1–P10 de
   `docs/42` §9 somente dentro do contêiner persistente nomeado

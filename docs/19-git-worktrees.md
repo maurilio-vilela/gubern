@@ -12,7 +12,7 @@ plan. The main working directory is not switched or modified by the create opera
 gubern plan "Implement a feature" --workspace dialogix --risk L1 --accept "Tests pass"
 gubern workspace validate <workspace-id>
 gubern worktree create <task-id>
-gubern worktree list
+gubern worktree list [--workspace <id>]
 gubern worktree remove <task-id>
 ```
 
@@ -51,7 +51,10 @@ the managed base commit; see [local execution reports](24-execution-reports.md).
 
 ## Recovery and cleanup
 
-Use `gubern worktree list` to inspect registered worktrees. If a task contains changes,
+Use `gubern worktree list` to inspect registered worktrees; `--workspace <id>` filters the
+validated metadata by exact workspace (workspace must be in the configured registry), read-only,
+without creating state, transitioning or dispatching — presence is checked with `lstat` only on
+the filtered records, and an invalid record still blocks the read before filtering. If a task contains changes,
 commit or intentionally clean those changes before requesting removal. If Git reports
 a stale worktree registration after a crash, inspect `git worktree list --porcelain`
 and reconcile it manually; GUBERN does not run `worktree prune` automatically.
