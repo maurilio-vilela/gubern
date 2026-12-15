@@ -2133,6 +2133,131 @@ test('route resolve is read-only, resolves deterministically without dispatch or
   assert.equal(invalidCatalog.output().stdout, '');
 });
 
+test('plan decompose is read-only, evaluates a structured proposal without persisting, and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+  const routingYaml = [
+    'version: 1',
+    'routes:',
+    '  architecture-planning:',
+    '    capability: high_reasoning',
+    '    candidates: []',
+    '    require_independent_review: true',
+    '  complex-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: []',
+    '  routine-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: []',
+    '  tests-and-documentation:',
+    '    capability: coding_and_validation',
+    '    candidates: []',
+    '  independent-review:',
+    '    capability: code_review_and_security_analysis',
+    '    candidates: []',
+    '    require_different_runtime_or_model: true',
+    'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled',
+    '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data',
+    '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials',
+    '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason',
+    '',
+  ].join('\n');
+  await writeFile(join(root, 'config', 'model-routing.yaml'), routingYaml);
+  const proposal = {
+    version: 1,
+    objective: 'Entregar a fatia revisável',
+    workspace_id: 'firmvs',
+    steps: [
+      {
+        key: 'modelar', objective: 'Modelar o escopo', dependencies: [], risk_level: 'L1',
+        acceptance_criteria: ['modelo revisado'],
+        budget: { max_estimated_cost: 0, currency: 'BRL', max_runtime_seconds: 1800 },
+        logical_profile: 'architecture-planning',
+      },
+      {
+        key: 'implementar', objective: 'Implementar sobre o modelo', dependencies: ['modelar'], risk_level: 'L2',
+        acceptance_criteria: ['comportamento verificado'],
+        budget: { max_estimated_cost: 10, currency: 'USD', max_runtime_seconds: 600 },
+        logical_profile: 'routine-engineering',
+      },
+    ],
+  };
+  const proposalPath = join(root, 'proposta.json');
+  const proposalContent = JSON.stringify(proposal, null, 2) + '\n';
+  await writeFile(proposalPath, proposalContent);
+
+  const text = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json'], text.io), 0, text.output().stderr);
+  assert.match(text.output().stdout, /Decomposição proposta \(somente leitura/);
+  assert.match(text.output().stdout, /Risco geral: L2/);
+  assert.match(text.output().stdout, /modelar \[L1\]/);
+  assert.match(text.output().stdout, /capability: high_reasoning \(unverified\)/);
+  assert.match(text.output().stdout, /nenhum Task ID cunhado/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  assert.equal(await readFile(proposalPath, 'utf8'), proposalContent);
+
+  const json = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json', '--output', 'json'], json.io), 0, json.output().stderr);
+  const evaluated = JSON.parse(json.output().stdout) as Record<string, unknown>;
+  assert.equal(evaluated.overall_risk_level, 'L2');
+  assert.equal(evaluated.total_steps, 2);
+  assert.deepEqual(evaluated.levels, [['modelar'], ['implementar']]);
+  assert.equal(evaluated.dispatch_authorized, false);
+  assert.equal(evaluated.envelope_persisted, false);
+  assert.equal(evaluated.task_ids_minted, false);
+  const steps = evaluated.steps as Record<string, unknown>[];
+  assert.equal(steps[0]!.capability, 'high_reasoning');
+  assert.equal(steps[0]!.capability_support, 'unverified');
+  assert.equal(steps[0]!.require_independent_review, true);
+  assert.equal((steps[0]!.budget as Record<string, unknown>).reservation, 'none');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Inválidos falham fechados sem criar estado nem tocar o arquivo.
+  for (const [args, pattern] of [
+    [['plan', 'decompose'], /Informe --file/],
+    [['plan', 'decompose', '--file', 'proposta.json', '--file', 'proposta.json'], /só pode ser informada uma vez/],
+    [['plan', 'decompose', '--file', 'proposta.json', '--workspace', 'firmvs'], /plan decompose aceita somente/],
+    [['plan', 'decompose', '--file', 'proposta.json', '--output', 'yaml'], /plan decompose aceita somente --output json/],
+    [['plan', 'decompose', '--file', '../fora.json'], /não encontrada/],
+    [['plan', 'decompose', '--file', 'ausente.json'], /não encontrada/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli([...args], rejected.io), 1, JSON.stringify(args));
+    assert.match(rejected.output().stderr, pattern, JSON.stringify(args));
+    assert.equal(rejected.output().stdout, '');
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const cyclic = structuredClone(proposal);
+  cyclic.steps[0]!.dependencies = ['implementar'];
+  await writeFile(proposalPath, JSON.stringify(cyclic));
+  const cyclicRun = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json'], cyclicRun.io), 1);
+  assert.match(cyclicRun.output().stderr, /ciclo detectado/);
+  assert.equal(cyclicRun.output().stdout, '');
+
+  const unknownProfile = structuredClone(proposal);
+  (unknownProfile.steps[0] as Record<string, unknown>).logical_profile = 'perfil-inexistente';
+  await writeFile(proposalPath, JSON.stringify(unknownProfile));
+  const unknownRun = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json'], unknownRun.io), 1);
+  assert.match(unknownRun.output().stderr, /perfil lógico não catalogado/);
+
+  const wrongWorkspace = structuredClone(proposal);
+  wrongWorkspace.workspace_id = 'dialogix';
+  await writeFile(proposalPath, JSON.stringify(wrongWorkspace));
+  const workspaceRun = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json'], workspaceRun.io), 1);
+  assert.match(workspaceRun.output().stderr, /não consta no registry/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  assert.equal(await readFile(proposalPath, 'utf8'), JSON.stringify(wrongWorkspace));
+});
+
 test('runtime status is read-only without creating state and fails closed on invalid input', async (t) => {
   const root = await setup(t);
   const sessionId = '31111111-1111-4111-8111-111111111111';

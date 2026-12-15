@@ -53,8 +53,9 @@ posicionais exatas são subcomandos. `plan list` aceita somente `--config`, `--s
 registry configurado, mesmo precedente de `ledger summary`): o filtro é somente leitura sobre
 os envelopes já validados, preserva a ordem de `created_at`/Task ID e não transiciona nem
 despacha nada. A primeira fatia local do planner GUB-004 é somente a projeção DAG somente
-leitura abaixo e este filtro de listagem; decomposição automática, proposta de runtime e
-qualquer dispatch continuam separados e não são autorizados por esta documentação.
+leitura abaixo e este filtro de listagem; decomposição automática a partir de texto livre,
+persistência da proposta e qualquer dispatch continuam separados (a avaliação somente
+leitura de proposta estruturada está na seção de decomposição abaixo).
 
 ## Dependências e integridade do DAG
 
@@ -91,6 +92,40 @@ scheduler calcula:
 
 A saída identifica as dependências bloqueadoras. Não há dispatch automático, reserva de
 worker, concorrência, lease, retry nem wave execution nesta versão.
+
+## Decomposição estruturada proposta (`plan decompose`, GUB-004)
+
+`gubern plan decompose --file <path-dentro-do-projeto> [--config] [--output json]`
+avalia uma proposta **estruturada e fornecida pelo operador** — nunca uma
+decomposição automática a partir de texto livre — e é somente leitura quanto
+ao estado: nunca cria `.gubern`, nunca persiste envelope, nunca cunha Task ID,
+nunca transiciona e nunca despacha. A criação posterior de cada passo continua
+pelo fluxo existente `gubern plan`, com revisão humana antes de `ready`/`queue`.
+
+A proposta é um JSON estrito de forma fechada (`version: 1`, `objective`,
+`workspace_id` e `steps` de 1 a 100; ver
+[`config/plan-decomposition.example.json`](../config/plan-decomposition.example.json)).
+Cada passo declara `key` simbólica estável e única, `objective`,
+`dependencies` por chave (opcional, padrão vazio), `risk_level`,
+`acceptance_criteria` não vazios e `budget` pelo mesmo contrato do envelope;
+`logical_profile` é opcional. Campos desconhecidos, objetivo ou critérios
+vazios, risco/orçamento fora do contrato do envelope, chave duplicada,
+dependência desconhecida, dependência de si mesmo, ciclo e perfil lógico não
+catalogado falham fechados na avaliação pura (`src/plan-decomposition.ts`).
+
+O arquivo é lido somente dentro da raiz do projeto: arquivo regular
+não-symlink de até 256 KiB, aberto com `O_NOFOLLOW`, com identidade
+(revalidada no handle) e caminho canônico dentro do projeto; JSON inválido,
+arquivo fora do projeto, symlink ou diretório falham fechados sem criar
+estado. O `workspace_id` da proposta precisa constar no registry
+configurado. A avaliação expõe níveis topológicos determinísticos (ordem de
+entrada preservada dentro do nível), o risco geral como máximo dos passos e,
+por passo com perfil, a capability do catálogo local com as flags de
+política copiadas sem efeito de execução — sempre `unverified`, sem
+selecionar provider/modelo concreto, nos termos de `docs/29`; o orçamento é
+ecoado apenas como teto declarado (`cost_verification: unverified`,
+`reservation: none`). `--output json` emite
+`{objective, workspace_id, overall_risk_level, total_steps, level_count, levels, steps, dispatch_authorized: false, envelope_persisted: false, task_ids_minted: false}`.
 
 `gubern task scheduler --workspace <id>` (somente leitura; aceita apenas `--config` e
 `--workspace <id>` uma vez, validado no registry configurado) projeta somente a fila do
@@ -131,6 +166,7 @@ manual e nunca autoriza replay (ADR-0025).
 gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json] [--workspace <id>]
+gubern plan decompose --file <path-dentro-do-projeto> [--output json]
 gubern task list [--status <status>] [--workspace <id>]
 gubern task show <task-id>
 gubern task ready <task-id>
@@ -162,6 +198,13 @@ gubern task scheduler [--workspace <id>]
 - `task scheduler --workspace` filtra somente leitura por workspace exato do registry
   sobre a fila já validada pela lista completa; um grafo inválido fora do filtro continua
   falhando fechado antes da projeção e nenhum envelope é escrito ou transicionado.
+- `plan decompose` avalia somente leitura uma proposta estruturada por chaves
+  simbólicas: níveis, risco geral e capability `unverified` por passo com
+  perfil são expostos sem persistir envelope, cunhar Task ID nem despachar;
+  passo sem objetivo/critérios, chave duplicada, dependência desconhecida ou
+  de si mesmo, ciclo, risco/orçamento fora do contrato do envelope, perfil não
+  catalogado e arquivo fora do projeto/symlink/JSON inválido falham fechados
+  sem criar estado.
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.
