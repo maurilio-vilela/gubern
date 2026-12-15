@@ -91,6 +91,7 @@ gubern route validate
 gubern route resolve routine-engineering [--task <task-id>] [--output json]
 gubern bridge capabilities <producer> --workspace <consumer>
 gubern bridge metrics <producer> --workspace <consumer>
+gubern bridge brief <producer> --workspace <consumer> [--output json]
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes

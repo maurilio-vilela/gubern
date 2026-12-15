@@ -1595,6 +1595,158 @@ test('Context Bridge reads only published metrics after an exact metrics grant',
   assert.match(verify.output().stdout, /Integridade OK: 1 evento/);
 });
 
+test('Context Bridge brief composes capabilities and metrics only with both exact grants', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const publicationDirectory = join(producerRoot, '.gubern', 'bridge');
+  await mkdir(publicationDirectory, { recursive: true, mode: 0o700 });
+  const publishedCapabilities = await readFile(join(process.cwd(), 'config', 'published-capabilities.example.json'), 'utf8');
+  const publishedMetrics = await readFile(join(process.cwd(), 'config', 'published-metrics.example.json'), 'utf8');
+  await writeFile(join(publicationDirectory, 'capabilities.json'), publishedCapabilities, { mode: 0o600 });
+  await writeFile(join(publicationDirectory, 'metrics.json'), publishedMetrics, { mode: 0o600 });
+  const stateDirectory = join(root, '.gubern');
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+  const grantFile = async (permissions: Array<'project.capabilities.read' | 'project.metrics.read'>, status = 'approved') => {
+    const lines = ['version: 1', 'grants:'];
+    for (const permission of permissions) {
+      lines.push('  - consumer_workspace_id: firmvs', '    producer_workspace_id: dialogix',
+        '    permission: ' + permission, '    status: ' + status);
+    }
+    await writeFile(join(stateDirectory, 'bridge-access.yaml'), lines.join('\n') + '\n', { mode: 0o600 });
+  };
+  const brief = async (extra: string[] = []) => {
+    const run = capture(root, env);
+    const code = await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', ...extra], run.io);
+    return { run, code };
+  };
+  const assertDenied = (run: ReturnType<typeof capture>, code: number) => {
+    assert.equal(code, 1);
+    assert.match(run.output().stderr, /Acesso ao Context Bridge negado/);
+    assert.equal(run.output().stdout, '');
+  };
+
+  // sem grants (arquivo de policy ainda ausente): nega sem vazar conteúdo
+  const noGrants = capture(root, env);
+  assertDenied(noGrants, await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs'], noGrants.io));
+
+  await grantFile(['project.capabilities.read']);
+  const capabilitiesOnly = await brief();
+  assertDenied(capabilitiesOnly.run, capabilitiesOnly.code);
+
+  await grantFile(['project.metrics.read']);
+  const metricsOnly = await brief();
+  assertDenied(metricsOnly.run, metricsOnly.code);
+
+  await writeFile(join(stateDirectory, 'bridge-access.yaml'), [
+    'version: 1', 'grants:',
+    '  - consumer_workspace_id: dialogix', '    producer_workspace_id: firmvs',
+    '    permission: project.capabilities.read', '    status: approved',
+    '  - consumer_workspace_id: dialogix', '    producer_workspace_id: firmvs',
+    '    permission: project.metrics.read', '    status: approved', '',
+  ].join('\n'), { mode: 0o600 });
+  const reversed = await brief();
+  assertDenied(reversed.run, reversed.code);
+
+  await grantFile(['project.capabilities.read', 'project.metrics.read'], 'revoked');
+  const revoked = await brief();
+  assertDenied(revoked.run, revoked.code);
+
+  await grantFile(['project.capabilities.read', 'project.metrics.read']);
+  const ghostConsumer = capture(root, env);
+  assertDenied(ghostConsumer, await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'fantasma'], ghostConsumer.io));
+  const ghostProducer = capture(root, env);
+  assertDenied(ghostProducer, await runCli(['bridge', 'brief', 'fantasma', '--workspace', 'firmvs'], ghostProducer.io));
+
+  const human = await brief();
+  assert.equal(human.code, 0, human.run.output().stderr);
+  assert.equal(human.run.output().stderr, '');
+  assert.match(human.run.output().stdout, /Context Bridge brief: consumer=firmvs producer=dialogix/);
+  assert.match(human.run.output().stdout, /ticketing/);
+  assert.match(human.run.output().stdout, /public-api/);
+  assert.match(human.run.output().stdout, /open-issues: 12 count \(observed\)/);
+  assert.match(human.run.output().stdout, /release-readiness: null \(unavailable\)/);
+  assert.match(human.run.output().stdout, /unverified/);
+  assert.equal(human.run.output().stdout.includes(producerRoot), false);
+
+  const json = await brief(['--output', 'json']);
+  assert.equal(json.code, 0, json.run.output().stderr);
+  const parsed = JSON.parse(json.run.output().stdout) as Record<string, unknown>;
+  assert.equal(parsed.consumer_workspace_id, 'firmvs');
+  assert.equal(parsed.producer_workspace_id, 'dialogix');
+  assert.equal(parsed.reported_data_verification, 'unverified');
+  const capabilitiesSection = parsed.capabilities as Record<string, unknown>;
+  assert.deepEqual(capabilitiesSection.capabilities, ['ticketing', 'public-api']);
+  assert.equal(capabilitiesSection.source_system, 'dialogix-project');
+  assert.equal(capabilitiesSection.classification, 'public');
+  const metricsSection = parsed.metrics as Record<string, unknown>;
+  assert.equal((metricsSection.metrics as unknown[]).length, 2);
+  assert.equal(json.run.output().stdout.includes(producerRoot), false);
+
+  // proveniências divergentes são preservadas por seção, nunca mescladas
+  const divergentMetrics = {
+    ...JSON.parse(publishedMetrics) as Record<string, unknown>,
+    published_at: '2026-12-14T09:30:00.000Z',
+    source_updated_at: '2026-12-14T09:00:00.000Z',
+  };
+  await writeFile(join(publicationDirectory, 'metrics.json'), JSON.stringify(divergentMetrics), { mode: 0o600 });
+  const divergent = await brief(['--output', 'json']);
+  assert.equal(divergent.code, 0, divergent.run.output().stderr);
+  const divergentParsed = JSON.parse(divergent.run.output().stdout) as { capabilities: Record<string, unknown>; metrics: Record<string, unknown> };
+  assert.equal(divergentParsed.capabilities.published_at, '2026-12-13T12:00:00.000Z');
+  assert.equal(divergentParsed.metrics.published_at, '2026-12-14T09:30:00.000Z');
+
+  // artefato ausente falha fechado sem saída parcial nem novo evento de auditoria
+  const ledgerBefore = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  const briefEventsBefore = ledgerBefore.split('contextbridge.brief.read').length - 1;
+  assert.equal(briefEventsBefore, 3);
+  await rm(join(publicationDirectory, 'metrics.json'));
+  const missingArtifact = await brief();
+  assert.equal(missingArtifact.code, 1);
+  assert.equal(missingArtifact.run.output().stdout, '');
+  const ledgerAfter = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.equal(ledgerAfter.split('contextbridge.brief.read').length - 1, briefEventsBefore);
+
+  // opções inválidas falham antes de ler, mesmo com os dois grants aprovados
+  const badOutput = capture(root, env);
+  assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--output', 'yaml'], badOutput.io), 1);
+  assert.match(badOutput.output().stderr, /bridge brief aceita somente --output json/);
+  const unknownOption = capture(root, env);
+  assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--limit', '1'], unknownOption.io), 1);
+  assert.match(unknownOption.output().stderr, /bridge brief aceita somente --config, --workspace e --output json/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const noWorkspace = capture(root, env);
+  assert.equal(await runCli(['bridge', 'brief', 'dialogix'], noWorkspace.io), 1);
+  assert.match(noWorkspace.output().stderr, /Informe --workspace/);
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'Firmvs!'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para bridge brief/);
+  const badProducer = capture(root, env);
+  assert.equal(await runCli(['bridge', 'brief', 'Dialogix!', '--workspace', 'firmvs'], badProducer.io), 1);
+  assert.match(badProducer.output().stderr, /Workspace produtor inválido para bridge brief/);
+
+  const ledger = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.match(ledger, /contextbridge\.brief\.read/);
+  assert.match(ledger, /"capability_count":2/);
+  assert.match(ledger, /"metric_count":2/);
+  assert.equal(ledger.includes('ticketing'), false);
+  assert.equal(ledger.includes('open-issues'), false);
+  assert.equal(ledger.includes('"value"'), false);
+  assert.equal(ledger.includes(producerRoot), false);
+
+  const verify = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0, verify.output().stderr);
+  assert.match(verify.output().stdout, /Integridade OK:/);
+});
+
 
 test('worktree create isolates a plan in its own branch and remove keeps the branch', async (t) => {
   const root = await setup(t);
