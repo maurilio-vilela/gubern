@@ -2772,13 +2772,68 @@ test('skill list filters by workspace read-only and fails closed on invalid filt
   assert.match(badOption.output().stderr, /skill list aceita somente --config e --workspace/);
   const validateWithWorkspace = capture(root, env);
   assert.equal(await runCli(['skill', 'validate', '--workspace', 'firmvs'], validateWithWorkspace.io), 1);
-  assert.match(validateWithWorkspace.output().stderr, /Uso inválido\. Execute gubern skill list/);
+  assert.match(validateWithWorkspace.output().stderr, /skill validate aceita somente --config/);
 
   // Skill com workspace fora do registry falha fechado antes do filtro.
   await writeFile(registryPath, (registryBefore).replace('workspace_id: dialogix', 'workspace_id: unconfigured'), { mode: 0o600 });
   const unknownSkillWorkspace = capture(root, env);
   assert.equal(await runCli(['skill', 'list', '--workspace', 'firmvs'], unknownSkillWorkspace.io), 1);
   assert.match(unknownSkillWorkspace.output().stderr, /workspace não configurado/);
+});
+
+test('skill validate is read-only without creating state and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+
+  // Sem estado, `skill validate` não cria .gubern somente para validar o
+  // registry local: registry vazio válido com 0 entradas, sem artefato.
+  const empty = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], empty.io), 0, empty.output().stderr);
+  assert.equal(empty.output().stdout, 'Registry de skills válido: 0 entrada(s). Nenhuma skill foi instalada ou executada.\n');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha, opção repetida e uso inválido falham fechados antes
+  // de qualquer leitura, sem criar estado.
+  for (const [args, pattern] of [
+    [['skill', 'validate', '--workspace', 'firmvs'], /skill validate aceita somente --config/],
+    [['skill', 'validate', '--risk', 'low'], /skill validate aceita somente --config/],
+    [['skill', 'validate', '--config', 'a.yaml', '--config', 'b.yaml'], /só pode ser informada uma vez/],
+    [['skill', 'validate', 'extra'], /Uso inválido\. Execute gubern skill list/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli([...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente sem skills.yaml continua falhando fechado, sem
+  // criar artefato no estado.
+  await mkdir(join(root, '.gubern'), { mode: 0o700 });
+  const missing = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], missing.io), 1);
+  assert.match(missing.output().stderr, /Registry de skills não encontrado/);
+  assert.deepEqual(await readdir(join(root, '.gubern')), []);
+
+  // Estado existente com registry válido: valida sem escrever o registry
+  // nem criar ledger; skill com workspace fora do registry falha fechado.
+  const registryPath = join(root, '.gubern', 'skills.yaml');
+  await writeFile(registryPath, [
+    'version: 1', 'skills:', '  - name: typescript-pro', '    workspace_id: firmvs',
+    '    version: 1.0.0', '    commit: null', '    sha256: ' + 'a'.repeat(64),
+    '    license: MIT', '    source: https://example.invalid/skill', '    runtimes: [claude-code]',
+    '    dependencies: []', '    conflicts: []', '    risk: low', '    scripts: false',
+    '    status: proposed', '    approved_by: null', '    approved_at: null', '',
+  ].join('\n'), { mode: 0o600 });
+  const registryBefore = await readFile(registryPath, 'utf8');
+  const valid = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], valid.io), 0, valid.output().stderr);
+  assert.match(valid.output().stdout, /Registry de skills válido: 1 entrada\(s\)\. Nenhuma skill foi instalada ou executada\./);
+  assert.equal(await readFile(registryPath, 'utf8'), registryBefore);
+  await assert.rejects(readFile(join(root, '.gubern', 'events', 'ledger.ndjson')));
+
+  await writeFile(registryPath, registryBefore.replace('workspace_id: firmvs', 'workspace_id: unconfigured'), { mode: 0o600 });
+  const unknownWorkspace = capture(root);
+  assert.equal(await runCli(['skill', 'validate'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /workspace não configurado/);
 });
 
 test('skill verify checks canonical workspace content and records metadata-only evidence', async (t) => {

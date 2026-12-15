@@ -94,7 +94,7 @@ const HELP = [
   '  review show <review-id>  Show a stored review and findings (read-only)',
   '  review history           List recent review metadata, optionally filtered by --workspace (read-only)',
   '  skill list               List approved and proposed workspace skill metadata, optionally filtered by --workspace (read-only)',
-  '  skill validate           Validate the private local skill registry',
+  '  skill validate           Validate the private local skill registry (read-only)',
   '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
   '  connector list          List proposed workspace-scoped connector definitions',
   '  connector validate      Validate the private local connector catalog',
@@ -1597,8 +1597,8 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // opções e o workspace antes de ler, usa a assertiva somente leitura sem
   // criar estado e aplica `filterSkillEntries` sobre as skills já
   // validadas por `loadSkillRegistry`, preservando a recusa de skill com
-  // workspace não configurado. `validate`/`verify` mantêm a preparação de
-  // estado existente abaixo.
+  // workspace não configurado. `verify` mantém a preparação de estado
+  // existente abaixo (registra evento no ledger).
   if (operation === 'list' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
       throw new GubernError('skill list aceita somente --config e --workspace.');
@@ -1630,6 +1630,30 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
         + skill.status.padEnd(11) + ' ' + skill.risk.padEnd(8) + (skill.scripts ? 'yes' : 'no') + '\n');
     }
     io.stdout('Listagem exibe metadados; não instala, carrega ou executa skills.\n');
+    return;
+  }
+
+  // `skill validate` é somente leitura (fatia local do GUB-011): valida
+  // aridade e opções antes de ler, usa a assertiva somente leitura sem
+  // criar estado e preserva a recusa de skill com workspace não
+  // configurado e a saída existente. Em projeto vazio, `loadSkillRegistry`
+  // retorna vazio sem estado (precedente de `skill list`) e o registry é
+  // validado com 0 entradas; estado existente sem `skills.yaml` continua
+  // falhando fechado sem criar artefato. `verify` mantém a preparação de
+  // estado existente abaixo.
+  if (operation === 'validate') {
+    if (args.positionals.length !== 1) {
+      throw new GubernError('Uso inválido. Execute gubern skill list, skill validate ou skill verify <workspace> <name>.');
+    }
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
+      throw new GubernError('skill validate aceita somente --config.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    const skills = await loadSkillRegistry(project.stateDirectory);
+    const workspaceIds = new Set((await loadWorkspaces(project)).map((workspace) => workspace.id));
+    const unknownWorkspace = skills.find((skill) => !workspaceIds.has(skill.workspace_id));
+    if (unknownWorkspace) throw new GubernError('Skill ' + unknownWorkspace.name + ' referencia workspace não configurado: ' + unknownWorkspace.workspace_id + '.');
+    io.stdout('Registry de skills válido: ' + skills.length + ' entrada(s). Nenhuma skill foi instalada ou executada.\n');
     return;
   }
 
@@ -1680,10 +1704,6 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       + ' | arquivos ' + digest.file_count + ' | bytes ' + digest.total_bytes + '\n');
     io.stdout('Declarado: ' + skill.sha256 + '\nCalculado: ' + digest.sha256 + '\n');
     if (!matches) throw new GubernError('Conteúdo instalado não corresponde ao checksum declarado.');
-    return;
-  }
-  if (operation === 'validate') {
-    io.stdout('Registry de skills válido: ' + skills.length + ' entrada(s). Nenhuma skill foi instalada ou executada.\n');
     return;
   }
   if (skills.length === 0) {
