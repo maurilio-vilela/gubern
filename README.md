@@ -71,7 +71,7 @@ gubern runner doctor
 gubern runner profiles
 gubern runner runs
 gubern runner run <task-id> --profile <id>
-gubern gate list
+gubern gate list [--workspace firmvs]
 gubern gate checks
 gubern gate check <task-id>
 gubern report <task-id>
