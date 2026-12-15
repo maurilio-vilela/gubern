@@ -7,8 +7,10 @@ import {
   TASK_ENVELOPE_REQUIRED_KEYS,
   TASK_ENVELOPE_STATUSES,
   buildTaskPlanDag,
+  filterSchedulerQueue,
   filterTaskPlans,
   validateTaskEnvelope,
+  type ScheduledTask,
   type TaskPlan,
 } from '../src/task-scheduler.js';
 
@@ -224,6 +226,43 @@ test('plan list filter selects by exact status and workspace preserving order, f
   // A entrada não é alterada nem reordenada pela projeção.
   assert.deepEqual(plans.map((plan) => plan.task_id),
     [draftFirmvs.task_id, readyFirmvs.task_id, draftOther.task_id]);
+});
+
+test('task scheduler filter selects by exact workspace preserving order, failing closed on invalid values', () => {
+  const scheduled = (overrides: Partial<ScheduledTask>): ScheduledTask => ({
+    task_id: 'task_11111111-1111-4111-8111-111111111111',
+    workspace_id: 'firmvs',
+    status: 'queued',
+    created_at: '2026-12-15T00:00:00.000Z',
+    blocked_by: [],
+    eligible: true,
+    ...overrides,
+  });
+  const firmvsA = scheduled({ task_id: 'task_11111111-1111-4111-8111-111111111111' });
+  const dialogixB = scheduled({
+    task_id: 'task_22222222-2222-4222-8222-222222222222', workspace_id: 'dialogix',
+    blocked_by: ['task_11111111-1111-4111-8111-111111111111'], eligible: false,
+    created_at: '2026-12-15T01:00:00.000Z',
+  });
+  const firmvsC = scheduled({
+    task_id: 'task_33333333-3333-4333-8333-333333333333',
+    created_at: '2026-12-15T02:00:00.000Z',
+  });
+  const queue = [firmvsA, dialogixB, firmvsC];
+  assert.deepEqual(filterSchedulerQueue(queue), [...queue]);
+  assert.deepEqual(filterSchedulerQueue(queue, {}).map((item) => item.task_id),
+    [firmvsA.task_id, dialogixB.task_id, firmvsC.task_id]);
+  assert.deepEqual(filterSchedulerQueue(queue, { workspace_id: 'firmvs' }).map((item) => item.task_id),
+    [firmvsA.task_id, firmvsC.task_id]);
+  assert.deepEqual(filterSchedulerQueue(queue, { workspace_id: 'dialogix' }), [dialogixB]);
+  assert.deepEqual(filterSchedulerQueue(queue, { workspace_id: 'mundo' }), []);
+  assert.deepEqual(filterSchedulerQueue([], { workspace_id: 'firmvs' }), []);
+  assert.throws(() => filterSchedulerQueue(queue, { workspace_id: 'Firmvs' }), /Filtro de workspace inválido para task scheduler/);
+  assert.throws(() => filterSchedulerQueue(queue, { workspace_id: '-firmvs' }), /Filtro de workspace inválido para task scheduler/);
+  assert.throws(() => filterSchedulerQueue(queue, { workspace_id: '' }), /Filtro de workspace inválido para task scheduler/);
+  // A entrada não é alterada nem reordenada pela projeção.
+  assert.deepEqual(queue.map((item) => item.task_id),
+    [firmvsA.task_id, dialogixB.task_id, firmvsC.task_id]);
 });
 
 test('validator enforces timestamps and the strict ADR-0025 transition metadata', async () => {

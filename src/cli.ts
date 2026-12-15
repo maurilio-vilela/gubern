@@ -21,7 +21,7 @@ import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
-import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
+import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
   acquireRunnerLock,
   createRunnerRunId,
@@ -79,7 +79,7 @@ const HELP = [
   '  task ready <task>        Mark a reviewed draft as ready',
   '  task queue <task>        Put a ready task in the dependency-aware queue',
   '  task cancel <task>       Cancel a draft, ready or queued task',
-  '  task scheduler           Inspect eligible and dependency-blocked queued tasks',
+  '  task scheduler           Inspect eligible and dependency-blocked queued tasks, optionally filtered by --workspace (read-only)',
   '  runner doctor            Verify Linux sandbox and resource-limit prerequisites',
   '  runner profiles          List locally authorized static command profiles',
   '  runner run <task>        Run a fixed command profile in the task worktree',
@@ -155,7 +155,7 @@ const HELP = [
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list [--workspace firmvs]',
   '  gubern task list [--status draft] [--workspace firmvs]',
-  '  gubern task scheduler',
+  '  gubern task scheduler [--workspace firmvs]',
   '  gubern runner doctor',
   '  gubern runner profiles',
   '  gubern runner runs [--workspace firmvs]',
@@ -2330,12 +2330,37 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
-
+  // `task scheduler` é somente leitura (quarta fatia local do GUB-004):
+  // valida as opções e o workspace antes de ler, usa a assertiva somente
+  // leitura sem criar estado e não escreve, transiciona nem despacha. As
+  // demais operações mantêm a preparação de estado existente abaixo.
   if (operation === 'scheduler' && args.positionals.length === 1) {
-    const queue = await getSchedulerQueue(project.stateDirectory);
+    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
+      throw new GubernError('task scheduler aceita somente --config e --workspace.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para task scheduler.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    // `getSchedulerQueue` lê por `listTaskPlans`, que valida o grafo completo
+    // antes do filtro: um grafo inválido fora do workspace filtrado continua
+    // falhando fechado. Como as dependências são intra-workspace por essa
+    // validação, a fila filtrada permanece fechada.
+    const allQueue = await getSchedulerQueue(project.stateDirectory);
+    const queue = filterSchedulerQueue(allQueue, {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+    });
     if (queue.length === 0) {
-      io.stdout('Fila vazia. Nenhuma tarefa está no estado queued.\n');
+      io.stdout(workspaceId !== undefined && allQueue.length > 0
+        ? 'Nenhuma tarefa na fila corresponde ao filtro.\n'
+        : 'Fila vazia. Nenhuma tarefa está no estado queued.\n');
       io.stdout('O scheduler local não inicia agentes nem executa comandos.\n');
       return;
     }
@@ -2349,6 +2374,8 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     io.stdout('Elegibilidade não equivale a execução: nenhum worker foi iniciado.\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
 
   if (operation === 'show' && args.positionals.length === 2) {
     const plan = await getTaskPlan(project.stateDirectory, args.positionals[1]!);
