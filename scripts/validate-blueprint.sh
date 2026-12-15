@@ -34,6 +34,7 @@ required = [
     "docs/adr/ADR-0031-runtime-backoff-supervisor.md", "docs/41-runtime-backoff-supervisor.md",
     "docs/adr/ADR-0032-real-worker-audit-proof.md", "docs/42-real-worker-audit-proof.md", "docs/43-real-worker-qualification.md",
     "docs/adr/ADR-0033-real-bridge-worker.md", "workers/gubern-agent-bridge/gubern-agent-bridge", "test/runtime-real-bridge.test.ts",
+    "docs/adr/ADR-0034-sandbox-probe-task-baseline.md",
     "config/task-envelope.example.json", "test/task-envelope.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]

@@ -9,6 +9,7 @@ import type { spawn } from 'node:child_process';
 import {
   assertRunnerWorkspaceSafe,
   buildSandboxArguments,
+  getCurrentRealUidProcessCount,
   loadRunnerProfiles,
   parseRunnerProfiles,
   runSandboxedCommand,
@@ -72,6 +73,47 @@ test('automatic retry policy parsing: opt-in, default 2, hard cap 3 and fail-clo
       /Política de retry automático inválida no perfil runner 0\./,
     );
   }
+});
+
+test('nproc baseline counts tasks (threads) of the real UID only, matching RLIMIT_NPROC (ADR-0034/B3)', async (t) => {
+  const proc = await mkdtemp(join(tmpdir(), 'gubern-fake-proc-'));
+  t.after(async () => rm(proc, { recursive: true, force: true }));
+  const procEntry = async (pid: string, uid: number, taskCount: number): Promise<void> => {
+    await mkdir(join(proc, pid, 'task'), { recursive: true });
+    await writeFile(join(proc, pid, 'status'), `Name:\tp\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+    for (let index = 0; index < taskCount; index += 1) {
+      await writeFile(join(proc, pid, 'task', String(index + 1)), '');
+    }
+  };
+  // Um processo multithread do UID conta todas as suas tasks, não 1;
+  // processos de outro UID não entram no baseline.
+  await procEntry('111', 1000, 3);
+  await procEntry('222', 1000, 1);
+  await procEntry('333', 999, 5);
+  await mkdir(join(proc, 'self'), { recursive: true });
+  assert.equal(await getCurrentRealUidProcessCount(proc, 1000), 4);
+});
+
+test('nproc baseline fails closed on unreadable own-UID task counts and rejects UID 0 (ADR-0034)', async (t) => {
+  const proc = await mkdtemp(join(tmpdir(), 'gubern-fake-proc-fail-'));
+  t.after(async () => rm(proc, { recursive: true, force: true }));
+  await mkdir(join(proc, '111', 'task'), { recursive: true });
+  await writeFile(join(proc, '111', 'status'), 'Uid:\t1000\t1000\t1000\t1000\n');
+  // Diretório task/ vazio para processo do próprio UID: contagem ilegível
+  // não pode virar baseline 0 silencioso.
+  await assert.rejects(getCurrentRealUidProcessCount(proc, 1000), /Contagem de tarefas do usuário inválida/);
+  await writeFile(join(proc, '111', 'status'), 'Name:\tsem-uid\n');
+  await assert.rejects(
+    getCurrentRealUidProcessCount(proc, 1000),
+    /Não foi possível identificar o UID real/,
+  );
+  await assert.rejects(getCurrentRealUidProcessCount(proc, 0), /sem privilégios/);
+});
+
+test('nproc baseline on the real /proc counts at least the current process tasks', async (t) => {
+  if (process.platform !== 'linux' || process.getuid?.() === 0) return t.skip('Linux non-root only');
+  const count = await getCurrentRealUidProcessCount();
+  assert.ok(Number.isSafeInteger(count) && count >= 1);
 });
 
 test('sandbox arguments disable network, keep system files read-only and bind only the managed worktree writable', () => {

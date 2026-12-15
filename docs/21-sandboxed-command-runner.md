@@ -33,7 +33,7 @@ Cada perfil contém exatamente:
 - ID curto e único.
 - Caminho absoluto de um executável sob `/usr`, `/bin` ou `/sbin`.
 - Lista fixa de argumentos; sem interpolação ou valores oriundos do Task Envelope.
-- Timeout, CPU e espaço de endereçamento por processo, margem de processos sobre o UID real,
+- Timeout, CPU e espaço de endereçamento por processo, margem de tasks sobre o UID real,
   tamanho máximo de cada arquivo e bytes totais capturados de stdout/stderr.
 
 Shells e executáveis de elevação (`sh`, `bash`, `sudo`, `env`, `mount`, `nsenter` etc.)
@@ -75,7 +75,7 @@ existir.
 - `--clearenv` elimina o ambiente herdado; HOME, TMPDIR, PATH e LANG recebem valores controlados. `/tmp` é um tmpfs novo limitado a 128 MiB.
 - Capacidades Linux são removidas.
 - `prlimit` define CPU e espaço de endereçamento por processo, `RLIMIT_NPROC` com margem
-  sobre a contagem de processos do UID real observada na inicialização, tamanho máximo de
+  sobre a contagem de tasks do UID real observada na inicialização, tamanho máximo de
   cada arquivo e descritores abertos.
 - O processo supervisor aplica timeout, captura limitada de saída e envia SIGTERM/SIGKILL
   ao grupo de processos em timeout, cancelamento ou estouro de saída.
@@ -105,9 +105,10 @@ customizado, snapshots ou rollback automático do worktree. `RLIMIT_AS` e `RLIMI
 por processo; o timeout supervisionado encerra o grupo. `RLIMIT_FSIZE` limita o tamanho
 individual de arquivos, não o consumo total do volume.
 
-`RLIMIT_NPROC` conta processos/threads pelo UID real do usuário, não por tarefa. O runner
-observa a contagem inicial desse UID e soma a margem configurada em `process_limit`; outros
-processos do mesmo usuário podem consumir essa margem durante a execução. Isso é um limite
+`RLIMIT_NPROC` conta *tasks* (processos e threads) pelo UID real do usuário. O runner
+observa a contagem inicial de tasks desse UID (`/proc/<pid>/task/*` dos processos do UID,
+ADR-0034) e soma a margem configurada em `process_limit`; outros
+processos/threads do mesmo usuário podem consumir essa margem durante a execução. Isso é um limite
 best-effort de crescimento para processos que herdam esse rlimit, não substitui cgroup
 `pids.max`. A semântica de `RLIMIT_NPROC` é definida pelo kernel Linux:
 https://man7.org/linux/man-pages/man2/getrlimit.2.html

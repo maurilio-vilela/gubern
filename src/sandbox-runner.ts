@@ -273,35 +273,56 @@ async function findSystemExecutable(name: string): Promise<string | undefined> {
   return undefined;
 }
 
-export async function getCurrentRealUidProcessCount(): Promise<number> {
-  const uid = process.getuid?.();
-  if (uid === undefined || uid === 0 || process.geteuid?.() === 0) {
+/**
+ * Baseline do teto `RLIMIT_NPROC` para o UID real corrente, em *tasks*.
+ * O kernel conta threads (tasks) nesse limite, não apenas processos
+ * (threads principais): contar só processos subestima o consumo de um
+ * pai multithread — p.ex. o próprio Node — e faz o probe falhar fechado
+ * por `EAGAIN` mesmo em host limpo (causa B3, `docs/43` §13.2/ADR-0034).
+ * Para cada processo do UID lê-se `count` de `/proc/<pid>/task/*`;
+ * qualquer contagem ilegível do próprio UID falha fechado, como antes.
+ * Os parâmetros são injetáveis somente para testes com `/proc` fixture.
+ */
+export async function getCurrentRealUidProcessCount(
+  procRoot = '/proc',
+  uidOverride?: number,
+): Promise<number> {
+  const uid = uidOverride ?? process.getuid?.();
+  if (uid === undefined || uid === 0 || (uidOverride === undefined && process.geteuid?.() === 0)) {
     throw new Error('O runner exige usuário sem privilégios: UID e EUID devem ser diferentes de zero.');
   }
-  const entries = await readdir('/proc');
+  const entries = await readdir(procRoot);
   let count = 0;
   for (const name of entries) {
     if (!/^\d+$/.test(name)) continue;
-    const statusPath = join('/proc', name, 'status');
+    const processRoot = join(procRoot, name);
+    const statusPath = join(processRoot, 'status');
+    let tasks: number;
     try {
       const status = await readFile(statusPath, 'utf8');
       const match = status.match(/^Uid:\s+(\d+)\s/m);
       if (!match) throw new Error('Não foi possível identificar o UID real de um processo do sistema.');
-      if (Number(match[1]) === uid) count += 1;
+      if (Number(match[1]) !== uid) continue;
+      const taskEntries = await readdir(join(processRoot, 'task'));
+      tasks = taskEntries.filter((task) => /^\d+$/.test(task)).length;
+      if (tasks < 1) {
+        throw new Error('Contagem de tarefas do usuário inválida.');
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') continue;
       if (code === 'EACCES') {
-        const owner = await stat(join('/proc', name)).catch(() => undefined);
+        const owner = await stat(processRoot).catch(() => undefined);
         if (owner?.uid === uid || owner === undefined) {
-          throw new Error('Não foi possível contar os processos do próprio usuário; limite de processos não pode ser aplicado com segurança.');
+          throw new Error('Não foi possível contar as tarefas do próprio usuário; limite de processos não pode ser aplicado com segurança.');
         }
         continue;
       }
       throw error;
     }
+    count += tasks;
   }
-  if (count < 1) throw new Error('Contagem de processos do usuário inválida.');
+  if (count < 1) throw new Error('Contagem de tarefas do usuário inválida.');
   return count;
 }
 
