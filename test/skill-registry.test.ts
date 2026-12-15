@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, chmod, mkdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadSkillRegistry, parseSkillRegistry } from '../src/skill-registry.js';
+import { filterSkillEntries, loadSkillRegistry, parseSkillRegistry } from '../src/skill-registry.js';
 import { computeSkillDigest } from '../src/skill-integrity.js';
 
 function entry(overrides: Record<string, unknown> = {}) {
@@ -33,6 +33,30 @@ test('skill registry rejects missing pins, unapproved pinned entries and unsafe 
   assert.throws(() => parseSkillRegistry({ version: 1, skills: [
     entry({ name: 'first', dependencies: ['second'] }), entry({ name: 'second', dependencies: ['first'] }),
   ] }), /Dependência circular/);
+});
+
+test('skill list filter is a pure workspace projection and fails closed on invalid workspace', () => {
+  const skills = parseSkillRegistry({ version: 1, skills: [
+    entry({ name: 'skill-a', workspace_id: 'firmvs' }),
+    entry({ name: 'skill-b', workspace_id: 'firmvs' }),
+    entry({ name: 'skill-c', workspace_id: 'dialogix' }),
+  ] });
+  assert.deepEqual(filterSkillEntries(skills), skills);
+  assert.deepEqual(filterSkillEntries(skills, {}), skills);
+  assert.deepEqual(filterSkillEntries(skills, { workspace_id: 'firmvs' }), skills.slice(0, 2));
+  assert.deepEqual(filterSkillEntries(skills, { workspace_id: 'dialogix' }), skills.slice(2));
+  assert.deepEqual(filterSkillEntries(skills, { workspace_id: 'mundo' }), []);
+  assert.deepEqual(filterSkillEntries([], { workspace_id: 'firmvs' }), []);
+  assert.throws(() => filterSkillEntries(skills, { workspace_id: 'Firmvs' }), /Filtro de workspace inválido para skill list/);
+  assert.throws(() => filterSkillEntries(skills, { workspace_id: '' }), /Filtro de workspace inválido para skill list/);
+  assert.throws(() => filterSkillEntries(skills, { workspace_id: '-firmvs' }), /Filtro de workspace inválido para skill list/);
+});
+
+test('loadSkillRegistry returns empty without state when the state directory is missing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-skills-missing-state-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  assert.deepEqual(await loadSkillRegistry(join(root, '.gubern')), []);
+  await assert.rejects(stat(join(root, '.gubern')));
 });
 
 test('skill registry requires a private regular local file', async (t) => {

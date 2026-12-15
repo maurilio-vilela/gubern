@@ -78,7 +78,7 @@ gubern report <task-id>
 gubern review list [--workspace firmvs]
 gubern review history
 gubern review run <task-id> --reviewer <id> --report <report-id>
-gubern skill list
+gubern skill list [--workspace firmvs]
 gubern skill validate
 gubern skill verify firmvs golang-pro
 gubern connector list
