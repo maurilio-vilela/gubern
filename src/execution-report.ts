@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { assertRunnerWorkspaceSafe } from './sandbox-runner.js';
 import { syncDirectory } from './durable-fs.js';
+import { readPrivateJsonRecords } from './local-records.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_GIT_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -336,6 +337,27 @@ export async function readExecutionReport(path: string, stateDirectory: string):
     content = await handle.readFile('utf8');
   } finally { await handle.close(); }
   return parseExecutionReport(JSON.parse(content));
+}
+
+const REPORT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// Bounded validated listing of persisted reports (same private-record
+// inspection bounds as gate checks/reviews). Missing state or reports
+// directory yields an empty list without creating anything; a malformed
+// or mismatched record fails the whole listing closed.
+export async function listExecutionReports(stateDirectory: string): Promise<readonly ExecutionReport[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries = await readPrivateJsonRecords(stateDirectory, 'reports', REPORT_ID_PATTERN, MAX_REPORT_BYTES);
+  return entries.map(({ id, value }) => {
+    const report = parseExecutionReport(value);
+    if (report.report_id !== id) throw new Error('Registro de relatório inválido: ' + id + '.');
+    return report;
+  }).sort((a, b) => b.generated_at.localeCompare(a.generated_at) || b.report_id.localeCompare(a.report_id));
 }
 
 export function executionReportFingerprint(report: ExecutionReport): string {

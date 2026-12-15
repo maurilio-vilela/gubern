@@ -55,6 +55,8 @@ resultado agregado. A coleta separada de mudanças está descrita em
 [`docs/24-execution-reports.md`](24-execution-reports.md); ainda não existe registry de
 reviewers independentes.
 
+`gubern integration evaluate <task-id>` combina somente-leitura o gate check mais novo da tarefa com a review e o relatório mais novos e bloqueia deterministicamente quando há gate obrigatório falho ou evidência ausente/inconsistente; o veredito positivo é apenas ausência de evidência impeditiva e nunca autoriza integração. Semântica completa, códigos de motivo e o limite do vínculo gate↔snapshot em [docs/47](47-integration-evaluation.md).
+
 ## Limites
 
 O operador local que controla `.gubern/gates.yaml` e `.gubern/runner-profiles.yaml` escolhe
