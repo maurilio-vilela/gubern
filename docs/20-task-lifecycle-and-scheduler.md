@@ -68,14 +68,18 @@ A leitura da lista e o scheduler validam referências, fronteiras de workspace e
 grafo. O DAG é validado novamente antes de uma transição para `ready`. Alterar diretamente
 os JSONs locais pode invalidar o grafo e bloquear a consulta até a correção.
 
-`gubern plan dag` (somente leitura; aceita apenas `--config` e `--output json`) projeta esse
+`gubern plan dag` (somente leitura; aceita apenas `--config`, `--output json` e
+`--workspace <id>` uma vez, validado no registry configurado) projeta esse
 grafo já validado em níveis topológicos determinísticos: nível 0 sem dependências, nível `n`
 com dependências em níveis menores, desempate por `created_at` e Task ID. Cada nó expõe
 workspace, estado, risco, objetivo, `dependencies`, `blocked_by` (dependências ainda não
 `completed`, mesma semântica do scheduler) e `level`. A forma texto é a revisão legível antes
 do dispatch; `--output json` emite `{total_tasks, level_count, levels, nodes}`. A projeção não
 cria estado, não transiciona tarefas, não despacha workers e falha fechada sobre envelope ou
-grafo inválido pela mesma validação da lista de planos.
+grafo inválido pela mesma validação da lista de planos. O filtro por workspace é aplicado
+depois dessa validação completa (`listTaskPlans`): um grafo inválido fora do workspace
+filtrado continua falhando fechado, e um filtro sem casamento em texto é distinto do estado
+vazio.
 
 ## Fila e elegibilidade
 
@@ -118,7 +122,7 @@ manual e nunca autoriza replay (ADR-0025).
 ```bash
 gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
-gubern plan dag [--output json]
+gubern plan dag [--output json] [--workspace <id>]
 gubern task list [--status <status>] [--workspace <id>]
 gubern task show <task-id>
 gubern task ready <task-id>
@@ -133,6 +137,8 @@ gubern task scheduler
 - Ciclos e referências inconsistentes bloqueiam leitura/scheduler.
 - `plan dag` atribui níveis topológicos determinísticos com `blocked_by` coerente, sem escrita;
   duplicidade, referência ausente, cross-workspace e ciclo falham fechados na projeção pura.
+- `plan dag --workspace` filtra somente leitura pelo workspace do registry sobre os planos já
+  validados; um grafo inválido fora do filtro continua falhando fechado antes da projeção.
 - `plan list --status/--workspace` filtra somente leitura por estado exato e workspace do
   registry, preservando a ordem validada; status/workspace inválidos, repetidos ou opção
   desconhecida falham fechados sem escrita.

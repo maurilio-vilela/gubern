@@ -2556,8 +2556,8 @@ test('plan dag prints a read-only topological projection and fails closed on inv
   assert.equal(persistedSecond.status, 'draft');
 
   const badOption = capture(root, env);
-  assert.equal(await runCli(['plan', 'dag', '--workspace', 'firmvs'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /plan dag aceita somente --config e --output json/);
+  assert.equal(await runCli(['plan', 'dag', '--status', 'draft'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /plan dag aceita somente --config, --output json e --workspace/);
   const badOutput = capture(root, env);
   assert.equal(await runCli(['plan', 'dag', '--output', 'yaml'], badOutput.io), 1);
   assert.match(badOutput.output().stderr, /plan dag aceita somente --output json/);
@@ -2570,6 +2570,123 @@ test('plan dag prints a read-only topological projection and fails closed on inv
   const corrupt = capture(root, env);
   assert.equal(await runCli(['plan', 'dag'], corrupt.io), 1);
   assert.match(corrupt.output().stderr, /campo desconhecido/);
+});
+
+test('plan dag filters by workspace read-only and fails closed on invalid graphs outside the filter', async (t) => {
+  const root = await setup(t);
+  await mkdir(join(root, 'dialogix'));
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix'), USER: 'test-user' };
+  // Estado vazio filtrado e sem filtro são somente leitura e não criam .gubern.
+  for (const args of [['plan', 'dag'], ['plan', 'dag', '--workspace', 'firmvs']]) {
+    const empty = capture(root, env);
+    assert.equal(await runCli(args, empty.io), 0, empty.output().stderr);
+    assert.equal(empty.output().stdout, 'Nenhuma tarefa persistida.\nO plano DAG está vazio; nenhuma execução ou dispatch foi iniciado.\n');
+    await assert.rejects(stat(join(root, '.gubern')));
+  }
+  const emptyJson = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'firmvs', '--output', 'json'], emptyJson.io), 0);
+  assert.deepEqual(JSON.parse(emptyJson.output().stdout), { total_tasks: 0, level_count: 0, levels: [], nodes: [] });
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Registra dialogix/mundo no registry (o setup padrão só traz firmvs) para
+  // o filtro por workspace, o sem casamento e o workspace não configurado.
+  const registryWithOthers = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'mundo', display_name: 'Mundo', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_MUNDO',
+        default_branch: 'main', context_sources: [], policy: 'mundo-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithOthers);
+
+  const create = async (objective: string, workspace: string, dependsOn?: string): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli([
+      'plan', objective, '--workspace', workspace, '--risk', 'L1', '--accept', 'DAG filter',
+      ...(dependsOn ? ['--depends-on', dependsOn] : []),
+    ], run.io), 0, run.output().stderr);
+    const id = run.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+    assert.ok(id);
+    return id;
+  };
+  const firmvsA = await create('Firmvs DAG root', 'firmvs');
+  const firmvsB = await create('Firmvs DAG child', 'firmvs', firmvsA);
+  const dialogixC = await create('Dialogix DAG root', 'dialogix');
+  const dialogixD = await create('Dialogix DAG child', 'dialogix', dialogixC);
+
+  const dagJson = async (args: string[]) => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return JSON.parse(run.output().stdout) as {
+      total_tasks: number; level_count: number;
+      levels: string[][]; nodes: Array<Record<string, unknown>>;
+    };
+  };
+  assert.equal((await dagJson(['plan', 'dag', '--output', 'json'])).total_tasks, 4);
+  const firmvsDag = await dagJson(['plan', 'dag', '--workspace', 'firmvs', '--output', 'json']);
+  assert.equal(firmvsDag.total_tasks, 2);
+  assert.deepEqual(firmvsDag.levels, [[firmvsA], [firmvsB]]);
+  assert.ok(firmvsDag.nodes.every((node) => node.workspace_id === 'firmvs'));
+  const firmvsChild = firmvsDag.nodes.find((node) => node.task_id === firmvsB);
+  assert.deepEqual(firmvsChild?.blocked_by, [firmvsA]);
+  assert.equal(firmvsChild?.level, 1);
+
+  const dialogixText = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'dialogix'], dialogixText.io), 0, dialogixText.output().stderr);
+  assert.ok(dialogixText.output().stdout.includes(dialogixC));
+  assert.ok(dialogixText.output().stdout.includes(dialogixD));
+  assert.ok(!dialogixText.output().stdout.includes(firmvsA));
+  assert.ok(!dialogixText.output().stdout.includes(firmvsB));
+  assert.match(dialogixText.output().stdout, /Total: 2 tarefas em 2 níveis/);
+
+  const noMatch = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'mundo'], noMatch.io), 0, noMatch.output().stderr);
+  assert.equal(noMatch.output().stdout, 'Nenhuma tarefa corresponde ao filtro.\nO plano DAG está vazio; nenhuma execução ou dispatch foi iniciado.\n');
+  assert.deepEqual(await dagJson(['plan', 'dag', '--workspace', 'mundo', '--output', 'json']), { total_tasks: 0, level_count: 0, levels: [], nodes: [] });
+
+  // A filtragem não escreve nem transiciona os envelopes persistidos.
+  const persistedFirmvsB = JSON.parse(await readFile(join(root, '.gubern', 'plans', firmvsB + '.json'), 'utf8'));
+  assert.equal(persistedFirmvsB.status, 'draft');
+  assert.deepEqual(persistedFirmvsB.dependencies, [firmvsA]);
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para plan dag/);
+  const unknownWorkspace = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'unconfigured'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'firmvs', '--status', 'draft'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /plan dag aceita somente --config, --output json e --workspace/);
+  const badOutput = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'firmvs', '--output', 'yaml'], badOutput.io), 1);
+  assert.match(badOutput.output().stderr, /plan dag aceita somente --output json/);
+
+  // O grafo completo é validado antes do filtro: um ciclo fora do workspace
+  // filtrado continua bloqueando a leitura filtrada.
+  const dialogixCPath = join(root, '.gubern', 'plans', dialogixC + '.json');
+  const dialogixCPlan = JSON.parse(await readFile(dialogixCPath, 'utf8')) as { dependencies: string[] };
+  dialogixCPlan.dependencies = [dialogixD];
+  await writeFile(dialogixCPath, JSON.stringify(dialogixCPlan, null, 2) + '\n', { mode: 0o600 });
+  const cyclic = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--workspace', 'firmvs'], cyclic.io), 1);
+  assert.match(cyclic.output().stderr, /Ciclo detectado/);
 });
 
 test('plan reads fail closed on corrupted envelopes and recover after manual correction', async (t) => {

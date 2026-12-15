@@ -2224,9 +2224,81 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   resultado filtrado; nenhuma autoridade, grant, credencial, rede,
   provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 36 (filtro somente leitura em `plan dag --workspace` — fatia local do GUB-004)
+
+- Branch: `feat/gub-004-plan-dag-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-dag-filter`, a partir de
+  `origin/main` `8c48352` (merge da PR #59, Frente 35).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 35: fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova.
+- Entrega: `gubern plan dag [--output json] [--workspace <id>]` em
+  `src/cli.ts` (ramo `showPlanDag` somente leitura: aceita somente
+  `--config`, `--output json` e `--workspace`, cada um no máximo uma vez;
+  workspace validado sintaticamente (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra
+  o registry configurado, mesmo precedente de `plan list`/`task list`;
+  leitura com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**;
+  `listTaskPlans` valida o grafo completo **antes** do filtro, e
+  `filterTaskPlans` projeta somente o workspace exato sobre os planos já
+  validados antes de `buildTaskPlanDag` — como as dependências são
+  intra-workspace por essa validação, a projeção filtrada permanece
+  fechada; mensagens distintas em texto para estado vazio (`Nenhuma
+  tarefa persistida.`, preservada) e filtro sem casamento (`Nenhuma
+  tarefa corresponde ao filtro.`), com a segunda linha do estado vazio
+  preservada; saída JSON inalterada em forma (`total_tasks` conta o
+  filtrado); nenhum envelope escrito ou transicionado). Comentário de
+  `filterTaskPlans` em `src/task-scheduler.ts` atualizado para o reuso.
+  Testes em `test/cli.test.ts` (atualização da asserção de opção inválida
+  de `plan dag --workspace`, agora aceita, para `--status`; teste novo de
+  integração: vazio filtrado e sem filtro read-only sem criar `.gubern` em
+  texto e JSON, sem filtro, por workspace em texto e JSON com níveis e
+  `blocked_by` preservados, sem casamento em texto e JSON, persistidos
+  inalterados, workspace inválido/fora do registry, opção repetida,
+  desconhecida e `--output` inválido falham fechados, e ciclo no
+  workspace **fora** do filtro continua bloqueando a leitura filtrada —
+  decisão fixada em teste). Ponteiros em `docs/20`, `docs/11` (GUB-004),
+  `docs/25` (GUB-004), `README.md` e ajuda da CLI. Nenhum contrato em
+  `contracts/`, perfil, scheduler de fila ou autoridade foi alterado;
+  `plan list`/`task list`/`show` permanecem como estavam.
+- Validação: baseline sobre `8c48352` com `npm run check` verde (209
+  testes: 208 pass, 1 skip de probe registrado); pós-implementação com
+  `npm run check` verde (210 testes: 210 pass, 0 skipped, 0 fail),
+  typecheck e build incluídos; teste focado `plan dag` verde (2/2);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `showPlanDag`/`listPlanEnvelopes`,
+  `src/task-scheduler.ts` `filterTaskPlans`/`buildTaskPlanDag`/
+  `listTaskPlans`, `test/cli.test.ts`, `docs/20`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não altera a validação do grafo (um grafo inválido continua
+  bloqueando a leitura antes do filtro, inclusive fora do workspace
+  filtrado) e não autoriza dispatch nem transição. **PENDENTE DE
+  APROVAÇÃO HUMANA (preservados, não aprovados nem executados):** fase 2
+  P1–P10 (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o filtro
+  lê somente o próprio estado local já legível por `plan dag` sem filtro,
+  com workspace exigido no registry configurado e planos de outros
+  workspaces excluídos da projeção; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–34 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–36 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -2268,16 +2340,19 @@ filtros de histórico como fatia local de GUB-017, e a Frente 34,
 filtro somente leitura em `gate checks --workspace <id>` reusando os mesmos
 filtros de histórico como fatia local de GUB-017, e a Frente 35,
 filtro somente leitura em `review history --workspace <id>` reusando os mesmos
-filtros de histórico como fatia local de GUB-017; a seguinte
+filtros de histórico como fatia local de GUB-017, e a Frente 36,
+filtro somente leitura em `plan dag --workspace <id>` reusando
+`filterTaskPlans` sobre os planos já validados pela lista completa como
+fatia local de GUB-004; a seguinte
 deve ser outra fatia local independente — p.ex. filtro somente leitura
-em `plan dag --workspace <id>` (reusar `filterTaskPlans` sobre os planos já
-validados por `listTaskPlans` antes de `buildTaskPlanDag`, com workspace
-exato validado sintaticamente e no registry configurado, sem escrita,
-transição, dispatch nem leitura cross-workspace além do próprio estado
-local — verificar antes a semântica de validação do grafo: garantir que um
-grafo inválido continue falhando fechado mesmo quando o plano inválido
-está fora do workspace filtrado, fixando essa decisão em teste; no mesmo
-padrão fail-closed das Frentes 24–35; **não** usar `connector list` como
+em `task scheduler --workspace <id>` (workspace exato validado
+sintaticamente e no registry configurado sobre a fila já validada por
+`getSchedulerQueue`/`listTaskPlans`, sem escrita, transição, dispatch nem
+criação de estado em projeto vazio — verificar antes a semântica de
+validação do grafo: garantir que um grafo inválido continue falhando
+fechado mesmo quando o plano inválido está fora do workspace filtrado,
+fixando essa decisão em teste; no mesmo
+padrão fail-closed das Frentes 24–36; **não** usar `connector list` como
 fatia segura, pois GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) —
 após ler somente os arquivos-alvo dessa fatia), preservando todos os
 gates acima como pendentes no handoff.
