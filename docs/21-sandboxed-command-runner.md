@@ -27,7 +27,10 @@ estiverem indisponíveis, a execução falha fechada.
 
 `gubern init` cria `.gubern/runner-profiles.yaml` com lista vazia e permissões `0600`.
 A configuração é local e não deve ser commitada. Somente o operador deve editar esse
-arquivo. Um exemplo está em `config/runner-profiles.example.yaml`.
+arquivo. Um exemplo está em `config/runner-profiles.example.yaml`. `gubern runner profiles`
+é somente leitura: não cria o diretório de estado em projeto vazio e não escreve nenhum
+registro; um estado existente sem `runner-profiles.yaml` continua falhando fechado.
+Perfis runner não têm `workspace_id`, portanto não há filtro `--workspace` nesta operação.
 
 Cada perfil contém exatamente:
 - ID curto e único.

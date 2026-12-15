@@ -2381,6 +2381,81 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   projetada; nenhuma autoridade, grant, credencial, rede, provider ou
   escrita fora do worktree da frente.
 
+### Registro da Frente 38 (leitura somente leitura em `runner profiles` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runner-profiles-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-runner-profiles-readonly`, a partir de
+  `origin/main` `e80280e` (merge da PR #61, Frente 37).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 37: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (GUB-013 desenho docs-only) com `claimed_paths`
+  `docs/44`, `docs/adr/ADR-0035-*`, `docs/08` e
+  `scripts/validate-blueprint.sh` — nenhum tocado; hot files ajustados no
+  fechamento após `git fetch origin && git rebase origin/main` e merge
+  sob `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado
+  em `.Codex/coord/claim-sprint.md`.
+- Entrega: `loadRunnerProfiles` em `src/sandbox-runner.ts` retorna `[]`
+  quando o diretório de estado ainda não existe (`ENOENT` do `realpath`),
+  sem criar estado — os demais chamadores (`runner run`, `gate check`,
+  `review run`, adapter/supervisor de runtime) preparam o estado antes e
+  não dependem desse `ENOENT`; um estado existente sem
+  `runner-profiles.yaml` continua falhando fechado com o erro de registry
+  não encontrado. `gubern runner profiles` em `src/cli.ts` (ramo
+  `profiles` de `runnerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `doctor`/`run`/`runs` mantêm a preparação/filtros existentes; perfis
+  runner não têm `workspace_id`, portanto sem filtro `--workspace` nesta
+  fatia; mensagem de vazio preservada; tabela de saída inalterada; nenhum
+  registry, registro ou ledger escrito). Testes novos em
+  `test/sandbox-runner.test.ts` (leitura vazia sem estado declinado,
+  estado existente sem registry fail-closed) e em `test/cli.test.ts`
+  (integração: vazio sem filtro read-only sem criar `.gubern`, opção
+  estranha `--workspace` e `--config` repetido falham fechados, estado
+  sem `runner-profiles.yaml` fail-closed, registry vazio e com perfil
+  listados com persistidos inalterados e nenhum artefato criado).
+  Ponteiros em `docs/21`, `docs/11` (GUB-017), `docs/25` (GUB-017) e
+  ajuda da CLI (sintaxe inalterada). Nenhum contrato em `contracts/`,
+  perfil, probe/sandbox ou autoridade foi alterado.
+- Validação: baseline sobre `e80280e` com `npm run check` observando o
+  flake já registrado do supervisor (`created` vs `failed-closed`);
+  pós-implementação com `npm run check` verde (214 testes: 211 pass,
+  3 skips de probe registrados, 0 fail), typecheck e build incluídos;
+  testes focados `sandbox-runner` + `cli` verdes (78/78);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `runnerCommand`, `src/sandbox-runner.ts` `loadRunnerProfiles`,
+  `test/cli.test.ts`, `test/sandbox-runner.test.ts`, `docs/21`,
+  `docs/11`, `docs/25`); agente principal implementou sequencialmente e
+  executou os gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a validação do registry (um registry inválido ou ausente com
+  estado existente continua bloqueando a leitura) e `runner profiles`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se a
+  `runner runs`/`review list`/`gate list` (as demais operações de
+  `runner` preservam a preparação existente). **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — a leitura
+  acessa somente o próprio registry local já legível por
+  `runner profiles` sem esta fatia; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 As Frentes 14/14–37 estão registradas acima. A Frente 23 demonstrou,
@@ -2431,20 +2506,18 @@ filtro somente leitura em `plan dag --workspace <id>` reusando
 fatia local de GUB-004, e a Frente 37,
 filtro somente leitura em `task scheduler --workspace <id>` reusando a
 fila já validada por `getSchedulerQueue`/`listTaskPlans` como quarta
-fatia local de GUB-004; a seguinte
-deve ser outra fatia local independente — p.ex. `gubern runner profiles`
-somente leitura sem criar estado (ramo `profiles` de `runnerCommand`
-antes de `ensureStateInsideProject`, com
-`assertStateInsideProjectReadOnly` e `loadRunnerProfiles` retornando
-`[]` somente quando o diretório de estado ainda não existe (`ENOENT` do
-`realpath`), sem criar estado — `doctor`/`run`/`runs` mantêm a
-preparação/filtros existentes; verificar antes a semântica: um estado
-existente sem `runner-profiles.yaml` continua falhando fechado com o
-erro de registry não encontrado, fixando essa decisão em teste; perfis
-runner não têm `workspace_id`, portanto não há filtro `--workspace`
-nesta fatia; no mesmo padrão fail-closed das Frentes 24–37; **não**
-usar `connector list` como fatia segura, pois GUB-012 permanece
-PENDENTE DE APROVAÇÃO HUMANA) — após ler somente os arquivos-alvo dessa
+fatia local de GUB-004, e a Frente 38,
+leitura somente leitura sem criar estado em `runner profiles` como
+fatia local de GUB-017; a seguinte
+deve ser outra fatia local independente — p.ex. `gubern runner doctor`
+somente leitura sem criar estado (ramo `doctor` de `runnerCommand`
+antes de `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`
+e aceitando somente `--config`: o probe `probeSandboxTools` não depende
+do estado local, portanto `doctor`/`run`/`runs`/`profiles` mantêm a
+preparação/filtros existentes e projeto vazio não ganha `.gubern`
+somente para diagnosticar o sandbox; no mesmo padrão fail-closed das
+Frentes 24–38; **não** usar `connector list` como fatia segura, pois
+GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) — após ler somente os arquivos-alvo dessa
 fatia), preservando todos os gates acima como pendentes no handoff.
 
 - **Objetivo (fase 2, gated):** executar a matriz P1–P10 de

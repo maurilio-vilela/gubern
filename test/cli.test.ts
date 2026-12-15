@@ -474,6 +474,65 @@ test('runner runs filters by workspace read-only and fails closed on invalid fil
   assert.match(badStatus.output().stderr, /--status inválido para runner runs/);
 });
 
+test('runner profiles is read-only without creating state and fails closed on invalid options or missing registry', async (t) => {
+  const root = await setup(t);
+  const emptyMessage = 'Nenhum perfil autorizado. Edite .gubern/runner-profiles.yaml com permissões 0600.\n';
+
+  // Sem estado, `runner profiles` é somente leitura e não cria .gubern.
+  const empty = capture(root);
+  assert.equal(await runCli(['runner', 'profiles'], empty.io), 0, empty.output().stderr);
+  assert.equal(empty.output().stdout, emptyMessage);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha (perfis não têm workspace_id) e --config repetido falham fechados.
+  const badOption = capture(root);
+  assert.equal(await runCli(['runner', 'profiles', '--workspace', 'firmvs'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /runner profiles aceita somente --config/);
+  const repeated = capture(root);
+  assert.equal(await runCli(['runner', 'profiles', '--config', 'a.yaml', '--config', 'b.yaml'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente sem runner-profiles.yaml continua falhando fechado.
+  const state = join(root, '.gubern');
+  await mkdir(state, { recursive: true, mode: 0o700 });
+  const missing = capture(root);
+  assert.equal(await runCli(['runner', 'profiles'], missing.io), 1);
+  assert.match(missing.output().stderr, /Registry de perfis não encontrado/);
+
+  // Registry vazio: mensagem de vazio, arquivo inalterado e nenhum outro artefato.
+  const profilesPath = join(state, 'runner-profiles.yaml');
+  await writeFile(profilesPath, 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  const emptyRegistry = capture(root);
+  assert.equal(await runCli(['runner', 'profiles'], emptyRegistry.io), 0, emptyRegistry.output().stderr);
+  assert.equal(emptyRegistry.output().stdout, emptyMessage);
+  assert.equal(await readFile(profilesPath, 'utf8'), 'version: 1\nprofiles: []\n');
+  assert.deepEqual(await readdir(state), ['runner-profiles.yaml']);
+
+  // Registry com perfil: listagem preservada, persistido inalterado.
+  const profileText = [
+    'version: 1',
+    'profiles:',
+    '  - id: node-tests',
+    '    executable: /usr/bin/true',
+    '    args: []',
+    '    timeout_seconds: 30',
+    '    cpu_seconds: 20',
+    '    memory_mb: 512',
+    '    process_limit: 16',
+    '    file_size_mb: 16',
+    '    max_output_bytes: 16384',
+    '',
+  ].join('\n');
+  await writeFile(profilesPath, profileText, { mode: 0o600 });
+  const listed = capture(root);
+  assert.equal(await runCli(['runner', 'profiles'], listed.io), 0, listed.output().stderr);
+  assert.match(listed.output().stdout, /node-tests/);
+  assert.match(listed.output().stdout, /\/usr\/bin\/true/);
+  assert.equal(await readFile(profilesPath, 'utf8'), profileText);
+  assert.deepEqual(await readdir(state), ['runner-profiles.yaml']);
+});
+
 test('gate checks filters by workspace read-only and fails closed on invalid filters', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };
