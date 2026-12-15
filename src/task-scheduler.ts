@@ -276,7 +276,7 @@ export interface TaskPlanListFilter {
 }
 
 // Filtro somente leitura de `plan list` (segunda fatia local do GUB-004),
-// reusado por `task list` (terceira fatia): não escreve estado, não
+// reusado por `task list` (terceira fatia) e `plan dag`: não escreve estado, não
 // transiciona nem despacha; preserva a ordem já validada de
 // `listTaskPlans` (created_at/Task ID) e falha fechada em status ou
 // workspace fora do contrato do envelope.

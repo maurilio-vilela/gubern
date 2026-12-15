@@ -115,7 +115,7 @@ const HELP = [
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
   '  plan list                Print persisted task envelopes as a JSON array, optionally filtered by --status/--workspace (read-only)',
-  '  plan dag                 Print a read-only topological DAG projection by level (review before dispatch)',
+  '  plan dag                 Print a read-only topological DAG projection by level, optionally filtered by --workspace (review before dispatch)',
   '  help                    Show this help',
   '',
   'Plan options:',
@@ -175,7 +175,7 @@ const HELP = [
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
   '  gubern plan show task_11111111-1111-4111-8111-111111111111',
   '  gubern plan list [--status draft] [--workspace firmvs]',
-  '  gubern plan dag [--output json]',
+  '  gubern plan dag [--output json] [--workspace firmvs]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -2718,22 +2718,38 @@ async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout(JSON.stringify(plans, null, 2) + '\n');
 }
 async function showPlanDag(args: ParsedArgs, io: CliIO): Promise<void> {
-  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
-    throw new GubernError('plan dag aceita somente --config e --output json.');
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'workspace')) {
+    throw new GubernError('plan dag aceita somente --config, --output json e --workspace.');
   }
   const output = option(args, 'output');
   if (output !== undefined && output !== 'json') {
     throw new GubernError('plan dag aceita somente --output json.');
   }
+  const workspaceId = option(args, 'workspace');
+  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+    throw new GubernError('--workspace inválido para plan dag.');
+  }
   const project = await loadProject(io.cwd, option(args, 'config'));
   await assertStateInsideProjectReadOnly(project);
-  const dag = buildTaskPlanDag(await listTaskPlans(project.stateDirectory));
+  if (workspaceId !== undefined) {
+    const workspaces = await loadWorkspaces(project);
+    if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+      throw new GubernError('Workspace não consta no registry configurado.');
+    }
+  }
+  // `listTaskPlans` valida o grafo completo antes do filtro: um grafo
+  // inválido fora do workspace filtrado continua falhando fechado.
+  const allPlans = await listTaskPlans(project.stateDirectory);
+  const plans = filterTaskPlans(allPlans, workspaceId !== undefined ? { workspace_id: workspaceId } : {});
+  const dag = buildTaskPlanDag(plans);
   if (output === 'json') {
     io.stdout(JSON.stringify(dag, null, 2) + '\n');
     return;
   }
   if (dag.total_tasks === 0) {
-    io.stdout('Nenhuma tarefa persistida.\nO plano DAG está vazio; nenhuma execução ou dispatch foi iniciado.\n');
+    io.stdout(workspaceId !== undefined && allPlans.length > 0
+      ? 'Nenhuma tarefa corresponde ao filtro.\nO plano DAG está vazio; nenhuma execução ou dispatch foi iniciado.\n'
+      : 'Nenhuma tarefa persistida.\nO plano DAG está vazio; nenhuma execução ou dispatch foi iniciado.\n');
     return;
   }
   const lines = ['Plano DAG (somente leitura; nenhuma execução ou dispatch):'];
