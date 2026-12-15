@@ -4162,3 +4162,28 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   contrato de integração e matriz de testes futuros revistados, comandos/flags somente se
   verificados na CLI instalada, nenhuma capacidade real alegada, `npm run check`, blueprint e
   `git diff --check` verdes. A implementação posterior desse desenho exigirá aprovação própria.
+
+## Trilha B — GUB-012 Fatia 1: ciclo de vida local de connector grants (2026-12-15)
+
+- **Entrega:** aprovada pelo operador (escopo "desenho + motores locais", sem vault, OAuth/MCP,
+  rede ou CLI), branch `feat/human-gub012-grant-lifecycle`, worktree
+  `.Codex/worktrees/human-gub012-grant-lifecycle`. Contrato
+  `contracts/connector-grant.schema.json`, motor `src/connector-grants.ts`, suíte
+  `test/connector-grants.test.ts` (17 testes), desenho `docs/48-connector-grants-design.md` e
+  ADR-0037.
+- **Decisão e segurança:** `ConnectorGrantStore` em memória guarda só metadados e `secret_ref`
+  opaco. Emissão exige confirmação humana vinculada ao SHA-256 canônico da emissão (≤ 1 h),
+  proíbe auto-emissão pelo agente beneficiário, casa com o conector do catálogo (id, status
+  `proposed`, workspace, domínio de autoridade) e limita a validade a 30 dias. Revogação e
+  expiração são terminais e chamam listeners de invalidação antes do retorno
+  (`onInvalidate → gateway.revokeGrant`); `revokeConnection` cobre remoção de conexão.
+  `gatewayGrants(workspace_id)` entrega só grants do workspace. Auditoria append-only sem
+  `secret_ref`, segredo ou payload. Scopes do provider continuam reduzidos pela política do gateway.
+- **Validações:** `npm run check` verde (298 testes, 296 aprovados, 0 falhas),
+  `bash ./scripts/validate-blueprint.sh` verde, `git diff --check` limpo.
+- **Impacto multi-workspace/autorização:** nenhum estado de `.gubern/`, credencial, grant real
+  ou host externo foi tocado; `src/cli.ts`/`test/cli.test.ts` intactos. `GUB-012` permanece
+  **parcial** (vault, OAuth/MCP/API, persistência, health e CLI pendentes, cada um com aprovação própria).
+- **Próxima frente (aprovada na mesma sessão, sequencial):** GUB-008 Fatia 1 — desenho da
+  definição do worker de provider classe B e avaliador local de política de egress, sem rede,
+  provider real, credenciais ou CLI.
