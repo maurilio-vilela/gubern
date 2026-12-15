@@ -23,6 +23,7 @@ import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
+import { evaluateAuditGaps } from './audit-gaps.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
@@ -74,6 +75,7 @@ const HELP = [
   '  ledger summary           Summarize local audit events without payloads (read-only)',
   '  ledger freshness         Show source observation age against a supplied threshold (read-only)',
   '  ledger verify            Verify the local hash-chained event ledger (read-only)',
+  '  ledger gaps              Report legacy audit gaps across plans, ledger and runtime sessions (read-only; never backfills evidence)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
@@ -158,6 +160,7 @@ const HELP = [
   '  gubern bridge capabilities dialogix --workspace mundo-das-dunas',
   '  gubern bridge metrics dialogix --workspace mundo-das-dunas',
   '  gubern ledger verify',
+  '  gubern ledger gaps [--workspace firmvs] [--output json]',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list [--workspace firmvs]',
   '  gubern task list [--status draft] [--workspace firmvs]',
@@ -810,7 +813,58 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }, null, 2) + '\n');
     return;
   }
-  throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary, gubern ledger freshness ou gubern ledger verify.');
+  // `ledger gaps` (GUB-017, Frente 52) é somente leitura: valida as opções
+  // fechadas antes de ler, carrega e valida integralmente as três fontes já
+  // legíveis (planos, ledger verificado e sessões de runtime) e só então
+  // aplica o filtro exato de workspace sobre as lacunas. Lacuna encontrada é
+  // achado relatado (exit 0); somente opção inválida ou fonte inválida
+  // falham fechado. Nenhuma evidência é retrofabricada nem evento gravado.
+  if (operation === 'gaps' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('ledger gaps aceita somente --config, --workspace e --output json.');
+    }
+    const output = option(args, 'output');
+    if (output !== undefined && output !== 'json') {
+      throw new GubernError('ledger gaps aceita somente --output json.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para ledger gaps.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const plans = await listTaskPlans(project.stateDirectory);
+    const records = await readEventLedger(project.stateDirectory);
+    const sessions = await listRuntimeSessionRecords(project.stateDirectory);
+    const report = evaluateAuditGaps({
+      plans, records, sessions,
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+    });
+    if (output === 'json') {
+      io.stdout(JSON.stringify(report, null, 2) + '\n');
+      return;
+    }
+    io.stdout('Lacunas de auditoria: ' + report.total_gaps + ' gap(s) '
+      + '(planos verificados: ' + report.plans_checked
+      + '; sessões verificadas: ' + report.sessions_checked
+      + '; eventos verificados: ' + report.events_checked
+      + '; somente leitura, sem retrofabricação de evidência).\n');
+    for (const gap of report.gaps) {
+      const parts: string[] = [gap.code];
+      if (gap.workspace_id !== undefined) parts.push('workspace=' + gap.workspace_id);
+      if (gap.task_id !== undefined) parts.push('task=' + gap.task_id);
+      if (gap.session_id !== undefined) parts.push('session=' + gap.session_id);
+      parts.push('sources=' + gap.sources.join(','));
+      io.stdout('  ' + parts.join(' ') + '\n');
+    }
+    return;
+  }
+  throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary, gubern ledger freshness, gubern ledger verify ou gubern ledger gaps.');
 }
 
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

@@ -1165,6 +1165,103 @@ test('ledger summary is read-only without creating state and fails closed on inv
   assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
 });
 
+test('ledger gaps is read-only without creating state, reports legacy gaps and fails closed on invalid options', async (t) => {
+  const root = await setup(t);
+
+  type GapsReport = {
+    workspace_filter: string | null; plans_checked: number; sessions_checked: number;
+    events_checked: number; total_gaps: number;
+    counts_by_code: Record<string, number>; counts_by_workspace: Record<string, number>;
+    gaps: { code: string; workspace_id?: string; task_id?: string; session_id?: string; sources: string[] }[];
+    read_only: boolean; evidence_backfilled: boolean;
+  };
+  const parseGaps = (stdout: string) => JSON.parse(stdout) as GapsReport;
+
+  // Sem estado: zero lacunas válidas nos dois formatos, sem criar .gubern.
+  const emptyJson = capture(root);
+  assert.equal(await runCli(['ledger', 'gaps', '--output', 'json'], emptyJson.io), 0);
+  const emptyReport = parseGaps(emptyJson.output().stdout);
+  assert.equal(emptyReport.total_gaps, 0);
+  assert.equal(emptyReport.plans_checked, 0);
+  assert.equal(emptyReport.read_only, true);
+  assert.equal(emptyReport.evidence_backfilled, false);
+  const emptyHuman = capture(root);
+  assert.equal(await runCli(['ledger', 'gaps'], emptyHuman.io), 0);
+  assert.match(emptyHuman.output().stdout, /somente leitura, sem retrofabricação de evidência/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha, --output não-json, workspace inválido/fora do registry e
+  // opções repetidas falham fechados antes de ler, sem criar estado.
+  for (const [args, pattern] of [
+    [['--limit', '1'], /ledger gaps aceita somente --config, --workspace e --output json/],
+    [['--output', 'yaml'], /ledger gaps aceita somente --output json/],
+    [['--workspace', 'Firmvs!'], /--workspace inválido para ledger gaps/],
+    [['--workspace', 'unknown'], /não consta no registry/],
+    [['--workspace', 'firmvs', '--workspace', 'firmvs'], /só pode ser informada uma vez/],
+    [['--output', 'json', '--output', 'json'], /só pode ser informada uma vez/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli(['ledger', 'gaps', ...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado consistente: plano criado pela CLI tem o evento correspondente e
+  // o diagnóstico não escreve nada no estado.
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const planned = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope for ledger gaps read-only',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], planned.io), 0);
+  const consistent = capture(root);
+  assert.equal(await runCli(['ledger', 'gaps', '--workspace', 'firmvs', '--output', 'json'], consistent.io), 0);
+  const consistentReport = parseGaps(consistent.output().stdout);
+  assert.equal(consistentReport.total_gaps, 0);
+  assert.equal(consistentReport.plans_checked, 1);
+  assert.equal(consistentReport.events_checked, 1);
+
+  // Estado legado simulado: o plano persiste, mas a cadeia volta a ficar
+  // vazia; a lacuna é relatada com fonte, sem reparo nem backfill.
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  await writeFile(ledgerPath, '');
+  const stateBefore = await readdir(join(root, '.gubern'));
+  const legacy = capture(root);
+  assert.equal(await runCli(['ledger', 'gaps', '--output', 'json'], legacy.io), 0);
+  const legacyReport = parseGaps(legacy.output().stdout);
+  assert.equal(legacyReport.total_gaps, 1);
+  assert.equal(legacyReport.gaps[0]!.code, 'plan_missing_creation_event');
+  assert.equal(legacyReport.gaps[0]!.workspace_id, 'firmvs');
+  assert.match(legacyReport.gaps[0]!.task_id ?? '', /^task_/);
+  assert.deepEqual(legacyReport.gaps[0]!.sources, ['plan', 'ledger']);
+  assert.deepEqual(legacyReport.counts_by_code, { plan_missing_creation_event: 1 });
+  assert.equal(legacy.output().stdout.includes('Envelope for ledger gaps'), false);
+
+  // Referência pendente inversa: evento de criação sem plano correspondente.
+  const stateDirectory = join(root, '.gubern');
+  await appendLedgerEvent(stateDirectory, {
+    event_type: 'task.plan.created',
+    workspace_id: 'firmvs',
+    correlation_id: 'task_99999999-9999-4999-8999-999999999999',
+    idempotency_key: 'plan:orphan-ledger-gaps-test',
+    payload: { risk_level: 'L1' },
+  });
+  const orphan = capture(root);
+  assert.equal(await runCli(['ledger', 'gaps', '--workspace', 'firmvs', '--output', 'json'], orphan.io), 0);
+  const orphanReport = parseGaps(orphan.output().stdout);
+  assert.equal(orphanReport.total_gaps, 2);
+  assert.deepEqual(orphanReport.counts_by_code, {
+    creation_event_without_plan: 1,
+    plan_missing_creation_event: 1,
+  });
+  const orphanHuman = capture(root);
+  assert.equal(await runCli(['ledger', 'gaps'], orphanHuman.io), 0);
+  assert.match(orphanHuman.output().stdout, /creation_event_without_plan/);
+
+  // Nada foi escrito pelo diagnóstico além dos artefatos do preparo do teste.
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+});
+
 test('ledger freshness is read-only without creating state and fails closed on invalid options', async (t) => {
   const root = await setup(t);
 
