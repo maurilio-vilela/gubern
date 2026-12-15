@@ -2455,6 +2455,45 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   acessa somente o próprio registry local já legível por
   `runner profiles` sem esta fatia; nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
+### Registro da frente Trilha B — desenho do gateway de autorização (GUB-013)
+
+- Branch: `docs/human-gub013-authz-gateway-design`; worktree:
+  `.Codex/worktrees/human-gub013-authz-gateway-design`, a partir de
+  `origin/main` `e80280e` (merge da PR #61, Frente 37). PR #62 desta
+  frente contra a `main`; merge autorizado expressamente pelo operador
+  nesta sessão supervisionada.
+- Definição: sessões paralelas com a Trilha A sob `.Codex/coord/`
+  (claim-sprint da Frente 37 lido antes de qualquer escrita; nenhum
+  `claimed_paths` da Trilha A tocado; write set próprio registrado em
+  `claim-human.md` como `active`; aviso em `inbox-sprint.md` para a
+  Trilha A não mexer em `docs/08`, `docs/44`, ADR-0035 nem
+  `validate-blueprint.sh`). Escolha confirmada com o operador antes de
+  escrever: GUB-013 desenho docs-only — sem código, grants, vault,
+  provider, rede/egress, segredos ou efeito externo; sem novas flags
+  de CLI (`src/cli.ts` intocado).
+- Entrega: `docs/44-authorization-gateway-design.md` (ponto único de
+  decisão fail-closed, três domínios não intercambiáveis, confirmação
+  humana vinculada a hash/recurso/identidade/validade/idempotência,
+  matriz mínima de negação cruzada X1–X12, Definition of Ready da
+  implementação futura) e `docs/adr/ADR-0035-authorization-gateway.md`
+  (accepted somente como critérios de desenho); ponteiros em `docs/08`
+  (sem mudança de sentido), `docs/adr/README.md`,
+  `scripts/validate-blueprint.sh` (novos obrigatórios),
+  `docs/11` (linha GUB-013, status inalterado) e `README.md` (mapa).
+  `docs/25` não tem linha GUB-013 e não foi alterado. `docs/44` ocupa
+  o número antes citado só como possibilidade para o documento de
+  execução da fase 2 — esse documento, quando aprovado, deve usar
+  `docs/45` ou superior.
+- Validação: `npm run check` verde (212 testes: 210 pass, 2 skips de
+  probe preexistentes), `bash ./scripts/validate-blueprint.sh` verde,
+  `git diff --check` verde; `package-lock.json` removido sem commit.
+  Checks remotos da PR #62 verdes (`validate` 22/24/26, GitGuardian).
+- Limites e riscos residuais: desenho somente — nenhuma implementação,
+  grant, vault, provider, auth/egress ou mudança de autoridade passa a
+  existir; GUB-013 permanece parcial; fase 2 (P1–P10), Portão P8,
+  GUB-008, GUB-012 e GUB-016 seguem PENDENTES DE APROVAÇÃO HUMANA.
+  Impacto de segurança/autorização e multi-workspace: nenhum — frente
+  exclusivamente documental, sem leitura de segredos.
 
 ### Próxima workstream exata
 

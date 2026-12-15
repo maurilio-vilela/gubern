@@ -148,6 +148,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Local backoff due-time supervisor — ADR-0031 design, Definition of Ready and fake-local implementation](docs/41-runtime-backoff-supervisor.md)
 - [Real worker audit proof criteria — ADR-0032 design for the pending phase-2 proof](docs/42-real-worker-audit-proof.md)
 - [Real worker qualification attempt — Fronts 17/18 class-A records: not qualified (no green probe, no real local v2 worker installed); Front 19 implements the defined `gubern-agent-bridge` source (ADR-0033), still unqualified; Front 22 fixes the probe baseline to count tasks (ADR-0034), probe green by real code in the persistent container and installed bridge run behind the sandbox on the initial attempt, full behind-sandbox checklist still pending — not qualified](docs/43-real-worker-qualification.md)
+- [Authorization gateway — ADR-0035 design only: single fail-closed decision point, bound human confirmation, X1–X12 cross-denial matrix; no implementation, grants, vault, provider or external effect](docs/44-authorization-gateway-design.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 
