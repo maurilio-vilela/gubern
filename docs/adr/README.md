@@ -36,3 +36,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0032 — Critérios de auditoria de worker real e prova da fase 2](ADR-0032-real-worker-audit-proof.md)
 - [ADR-0033 — Worker real `gubern-agent-bridge` de classe A (implementação)](ADR-0033-real-bridge-worker.md)
 - [ADR-0034 — Baseline do probe de sandbox por tasks do UID real (correção B3)](ADR-0034-sandbox-probe-task-baseline.md)
+- [ADR-0035 — Gateway de autorização local: desenho e critérios (GUB-013)](ADR-0035-authorization-gateway.md)

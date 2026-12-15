@@ -191,3 +191,12 @@ Após o cutover de um domínio, FIRMVS recebe a escrita oficial do registro empr
 Dialogix conserva a trilha conversacional e referência ao identificador ERP. Mudanças
 operacionais/financeiras relevantes retornam ao Dialogix para que os agentes mantenham o
 cliente informado. Antes do cutover, aplica-se a autoridade temporária documentada.
+
+## Desenho do gateway (GUB-013)
+
+O contrato de decisão do ponto único de autorização, o formato da confirmação humana
+vinculada e a matriz mínima de negação cruzada (X1–X12) estão fechados em
+[44 — Gateway de autorização (desenho GUB-013)](44-authorization-gateway-design.md),
+decidido na [ADR-0035](adr/ADR-0035-authorization-gateway.md) somente como critérios de
+desenho. Nada aqui é alterado no sentido: nenhuma implementação, grant, vault,
+provider, rede/egress ou efeito externo passa a existir por esses documentos.
