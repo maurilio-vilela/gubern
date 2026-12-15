@@ -4290,3 +4290,29 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente (aprovada na mesma sessão, sequencial):** GUB-008 Fatia 1 — desenho da
   definição do worker de provider classe B e avaliador local de política de egress, sem rede,
   provider real, credenciais ou CLI.
+
+## Trilha B — GUB-008 Fatia 1: definição da classe B e avaliador local de egress (2026-12-15)
+
+- **Entrega:** aprovada pelo operador (escopo "desenho + motores locais", sequencial após a
+  GUB-012), branch `feat/human-gub008-egress-policy`, worktree
+  `.Codex/worktrees/human-gub008-egress-policy`. Contrato `contracts/egress-policy.schema.json`,
+  avaliador `src/egress-policy.ts`, suíte `test/egress-policy.test.ts` (11 testes), desenho
+  `docs/49-provider-worker-egress-design.md` e ADR-0038.
+- **Decisão e segurança:** `EgressPolicyEvaluator.evaluate` é default-deny, por salto, e nunca
+  lança: só `https` para host DNS público exato na porta 443 (sem curinga, IP literal, IDN,
+  metadata ou nomes internos), prefixos de caminho por segmento, travessia recusada antes do
+  parser, query opcional, métodos/corpo limitados, nenhum cabeçalho de credencial/cookie/host/
+  encaminhamento vindo do worker e grant ativo da mesma conexão e workspace (revogação no
+  `ConnectorGrantStore` corta o egress). Auditoria sem caminho, query, cabeçalhos, corpo ou
+  `secret_ref`. `docs/49` §5 fixa as seis condições que desbloqueiam a classe B.
+- **Validações:** `npm run check` verde (310 testes, 308 aprovados, 0 falhas, 2 skips) após
+  rerun direto: o probe preexistente S12 (`docs/43` §14.3) falhou duas vezes sob carga com a
+  Trilha A rodando em paralelo e passou isolado (13/13) e na terceira suíte completa;
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto multi-workspace/autorização:** nenhuma rede, provider, proxy, credencial, grant real,
+  estado `.gubern/` ou host externo; `src/cli.ts`/`test/cli.test.ts` intactos. **A classe B
+  continua bloqueada**; `GUB-008` permanece parcial.
+- **Próxima frente (não autorizada):** o operador escolhe o provider e aprova (L4) um spike
+  somente leitura da versão instalada e da documentação oficial, sem credencial; em paralelo,
+  desenho do proxy local de egress (pinning de IP resolvido, injeção a partir do vault) e da
+  persistência das auditorias de grants/egress no Event Ledger.
