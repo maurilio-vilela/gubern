@@ -1,4 +1,4 @@
-# 43 — Qualificação do worker concreto e do host (Frente 17, classe A)
+# 43 — Qualificação do worker concreto e do host (Frentes 17 e 18, classe A)
 
 > **Estado:** registro da Frente 17, executada sobre a `main` `e29544e`
 > pela classe **A (local neste host)**, classe escolhida pelo operador
@@ -17,6 +17,20 @@
 > evidência real colhida, fixa o plano de instrumentação da seção 8 e a
 > Definition of Ready atualizada da fase 2, e define o desvio exato
 > necessário (§9) — a fase 2 **não** está executável ainda.
+>
+> **Atualização da Frente 18 (§10):** o desbloqueio foi tentado e a
+> requalificação **também não foi concluída**, por motivos diferentes
+> dos da Frente 17 em cada host: no VPS substituto examinado somente
+> por leitura (`ssh firmvs`, decisão do operador), o `bwrap` está
+> ausente dos diretórios de sistema e o acesso é como UID 0 — para
+> quem o probe é recusado por contrato — de modo que o probe pelo
+> código real **não foi executado** lá; e nenhum programa worker real
+> v2 existente foi encontrado instalado nem lá nem neste host. Nesta
+> frente o agente **definiu** o worker concreto a implementar
+> (`gubern-agent-bridge`, §10.4), cuja implementação é frente própria
+> (Frente 19 no handoff) anterior a qualquer requalificação. Nenhuma
+> alegação muda: sem probe verde de código real e sem worker real
+> instalado/auditado, a fase 2 continua **não executável**.
 
 ## 1. Decisão de entrada, método e limites da auditoria
 
@@ -223,8 +237,8 @@ fase 2 não está pronta enquanto qualquer um deles persistir.
 |---|---|
 | Objetivo observável | Worker real auditado executa P1–P10 (`docs/42` §9) no host-alvo com probe verde, com os contadores da seção 6 confirmando o checklist da seção 5; divergência = falha registrada |
 | Classe | **A** (local, sem rede, sem credenciais) — decisão de entrada da Frente 17, mantida para a fase 2 |
-| Worker concreto | **PENDENTE — não qualificado:** programa que implemente integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6), instalado sob `/usr`, `/bin` ou `/sbin`, com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Interpretadores genéricos e o fake de teste **não** satisfazem este campo |
-| Host-alvo | Este host em 2026-12-15: Linux `7.0.0-42-generic` x86_64, UID 1000, `bwrap` 0.12.0 e `prlimit` 2.39.3 presentes (§2) — **probe VERMELHO/indisponível** (`available: false`, motivo na §2). Host substituto só conta com a mesma evidência re-colhida nele |
+| Worker concreto | **PENDENTE — não qualificado, mas agora nomeado para implementação:** `gubern-agent-bridge` definido pelo agente na Frente 18 (§10.4) — programa Python 3 (biblioteca padrão) a implementar integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6) em frente própria (Frente 19), a instalar sob `/usr` e auditar na requalificação (Frente 20), com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Até lá, nenhum programa instalado satisfaz este campo; interpretadores genéricos e o fake de teste **não** o satisfazem |
+| Host-alvo | **PENDENTE nos dois arranjos examinados.** Este host (§2): probe VERMELHO/indisponível (`available: false` executado). VPS substituto examinado só por leitura na Frente 18 (§10.2): Linux `6.8.0-155-generic` x86_64, acesso UID 0, `prlimit` 2.39.3 presente e **`bwrap` ausente** de `/usr/bin`, `/bin` e `/usr/local/bin` — probe pelo código real não executado lá (UID 0 é recusado pelo probe e nenhum código foi enviado ao host). O host da requalificação/fase 2 precisa de usuário ≠ 0, `bwrap`/`prlimit` sob os diretórios do probe e probe verde **executado** nele |
 | Runtime/perfil e limites (os do exemplo vigente em `config/runtime-worker-profile.example.yaml`, a materializar num perfil real só na frente da fase 2) | `protocol_version: 2`; `timeout_seconds: 1800`; `cpu_seconds: 1200`; `memory_mb: 4096`; `process_limit: 64`; `file_size_mb: 512`; `max_output_bytes: 1048576`. **Sem** bloco `automatic_retry` (P8 é portão separado — abaixo) |
 | Budget/custo | Classe A local: nenhum custo de provider/billing; nenhum valor monetário é afirmado. O uso reportado pelo worker, se houver métricas, é registrado metadata-only como dado do worker, sem verificação de custo |
 | Timeouts | Os do perfil acima; nenhum timeout adicional é decidido aqui |
@@ -265,3 +279,134 @@ executável, em frente própria posterior. Se o desbloqueio exigir
 implementar um worker/bridge real novo, isso é uma frente própria de
 implementação a definir antes da requalificação — esta frente não a
 autoriza nem a desenha.
+
+## 10. Registro da Frente 18 — desbloqueio tentado e não concluído
+
+A Frente 18 executou o desvio da §9 com as decisões de entrada
+confirmadas com o operador **antes de qualquer escrita** e concluiu,
+com evidência re-colhida, que a requalificação **não** se completou em
+nenhum dos dois arranjos examinados. O registro histórico da Frente 17
+(§§1–9) permanece intacto; esta seção é o registro novo.
+
+### 10.1 Decisões de entrada da Frente 18 (confirmadas antes de escrever)
+
+- **Host substituto:** VPS do FIRMVS acessível pelo atalho `ssh firmvs`,
+  **somente leitura** — metadados e réplica `prlimit`/`bwrap` com
+  `/usr/bin/true`; sem subir código, sem instalar nada, sem criar
+  usuário, sem ler configuração/credenciais e **sem tocar nos
+  containers Docker nem em configurações afins** (nenhum comando
+  Docker foi executado). A recomendação registrada em sessão foi não
+  usar VPS de produção para executar código de teste; o operador
+  optou explicitamente pelo modo somente-leitura acima.
+- **Worker:** o operador autorizou o agente a **definir qualquer um**
+  para o desbloqueio. Definição fixada na §10.4. Como nenhum programa
+  existente implementa o protocolo (§10.3), essa definição vira
+  **frente própria de implementação (Frente 19)**, anterior à
+  requalificação — a Frente 18 não implementa código, conforme o
+  handoff. A classe B continua fora (gate de `docs/42` seção 5.2).
+
+### 10.2 Host substituto — evidência somente-leitura (metadata-only)
+
+Método: comandos remotos de leitura via `ssh firmvs` em 2026-12-15 —
+`uname`, `id -u`, `command -v`, `--version` auto-reportado, SHA-256
+dos binários, pertencimento de pacote (`dpkg -S`), sysctls de user
+namespaces, contagem de processos do UID em `/proc` e a réplica do
+vetor do probe (`prlimit` + `bwrap` + `/usr/bin/true`, com e sem
+`--nproc`). Nenhum hostname, IP, nome de usuário ou configuração foi
+registrado ou lido; apenas o UID numérico.
+
+| Item | Evidência colhida nesta frente |
+|---|---|
+| Sistema/arquitetura | `Linux 6.8.0-155-generic x86_64` (`uname -srm`) |
+| Usuário do acesso | **UID 0** (`id -u`) — o probe recusa UID/EUID 0 antes de iniciar qualquer comando (`src/sandbox-runner.ts`, `probeSandboxTools`); a execução do probe real como usuário sem privilégios exigiria um arranjo de acesso que esta frente não criou nem pediu |
+| `bwrap` | **Ausente:** `command -v bwrap` vazio; `/usr/bin/bwrap`, `/bin/bwrap` e `/usr/local/bin/bwrap` inexistentes (`ls` — nenhum dos três caminhos). O probe só procura `bwrap`/`prlimit` em `/usr/bin`, `/bin`, `/usr/local/bin`, `/usr/sbin`, `/sbin` (`TOOL_DIRECTORIES`) |
+| `prlimit` | `/usr/bin/prlimit`, `2.39.3` (util-linux), pacote `util-linux`, SHA-256 `126ce96f87d718eb0660fc3772de85ff21381a418512bd0bce78d0087cb0d12f` |
+| `python3` / `node` de sistema | `/usr/bin/python3` → `python3.12`, Python `3.12.3`, SHA-256 `6aadb2fdb67d93edade833a074619e6be6b060d25ef47b0cebb6f0aa952bd410` (o valor difere do binário local da §10.3, embora a versão auto-reportada seja a mesma 3.12.3); `/usr/bin/node` `v18.19.1`, SHA-256 `f3f93db342d5ac5bb61656d0599a603a73779e98befd9342171e550002725f4d` |
+| User namespaces (kernel) | `kernel.unprivileged_userns_clone = 1`; `user.max_user_namespaces = 47686`; `ulimit -u` (via bash) `47686` |
+| Contagem do UID em `/proc` | 230 processos do UID 0 no instante da coleta (teto da réplica: 230 + 8 = 238) — apenas aritmética da réplica, pois para UID 0 o código real do probe nem chega à contagem |
+| **Réplica `prlimit`+`bwrap`+`/usr/bin/true`** | **Não executada:** com e sem `--nproc`, `prlimit` saiu 127 (`failed to execute : No such file or directory`) porque o caminho de `bwrap` era vazio. A réplica, portanto, **não prova nem refuta** namespaces neste host; prova somente a ausência do binário |
+| Nomes de worker/bridge | Nenhum nome `gubern*`/`*worker*`/`agent-bridge` em `/usr/local/bin`, `/usr/bin`, `/bin`, `/sbin`, `/usr/sbin` |
+
+Leitura, sem ambiguidade: neste arranjo o probe pelo código real não
+pode ficar verde — falta o `bwrap` (cuja instalação seria escrita em
+host de produção, fora do escopo somente-leitura aprovado) e o acesso
+é UID 0 (recusado pelo contrato do probe). Instalar pacotes, criar
+usuário ou enviar código ao VPS são ações de outra frente, sobre host
+descartável/não-produtivo e com aprovação exata — não foram feitas.
+
+### 10.3 Worker — nenhum candidato existente nos dois hosts
+
+Varredura refeita nesta frente, pelos mesmos critérios da §3:
+
+- **Neste host:** nenhum `gubern*`/`*worker*`/`agent-bridge` nos
+  diretórios de sistema; `/usr/local/bin/gubern-agent-bridge` (o
+  placeholder do perfil de exemplo) continua ausente; `/usr/bin/python3`
+  3.12.3 (SHA-256 de `/usr/bin/python3.12`:
+  `e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f`) e
+  `/usr/bin/node` v18.19.1 (SHA-256 idêntico ao do VPS) seguem
+  interpretadores genéricos, não workers; o fake contratual continua
+  excluído por definição. Baseline desta frente inalterado: 171
+  testes, 169 pass, 2 skips E12/S12 pelo probe local.
+- **No VPS substituto:** a varredura por nome (§10.2) também não
+  encontrou programa algum; os únicos interpretadores são os mesmos
+  Python 3.12.3/Node v18.19.1 de sistema.
+
+Conclusão evidenciada: **nenhum candidato existente satisfaz** os
+critérios (1) e (2) de aceite da Frente 18 — não há, nos dois hosts
+examinados, um programa real de classe A que implemente
+`gubern.runtime.v2`. O protocolo nasceu neste repositório
+(`docs/39`); fora dele não há produto pronto que o fale.
+
+### 10.4 Worker definido pelo agente (a implementar — não qualificado)
+
+Com a autorização registrada na §10.1 (“defina qualquer um”), o
+worker concreto da requalificação fica assim fixado como
+**especificação**; ele não existe como programa instalado neste
+momento e nada aqui o apresenta como qualificado:
+
+| Campo | Definição para a frente de implementação |
+|---|---|
+| Nome/classe | `gubern-agent-bridge`, classe **A** (local, sem rede, sem credenciais de host) — o mesmo nome/caminho do perfil de exemplo versionado |
+| Forma | Programa único Python 3 somente com biblioteca padrão, `#!/usr/bin/python3` (3.12.3 presente nos dois hosts examinados), sem dependências de terceiros, sem rede, sem leitura de segredos/configurações |
+| Instalação-alvo (só na requalificação) | `/usr/local/bin/gubern-agent-bridge` executável sob `/usr`, no host de requalificação — nunca instalado no VPS de produção do FIRMVS por esta frente |
+| Protocolo | Lê um request NDJSON de stdin e implementa integralmente `gubern.runtime.v2` (`docs/39` §§4–6): ecoa `effect_scope`; deriva `effect_key = SHA-256(effect_scope ":" operação)` com identificador de operação estável único (`append-record`); grava `started` com `fsync` em `.gubern-worker/effect-journal.jsonl` **antes** do efeito; executa **um** efeito local controlado e observável (acréscimo de uma linha metadata-only a `.gubern-worker/effects.ndjson` no worktree gravável do sandbox — nenhum sistema externo); grava `completed`/`failed` com `fsync` depois; emite frame `tool` com a `effect_key` e frame `result` ecoando `effect_scope`/`effect_keys`; em tentativa não-inicial, emite primeiro o frame `reconciliation` lendo o journal (um desfecho por chave; `completed` nunca reexecutado; `failed` uma vez sob a mesma chave; `unknown` sem novo efeito); falha fechado em entrada malformada/duplicada. Este efeito é o efeito-fixture da prova — não é efeito externo de negócio |
+| Procedência/versão/digest | A nascer na implementação: versão auto-reportada do próprio programa e SHA-256 do executável instalável serão registrados na requalificação (Frente 20) com a auditoria da §4 inteira |
+
+### 10.5 Vereditos atualizados (§§4–5) e critérios de aceite da Frente 18
+
+- **Registro de `docs/42` seção 4:** itens 1–5 e 9 continuam **não
+  preenchidos** quanto a qualquer programa instalado (o objeto
+  definido na §10.4 ainda não é um programa); item 6 (auditor) e item 7
+  (evidência) passam a incluir esta seção; item 8 ganha os limites da
+  §10.1/§10.2 (somente leitura no VPS, sem fonte de interpretadores
+  revisada, sem execução de CLIs de provider). Nada é qualificado.
+- **Checklist de `docs/42` seção 6 (§5):** os 12 itens continuam **não
+  demonstráveis com worker real**; a definição da §10.4 é o contrato
+  que a implementação deverá satisfazer item a item na requalificação.
+- **Critérios de aceite da Frente 18:** (1) probe verde executado —
+  **não obtido** (motivos exatos na §10.2; requalificação
+  expressamente não concluída, sem alegação de suporte); (2) worker
+  concreto existente — **conclusão evidenciada de inexistência** nos
+  dois hosts (§10.3), com o worker definido para implementação
+  (§10.4); (3) checklist demonstrado — **não demonstrável** sem worker
+  real, registrado item a item pela mesma tabela da §5; (4) §7 sem
+  PENDENTE — **não**: os bloqueios remanescentes estão nomeados com
+  exatidão nos campos worker/host; (5) nenhuma afirmação proibida —
+  nenhuma prova executada, nenhum exactly-once fora do fake, nenhum
+  suporte de sandbox alegado, GUB-005 parcial; (6) gates verdes no
+  worktree dedicado (registrados no handoff desta frente).
+
+### 10.6 O que esta frente não fez (fronteiras)
+
+- Nenhuma escrita no VPS além das sessões SSH de leitura aprovadas:
+  nenhum upload de código, nenhuma instalação de pacote/`bwrap`,
+  nenhuma criação de usuário, nenhum comando Docker, nenhuma leitura
+  de configuração, credencial ou dado de cliente.
+- Nenhuma implementação do bridge definido na §10.4 (é a Frente 19),
+  nenhuma execução da prova P1–P10 (fase 2), nenhum comando `runtime`
+  sobre estado real, nenhum `.gubern` real tocado, nenhum segredo
+  lido ou delegado a subagente.
+- Nenhuma mudança em `src/`, `test/`, `contracts/` ou `config/`;
+  nenhuma elevação de teto de processos ou alteração de probe/runner;
+  nenhuma promoção do v2 a obrigatório; P8, GUB-008, GUB-013 e
+  GUB-016 intocados.

@@ -335,6 +335,15 @@ Este desenho **não**:
   (somente o fake contratual); registro completo, plano de
   instrumentação e Definition of Ready atualizada em `docs/43`. Nenhuma
   alegação desta seção muda.
+- **Frente 18 — desbloqueio e requalificação:** tentada e também
+  concluída como **não qualificado**, por motivos evidenciados
+  distintos por arranjo (`docs/43` seção 10): no VPS substituto
+  examinado somente por leitura, `bwrap` ausente e acesso UID 0 (probe
+  de código real não executado); nenhum worker real v2 existente nos
+  dois hosts — o agente definiu o worker concreto a implementar
+  (`gubern-agent-bridge`, `docs/43` seção 10.4), cuja implementação é
+  frente própria anterior à requalificação. Nenhuma alegação desta
+  seção muda.
 - **Fase 2 — execução da prova:** somente após desbloqueio e
   requalificação com probe verde e worker auditado (desvio exato em
   `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz
