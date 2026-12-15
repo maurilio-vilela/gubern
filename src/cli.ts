@@ -69,7 +69,7 @@ const HELP = [
   '  workspace validate <id> Validate local workspace readiness (root, Git, state) without writing',
   '  ledger list              List recent local audit events, optionally filtered by --workspace/--event-type (read-only)',
   '  ledger summary           Summarize local audit events without payloads (read-only)',
-  '  ledger freshness         Show source observation age against a supplied threshold',
+  '  ledger freshness         Show source observation age against a supplied threshold (read-only)',
   '  ledger verify            Verify the local hash-chained event ledger (read-only)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
@@ -709,9 +709,9 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
 
-  // `ledger verify`/`summary` são somente leitura (fatias locais do GUB-017):
-  // validam as opções antes de ler, usam a assertiva somente leitura sem
-  // criar estado e não escrevem evento nem ledger. `list`/`freshness` mantêm
+  // `ledger verify`/`summary`/`freshness` são somente leitura (fatias locais
+  // do GUB-017): validam as opções antes de ler, usam a assertiva somente
+  // leitura sem criar estado e não escrevem evento nem ledger. `list` mantém
   // a preparação de estado existente abaixo.
   if (operation === 'verify' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => key !== 'config')) {
@@ -740,6 +740,30 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     const records = await readEventLedger(project.stateDirectory);
     io.stdout(JSON.stringify(summarizeEventRecords(records, workspaceId), null, 2) + '\n');
+    return;
+  }
+  if (operation === 'freshness' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'stale-after', 'workspace'].includes(key))) {
+      throw new GubernError('ledger freshness aceita somente --config, --stale-after e --workspace.');
+    }
+    const threshold = parseNumber(option(args, 'stale-after'), Number.NaN, 'stale-after');
+    if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
+      throw new GubernError('--stale-after precisa ser um inteiro entre 1 e 31536000 segundos.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para ledger freshness.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const records = await readEventLedger(project.stateDirectory);
+    const sources = summarizeSourceFreshness(records, new Date(), threshold, workspaceId);
+    io.stdout(JSON.stringify({ stale_after_seconds: threshold, sources }, null, 2) + '\n');
     return;
   }
 
@@ -778,23 +802,6 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       returned: selected.length,
       records: selected,
     }, null, 2) + '\n');
-    return;
-  }
-  if (operation === 'freshness' && args.positionals.length === 1) {
-    const threshold = parseNumber(option(args, 'stale-after'), Number.NaN, 'stale-after');
-    if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
-      throw new GubernError('--stale-after precisa ser um inteiro entre 1 e 31536000 segundos.');
-    }
-    const workspaceId = option(args, 'workspace');
-    if (workspaceId !== undefined) {
-      const workspaces = await loadWorkspaces(project);
-      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
-        throw new GubernError('Workspace não consta no registry configurado.');
-      }
-    }
-    const records = await readEventLedger(project.stateDirectory);
-    const sources = summarizeSourceFreshness(records, new Date(), threshold, workspaceId);
-    io.stdout(JSON.stringify({ stale_after_seconds: threshold, sources }, null, 2) + '\n');
     return;
   }
   throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary, gubern ledger freshness ou gubern ledger verify.');
