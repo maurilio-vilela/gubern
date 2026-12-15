@@ -46,6 +46,18 @@ tarefa/sessão, e ledger inválido falha fechado antes do trace. Não é tracing
 distribuído: produtores externos e correlação entre sistemas seguem fora do
 escopo local.
 
+## Alertas operacionais (`alerts`)
+
+`gubern alerts --stale-after <s> [--output json]` (GUB-017, Frente 55,
+`docs/35`) compõe somente-leitura a inspeção de recuperação, as lacunas
+desta página e o frescor de fontes num relatório de alertas operacionais
+com códigos estáveis (`runtime_session_stale`, `runner_run_stale`,
+`local_lock_present`/`local_lock_stale`, `audit_gaps_present` agregado e
+`source_stale`/`source_future_dated`). Idades derivam apenas de timestamps
+persistidos contra o relógio injetado; projeto sem estado relata zero
+alertas; qualquer fonte inválida falha fechado antes dos alertas. O
+comando nunca escreve, remove locks nem sinaliza processos.
+
 ## Limites
 
 - O resumo percorre todo o ledger validado, limitado ao teto existente de 16 MiB.

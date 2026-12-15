@@ -58,6 +58,7 @@ gubern ledger list --limit 20 [--workspace <id>] [--event-type <type>]
 gubern ledger verify
 gubern ledger gaps [--workspace <id>] [--output json]
 gubern ledger trace --correlation <id> [--output json]
+gubern alerts --stale-after <seconds> [--output json]
 gubern plan <objective> [--output json]
 gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
