@@ -4,6 +4,7 @@ import { mkdtemp, rm, symlink, writeFile, mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  buildPlanDecompositionDrafts,
   evaluatePlanDecomposition,
   loadPlanDecompositionProposal,
   parsePlanDecompositionProposal,
@@ -163,6 +164,85 @@ test('decomposition fails closed on uncatalogued logical profile', () => {
   (proposal.steps as any[])[0].logical_profile = 'perfil-inexistente';
   const parsed = parsePlanDecompositionProposal(proposal);
   assert.throws(() => evaluatePlanDecomposition(parsed, ROUTES), /perfil lógico não catalogado/);
+});
+
+test('materialization builds validated draft envelopes remapping dependencies by key in topological order', () => {
+  const proposal = parsePlanDecompositionProposal(validProposal());
+  const decomposition = evaluatePlanDecomposition(proposal, ROUTES);
+  const ids = [
+    'task_11111111-1111-4111-8111-111111111111',
+    'task_22222222-2222-4222-8222-222222222222',
+    'task_33333333-3333-4333-8333-333333333333',
+  ];
+  let next = 0;
+  const result = buildPlanDecompositionDrafts(proposal, decomposition, () => ids[next++]!, {
+    requested_by: 'test-operator',
+    created_at: '2026-12-16T00:00:00.000Z',
+  });
+
+  // Ordem topológica da avaliação: modelar e revisar (nível 0), implementar (1).
+  assert.deepEqual(result.steps.map((step) => step.key), ['modelar', 'revisar', 'implementar']);
+  assert.deepEqual(result.task_ids_by_key, {
+    modelar: ids[0],
+    revisar: ids[1],
+    implementar: ids[2],
+  });
+  assert.deepEqual(result.levels, [['modelar', 'revisar'], ['implementar']]);
+
+  const implementar = result.plans[2]!;
+  assert.equal(implementar.task_id, ids[2]);
+  assert.equal(implementar.status, 'draft');
+  assert.equal(implementar.workspace_id, 'firmvs');
+  assert.deepEqual(implementar.dependencies, [ids[0]]);
+  assert.deepEqual(implementar.context_refs, []);
+  assert.deepEqual(implementar.constraints, []);
+  assert.equal(implementar.requested_by, 'test-operator');
+  assert.equal(implementar.created_at, '2026-12-16T00:00:00.000Z');
+  assert.deepEqual(implementar.budget, {
+    max_estimated_cost: 10, currency: 'USD', max_runtime_seconds: 600, max_model_calls: 5,
+  });
+  assert.equal('runtime_profile' in implementar, false);
+  assert.equal('cost_verification' in implementar.budget, false);
+
+  const step = result.steps[2]!;
+  assert.equal(step.status, 'draft');
+  assert.equal(step.budget.cost_verification, 'unverified');
+  assert.equal(step.budget.reservation, 'none');
+  assert.equal(step.capability_support, 'unverified');
+
+  // A proposta e a avaliação não foram mutadas pela construção.
+  assert.deepEqual(proposal.steps[1]!.dependencies, ['modelar']);
+  assert.deepEqual(decomposition.steps.find((item) => item.key === 'implementar')!.dependencies, ['modelar']);
+});
+
+test('materialization fails closed on duplicate or invalid minted identity and on mismatched evaluation, without mutating input', () => {
+  const proposal = parsePlanDecompositionProposal(validProposal());
+  const decomposition = evaluatePlanDecomposition(proposal, ROUTES);
+  const before = structuredClone(decomposition);
+
+  assert.throws(
+    () => buildPlanDecompositionDrafts(proposal, decomposition, () => 'task_11111111-1111-4111-8111-111111111111'),
+    /identidade cunhada duplicada/,
+  );
+  assert.throws(
+    () => buildPlanDecompositionDrafts(proposal, decomposition, () => 'nao-e-task-id'),
+    /identidade cunhada inválida/,
+  );
+  assert.throws(
+    () => buildPlanDecompositionDrafts(proposal, { ...decomposition, workspace_id: 'dialogix' }, () => 'task_11111111-1111-4111-8111-111111111111'),
+    /não corresponde ao workspace/,
+  );
+  const diverged = structuredClone(decomposition);
+  (diverged.steps.find((item) => item.key === 'implementar')!.dependencies as string[])[0] = 'revisar';
+  assert.throws(
+    () => buildPlanDecompositionDrafts(proposal, diverged, () => 'task_11111111-1111-4111-8111-111111111111'),
+    /diverge das dependências/,
+  );
+  assert.throws(
+    () => buildPlanDecompositionDrafts(proposal, decomposition, () => 'task_11111111-1111-4111-8111-111111111111', { created_at: 'nao-data' }),
+    /created_at inválido/,
+  );
+  assert.deepEqual(decomposition, before);
 });
 
 test('loader reads only inside the project and fails closed on outside, symlink and invalid JSON', async (t) => {

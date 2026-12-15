@@ -2759,6 +2759,157 @@ test('plan decompose is read-only, evaluates a structured proposal without persi
   assert.equal(await readFile(proposalPath, 'utf8'), JSON.stringify(wrongWorkspace));
 });
 
+test('plan decompose --apply materializes the evaluated proposal as validated draft plans and fails closed without partial writes on invalid input', async (t) => {
+  const routingYaml = [
+    'version: 1',
+    'routes:',
+    '  architecture-planning:',
+    '    capability: high_reasoning',
+    '    candidates: []',
+    '    require_independent_review: true',
+    '  complex-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: []',
+    '  routine-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: []',
+    '  tests-and-documentation:',
+    '    capability: coding_and_validation',
+    '    candidates: []',
+    '  independent-review:',
+    '    capability: code_review_and_security_analysis',
+    '    candidates: []',
+    '    require_different_runtime_or_model: true',
+    'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled',
+    '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data',
+    '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials',
+    '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason',
+    '',
+  ].join('\n');
+  const proposal = {
+    version: 1,
+    objective: 'Entregar a fatia revisável',
+    workspace_id: 'firmvs',
+    steps: [
+      {
+        key: 'modelar', objective: 'Modelar o escopo', dependencies: [], risk_level: 'L1',
+        acceptance_criteria: ['modelo revisado'],
+        budget: { max_estimated_cost: 0, currency: 'BRL', max_runtime_seconds: 1800 },
+        logical_profile: 'architecture-planning',
+      },
+      {
+        key: 'implementar', objective: 'Implementar sobre o modelo', dependencies: ['modelar'], risk_level: 'L2',
+        acceptance_criteria: ['comportamento verificado'],
+        budget: { max_estimated_cost: 10, currency: 'USD', max_runtime_seconds: 600 },
+        logical_profile: 'routine-engineering',
+      },
+    ],
+  };
+
+  // Forma texto: envelopes draft persistidos, dependências remapeadas, eventos
+  // de criação conferidos e DAG enxergando o grafo; nada é despachado.
+  const root = await setup(t);
+  await writeFile(join(root, 'config', 'model-routing.yaml'), routingYaml);
+  await writeFile(join(root, 'proposta.json'), JSON.stringify(proposal, null, 2) + '\n');
+
+  const applied = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json', '--apply'], applied.io), 0, applied.output().stderr);
+  assert.match(applied.output().stdout, /Materialização concluída/);
+  assert.match(applied.output().stdout, /modelar -> task_/);
+  assert.match(applied.output().stdout, /nenhum dispatch/);
+  assert.match(applied.output().stdout, /não despacha nada/);
+  const minted = [...applied.output().stdout.matchAll(/task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g)].map((match) => match[0]);
+  assert.equal(new Set(minted).size, 2);
+  const [modelarId, implementarId] = minted as [string, string];
+
+  const modelar = JSON.parse(await readFile(join(root, '.gubern', 'plans', modelarId + '.json'), 'utf8')) as Record<string, any>;
+  const implementar = JSON.parse(await readFile(join(root, '.gubern', 'plans', implementarId + '.json'), 'utf8')) as Record<string, any>;
+  assert.equal(modelar.status, 'draft');
+  assert.equal(modelar.workspace_id, 'firmvs');
+  assert.deepEqual(modelar.dependencies, []);
+  assert.equal(implementar.status, 'draft');
+  assert.deepEqual(implementar.dependencies, [modelarId]);
+  assert.equal('runtime_profile' in implementar, false);
+  assert.deepEqual((await readdir(join(root, '.gubern', 'plans'))).filter((name) => name.endsWith('.json')).sort(), [modelarId + '.json', implementarId + '.json'].sort());
+
+  const events = capture(root);
+  assert.equal(await runCli(['ledger', 'list', '--event-type', 'task.plan.created', '--limit', '20'], events.io), 0, events.output().stderr);
+  const ledger = JSON.parse(events.output().stdout) as Record<string, any>;
+  assert.equal(ledger.filtered_events, 2);
+
+  const dag = capture(root);
+  assert.equal(await runCli(['plan', 'dag', '--output', 'json'], dag.io), 0, dag.output().stderr);
+  const projection = JSON.parse(dag.output().stdout) as Record<string, any>;
+  assert.deepEqual(projection.levels, [[modelarId], [implementarId]]);
+  assert.deepEqual(projection.nodes.find((node: any) => node.task_id === implementarId).dependencies, [modelarId]);
+
+  // Proposta inválida ou workspace fora do registry com --apply: falha fechado
+  // sem envelope parcial conferível (nenhum arquivo novo em plans/).
+  const cyclic = structuredClone(proposal);
+  cyclic.steps[0]!.dependencies = ['implementar'];
+  await writeFile(join(root, 'proposta.json'), JSON.stringify(cyclic));
+  const cyclicRun = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json', '--apply'], cyclicRun.io), 1);
+  assert.match(cyclicRun.output().stderr, /ciclo detectado/);
+  assert.equal(cyclicRun.output().stdout, '');
+  assert.deepEqual((await readdir(join(root, '.gubern', 'plans'))).filter((name) => name.endsWith('.json')).sort(), [modelarId + '.json', implementarId + '.json'].sort());
+
+  const wrongWorkspace = structuredClone(proposal);
+  wrongWorkspace.workspace_id = 'dialogix';
+  await writeFile(join(root, 'proposta.json'), JSON.stringify(wrongWorkspace));
+  const workspaceRun = capture(root);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json', '--apply'], workspaceRun.io), 1);
+  assert.match(workspaceRun.output().stderr, /não consta no registry/);
+
+  // Opções inválidas: repetida, valor estranho e opção desconhecida.
+  await writeFile(join(root, 'proposta.json'), JSON.stringify(proposal));
+  for (const [args, pattern] of [
+    [['plan', 'decompose', '--file', 'proposta.json', '--apply', '--apply'], /só pode ser informada uma vez/],
+    [['plan', 'decompose', '--file', 'proposta.json', '--apply=maybe'], /aceita --apply somente/],
+    [['plan', 'decompose', '--file', 'proposta.json', '--apply', '--workspace', 'firmvs'], /plan decompose aceita somente/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli([...args], rejected.io), 1, JSON.stringify(args));
+    assert.match(rejected.output().stderr, pattern, JSON.stringify(args));
+    assert.equal(rejected.output().stdout, '');
+  }
+  assert.deepEqual((await readdir(join(root, '.gubern', 'plans'))).filter((name) => name.endsWith('.json')).sort(), [modelarId + '.json', implementarId + '.json'].sort());
+
+  // Forma JSON em raiz limpa: mapa chave→task_id, flags honestas, sem dispatch.
+  const jsonRoot = await setup(t);
+  await writeFile(join(jsonRoot, 'config', 'model-routing.yaml'), routingYaml);
+  await writeFile(join(jsonRoot, 'proposta.json'), JSON.stringify(proposal));
+  const jsonApplied = capture(jsonRoot);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json', '--apply', '--output', 'json'], jsonApplied.io), 0, jsonApplied.output().stderr);
+  const appliedJson = JSON.parse(jsonApplied.output().stdout) as Record<string, any>;
+  assert.equal(appliedJson.materialized, true);
+  assert.equal(appliedJson.envelope_persisted, true);
+  assert.equal(appliedJson.task_ids_minted, true);
+  assert.equal(appliedJson.dispatch_authorized, false);
+  assert.equal(appliedJson.atomic, false);
+  assert.deepEqual(Object.keys(appliedJson.task_ids_by_key), ['modelar', 'implementar']);
+  assert.equal(appliedJson.steps[1].dependencies[0], appliedJson.task_ids_by_key.modelar);
+  assert.equal(appliedJson.steps[1].status, 'draft');
+
+  // Sem --apply na mesma raiz limpa antes de materializar: nada muda (coberto
+  // pela suíte de leitura existente); inválido com --apply em raiz sem estado
+  // não cria .gubern.
+  const freshRoot = await setup(t);
+  await writeFile(join(freshRoot, 'config', 'model-routing.yaml'), routingYaml);
+  const freshProposal = structuredClone(proposal);
+  freshProposal.workspace_id = 'dialogix';
+  await writeFile(join(freshRoot, 'proposta.json'), JSON.stringify(freshProposal));
+  const freshRun = capture(freshRoot);
+  assert.equal(await runCli(['plan', 'decompose', '--file', 'proposta.json', '--apply'], freshRun.io), 1);
+  await assert.rejects(stat(join(freshRoot, '.gubern')));
+});
+
 test('runtime status is read-only without creating state and fails closed on invalid input', async (t) => {
   const root = await setup(t);
   const sessionId = '31111111-1111-4111-8111-111111111111';

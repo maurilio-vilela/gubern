@@ -334,6 +334,26 @@ async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<vo
   }
 }
 
+// Persists a brand-new envelope (Frente 56, GUB-004 materialization): the
+// envelope is revalidated here, the plans directory is created/validated by
+// the same gate as transitions, and an already-existing target file is never
+// overwritten. Each plan is still written atomically on its own; there is no
+// multi-plan transaction.
+export async function saveNewTaskPlan(stateDirectory: string, plan: TaskPlan): Promise<void> {
+  validateTaskEnvelope(plan, plan.task_id);
+  const directory = await getPlansDirectory(stateDirectory, true);
+  const target = join(directory, plan.task_id + '.json');
+  let exists = false;
+  try {
+    await lstat(target);
+    exists = true;
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+  if (exists) throw new Error('Plano já existe e não será sobrescrito: ' + plan.task_id + '.');
+  await savePlanAtomically(directory, plan);
+}
+
 export type TransitionReplay = 'none' | 'idempotent' | 'legacy';
 
 export interface TransitionResult {

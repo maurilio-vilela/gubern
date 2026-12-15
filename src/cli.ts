@@ -15,7 +15,7 @@ import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
-import { evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
+import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
 import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
@@ -27,7 +27,7 @@ import { evaluateAuditGaps } from './audit-gaps.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
 import { evaluateOperationalAlerts } from './operational-alerts.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
-import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
+import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, saveNewTaskPlan, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
   acquireRunnerLock,
   createRunnerRunId,
@@ -128,7 +128,8 @@ const HELP = [
   '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
   '  plan list                Print persisted task envelopes as a JSON array, optionally filtered by --status/--workspace (read-only)',
   '  plan dag                 Print a read-only topological DAG projection by level, optionally filtered by --workspace (review before dispatch)',
-  '  plan decompose --file <path> Evaluate a structured decomposition proposal inside the project (read-only; persists nothing)',
+  '  plan decompose --file <path> Evaluate a structured decomposition proposal inside the project (read-only unless --apply)',
+  '                               With --apply, persist the evaluated steps as draft plans (explicit confirmation; never dispatches)',
   '  help                    Show this help',
   '',
   'Plan options:',
@@ -152,10 +153,11 @@ const HELP = [
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
+  '  --apply                 Persist evaluated plan decomposition as draft plans (plan decompose only; explicit confirmation)',
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
   'Notes:',
-  '  Only the exact forms "plan list", "plan show <task-id>", "plan dag" and "plan decompose --file <path>" are read-only plan commands;',
+  '  Only the exact forms "plan list", "plan show <task-id>", "plan dag" and "plan decompose --file <path>" (without --apply) are read-only plan commands;',
   '  any other arguments after "plan" are treated as the objective.',
   '',
   'Example:',
@@ -195,6 +197,7 @@ const HELP = [
   '  gubern plan list [--status draft] [--workspace firmvs]',
   '  gubern plan dag [--output json] [--workspace firmvs]',
   '  gubern plan decompose --file plano-proposta.json [--output json]',
+  '  gubern plan decompose --file plano-proposta.json --apply [--output json]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -238,7 +241,12 @@ const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
+  'apply',
 ]);
+
+// Options that may be given as a bare flag (`--apply`); a value is still
+// accepted (`--apply=yes` or `--apply yes`) and validated by the command.
+const BOOLEAN_OPTIONS = new Set(['apply']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -258,9 +266,13 @@ function parseArgs(tokens: string[]): ParsedArgs {
     let value = inline;
     if (value === undefined) {
       const next = tokens[i + 1];
-      if (!next || next.startsWith('--')) throw new GubernError('A opção --' + name + ' precisa de um valor.');
-      value = next;
-      i += 1;
+      if ((!next || next.startsWith('--')) && BOOLEAN_OPTIONS.has(name!)) {
+        value = 'true';
+      } else {
+        if (!next || next.startsWith('--')) throw new GubernError('A opção --' + name + ' precisa de um valor.');
+        value = next;
+        i += 1;
+      }
     }
     const values = options.get(name!) ?? [];
     values.push(value);
@@ -3283,18 +3295,26 @@ async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {
   });
   io.stdout(JSON.stringify(plans, null, 2) + '\n');
 }
-// `plan decompose` é somente leitura quanto ao estado (GUB-004): avalia uma
-// proposta estruturada fornecida pelo operador, com chaves simbólicas e
-// dependências por chave, contra o catálogo local. Nunca persiste envelope,
-// nunca cunha Task ID, nunca transiciona e nunca despacha; ver docs/20.
+// `plan decompose` avalia uma proposta estruturada fornecida pelo operador,
+// com chaves simbólicas e dependências por chave, contra o catálogo local.
+// Sem `--apply` é somente leitura quanto ao estado: nunca persiste envelope,
+// nunca cunha Task ID, nunca transiciona e nunca despacha. Com `--apply`
+// (Frente 56), a proposta já avaliada é materializada como envelopes `draft`
+// pelo mesmo formato, persistência e evento de criação de `gubern plan` —
+// ainda sem transição, seleção de provider/modelo ou dispatch; ver docs/20.
 async function decomposePlan(args: ParsedArgs, io: CliIO): Promise<void> {
-  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'file' && key !== 'output')) {
-    throw new GubernError('plan decompose aceita somente --config, --file e --output json.');
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'file' && key !== 'output' && key !== 'apply')) {
+    throw new GubernError('plan decompose aceita somente --config, --file, --output json e --apply.');
   }
   const output = option(args, 'output');
   if (output !== undefined && output !== 'json') {
     throw new GubernError('plan decompose aceita somente --output json.');
   }
+  const applyOption = option(args, 'apply');
+  if (applyOption !== undefined && applyOption !== 'true' && applyOption !== 'yes') {
+    throw new GubernError('plan decompose aceita --apply somente como flag explícita sem valor (ou --apply=yes).');
+  }
+  const apply = applyOption !== undefined;
   const file = option(args, 'file');
   if (!file) throw new GubernError('Informe --file com a proposta estruturada dentro do projeto.');
   const project = await loadProject(io.cwd, option(args, 'config'));
@@ -3305,6 +3325,87 @@ async function decomposePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   }
   const routes = await loadModelRoutingConfig(project.projectRoot);
   const decomposition = evaluatePlanDecomposition(proposal, routes);
+  if (apply) {
+    // Frente 56: validação completa antes de qualquer escrita. A avaliação
+    // pura acima já rejeita parser/ciclo/dependências/risco/orçamento/perfil;
+    // o construtor valida e cunha todos os envelopes `draft` (remapeando as
+    // dependências por chave) antes do primeiro arquivo ser gravado. O
+    // estado existente também é lido e validado sem criar nada; só então o
+    // estado é preparado e os planos são persistidos em ordem topológica,
+    // cada um com o mesmo evento `task.plan.created` de `gubern plan`.
+    const materialization = buildPlanDecompositionDrafts(proposal, decomposition, () => 'task_' + randomUUID(), {
+      requested_by: io.env.USER ?? io.env.USERNAME ?? 'local-user',
+    });
+    await assertStateInsideProjectReadOnly(project);
+    await listTaskPlans(project.stateDirectory);
+    await ensureStateInsideProject(project);
+    const persisted: string[] = [];
+    try {
+      for (const plan of materialization.plans) {
+        await saveNewTaskPlan(project.stateDirectory, plan);
+        persisted.push(plan.task_id);
+        await recordLocalEvent(project, {
+          event_type: 'task.plan.created',
+          workspace_id: plan.workspace_id,
+          correlation_id: plan.task_id,
+          idempotency_key: 'plan:' + plan.task_id,
+          payload: {
+            risk_level: plan.risk_level,
+            acceptance_count: plan.acceptance_criteria.length,
+            budget_max: plan.budget.max_estimated_cost,
+            budget_currency: plan.budget.currency,
+            timeout_seconds: plan.budget.max_runtime_seconds,
+            dependency_count: plan.dependencies.length,
+          },
+        }, io);
+      }
+    } catch (error) {
+      throw new GubernError('Materialização interrompida após persistir ' + persisted.length + ' de '
+        + materialization.plans.length + ' plano(s) draft: ' + (error instanceof Error ? error.message : String(error))
+        + ' Não há transação ACID entre planos e ledger; inspecione o estado parcial com ledger gaps/alerts antes de prosseguir.');
+    }
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        objective: decomposition.objective,
+        workspace_id: decomposition.workspace_id,
+        overall_risk_level: decomposition.overall_risk_level,
+        total_steps: decomposition.total_steps,
+        level_count: decomposition.level_count,
+        levels: decomposition.levels,
+        materialized: true,
+        envelope_persisted: true,
+        task_ids_minted: true,
+        dispatch_authorized: false,
+        atomic: false,
+        task_ids_by_key: materialization.task_ids_by_key,
+        steps: materialization.steps,
+      }, null, 2) + '\n');
+      return;
+    }
+    const lines = [
+      'Materialização concluída (planos draft persistidos; nenhum dispatch):',
+      'Objetivo: ' + decomposition.objective.replace(/\s+/g, ' ').trim(),
+      'Workspace: ' + decomposition.workspace_id + ' | Risco geral: ' + decomposition.overall_risk_level
+        + ' | Passos: ' + decomposition.total_steps + ' em ' + decomposition.level_count
+        + (decomposition.level_count === 1 ? ' nível.' : ' níveis.'),
+    ];
+    for (let level = 0; level < decomposition.level_count; level += 1) {
+      lines.push('Nível ' + level + ':');
+      for (const step of materialization.steps.filter((item) => item.level === level)) {
+        const declared = decomposition.steps.find((item) => item.key === step.key)!;
+        lines.push('  - ' + step.key + ' -> ' + step.task_id + ' [draft · ' + step.risk_level + '] '
+          + declared.objective.replace(/\s+/g, ' ').trim());
+        lines.push('    depende de: ' + (step.dependencies.length > 0 ? step.dependencies.join(', ') : '-')
+          + ' | perfil: ' + (step.logical_profile ?? '-')
+          + ' | capability: ' + (step.capability ?? '-') + ' (' + step.capability_support + ')'
+          + ' | custo: unverified | reserva: none');
+      }
+    }
+    lines.push('Revise os planos draft e transicione para ready/queue somente pelo fluxo existente; esta materialização não despacha nada.');
+    lines.push('Sem transação ACID entre planos e ledger: uma falha de I/O no meio pode deixar estado parcial, visível em ledger gaps/alerts.');
+    io.stdout(lines.join('\n') + '\n');
+    return;
+  }
   if (output === 'json') {
     io.stdout(JSON.stringify(decomposition, null, 2) + '\n');
     return;
@@ -3435,9 +3536,10 @@ export async function runCli(
     if (command === 'runtime') { await runtimeCommand(args, io, createRuntimeAdapter); return 0; }
     if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
     if (command === 'plan') {
-      // Somente as formas exatas ["list"], ["show", <task-id>], ["dag"] e
-      // ["decompose"] são comandos de leitura de plano; qualquer outro
-      // positional continua sendo o objetivo de criação do plano.
+      // As formas exatas ["list"], ["show", <task-id>], ["dag"] e
+      // ["decompose"] são comandos de plano (leitura, salvo `decompose
+      // --apply`); qualquer outro positional continua sendo o objetivo de
+      // criação do plano.
       if (args.positionals.length === 1 && args.positionals[0] === 'list') { await listPlanEnvelopes(args, io); return 0; }
       if (args.positionals.length === 1 && args.positionals[0] === 'dag') { await showPlanDag(args, io); return 0; }
       if (args.positionals.length === 1 && args.positionals[0] === 'decompose') { await decomposePlan(args, io); return 0; }
