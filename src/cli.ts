@@ -92,7 +92,7 @@ const HELP = [
   '  review list              List configured independent reviewers, optionally filtered by --workspace (read-only)',
   '  review run <task>        Run a read-only reviewer for a specific report',
   '  review show <review-id>  Show a stored review and findings',
-  '  review history           List recent review metadata',
+  '  review history           List recent review metadata, optionally filtered by --workspace (read-only)',
   '  skill list               List approved and proposed workspace skill metadata, optionally filtered by --workspace (read-only)',
   '  skill validate           Validate the private local skill registry',
   '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
@@ -163,7 +163,7 @@ const HELP = [
   '  gubern gate checks [--workspace firmvs]',
   '  gubern report <task-id>',
   '  gubern review list [--workspace firmvs]',
-  '  gubern review history',
+  '  gubern review history [--workspace firmvs]',
   '  gubern runtime status <session-id>',
   '  gubern runtime recover <session-id> --confirm-process-stopped yes',
   '  gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes',
@@ -1283,8 +1283,8 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // `review list` é somente leitura (fatia local do GUB-010): valida as
   // opções e o workspace antes de ler, usa a assertiva somente leitura sem
   // criar estado e aplica `filterReviewerProfiles` sobre os reviewers já
-  // validados por `loadReviewerProfiles`. `run`/`show`/`history` mantêm a
-  // preparação de estado existente abaixo.
+  // validados por `loadReviewerProfiles`. `run`/`show` mantêm a preparação
+  // de estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
       throw new GubernError('review list aceita somente --config e --workspace.');
@@ -1317,12 +1317,28 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
+  // `review history` é somente leitura (fatia local do GUB-017, estendendo
+  // os filtros de histórico com --workspace): valida as opções e o workspace
+  // antes de ler, usa a assertiva somente leitura sem criar estado e não
+  // despacha nem transiciona. `run`/`show` mantêm a preparação de estado
+  // existente abaixo.
   if (operation === 'history' && args.positionals.length === 1) {
-    const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'protocol_error'], 'review history');
+    const filters = parseHistoryFilters(args, ['running', 'completed', 'failed', 'protocol_error'], 'review history', { allowWorkspace: true });
+    await assertStateInsideProjectReadOnly(project);
+    if (filters.workspace_id !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === filters.workspace_id)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
     const all = await listReviewRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
-    if (records.length === 0) { io.stdout('Nenhuma revisão registrada.\n'); return; }
+    if (records.length === 0) {
+      io.stdout(filters.workspace_id !== undefined && all.length > 0
+        ? 'Nenhuma revisão corresponde ao filtro.\n'
+        : 'Nenhuma revisão registrada.\n');
+      return;
+    }
     io.stdout('REVIEW                               TASK                              WORKSPACE       REVIEWER         STATUS       STARTED\n');
     for (const record of records) io.stdout(record.review_id.padEnd(37) + record.task_id.padEnd(34)
       + record.workspace_id.padEnd(16) + record.reviewer_id.padEnd(17) + record.status.padEnd(13) + record.started_at + '\n');
@@ -1330,6 +1346,8 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     io.stdout('Revisões em running podem ter sido interrompidas; nenhuma recuperação automática é executada.\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
   if (operation === 'show' && args.positionals.length === 2) {
     if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('review show aceita somente --config.');
     const record = await readReviewRecord(project.stateDirectory, args.positionals[1]!);

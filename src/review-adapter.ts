@@ -351,6 +351,15 @@ export async function readReviewRecord(stateDirectory: string, reviewId: string)
 }
 
 export async function listReviewRecords(stateDirectory: string): Promise<readonly ReviewRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura, p.ex. `review history`
+    // em projeto vazio): nenhuma revisão registrada, sem criar estado. Os
+    // demais chamadores preparam o estado antes e não dependem deste ENOENT.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const entries = await readPrivateJsonRecords(stateDirectory, 'reviews', REVIEW_ID_PATTERN, MAX_REVIEW_RECORD_BYTES);
   return entries.map(({ value }) => validateReviewRecord(value))
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
