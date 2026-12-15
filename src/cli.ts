@@ -19,7 +19,7 @@ import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspec
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
-import { createManagedWorktree, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
+import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
@@ -72,7 +72,7 @@ const HELP = [
   '  ledger freshness         Show source observation age against a supplied threshold',
   '  ledger verify            Verify the local hash-chained event ledger',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
-  '  worktree list            List worktrees managed by GUBERN',
+  '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
   '  task list                List persisted tasks and lifecycle states, optionally filtered by --status/--workspace (read-only)',
   '  task show <task>         Show one task and its dependencies',
@@ -153,7 +153,7 @@ const HELP = [
   '  gubern bridge metrics dialogix --workspace mundo-das-dunas',
   '  gubern ledger verify',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
-  '  gubern worktree list',
+  '  gubern worktree list [--workspace firmvs]',
   '  gubern task list [--status draft] [--workspace firmvs]',
   '  gubern task scheduler',
   '  gubern runner doctor',
@@ -2231,12 +2231,34 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
 async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
   const operation = args.positionals[0];
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
 
+  // `worktree list` é somente leitura (fatia local do GUB-006): valida as
+  // opções e o workspace antes de ler, usa a assertiva somente leitura sem
+  // criar estado e aplica `lstat` somente nos registros filtrados. Cria/
+  // remove mantêm a preparação de estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
-    const records = await listManagedWorktrees(project.stateDirectory);
+    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
+      throw new GubernError('worktree list aceita somente --config e --workspace.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para worktree list.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const allRecords = await listManagedWorktrees(project.stateDirectory);
+    const records = filterManagedWorktrees(allRecords, {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+    });
     if (records.length === 0) {
-      io.stdout('Nenhum worktree gerenciado pelo GUBERN.\n');
+      io.stdout(workspaceId !== undefined && allRecords.length > 0
+        ? 'Nenhum worktree corresponde ao filtro.\n'
+        : 'Nenhum worktree gerenciado pelo GUBERN.\n');
       return;
     }
     io.stdout('TASK ID                 WORKSPACE       BRANCH                                      STATUS\n');
@@ -2251,6 +2273,8 @@ async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     return;
   }
+
+  await ensureStateInsideProject(project);
 
   if ((operation === 'create' || operation === 'remove') && args.positionals.length === 2) {
     const taskId = args.positionals[1]!;

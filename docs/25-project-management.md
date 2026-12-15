@@ -28,6 +28,7 @@ Retenção é indefinida e não há expurgo automático (ADR-0024).
 | Fatia | Estado | Evidência |
 |---|---|---|
 | GUB-002 workspace readiness | Implementado localmente | `gubern workspace validate <id>` verifica raiz/state e, para software, Git/branch/ignore sem escrita; Git é `not-required` para business operations |
+| GUB-006 Git worktree manager | Parcial local | `gubern worktree create/list/remove` por plano com branches gerenciadas; `worktree list --workspace` filtra os metadados validados por workspace exato do registry (somente leitura, sem escrita/transição/dispatch); remoção bloqueada se dirty |
 | GUB-009 quality gate registry | Implementado localmente | `gubern gate list/check`, perfis estáticos, lock compartilhado e registros metadata-only |
 | Relatório do worktree | Implementado localmente | `gubern report/show`, caminhos, status Git, tamanhos e SHA-256 sem copiar conteúdo |
 | GUB-010 revisão independente | Adapter local implementado | `gubern review list/run/show`, processo separado, worktree read-only e findings validados |

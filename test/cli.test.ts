@@ -788,6 +788,84 @@ test('worktree create isolates a plan in its own branch and remove keeps the bra
   assert.match(ledger, /task.worktree.removed/);
 });
 
+test('worktree list filters by workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+
+  // Estado vazio filtrado é somente leitura e não cria .gubern.
+  const empty = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list', '--workspace', 'firmvs'], empty.io), 0, empty.output().stderr);
+  assert.equal(empty.output().stdout, 'Nenhum worktree gerenciado pelo GUBERN.\n');
+  await assert.rejects(stat(join(root, '.gubern')));
+  const emptyUnfiltered = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list'], emptyUnfiltered.io), 0, emptyUnfiltered.output().stderr);
+  assert.equal(emptyUnfiltered.output().stdout, 'Nenhum worktree gerenciado pelo GUBERN.\n');
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Filter worktree listing task', '--workspace', 'firmvs',
+    '--risk', 'L1', '--accept', 'Worktree listing filters by workspace',
+  ], plan.io), 0, plan.output().stderr);
+  const taskId = plan.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const create = capture(root, env);
+  assert.equal(await runCli(['worktree', 'create', taskId], create.io), 0, create.output().stderr);
+
+  // Registra também dialogix (sem worktree) para o filtro sem casamento.
+  const registryWithSecond = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithSecond);
+
+  const listOutput = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return run.output().stdout;
+  };
+  const all = await listOutput(['worktree', 'list']);
+  assert.ok(all.includes(taskId));
+  assert.ok(all.includes('present'));
+  const byWorkspace = await listOutput(['worktree', 'list', '--workspace', 'firmvs']);
+  assert.ok(byWorkspace.includes(taskId));
+  assert.ok(byWorkspace.includes('present'));
+  assert.equal(await listOutput(['worktree', 'list', '--workspace', 'dialogix']), 'Nenhum worktree corresponde ao filtro.\n');
+
+  // A filtragem não escreve estado nem ledger.
+  const metadataBefore = await readFile(join(root, '.gubern', 'worktree-metadata', 'firmvs-' + taskId + '.json'), 'utf8');
+  const ledgerBefore = await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8');
+  await listOutput(['worktree', 'list', '--workspace', 'firmvs']);
+  assert.equal(await readFile(join(root, '.gubern', 'worktree-metadata', 'firmvs-' + taskId + '.json'), 'utf8'), metadataBefore);
+  assert.equal(await readFile(join(root, '.gubern', 'events', 'ledger.ndjson'), 'utf8'), ledgerBefore);
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para worktree list/);
+  const unknownWorkspace = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list', '--workspace', 'mundo'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['worktree', 'list', '--risk', 'L1'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /worktree list aceita somente --config e --workspace/);
+});
+
 test('report inventories managed worktree changes with hashes without persisting source contents', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');

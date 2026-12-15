@@ -326,7 +326,16 @@ export async function inspectWorkspaceRepository(
 }
 
 export async function listManagedWorktrees(stateDirectory: string): Promise<readonly ManagedWorktree[]> {
-  const stateRoot = await realpath(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura em projeto vazio):
+    // nenhum worktree gerenciado, sem criar estado. Os demais chamadores
+    // preparam o estado antes e não dependem deste ENOENT.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const directory = join(stateRoot, 'worktree-metadata');
   let entries: string[];
   try {
@@ -351,6 +360,26 @@ export async function listManagedWorktrees(stateDirectory: string): Promise<read
     records.push(metadata);
   }
   return records;
+}
+
+export interface ManagedWorktreeListFilter {
+  readonly workspace_id?: string;
+}
+
+// Filtro somente leitura de `worktree list --workspace` (fatia local do
+// GUB-006): projeção pura sobre os registros já validados por
+// `listManagedWorktrees`; não escreve estado, não transiciona nem despacha,
+// preserva a ordem dos registros e falha fechada em workspace fora do
+// contrato. Um registro inválido continua bloqueando a leitura antes do
+// filtro, pois a validação ocorre em `listManagedWorktrees`.
+export function filterManagedWorktrees(
+  records: readonly ManagedWorktree[],
+  filter: ManagedWorktreeListFilter = {},
+): readonly ManagedWorktree[] {
+  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+    throw new Error('Filtro de workspace inválido para worktree list.');
+  }
+  return records.filter((record) => filter.workspace_id === undefined || record.workspace_id === filter.workspace_id);
 }
 
 async function acquireWorktreeRemovalLock(
