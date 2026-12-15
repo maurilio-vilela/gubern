@@ -508,3 +508,21 @@ export async function getSchedulerQueue(stateDirectory: string): Promise<readonl
     };
   });
 }
+
+export interface SchedulerQueueFilter {
+  readonly workspace_id?: string;
+}
+
+// Filtro somente leitura de `task scheduler` (quarta fatia local do GUB-004):
+// não escreve estado, não transiciona nem despacha; preserva a ordem já
+// validada de `getSchedulerQueue` (created_at/Task ID via `listTaskPlans`) e
+// falha fechada em workspace fora do contrato do envelope.
+export function filterSchedulerQueue(
+  queue: readonly ScheduledTask[],
+  filter: SchedulerQueueFilter = {},
+): readonly ScheduledTask[] {
+  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+    throw new Error('Filtro de workspace inválido para task scheduler.');
+  }
+  return queue.filter((item) => filter.workspace_id === undefined || item.workspace_id === filter.workspace_id);
+}

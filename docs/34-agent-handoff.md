@@ -2296,9 +2296,94 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   workspaces excluídos da projeção; nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 37 (filtro somente leitura em `task scheduler --workspace` — quarta fatia local do GUB-004)
+
+- Branch: `feat/gub-004-task-scheduler-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-scheduler-filter`, a partir de
+  `origin/main` `85e8f61` (merge da PR #60, Frente 36).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 36: quarta fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova. Coordenação com a Trilha B: `claim-human.md` em
+  `idle` e nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início da
+  frente; claim da Trilha A registrado em `.Codex/coord/claim-sprint.md`.
+- Entrega: `filterSchedulerQueue` em `src/task-scheduler.ts` (projeção
+  pura sobre a fila já validada por `getSchedulerQueue`/`listTaskPlans`:
+  filtro exato por `workspace_id`, ordem preservada, falha fechada em
+  workspace fora do contrato) e `gubern task scheduler [--workspace
+  <id>]` em `src/cli.ts` (ramo `scheduler` de `manageTasks` somente
+  leitura, movido para antes de `ensureStateInsideProject`: aceita
+  somente `--config` e `--workspace`, cada um no máximo uma vez;
+  workspace validado sintaticamente (`^[a-z0-9][a-z0-9-]{0,62}$`) e
+  contra o registry configurado, mesmo precedente de
+  `plan dag`/`task list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em
+  projeto vazio — as demais operações de `task` mantêm a preparação de
+  estado existente; `getSchedulerQueue` valida o grafo completo via
+  `listTaskPlans` **antes** do filtro, e como as dependências são
+  intra-workspace por essa validação, a fila filtrada permanece
+  fechada; mensagens distintas para fila vazia (`Fila vazia. Nenhuma
+  tarefa está no estado queued.`, preservada) e filtro sem casamento
+  (`Nenhuma tarefa na fila corresponde ao filtro.`), com a segunda
+  linha do scheduler preservada nos dois casos; tabela e contadores
+  sobre a fila filtrada; nenhum envelope escrito ou transicionado).
+  Testes novos em `test/task-envelope.test.ts` (projeção pura:
+  nenhum/workspace/sem casamento/vazio, inválidos fail-closed, entrada
+  inalterada) e em `test/cli.test.ts` (integração: vazio filtrado e sem
+  filtro read-only sem criar `.gubern`, sem filtro, por workspace com
+  elegíveis/bloqueadas e `blocked_by` preservados, sem casamento,
+  persistidos inalterados, workspace inválido/fora do registry, opção
+  repetida e desconhecida falham fechados, e ciclo no workspace **fora**
+  do filtro continua bloqueando a leitura filtrada — decisão fixada em
+  teste). Ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25`
+  (GUB-004), `README.md` e ajuda da CLI. Nenhum contrato em
+  `contracts/`, perfil, semântica da fila/elegibilidade, scheduler de
+  fila ou autoridade foi alterado; `task list`/`show` e as transições
+  permanecem como estavam.
+- Validação: baseline sobre `85e8f61` com `npm run check` verde (210
+  testes: 208 pass, 2 skips de probe registrados); pós-implementação
+  com `npm run check` verde (212 testes: execuções com 209 pass + 3
+  skips e 211 pass + 1 skip de probe registrados, 0 fail), typecheck e
+  build incluídos; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O
+  `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `manageTasks`, `src/task-scheduler.ts`
+  `getSchedulerQueue`/`filterTaskPlans`, `test/cli.test.ts`,
+  `test/task-envelope.test.ts`, `docs/20`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não altera a validação do grafo (um grafo inválido continua
+  bloqueando a leitura antes do filtro, inclusive fora do workspace
+  filtrado) nem autoriza dispatch ou transição, e `task scheduler`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se
+  a `plan list`/`task list`/`plan dag` (as demais operações de `task`
+  preservam a preparação existente). **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados):** fase 2 P1–P10 (só após
+  aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o
+  filtro lê somente o próprio estado local já legível por
+  `task scheduler` sem filtro, com workspace exigido no registry
+  configurado e tarefas de outros workspaces excluídas da fila
+  projetada; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–36 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–37 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -2343,19 +2428,24 @@ filtro somente leitura em `review history --workspace <id>` reusando os mesmos
 filtros de histórico como fatia local de GUB-017, e a Frente 36,
 filtro somente leitura em `plan dag --workspace <id>` reusando
 `filterTaskPlans` sobre os planos já validados pela lista completa como
+fatia local de GUB-004, e a Frente 37,
+filtro somente leitura em `task scheduler --workspace <id>` reusando a
+fila já validada por `getSchedulerQueue`/`listTaskPlans` como quarta
 fatia local de GUB-004; a seguinte
-deve ser outra fatia local independente — p.ex. filtro somente leitura
-em `task scheduler --workspace <id>` (workspace exato validado
-sintaticamente e no registry configurado sobre a fila já validada por
-`getSchedulerQueue`/`listTaskPlans`, sem escrita, transição, dispatch nem
-criação de estado em projeto vazio — verificar antes a semântica de
-validação do grafo: garantir que um grafo inválido continue falhando
-fechado mesmo quando o plano inválido está fora do workspace filtrado,
-fixando essa decisão em teste; no mesmo
-padrão fail-closed das Frentes 24–36; **não** usar `connector list` como
-fatia segura, pois GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) —
-após ler somente os arquivos-alvo dessa fatia), preservando todos os
-gates acima como pendentes no handoff.
+deve ser outra fatia local independente — p.ex. `gubern runner profiles`
+somente leitura sem criar estado (ramo `profiles` de `runnerCommand`
+antes de `ensureStateInsideProject`, com
+`assertStateInsideProjectReadOnly` e `loadRunnerProfiles` retornando
+`[]` somente quando o diretório de estado ainda não existe (`ENOENT` do
+`realpath`), sem criar estado — `doctor`/`run`/`runs` mantêm a
+preparação/filtros existentes; verificar antes a semântica: um estado
+existente sem `runner-profiles.yaml` continua falhando fechado com o
+erro de registry não encontrado, fixando essa decisão em teste; perfis
+runner não têm `workspace_id`, portanto não há filtro `--workspace`
+nesta fatia; no mesmo padrão fail-closed das Frentes 24–37; **não**
+usar `connector list` como fatia segura, pois GUB-012 permanece
+PENDENTE DE APROVAÇÃO HUMANA) — após ler somente os arquivos-alvo dessa
+fatia), preservando todos os gates acima como pendentes no handoff.
 
 - **Objetivo (fase 2, gated):** executar a matriz P1–P10 de
   `docs/42` §9 somente dentro do contêiner persistente nomeado

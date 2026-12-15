@@ -92,6 +92,14 @@ scheduler calcula:
 A saída identifica as dependências bloqueadoras. Não há dispatch automático, reserva de
 worker, concorrência, lease, retry nem wave execution nesta versão.
 
+`gubern task scheduler --workspace <id>` (somente leitura; aceita apenas `--config` e
+`--workspace <id>` uma vez, validado no registry configurado) projeta somente a fila do
+workspace exato sobre a fila já derivada por `getSchedulerQueue`/`listTaskPlans` — a mesma
+validação completa do grafo: um grafo inválido fora do workspace filtrado continua falhando
+fechado, e um filtro sem casamento na fila é distinto da fila vazia. Não escreve, não
+transiciona, não despacha e não cria `.gubern` em projeto vazio; as demais operações de
+`task` preservam a preparação de estado existente.
+
 A ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md)
 definem o desenho e a Definition of Ready de uma futura recuperação local de Runtime Sessions.
 Esse desenho não altera o lifecycle implementado: a tarefa permanece `queued`, `interrupted` é um
@@ -128,7 +136,7 @@ gubern task show <task-id>
 gubern task ready <task-id>
 gubern task queue <task-id>
 gubern task cancel <task-id>
-gubern task scheduler
+gubern task scheduler [--workspace <id>]
 ```
 
 ## Critérios de aceite cobertos
@@ -146,6 +154,9 @@ gubern task scheduler
   mesma validação fail-closed e leitura somente leitura sem criar estado; um grafo
   inválido continua bloqueando a leitura antes do filtro e nenhum envelope é
   transicionado.
+- `task scheduler --workspace` filtra somente leitura por workspace exato do registry
+  sobre a fila já validada pela lista completa; um grafo inválido fora do filtro continua
+  falhando fechado antes da projeção e nenhum envelope é escrito ou transicionado.
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.

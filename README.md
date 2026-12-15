@@ -66,7 +66,7 @@ gubern worktree remove <task-id>
 gubern task list [--status <status>] [--workspace <id>]
 gubern task ready <task-id>
 gubern task queue <task-id>
-gubern task scheduler
+gubern task scheduler [--workspace <id>]
 gubern runner doctor
 gubern runner profiles
 gubern runner runs [--workspace firmvs]

@@ -2689,6 +2689,115 @@ test('plan dag filters by workspace read-only and fails closed on invalid graphs
   assert.match(cyclic.output().stderr, /Ciclo detectado/);
 });
 
+test('task scheduler filters by workspace read-only and fails closed on invalid graphs outside the filter', async (t) => {
+  const root = await setup(t);
+  await mkdir(join(root, 'dialogix'));
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix'), USER: 'test-user' };
+  // Estado vazio filtrado e sem filtro são somente leitura e não criam .gubern.
+  for (const args of [['task', 'scheduler'], ['task', 'scheduler', '--workspace', 'firmvs']]) {
+    const empty = capture(root, env);
+    assert.equal(await runCli(args, empty.io), 0, empty.output().stderr);
+    assert.equal(empty.output().stdout, 'Fila vazia. Nenhuma tarefa está no estado queued.\nO scheduler local não inicia agentes nem executa comandos.\n');
+    await assert.rejects(stat(join(root, '.gubern')));
+  }
+
+  // Registra dialogix/mundo no registry (o setup padrão só traz firmvs) para
+  // o filtro por workspace, o sem casamento e o workspace não configurado.
+  const registryWithOthers = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'mundo', display_name: 'Mundo', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_MUNDO',
+        default_branch: 'main', context_sources: [], policy: 'mundo-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithOthers);
+
+  const create = async (objective: string, workspace: string, dependsOn?: string): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli([
+      'plan', objective, '--workspace', workspace, '--risk', 'L1', '--accept', 'Scheduler filter',
+      ...(dependsOn ? ['--depends-on', dependsOn] : []),
+    ], run.io), 0, run.output().stderr);
+    const id = run.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+    assert.ok(id);
+    return id;
+  };
+  const queueTask = async (taskId: string): Promise<void> => {
+    const ready = capture(root, env);
+    assert.equal(await runCli(['task', 'ready', taskId], ready.io), 0, ready.output().stderr);
+    const queued = capture(root, env);
+    assert.equal(await runCli(['task', 'queue', taskId], queued.io), 0, queued.output().stderr);
+  };
+  const firmvsA = await create('Firmvs scheduler root', 'firmvs');
+  const firmvsB = await create('Firmvs scheduler child', 'firmvs', firmvsA);
+  const dialogixC = await create('Dialogix scheduler root', 'dialogix');
+  const dialogixD = await create('Dialogix scheduler child', 'dialogix', dialogixC);
+  for (const taskId of [firmvsA, firmvsB, dialogixC, dialogixD]) await queueTask(taskId);
+
+  const unfiltered = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler'], unfiltered.io), 0, unfiltered.output().stderr);
+  assert.equal(unfiltered.output().stderr, '');
+  for (const taskId of [firmvsA, firmvsB, dialogixC, dialogixD]) {
+    assert.ok(unfiltered.output().stdout.includes(taskId), 'unfiltered includes ' + taskId);
+  }
+  assert.match(unfiltered.output().stdout, /Fila local: 4 tarefa\(s\), 2 elegível\(is\), 2 bloqueada\(s\)\./);
+  assert.match(unfiltered.output().stdout, /nenhum worker foi iniciado/);
+
+  const firmvsOnly = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler', '--workspace', 'firmvs'], firmvsOnly.io), 0, firmvsOnly.output().stderr);
+  const firmvsOut = firmvsOnly.output().stdout;
+  assert.ok(firmvsOut.includes(firmvsA));
+  assert.ok(firmvsOut.includes(firmvsB));
+  assert.ok(!firmvsOut.includes(dialogixC));
+  assert.ok(!firmvsOut.includes(dialogixD));
+  assert.match(firmvsOut, /Fila local: 2 tarefa\(s\), 1 elegível\(is\), 1 bloqueada\(s\)\./);
+  assert.ok(firmvsOut.includes(firmvsA), 'blocked child names its blocker');
+
+  const noMatch = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler', '--workspace', 'mundo'], noMatch.io), 0, noMatch.output().stderr);
+  assert.equal(noMatch.output().stdout, 'Nenhuma tarefa na fila corresponde ao filtro.\nO scheduler local não inicia agentes nem executa comandos.\n');
+
+  // A filtragem não escreve nem transiciona os envelopes persistidos.
+  const persistedFirmvsB = JSON.parse(await readFile(join(root, '.gubern', 'plans', firmvsB + '.json'), 'utf8'));
+  assert.equal(persistedFirmvsB.status, 'queued');
+  assert.deepEqual(persistedFirmvsB.dependencies, [firmvsA]);
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para task scheduler/);
+  const unknownWorkspace = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler', '--workspace', 'unconfigured'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler', '--workspace', 'firmvs', '--status', 'queued'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /task scheduler aceita somente --config e --workspace/);
+
+  // A fila é derivada da lista completa validada: um ciclo fora do workspace
+  // filtrado continua bloqueando a leitura filtrada.
+  const dialogixCPath = join(root, '.gubern', 'plans', dialogixC + '.json');
+  const dialogixCPlan = JSON.parse(await readFile(dialogixCPath, 'utf8')) as { dependencies: string[] };
+  dialogixCPlan.dependencies = [dialogixD];
+  await writeFile(dialogixCPath, JSON.stringify(dialogixCPlan, null, 2) + '\n', { mode: 0o600 });
+  const cyclic = capture(root, env);
+  assert.equal(await runCli(['task', 'scheduler', '--workspace', 'firmvs'], cyclic.io), 1);
+  assert.match(cyclic.output().stderr, /Ciclo detectado/);
+});
+
 test('plan reads fail closed on corrupted envelopes and recover after manual correction', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
