@@ -21,7 +21,10 @@ entrada após falha abrupta em filesystems que honram sincronização de diretó
 
 Execute `gubern runner doctor`. A verificação faz um pequeno teste do sandbox com
 `/usr/bin/true`; ela não executa comandos do projeto. Se ferramentas ou user namespaces
-estiverem indisponíveis, a execução falha fechada.
+estiverem indisponíveis, a execução falha fechada. `gubern runner doctor` é somente
+leitura: o probe não depende do estado local, portanto não cria o diretório de estado
+em projeto vazio nem escreve registro ou ledger — aceita somente `--config` e falha
+fechado em qualquer outra opção; `run` mantém a preparação de estado existente.
 
 ## Perfis locais
 

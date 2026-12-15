@@ -533,6 +533,48 @@ test('runner profiles is read-only without creating state and fails closed on in
   assert.deepEqual(await readdir(state), ['runner-profiles.yaml']);
 });
 
+test('runner doctor is read-only without creating state and fails closed on invalid options', async (t) => {
+  const root = await setup(t);
+  // O desfecho do probe depende do host e da carga paralela (flake registrado
+  // dos testes E12/S12/B11): disponível ⇒ sucesso com a mensagem do sandbox;
+  // indisponível ⇒ falha fechada com o detalhe, sem alegação além da evidência.
+  // Nos dois casos, nenhum estado é criado nem escrito — esse é o núcleo desta
+  // fatia, verificado independentemente do desfecho ambiental do probe.
+  const assertDoctorOutcome = (code: number, output: { stdout: string; stderr: string }) => {
+    if (code === 0) {
+      assert.match(output.stdout, /Sandbox Linux disponível:/);
+      assert.match(output.stdout, /Rede isolada, sistema base somente leitura/);
+    } else {
+      assert.equal(code, 1);
+      assert.match(output.stderr, /sandbox|Bubblewrap|prlimit|namespace/i);
+    }
+  };
+
+  // Sem estado, `runner doctor` não cria .gubern somente para diagnosticar.
+  const diagnosed = capture(root);
+  assertDoctorOutcome(await runCli(['runner', 'doctor'], diagnosed.io), diagnosed.output());
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha e --config repetido falham fechados, sem criar estado.
+  const badOption = capture(root);
+  assert.equal(await runCli(['runner', 'doctor', '--workspace', 'firmvs'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /runner doctor aceita somente --config/);
+  const repeated = capture(root);
+  assert.equal(await runCli(['runner', 'doctor', '--config', 'a.yaml', '--config', 'b.yaml'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente: nenhum arquivo escrito ou criado pelo diagnóstico.
+  const state = join(root, '.gubern');
+  await mkdir(state, { recursive: true, mode: 0o700 });
+  const profilesPath = join(state, 'runner-profiles.yaml');
+  await writeFile(profilesPath, 'version: 1\nprofiles: []\n', { mode: 0o600 });
+  const withState = capture(root);
+  assertDoctorOutcome(await runCli(['runner', 'doctor'], withState.io), withState.output());
+  assert.equal(await readFile(profilesPath, 'utf8'), 'version: 1\nprofiles: []\n');
+  assert.deepEqual(await readdir(state), ['runner-profiles.yaml']);
+});
+
 test('gate checks filters by workspace read-only and fails closed on invalid filters', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };
