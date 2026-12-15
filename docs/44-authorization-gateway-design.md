@@ -1,9 +1,9 @@
 # 44 — Gateway de autorização (desenho GUB-013)
 
-- **Estado:** Desenho (design). Não implementa nada, não cria grants, não lê segredos, não altera autoridade vigente.
+- **Estado:** Fatia 1 implementada: motor local de decisão e contrato, sem CLI, vault, OAuth/rede ou emissão de grants. `GUB-013` permanece parcial até a integração CLI/vault.
 - **Data:** 2026-12-15
 - **Owners:** GUBERN Core
-- **ADR:** [ADR-0035](adr/ADR-0035-authorization-gateway.md) (accepted somente como critérios de desenho)
+- **ADR:** [ADR-0035](adr/ADR-0035-authorization-gateway.md) (accepted; critérios de desenho e registro da Fatia 1)
 - **Referências normativas:** [04 — Segurança, autonomia e governança](04-security-autonomy.md), [08 — Modelo de autoridade e acesso MCP](08-authority-and-mcp-access.md), [11 — Backlog](11-initial-backlog.md) (linha GUB-013), [25 — Gestão local](25-project-management.md)
 
 > Conflito de numeração evitado: o handoff mencionava `docs/44` apenas como possibilidade
@@ -13,35 +13,38 @@
 
 ## 1. Objetivo e resultado observável
 
-Fechar o desenho e a Definition of Ready da menor fatia do gateway de autorização local
-(GUB-013): um ponto único de decisão de autorização, fail-closed, que separa os três
-domínios não intercambiáveis (Tenant/empresa, Master do produto, GUBERN Owner) e exige
-confirmação humana vinculada à ação para operações sensíveis — sem implementar OAuth,
-MCP, vault, grants reais, provider worker (GUB-008), reconnect/resume (GUB-016) ou
-qualquer efeito externo.
+Entregar a menor fatia executável do gateway de autorização local (GUB-013): um ponto
+único de decisão, fail-closed, que separa os três domínios não intercambiáveis
+(Tenant/empresa, Master do produto, GUBERN Owner) e exige confirmação humana vinculada
+à ação para operações sensíveis — sem implementar OAuth, MCP, vault, grants reais,
+provider worker (GUB-008), reconnect/resume (GUB-016) ou qualquer efeito externo.
 
-Resultado observável desta frente: `docs/44` + ADR-0035 revistos, ponteiros atualizados
-e gates verdes. Nenhum comando novo, nenhuma flag nova, nenhum grant criado.
+Resultado observável da Fatia 1: `contracts/authorization-gateway.schema.json`,
+`src/authorization-gateway.ts` e `test/authorization-gateway.test.ts`; a matriz X1–X12,
+os caminhos positivos controlados e os invariantes L3/L4 são exercitados deterministicamente.
+Nenhum comando novo, nenhuma flag nova, nenhum grant criado e nenhuma ação autorizada é executada.
 
 ## 2. Fronteiras
 
-### Dentro desta frente (só documentos)
+### Entregue na Fatia 1
 
-- Formalizar o contrato de decisão do gateway a partir de `docs/08` §§ domínios,
-  conexões MCP, Master pelo GUBERN, ações de alto risco e controles obrigatórios.
-- Fixar o formato da confirmação humana vinculada (hash do payload normalizado,
-  recurso-alvo, identidade que aprovou, validade, contexto e chave de idempotência).
-- Fixar a matriz mínima de negação cruzada (seção 5) como critério de aceite da
-  futura implementação — sem executar nenhum teste de integração real aqui.
-- Fixar a Definition of Ready da fatia de implementação futura (seção 6).
+- Contrato JSON da entrada de decisão, com política, grants declarativos, requisição e
+  confirmação humana; definições de decisão e auditoria no mesmo schema.
+- Motor local síncrono e sem I/O que valida todos os bindings, reduz os scopes do
+  fornecedor pela política interna e devolve somente uma decisão, nunca um efeito.
+- Cache positivo limitado, invalidação explícita por revogação/expiração e trilha de
+  auditoria append-only em memória, imutável para consumidores e sem payload/segredos.
+- Testes locais da matriz X1–X12, leitura/escrita mínimas, cache, L3/L4, ferramentas
+  genéricas proibidas, auto-elevação e ausência de segredos na auditoria.
 
-### Fora (exige frente própria com aprovação explícita L4)
+### Fora da Fatia 1 (exige frente própria e aprovação aplicável)
 
-- Qualquer código em `src/`, `contracts/` ou `config/`; qualquer flag de CLI.
-- OAuth/MCP/API reais, vault/cofre, emissão ou armazenamento de grants/tokens.
-- Provider worker (GUB-008), reconnect/resume (GUB-016), promoção do `v2`,
-  Portão P8, reconnect, daemon, rede/egress, billing.
-- Execução da fase 2 (P1–P10) — continua PENDENTE DE APROVAÇÃO HUMANA.
+- Qualquer comando/flag ou alteração de `src/cli.ts` e `test/cli.test.ts`.
+- OAuth/MCP/API reais, vault/cofre, emissão, resolução ou armazenamento de grants/tokens.
+- Persistência da auditoria, prova criptográfica da identidade aprovadora e integração
+  de execução no destino; a trilha e a aprovação desta fatia são somente locais/em memória.
+- Provider worker (GUB-008), reconnect/resume (GUB-016), promoção do `v2`, Portão P8,
+  daemon, rede/egress, billing e execução da fase 2 (P1–P10).
 
 ## 3. Modelo de domínios (de `docs/08`, sem mudança de sentido)
 
@@ -83,7 +86,7 @@ de autorização.
    mudança de RBAC/secrets (L4) exigem aprovação explícita reforçada. O agente não
    pode elevar seu próprio nível nem alterar a política que o governa.
 
-## 5. Matriz mínima de negação cruzada (aceite da futura implementação)
+## 5. Matriz mínima de negação cruzada (aceite executado na Fatia 1)
 
 Cada linha deve passar como negação determinística (fail-closed), sem efeito colateral:
 
@@ -102,10 +105,10 @@ Cada linha deve passar como negação determinística (fail-closed), sem efeito 
 | X11 | Aprovação humana com payload alterado após aprovação | aprovação invalidada, negação |
 | X12 | Ausência/erro de política | negação (fail-closed) |
 
-A futura implementação deve cobrir X1–X12 com testes determinísticos; revisão por LLM,
-quando houver, é adicional — nunca substitui os testes, como exige `docs/04`.
+A Fatia 1 cobre X1–X12 com testes determinísticos em `test/authorization-gateway.test.ts`;
+revisão por LLM, quando houver, é adicional — nunca substitui os testes, como exige `docs/04`.
 
-## 6. Definition of Ready da implementação futura
+## 6. Definition of Ready registrada para a implementação
 
 1. Objetivo, workspaces/departamentos e owners por domínio fixados.
 2. Dados, sistemas e caminhos permitidos/proibidos explícitos por domínio.
@@ -120,21 +123,75 @@ quando houver, é adicional — nunca substitui os testes, como exige `docs/04`.
 
 ## 7. Riscos e não-alegações
 
-- Este desenho não autoriza implementação, provider, auth/egress, credenciais,
-  grants, vault, promoção do v2, Portão P8, reconnect/resume, daemon ou fase 2.
-- GUB-013 permanece parcial até a implementação da seção 6 ser entregue e auditada;
+- A Fatia 1 não autoriza provider, auth/egress, credenciais, grants reais, vault,
+  promoção do v2, Portão P8, reconnect/resume, daemon ou fase 2.
+- `GUB-013` permanece parcial até integração CLI/vault e validação no fluxo real;
   exatamente-uma-tentativa, retry automático e supervisor continuam valendo somente
   sobre o fake contratual (fronteira honesta das Frentes 4–23).
-- Nenhum worker real foi qualificado por este desenho; `docs/42`/`docs/43` seguem
+- O motor não afirma autenticar uma pessoa aprovadora nem validar um token no sistema
+  de destino: valida o contrato declarativo local e seus hashes. Essas provas pertencem
+  às integrações futuras. `secret_ref` é opaco e nunca resolvido nesta fatia.
+- Nenhum worker real foi qualificado por esta entrega; `docs/42`/`docs/43` seguem
   vigentes com a qualificação restrita ao arranjo do contêiner persistente.
 
 ## 8. Ponteiros e sequência
 
 - Normativos: `docs/04` (níveis L0–L4, controles, invioláveis), `docs/08`
   (domínios, MCP, Master, alto risco, CEO/Office, grants, Mundo das Dunas).
-- Decisão: ADR-0035. Backlog: `docs/11` linha GUB-013 (status inalterado por esta
-  frente — atualização de ponteiros no rebase final). Estado: `docs/25`, `README.md`,
-  `docs/34` (registro no rebase final, arquivos quentes da Trilha A).
-- Sequência: somente com evidência futura da implementação X1–X12, as frentes
-  dependentes (vault de grants reais, GUB-008 classe B, GUB-016) ganham definição
-  própria — cada uma com aprovação L4 exata.
+- Decisão: ADR-0035. Backlog: `docs/11` linha GUB-013. Estado: `docs/25` e `docs/34`
+  (registro no rebase final, arquivos quentes da Trilha A).
+- Sequência: com a matriz X1–X12 verde no motor local, as frentes dependentes
+  (integração CLI/vault de grants reais, GUB-008 classe B e GUB-016) ganham definição
+  própria — cada uma com aprovação L4 exata quando aplicável.
+
+## 9. Contrato implementado na Fatia 1
+
+### Entrada e decisão
+
+`AuthorizationGateway.authorize(input)` é o único ponto de decisão. A entrada versão 1
+contém `policy`, `grants`, `request` e, para L3/L4, `approval`. Ausência, campo
+desconhecido, política inválida/ambígua, grant inválido ou erro de validação produz
+negação e evento de auditoria. A decisão contém `allowed`, `reason`, `payload_hash`,
+`effective_scopes`, `cache_hit` e `audit_sequence`; não contém payload, token ou segredo.
+
+O grant e a política devem coincidir com a requisição em domínio (`tenant`,
+`product_master`, `gubern_owner`), produto, tenant, agente, patrocinador, workspace e
+departamento. O destino valida `connection_id`, `issuer`, `audience` e `resource`; roles
+como `ADMIN`/`CEO` são apenas contexto e não substituem grant. `origin: context-bridge`
+não altera nenhuma regra. Cada regra liga conexão, ferramenta, finalidade, operação,
+risco e scopes. O scope pedido precisa estar tanto em `provider_scopes` quanto na regra,
+o que reduz um grant amplo a leitura ou escrita específica. Regras com a mesma identidade
+e scopes divergentes são ambíguas e invalidam a política.
+
+### L3/L4 e aprovação vinculada
+
+`createHumanApproval(...)` gera a estrutura declarativa esperada; `authorizationPayloadHash(...)`
+usa JSON canônico (chaves de objeto ordenadas, arrays preservados, UTF-8, sem espaços)
+e SHA-256. O `action_hash` liga o hash da requisição completa, o hash do payload, o hash
+da política e do grant, o recurso, a identidade aprovadora, os instantes de aprovação e
+expiração, o contexto e a idempotency key. Alterar qualquer um desses elementos invalida
+a confirmação. L3 exige `human_approval`; L4 exige `explicit_human_approval`; autoaprovação,
+aprovação futura/expirada ou modo/risco trocado nega.
+
+Ações publicadas com nomes de envio/publicação/CRM/contratação paga têm piso L3; deploy,
+exclusão/destruição, dinheiro/planos/cobrança e RBAC/papéis/grants/credenciais/segredos têm
+piso L4 quando operação de escrita. Requisição ou política que tente rebaixar esses pisos
+é negada. Ferramentas genéricas com SQL, shell/comando remoto ou proxy administrativo são
+sempre negadas. Escrita de política/RBAC e auto-elevação do próprio agente são negadas mesmo
+com aprovação; `agent_cannot_modify_own_policy: true` é obrigatório.
+
+### Cache, revogação e auditoria
+
+Somente allows são cacheados, com chave SHA-256 da requisição, política, grant e aprovação
+normalizados. O cache tem no máximo 1024 entradas e expira no menor instante entre grant
+e aprovação. `revokeGrant(grant_id)` remove imediatamente todas as entradas daquele grant;
+a verificação de expiração também remove entradas antes de qualquer reutilização. Ausência
+do grant, revogação no próprio contrato ou mudança de política impede cache hit.
+
+Cada decisão acrescenta um evento sequencial e congelado à trilha em memória, com agente,
+patrocinador, conexão, grant, política, workspace, departamento, recurso, ação, hash do
+payload, resultado, razão, origem e cache hit. `auditLog` devolve uma nova lista congelada;
+não há operação de edição/remoção. Payload e `secret_ref` não entram na trilha. Campos de
+segredo em claro (inclusive camelCase), valores Bearer, chaves privadas e credenciais em
+URL são recusados; somente referências `secret_ref` opacas são aceitas. Persistência durable
+da trilha não pertence a esta fatia.
