@@ -39,13 +39,19 @@ já retorna vazio desde a leitura somente leitura de `ledger verify`;
 como inteiro entre 1 e 31536000 e o workspace sintaticamente e contra o
 registry configurado antes de ler, usa a mesma assertiva somente leitura do
 `state_dir` e, em projeto sem estado criado, retorna `sources` vazio com o
-limiar ecoado sem criar `.gubern` nem escrever o ledger; `list` mantém a
-preparação de estado existente. `ledger list`
-aceita somente `--config`, `--limit`, `--workspace` e `--event-type` (cada um no
-máximo uma vez): o filtro é exato por workspace e/ou tipo de evento sobre os
-registros já verificados, preserva a ordem do ledger e aplica `--limit` depois do
-filtro (os mais recentes que casam); workspace fora do registry configurado ou
-tipo fora do formato `domínio.acao` gravável falha fechado, sem escrever eventos.
+limiar ecoado sem criar `.gubern` nem escrever o ledger; `ledger list`
+é somente leitura: aceita somente `--config`, `--limit`, `--workspace` e
+`--event-type` (cada um no máximo uma vez), valida o limite como inteiro entre
+1 e 200, o workspace sintaticamente e contra o registry configurado e o
+`--event-type` no formato `domínio.acao` gravável, todos antes de qualquer
+leitura, usa a mesma assertiva somente leitura do `state_dir` e, em projeto
+sem estado criado, retorna a saída de ledger vazio inalterada
+(`total_events: 0`, `filtered_events: 0`, `returned: 0`, `records: []`) sem
+criar `.gubern` nem escrever o ledger. O filtro é exato por workspace e/ou
+tipo de evento sobre os registros já verificados, preserva a ordem do ledger
+e aplica `--limit` depois do filtro (os mais recentes que casam); workspace
+fora do registry configurado ou tipo fora do formato `domínio.acao` gravável
+falha fechado, sem escrever eventos.
 A saída permanece `{total_events, filtered_events, returned, records}` — total do
 ledger, total após o filtro e registros retornados.
 

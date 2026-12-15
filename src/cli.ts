@@ -709,10 +709,9 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
 
-  // `ledger verify`/`summary`/`freshness` são somente leitura (fatias locais
-  // do GUB-017): validam as opções antes de ler, usam a assertiva somente
-  // leitura sem criar estado e não escrevem evento nem ledger. `list` mantém
-  // a preparação de estado existente abaixo.
+  // `ledger verify`/`summary`/`freshness`/`list` são somente leitura (fatias
+  // locais do GUB-017): validam as opções antes de ler, usam a assertiva
+  // somente leitura sem criar estado e não escrevem evento nem ledger.
   if (operation === 'verify' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => key !== 'config')) {
       throw new GubernError('ledger verify aceita somente --config.');
@@ -767,7 +766,6 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
   if (operation === 'list' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => !['config', 'limit', 'workspace', 'event-type'].includes(key))) {
       throw new GubernError('ledger list aceita somente --config, --limit, --workspace e --event-type.');
@@ -784,6 +782,7 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     if (eventType !== undefined && !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(eventType)) {
       throw new GubernError('--event-type inválido para ledger list: informe um tipo exato no formato domínio.acao.');
     }
+    await assertStateInsideProjectReadOnly(project);
     if (workspaceId !== undefined) {
       const workspaces = await loadWorkspaces(project);
       if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
