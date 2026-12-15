@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-14
 - **Owners:** GUBERN Core
-- **Implementation:** Desenho fechado na Frente 10/13; nenhuma implementação autorizada ou executada por esta ADR isolada — a frente de implementação futura executará a Definition of Ready e a matriz de aceite de `docs/40`, primeiro apenas com o worker fake contratual local. Escopo, contrato e critérios estão em [Retry automático local com orçamento e backoff](../40-runtime-automatic-retry.md). Esta ADR sucede prospectivamente apenas a conclusão de `docs/39` seção 4.4 (“retry automático permanece proibido mesmo com reconciliação completa”) para o caso decidido abaixo; a ADR-0029/`docs/39` permanecem integralmente vigentes quanto a protocolo v2, reconciliação e limite de efeitos.
+- **Implementation:** Desenho fechado na Frente 10/13; implementação executada na Frente 11/13 somente sobre o worker fake contratual local, sob definição expressa do operador para essa frente (registro em `docs/40` seção 12) — esta ADR isolada não autorizava código. Escopo, contrato e critérios estão em [Retry automático local com orçamento e backoff](../40-runtime-automatic-retry.md). Esta ADR sucede prospectivamente apenas a conclusão de `docs/39` seção 4.4 (“retry automático permanece proibido mesmo com reconciliação completa”) para o caso decidido abaixo; a ADR-0029/`docs/39` permanecem integralmente vigentes quanto a protocolo v2, reconciliação e limite de efeitos.
 
 ## Contexto
 

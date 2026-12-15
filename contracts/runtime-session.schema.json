@@ -342,6 +342,9 @@
         "attempt_id": { "$ref": "#/$defs/sha256" },
         "attempt_number": { "type": "integer", "minimum": 2 },
         "retry_of_session_id": { "$ref": "#/$defs/sessionId" },
+        "retry_trigger": { "const": "automatic" },
+        "automatic_attempt_number": { "type": "integer", "minimum": 1 },
+        "automatic_retry_budget": { "type": "integer", "minimum": 1, "maximum": 3 },
         "status": { "$ref": "#/$defs/status" },
         "started_at": { "$ref": "#/$defs/timestamp" },
         "finished_at": { "$ref": "#/$defs/timestamp" },
@@ -428,6 +431,15 @@
           },
           "then": {
             "required": ["reconciliation_summary"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "retry_trigger": { "const": "automatic" } },
+            "required": ["retry_trigger"]
+          },
+          "then": {
+            "required": ["automatic_attempt_number", "automatic_retry_budget"]
           }
         }
       ]

@@ -41,7 +41,7 @@ async function git(cwd: string, args: readonly string[]): Promise<void> {
 
 async function setupProject(
   t: test.TestContext,
-  options: { readonly protocolVersion?: 1 | 2 } = {},
+  options: { readonly protocolVersion?: 1 | 2; readonly automaticRetry?: boolean } = {},
 ): Promise<{ root: string; taskId: string; worktree: string; env: NodeJS.ProcessEnv }> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-runtime-restart-'));
   t.after(async () => {
@@ -159,6 +159,7 @@ else:
     'version: 1', 'profiles:', `  - id: ${PROFILE}`, '    executable: /usr/bin/python3',
     '    args: ["/workspace/fake-worker.py"]',
     ...(options.protocolVersion === 2 ? ['    protocol_version: 2'] : []),
+    ...(options.automaticRetry ? ['    automatic_retry:', '      max_automatic_attempts: 2'] : []),
     '    timeout_seconds: 30', '    cpu_seconds: 30',
     '    memory_mb: 512', '    process_limit: 32', '    file_size_mb: 16',
     '    max_output_bytes: 65536', '',
@@ -415,4 +416,78 @@ test('E7/E3: restart real via CLI com perfil v2 reconcilia efeito completed sem 
   assert.equal((await effectLines()).length, 1);
   assert.equal((await readEventLedger(join(root, '.gubern')))
     .filter((record) => record.event.event_type === 'task.runtime.session.reconciled').length, 1);
+});
+
+test('A11: restart real via CLI executa auto-retry devido sob relógio injetado, sem repetir efeito e com replay', { timeout: 30_000 }, async (t) => {
+  const { root, taskId, worktree, env } = await setupProject(t, { protocolVersion: 2, automaticRetry: true });
+  const running = await startDetached(root, taskId, env);
+  t.after(async () => killController(running.child));
+  await waitForFile(join(worktree, 'host-started'));
+  await killController(running.child);
+  await running.closed;
+  await waitForFile(join(worktree, 'worker-done'));
+
+  const session = await recoveredSession(root);
+  const effectLines = async (): Promise<string[]> => (await readFile(join(worktree, 'effects.ndjson'), 'utf8')).trim().split('\n');
+  assert.equal((await effectLines()).length, 1);
+
+  const recovered = await cli(root, ['runtime', 'recover', session.session_id, '--confirm-process-stopped', 'yes'], env);
+  assert.equal(recovered.code, 0, recovered.stderr + recovered.stdout);
+  const afterRecovery = await recoveredSession(root);
+  assert.equal(afterRecovery.status, 'interrupted');
+  assert.ok(afterRecovery.recovered_at);
+  const v4Path = join(root, '.gubern', 'runtime-sessions', session.session_id + '.json');
+  const v4Bytes = await readFile(v4Path, 'utf8');
+
+  // Lock residual do processo morto é removido manualmente pelo operador (nunca pelo auto-retry).
+  await rm(join(root, '.gubern', 'runner-locks', 'firmvs-' + taskId + '.lock'), { force: true });
+
+  // Ainda não devido sob o relógio real: informativa, sem sessão nova.
+  const notDue = await cli(root, ['runtime', 'auto-retry', session.session_id, '--profile', PROFILE], env);
+  assert.equal(notDue.code, 0, notDue.stderr + notDue.stdout);
+  assert.match(notDue.stdout, /ainda não devido/);
+  assert.equal((await listRuntimeSessionRecords(join(root, '.gubern'))).length, 1);
+
+  // Flags de confirmação manual são rejeitadas na operação automática.
+  const rejected = await cli(root, [
+    'runtime', 'auto-retry', session.session_id, '--profile', PROFILE, '--confirm-unknown-effects', 'yes',
+  ], env);
+  assert.notEqual(rejected.code, 0);
+  assert.match(rejected.stderr + rejected.stdout, /não é permitida em runtime auto-retry/);
+  assert.equal((await listRuntimeSessionRecords(join(root, '.gubern'))).length, 1);
+
+  const futureEnv = { ...env, GUBERN_RUNTIME_RESTART_FAKE_NOW_MS: String(Date.now() + 60_000) };
+  const autoArgs = ['runtime', 'auto-retry', session.session_id, '--profile', PROFILE] as const;
+  const retried = await cli(root, [...autoArgs], futureEnv);
+  assert.equal(retried.code, 0, retried.stderr + retried.stdout);
+  assert.match(retried.stdout, /Nova tentativa automática de Runtime Session/);
+  assert.match(retried.stdout, /gubern\.runtime\.v2/);
+  const records = await listRuntimeSessionRecords(join(root, '.gubern'));
+  assert.equal(records.length, 2);
+  const autoRecord = records.find((record) => record.session_id !== session.session_id);
+  assert.ok(autoRecord);
+  if (!autoRecord || autoRecord.schema_version !== 4 || !('attempt_number' in autoRecord)) {
+    throw new Error('esperado retry automático v4 via CLI');
+  }
+  assert.equal(autoRecord.status, 'succeeded');
+  assert.equal(autoRecord.attempt_number, 2);
+  assert.equal(autoRecord.retry_trigger, 'automatic');
+  assert.equal(autoRecord.automatic_attempt_number, 1);
+  assert.equal(autoRecord.automatic_retry_budget, 2);
+  assert.equal(autoRecord.effect_attestation, 'contract worker');
+  assert.equal(autoRecord.reconciliation_summary?.completed_count, 1);
+  assert.equal(autoRecord.reconciliation_summary?.unknown_count, 0);
+  assert.equal(await readFile(v4Path, 'utf8'), v4Bytes);
+  assert.equal((await effectLines()).length, 1);
+
+  const replayed = await cli(root, [...autoArgs], futureEnv);
+  assert.equal(replayed.code, 0, replayed.stderr + replayed.stdout);
+  assert.match(replayed.stdout, /Replay de tentativa automática/);
+  assert.equal((await listRuntimeSessionRecords(join(root, '.gubern'))).length, 2);
+  assert.equal((await effectLines()).length, 1);
+  const ledger = await readEventLedger(join(root, '.gubern'));
+  assert.equal(ledger.filter((record) => record.event.idempotency_key === 'runtime:v4:reconciled:' + autoRecord.session_id).length, 1);
+  const startedPayload = ledger.find((record) => record.event.idempotency_key === 'runtime:v4:start:' + autoRecord.session_id)?.event.payload;
+  assert.equal(startedPayload?.retry_trigger, 'automatic');
+  assert.equal(startedPayload?.automatic_attempt_number, 1);
 });

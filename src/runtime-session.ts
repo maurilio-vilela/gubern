@@ -144,6 +144,10 @@ export interface RuntimeSessionRecordV4Retry extends RuntimeSessionRecordV4Field
   readonly attempt_number: number;
   readonly retry_of_session_id: string;
   readonly reconciliation_summary?: RuntimeReconciliationSummary;
+  /** Origem automática (ADR-0030): presente somente em retry criado por `runtime auto-retry`, sempre como trio consistente. */
+  readonly retry_trigger?: 'automatic';
+  readonly automatic_attempt_number?: number;
+  readonly automatic_retry_budget?: number;
 }
 
 export type RuntimeSessionRecord = RuntimeSessionRecordV1 | RuntimeSessionRecordV2 | RuntimeSessionRecordV3
@@ -296,6 +300,14 @@ export function isRuntimeSessionTerminal(record: RuntimeSessionRecord): boolean 
   return !NONTERMINAL_STATUSES.has(record.status);
 }
 
+/** Tentativas criadas automaticamente já persistidas na cadeia (ADR-0030); a contagem é derivada, sem arquivo-contador. */
+export function countAutomaticAttempts(
+  chain: readonly DurableRuntimeSessionRecord[],
+): number {
+  return chain.filter((record) => record.schema_version === 4
+    && 'retry_trigger' in record && record.retry_trigger === 'automatic').length;
+}
+
 function parseLimits(value: unknown): RuntimeSessionLimits {
   const keys = ['timeout_seconds', 'cpu_seconds', 'memory_mb', 'process_limit', 'file_size_mb', 'max_output_bytes'];
   if (!isRecord(value) || Object.keys(value).length !== keys.length
@@ -332,12 +344,15 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
   const v2Keys = ['dispatch_id', 'request_sha256', 'limits', 'recovered_at', 'recovery_reason'];
   const v3Keys = ['attempt_id', 'attempt_number', 'retry_of_session_id'];
   const v4Keys = ['protocol_version', 'effect_scope', 'effect_attestation', 'reconciliation_summary'];
+  const automaticKeys = ['retry_trigger', 'automatic_attempt_number', 'automatic_retry_budget'];
   const attemptKeysPresent = isRecord(value) ? v3Keys.filter((key) => Object.hasOwn(value, key)).length : 0;
+  const automaticKeysPresent = isRecord(value) ? automaticKeys.filter((key) => Object.hasOwn(value, key)).length : 0;
   if (!isRecord(value) || (value.schema_version !== 1 && value.schema_version !== 2 && value.schema_version !== 3 && value.schema_version !== 4)
-    || Object.keys(value).some((key) => ![...commonKeys, ...v2Keys, ...v3Keys, ...v4Keys].includes(key))
-    || (value.schema_version === 1 && [...v2Keys, ...v3Keys, ...v4Keys].some((key) => Object.hasOwn(value, key)))
-    || (value.schema_version === 2 && [...v3Keys, ...v4Keys].some((key) => Object.hasOwn(value, key)))
-    || (value.schema_version === 3 && v4Keys.some((key) => Object.hasOwn(value, key)))
+    || Object.keys(value).some((key) => ![...commonKeys, ...v2Keys, ...v3Keys, ...v4Keys, ...automaticKeys].includes(key))
+    || (value.schema_version === 1 && [...v2Keys, ...v3Keys, ...v4Keys, ...automaticKeys].some((key) => Object.hasOwn(value, key)))
+    || (value.schema_version === 2 && [...v3Keys, ...v4Keys, ...automaticKeys].some((key) => Object.hasOwn(value, key)))
+    || (value.schema_version === 3 && [...v4Keys, ...automaticKeys].some((key) => Object.hasOwn(value, key)))
+    || (value.schema_version === 4 && automaticKeysPresent !== 0 && automaticKeysPresent !== automaticKeys.length)
     || (value.schema_version === 4 && attemptKeysPresent !== 0 && attemptKeysPresent !== v3Keys.length)
     || value.protocol !== GUBERN_RUNTIME_PROTOCOL
     || value.session_id !== sessionId || !SESSION_ID_PATTERN.test(sessionId)
@@ -385,6 +400,15 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
       || typeof value.retry_of_session_id !== 'string' || !SESSION_ID_PATTERN.test(value.retry_of_session_id)
       || value.retry_of_session_id === value.session_id)) {
     throw new Error('Identidade de tentativa inválida no Runtime Session v3.');
+  }
+  if (value.schema_version === 4 && automaticKeysPresent === automaticKeys.length
+    && (attemptKeysPresent !== v3Keys.length
+      || value.retry_trigger !== 'automatic'
+      || !Number.isSafeInteger(value.automatic_attempt_number) || (value.automatic_attempt_number as number) < 1
+      || !Number.isSafeInteger(value.automatic_retry_budget)
+      || (value.automatic_retry_budget as number) < 1 || (value.automatic_retry_budget as number) > 3
+      || (value.automatic_attempt_number as number) > (value.automatic_retry_budget as number))) {
+    throw new Error('Origem automática inválida no Runtime Session v4.');
   }
   if (value.finished_at !== undefined && !validTimestamp(value.finished_at)) {
     throw new Error('Timestamp final inválido no Runtime Session.');
@@ -601,6 +625,13 @@ function attemptPayload(record: DurableRuntimeSessionRecord): Record<string, Led
     attempt_id: record.attempt_id,
     attempt_number: record.attempt_number,
     retry_of_session_id: record.retry_of_session_id,
+    ...(record.schema_version === 4 && record.retry_trigger === 'automatic'
+      ? {
+        retry_trigger: record.retry_trigger,
+        automatic_attempt_number: record.automatic_attempt_number ?? 0,
+        automatic_retry_budget: record.automatic_retry_budget ?? 0,
+      }
+      : {}),
   };
 }
 

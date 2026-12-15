@@ -4,6 +4,11 @@ version: 1
 # Não inclua tokens, cookies, chaves ou segredos nos args.
 # protocol_version é opt-in do protocolo NDJSON: ausente significa 1; use 2 somente
 # para um worker que implemente integralmente gubern.runtime.v2 (docs/39).
+# automatic_retry é opt-in do retry automático (ADR-0030), somente para perfis
+# protocol_version: 2; ausente = desabilitado; presente sem max_automatic_attempts
+# usa o padrão 2 (teto rígido do contrato: 3):
+#   automatic_retry:
+#     max_automatic_attempts: 2
 profiles:
   - id: local-agent-bridge
     executable: /usr/local/bin/gubern-agent-bridge

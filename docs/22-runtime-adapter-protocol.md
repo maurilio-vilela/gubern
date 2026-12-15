@@ -62,6 +62,7 @@ gubern runtime run <task-id> --profile local-agent-bridge
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
 gubern runtime retry <session-id> --profile local-agent-bridge --confirm-process-stopped yes --confirm-unknown-effects yes
+gubern runtime auto-retry <session-id> --profile local-agent-bridge
 ```
 
 A tarefa precisa estar `queued`, elegível no DAG e possuir worktree gerenciado. A CLI
@@ -92,7 +93,10 @@ idempotência de efeitos ao worker — por isso efeitos continuam sem exactly-on
 aditiva `gubern.runtime.v2` (escopo de efeitos estável por dispatch, reconciliação do
 worker, sessão v4) está desenhada na ADR-0029 e em
 [`docs/39`](39-worker-effect-identity.md); sua implementação é frente posterior e perfis v1
-permanecem sem garantia de efeitos.
+permanecem sem garantia de efeitos. O retry automático local opt-in para perfis v2
+(orçamento/backoff derivados, portão fail-closed de `unknown`, sem daemon e sem
+mudança de wire) está implementado somente sobre o fake contratual local conforme
+ADR-0030 e [`docs/40`](40-runtime-automatic-retry.md) seção 12.
 
 `gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
 de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre
@@ -200,10 +204,12 @@ operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock
 - Connector Manager, vault, grants, egress proxy/allowlist, credenciais de serviço e budget
   real por provider.
 - Worker/daemon durável capaz de reconectar a sessões após reinício do processo CLI.
-- Reconnect/resume e retomada de stdout/efeitos após `interrupted`, e retry automático. A
+- Reconnect/resume e retomada de stdout/efeitos após `interrupted`. A
   identidade v2, o replay, a reconciliação explícita e o fencing estão implementados conforme
   ADR-0027 e [`docs/37-durable-local-dispatch-recovery.md`](37-durable-local-dispatch-recovery.md);
-  a nova tentativa explícita singular (v3) está implementada conforme ADR-0028/`docs/38`, mas
+  a nova tentativa explícita singular (v3) está implementada conforme ADR-0028/`docs/38`, e o
+  retry automático local opt-in para perfis v2 está implementado somente sobre o fake
+  contratual conforme ADR-0030/`docs/40`, mas
   nenhuma das fatias prova exactly-once dos efeitos de um worker arbitrário nem conclui GUB-005.
 - Identidade durable de efeitos do worker sob o protocolo v2 (ADR-0029/`docs/39`):
   implementada na Frente 8/13 somente para perfis v2 com worker contratual (journal +
