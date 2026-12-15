@@ -882,133 +882,171 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   autoridade, credenciais, dados, grants, código ou escopo
   multi-workspace.
 
+### Registro da Frente 19 (implementação do worker real `gubern-agent-bridge`)
+
+- Branch: `feat/gub-005-front19-real-bridge`; worktree:
+  `.Codex/worktrees/feat-gub-005-front19-real-bridge`, a partir de
+  `origin/main` `f051c47` (merge da PR #42, Frente 18).
+- Definição: a Frente 19 já estava exatamente definida na seção
+  “Próxima workstream exata” deixada pela Frente 18. Na sessão autônoma
+  de sprint autorizada pelo operador, as decisões de entrada foram
+  tomadas conforme essa definição fixada, sem reexploração ampla:
+  (1) definição de `docs/43` §10.4 confirmada sem ajuste (nome
+  `gubern-agent-bridge`, instalação-alvo `/usr/local/bin/gubern-agent-bridge`,
+  Python 3 somente biblioteca padrão, operação única `append-record`,
+  efeito-fixture local em `.gubern-worker/effects.ndjson`);
+  (2) ADR-0033 conferida como próxima livre após a ADR-0032 e caminho
+  do fonte fixado em `workers/gubern-agent-bridge/gubern-agent-bridge`;
+  (3) nenhum host de requalificação decidido nesta frente (VPS do
+  FIRMVS excluído para instalação/execução).
+- Entrega: programa real versionado `gubern-agent-bridge` 0.1.0
+  (SHA-256 da fonte em `docs/43` §11.1) implementando integralmente
+  `gubern.runtime.v2` para `append-record` — validação fail-closed do
+  request, journal `started` com fsync antes do efeito, desfecho com
+  fsync depois, reconciliação com um desfecho por chave derivada do
+  escopo corrente (`completed` nunca reexecutado, `failed` uma vez,
+  `unknown` sem novo efeito); suíte `test/runtime-real-bridge.test.ts`
+  (matriz B1–B11: subprocesso direto, adapter em sessão v4 com o
+  programa real como worker e sandbox real com skip honesto do probe);
+  ADR-0033; registro em `docs/43` §11 (preservando §§1–10) e no campo
+  worker da §7; ponteiros em `docs/39` §9, `docs/42` §12, `docs/11`,
+  `docs/25`, `docs/22`, `README.md`, índice de ADRs e
+  `scripts/validate-blueprint.sh`; exemplo de perfil alinhado ao v2
+  (`config/runtime-worker-profile.example.yaml`: `args --protocol
+  gubern.runtime.v2`, `protocol_version: 2`), conforme decisão da
+  ADR-0033. Nenhum arquivo de `src/` ou `contracts/` foi alterado;
+  nenhum comando `runtime` sobre estado real foi executado; nenhum
+  `.gubern` real foi tocado; nada foi instalado em host algum.
+- Validação: baseline sobre `f051c47` com `npm run check` verde (171
+  testes: 169 pass, 2 skips E12/S12); após a implementação, 182 testes
+  (179 pass, 3 skips registrados: E12/S12 e o B11 desta frente — probe
+  real `bwrap`/`prlimit` indisponível neste host, sem alegação de
+  sandbox), `bash ./scripts/validate-blueprint.sh` verde (incluindo
+  ADR-0033, a fonte do bridge e o novo teste como obrigatórios) e
+  `git diff --check` verde. O `package-lock.json` do `npm install`
+  local não é versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma de sprint sem subagentes pagos e sem
+  reexploração ampla — leitura direta apenas dos arquivos-alvo
+  (`docs/43` §10.4, `docs/39`, parser/adapter v2, fake contratual como
+  oráculo, exemplo de perfil) pelo agente principal, que implementou
+  sequencialmente o programa, a suíte B1–B11, a ADR e os ponteiros no
+  worktree dedicado, auditou os diffs e executou os gates. Nenhum
+  segredo foi lido ou enviado a subagente.
+- Limites e riscos residuais: implementação concluída **sem**
+  qualificação — o bridge não está instalado sob `/usr` nem auditado,
+  nenhum probe verde de código real foi obtido em host-alvo e a fase 2
+  (P1–P10) continua não executável; GUB-005 permanece parcial e a
+  garantia de não repetição vale para o comportamento testado deste
+  programa (direto e via adapter), com o journal como cooperação e não
+  prova. A reconciliação cobre somente a chave derivada do
+  `effect_scope` corrente (ADR-0033); a execução sandboxed real segue
+  skip honesto neste host (B11). Classe B (GUB-008), gateway
+  autenticado (GUB-013), reconnect/resume (GUB-016), portão P8 e
+  promoção do v2 seguem frentes próprias. Impacto de
+  segurança/autorização e multi-workspace: nenhum — sem rede,
+  credenciais, grants, autoridade nova ou escopo multi-workspace; o
+  programa não lê configuração/segredos e o efeito é local ao worktree
+  gravável.
+
 ### Próxima workstream exata
 
-As Frentes 14/14, 15/15, 16, 17 e 18 estão registradas acima (Frente
-18: desbloqueio/requalificação tentados e concluídos como **não
-qualificado** em `docs/43` seção 10 — VPS substituto só leitura sem
-`bwrap` e com acesso UID 0, nenhum worker real existente nos dois
-hosts, worker `gubern-agent-bridge` definido na seção 10.4 de
-`docs/43`). **A próxima frente exata é a Frente 19 — implementação
-do worker real `gubern-agent-bridge` (classe A)**, definida abaixo a
+As Frentes 14/14–19 estão registradas acima (Frente 19: fonte do
+`gubern-agent-bridge` implementada e testada — `docs/43` §11/ADR-0033 —
+mas **não instalada nem qualificada**; probe segue indisponível neste
+host). **A próxima frente exata é a Frente 20 — requalificação do
+worker implementado num host-alvo descartável**, definida abaixo a
 partir da `main` integrada; a sessão seguinte deve executá-la
 diretamente a partir desta definição, sem reexplorar o repositório,
 após as decisões de entrada.
 
-- **Objetivo:** implementar como programa real versionado — não
-  fixture de teste — o worker definido em `docs/43` seção 10.4,
-  cumprindo integralmente `gubern.runtime.v2` (`docs/39` §§4–6),
-  para que a requalificação (Frente 20) possa instalá-lo sob `/usr`
-  num host-alvo e auditá-lo. Concluir a Frente 19 **não** qualifica
-  o worker para a fase 2 nem executa P1–P10: faz falta instalar,
-  auditar os 9 itens de `docs/42` seção 4, demonstrar o checklist da
-  seção 6 e obter probe verde de código real no host de
-  requalificação (Frente 20).
+- **Objetivo:** qualificar (ou concluir honestamente que não é
+  possível) o `gubern-agent-bridge` da Frente 19 como worker real
+  auditado de classe A para a fase 2, preenchendo o registro de
+  `docs/42` §4 (9 itens), demonstrando o checklist da §6 item a item
+  com o programa **instalado sob `/usr`** atrás do sandbox real e
+  deixando a §7 de `docs/43` sem PENDENTE **somente se verde**.
+  Concluir a Frente 20 **não** executa a fase 2 (P1–P10 é frente
+  própria posterior) nem habilita `automatic_retry` em perfil real (P8).
 - **Decisões de entrada (tomar antes de qualquer escrita, com o
-  operador):** (1) confirmar ou ajustar a definição de `docs/43`
-  seção 10.4 antes do código — nome `gubern-agent-bridge`,
-  instalação-alvo `/usr/local/bin/gubern-agent-bridge`, Python 3
-  somente biblioteca padrão com `#!/usr/bin/python3`, operação
-  estável única `append-record`, efeito-fixture = acréscimo de uma
-  linha metadata-only a `.gubern-worker/effects.ndjson` no worktree
-  gravável (nenhum sistema externo); (2) confirmar a numeração da
-  ADR da implementação (próxima livre após a ADR-0032 vigente,
-  conferida na sessão) e o caminho do fonte no repositório fixado no
-  write set abaixo; (3) o host de requalificação **não** se decide
-  nesta frente — o VPS do FIRMVS está excluído para instalação e
-  execução (produção, somente leitura na Frente 18); a Frente 20
-  definirá um host descartável/não-produtivo com usuário ≠ 0. Se a
-  implementação revelar lacuna no protocolo (ex.: sinal de tentativa
-  não-inicial além de `attempt_number > 1` no request — campo
-  confirmado no adapter), parar e registrar a lacuna/ADR antes de
-  estender o contrato.
-- **Escopo dentro:** (1) o programa `gubern-agent-bridge`: lê um
-  request NDJSON de stdin; valida fail-closed `protocol`, sessão,
-  tarefa e `effect_scope`; deriva `effect_key =
-  SHA-256(effect_scope ":" "append-record")`; grava `started` em
-  `.gubern-worker/effect-journal.jsonl` com flush+fsync **antes** do
-  efeito; executa o efeito local controlado; grava
-  `completed`/`failed` com flush+fsync depois (sem desfecho =
-  `unknown`); emite frames `tool`/`result` ecoando
-  `effect_scope`/`effect_keys` nos formatos que o parser v2 do
-  adapter aceita; em tentativa não-inicial (`attempt_number > 1`),
-  emite primeiro o frame `reconciliation` a partir do journal (um
-  desfecho por chave: `completed` nunca reexecutado, `failed` uma
-  vez sob a mesma chave, `unknown` sem novo efeito) e nunca repete
-  efeito `completed`; sem rede, sem credenciais/segredos, sem
-  dependências de terceiros; (2) testes do programa real:
-  subprocesso direto NDJSON (inicial; retry com `completed` sem novo
-  efeito; retry com `failed` reexecutando uma vez; journal só com
-  `started` tratado como `unknown` sem novo efeito; entradas
-  malformadas/`protocol` divergente fail-closed sem efeito) e
-  execução pelo adapter com `RuntimeExecutionHost` injetado em
-  sessão v4 (o comportamento do fake contratual é o oráculo; o
-  programa é o mesmo que será instalado); execução sandboxed real
-  só onde `probeSandboxTools` estiver verde, com skip honesto
-  registrado onde estiver vermelho (padrão E12); (3) ADR da
-  implementação (fronteiras, efeito-fixture local, limites —
-  journal é cooperação, não prova), registro em `docs/43` (seção
-  nova de implementação, preservando §§1–10) e alinhamento do
-  exemplo de perfil (`config/runtime-worker-profile.example.yaml`:
-  caminho/args/`protocol_version: 2`) se a ADR assim decidir, com
-  justificativa se ficar inalterado.
-- **Escopo fora:** nenhuma instalação sob `/usr` em host algum
-  (inclusive o VPS do FIRMVS e este host) e nenhuma escrita fora do
-  worktree dedicado; nenhuma qualificação/auditoria de worker
-  (Frente 20) e nenhuma execução de P1–P10 (fase 2); nenhuma mudança
-  de probe/runner, adapter, Task Envelope, scheduler, perfis de
-  sandbox ou autoridade para “fazer passar”; nenhum provider/rede/
-  credencial/egress (GUB-008/GUB-013), reconnect/resume (GUB-016),
-  promoção do v2 a obrigatório, `automatic_retry` em perfil real
-  (P8) ou alegação de exactly-once fora do fake e dos testes
-  diretos do programa.
-- **Write set proposto:** novo fonte
-  `workers/gubern-agent-bridge/gubern-agent-bridge` (programa
-  Python executável, hipótese desta definição a confirmar na
-  decisão de entrada 2); novo
-  `test/runtime-real-bridge.test.ts`; nova ADR
-  (`docs/adr/ADR-0033-*.md`, numeração conferida na sessão);
-  registro da implementação em `docs/43` e ponteiros de status em
-  `docs/42` (somente a referência), `docs/39` (registro, se o
-  padrão da seção 10 pedir), `docs/11`, `docs/25`, `README.md` /
-  `scripts/validate-blueprint.sh` apenas se um padrão vigente o
-  exigir, e o exemplo de perfil se a ADR decidir. Nada além disso
-  sem nova decisão registrada.
-- **Critérios de aceite:** (1) programa versionado executável,
-  `#!/usr/bin/python3`, somente biblioteca padrão, sem rede nem
-  segredos (revisão de imports/efeitos), `py_compile` limpo;
-  (2) testes diretos verdes cobrindo inicial, retry-`completed`
-  (efeito exatamente uma vez, sem novo `tool`), retry-`failed`
-  (uma reexecução sob a mesma chave), `unknown` por journal só com
-  `started` (nenhum novo efeito), e malformados fail-closed sem
-  efeito — com `started` gravado antes da linha de efeito no
-  journal; (3) teste pelo adapter em sessão v4 verde, e execução
-  sandboxed real verde **ou** skip honesto com o motivo do probe
-  (nunca alegação de sandbox sem probe verde executado); (4) ADR e
-  registro em `docs/43` sem afirmar qualificação, prova executada
-  ou fase 2 liberada — GUB-005 permanece parcial; (5) `npm run
-  check`, `bash ./scripts/validate-blueprint.sh` e
-  `git diff --check` verdes no worktree dedicado, sem
-  `package-lock.json` versionado.
-- **Branch/worktree:** branch `feat/gub-005-front19-real-bridge`;
-  worktree `.Codex/worktrees/feat-gub-005-front19-real-bridge`, a
-  partir da `main` integrada então vigente; nunca o checkout
-  principal local atrasado/sujo nem `/tmp`.
-- **Sequência:** Frente 19 (implementação do bridge) → Frente 20
-  (requalificação: host descartável/não-produtivo nomeado com
-  usuário ≠ 0 e `bwrap` presente, instalação aprovada do bridge sob
-  `/usr/local/bin` nesse host, probe verde executado pelo código
-  real, auditoria dos 9 itens e checklist item a item, seção 7 de
-  `docs/43` sem PENDENTE se verde) → fase 2, frente própria de
-  execução da prova (P1–P10). Se a Frente 19 concluir que o
-  protocolo não basta, registra a lacuna e a frente corretiva exata
-  em vez de estender o contrato em silêncio. Ao concluir a Frente
-  19, registrar o resultado neste handoff **e deixar a Frente 20
-  exatamente definida** (ou o bloqueio honesto), sem deixar PR
-  aberto. Rode `npm run check`, `bash
-  ./scripts/validate-blueprint.sh` e `git diff --check`, faça
-  commit/PR até o merge em `main` na mesma sessão e pare ao
-  concluir essa única frente definida.
+  operador):** (1) host-alvo **descartável/não-produtivo nomeado**,
+  com usuário ≠ 0 e `bwrap`/`prlimit` presentes sob os diretórios do
+  probe — o VPS do FIRMVS está excluído (produção, acesso UID 0, sem
+  `bwrap`, somente leitura na Frente 18), assim como qualquer host
+  produtivo; (2) método aprovado de acesso ao host estritamente
+  necessário para instalar o artefato, executar o probe pelo código
+  real construído do repositório e rodar os cenários de demonstração —
+  instalação de pacotes, criação de usuário ou upload de código fora
+  desse mínimo exigem aprovação exata separada, nunca implícita;
+  (3) instalação aprovada do artefato: cópia de
+  `workers/gubern-agent-bridge/gubern-agent-bridge` para
+  `/usr/local/bin/gubern-agent-bridge` executável, com SHA-256
+  conferido contra `docs/43` §11.1 (`fdb11cb6…c5b`) ou reregistrado
+  com justificativa se a fonte tiver mudado, e `--version` 0.1.0
+  auto-reportado conferido no host.
+- **Escopo dentro:** (1) instalação aprovada no host nomeado e
+  conferência de identidade (digest/versão auto-reportada/caminho);
+  (2) probe verde **executado pelo código real** no host-alvo
+  (`probeSandboxTools`/`gubern runner doctor` a partir do build deste
+  repositório) registrado como evidência — sem probe verde, parar e
+  registrar o bloqueio sem alegações; (3) auditoria dos 9 itens de
+  `docs/42` §4 com evidência metadata-only (identidade, procedência,
+  versão conferida, digest, instalação, auditor, evidência,
+  escopo/limites, gatilhos de re-auditoria); (4) checklist da §6
+  demonstrado item a item com o programa instalado atrás do sandbox
+  real (perfil real materializado somente como fixture no host:
+  executável `/usr/local/bin/gubern-agent-bridge`,
+  `protocol_version: 2`): eco de escopo, chave por operação, journal
+  pré-efeito, reconciliação `completed`/`failed`/`unknown`, frames
+  inválidos fail-closed, sessão v4/`effect_attestation` — com os
+  contadores independentes mínimos de `docs/43` §6 (sessões, spawns,
+  efeitos por chave, eventos); (5) registro completo em `docs/43`
+  (seção nova da Frente 20, preservando §§1–11; §7 sem PENDENTE
+  somente se tudo verde) e ponteiros de status em `docs/42` §12,
+  `docs/11`, `docs/25`, `README.md` apenas se o padrão exigir.
+- **Escopo fora:** nenhuma execução da matriz P1–P10 (fase 2, frente
+  própria); nenhuma escrita em host produtivo (incluindo o VPS do
+  FIRMVS) nem instalação fora do host nomeado; nenhuma mudança de
+  `src/`, `test/`, `contracts/` ou `config/` (perfil real só como
+  fixture no host) sem gap demonstrado e ADR própria; nenhum
+  provider/rede/credencial/egress (GUB-008/GUB-013), reconnect/resume
+  (GUB-016), portão P8, promoção do v2 a obrigatório ou alegação de
+  exactly-once fora do demonstrado no host registrado.
+- **Write set proposto:** somente documentação — `docs/43` (seção
+  nova + campos da §7), `docs/42` §12, `docs/11` (GUB-005), `docs/25`
+  (GUB-005), `README.md` apenas se o padrão de ponteiros exigir, e
+  este handoff. Artefatos de execução (perfil real, fixtures,
+  contadores) vivem apenas no host-alvo aprovado, fora do repositório.
+  Se a qualificação concluir **não qualificado**, o mesmo write set
+  documental registra a evidência e o bloqueio exato, sem alegações.
+- **Critérios de aceite:** (1) host nomeado + instalação aprovada
+  executada, com digest conferido contra `docs/43` §11.1 (ou
+  re-registrado com justificativa) e versão auto-reportada registrada;
+  (2) probe verde executado pelo código real no host-alvo registrado,
+  **ou** bloqueio honesto com o motivo técnico exato e nenhuma
+  alegação de sandbox; (3) tabela dos 9 itens de `docs/42` §4 completa
+  e checklist da §6 demonstrado item a item com o programa instalado
+  atrás do sandbox, com contadores independentes coerentes; (4) §7 de
+  `docs/43` sem PENDENTE somente se (1)–(3) verdes, senão PENDENTE
+  com o bloqueio nomeado; (5) `npm run check`, `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado (frente documental não deve mudar contagens),
+  sem `package-lock.json` versionado.
+- **Branch/worktree:** branch
+  `docs/gub-005-front20-requalification`; worktree
+  `.Codex/worktrees/docs-gub-005-front20-requalification`, a partir da
+  `main` integrada então vigente; nunca o checkout principal local nem
+  `/tmp` como worktree, e nenhuma escrita fora do host aprovado.
+- **Sequência:** Frente 20 (requalificação) → fase 2 (frente própria
+  de execução de P1–P10 com os contadores de `docs/43` §6) → portão
+  P8 (decisão própria do operador, com a evidência da prova). Se a
+  Frente 20 concluir não qualificado, registra o bloqueio e a frente
+  corretiva exata (host, instalação ou correção do programa) em vez
+  de declarar a fase 2 liberada. Ao concluir a Frente 20, registrar o
+  resultado neste handoff **e deixar a frente seguinte exatamente
+  definida** (ou o bloqueio honesto), sem deixar PR aberta. Rode
+  `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check`, faça commit/PR até o merge em `main` na mesma
+  sessão e pare ao concluir essa única frente definida.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -1119,3 +1157,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   host externo de produção), a definição do worker, `docs/43` e
   ponteiros, os gates e git/PR/merge na mesma sessão, sem delegar
   escritas, sem tocar Docker/credenciais e sem deixar PR aberta.
+- Registro da Frente 19: sessão autônoma de sprint autorizada pelo
+  operador, sem subagentes pagos e sem reexploração ampla (nem
+  `explore`): o agente principal leu somente os arquivos-alvo
+  definidos na frente (`docs/43` §10.4, `docs/39`, parser/adapter v2, o
+  fake contratual como oráculo e o exemplo de perfil), implementou
+  sequencialmente o programa do bridge, a suíte B1–B11, a ADR-0033 e
+  os ponteiros no worktree dedicado, auditou os diffs, rodou os gates
+  e executou git/PR/merge na mesma sessão, sem deixar PR aberta e sem
+  tocar nenhum host externo. Reavaliar esta regra quando a janela de
+  5h for restabelecida.

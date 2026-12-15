@@ -31,6 +31,14 @@
 > (Frente 19 no handoff) anterior a qualquer requalificação. Nenhuma
 > alegação muda: sem probe verde de código real e sem worker real
 > instalado/auditado, a fase 2 continua **não executável**.
+>
+> **Atualização da Frente 19 (§11):** o worker definido na §10.4 foi
+> **implementado** como programa real versionado
+> (`workers/gubern-agent-bridge/gubern-agent-bridge`, ADR-0033), com
+> testes diretos e pelo adapter em sessão v4 sobre o próprio programa —
+> mas **não instalado nem qualificado**: faltam a instalação sob `/usr`
+> num host-alvo com probe verde e a auditoria completa (Frente 20).
+> Nenhuma alegação muda: a fase 2 continua **não executável**.
 
 ## 1. Decisão de entrada, método e limites da auditoria
 
@@ -237,7 +245,7 @@ fase 2 não está pronta enquanto qualquer um deles persistir.
 |---|---|
 | Objetivo observável | Worker real auditado executa P1–P10 (`docs/42` §9) no host-alvo com probe verde, com os contadores da seção 6 confirmando o checklist da seção 5; divergência = falha registrada |
 | Classe | **A** (local, sem rede, sem credenciais) — decisão de entrada da Frente 17, mantida para a fase 2 |
-| Worker concreto | **PENDENTE — não qualificado, mas agora nomeado para implementação:** `gubern-agent-bridge` definido pelo agente na Frente 18 (§10.4) — programa Python 3 (biblioteca padrão) a implementar integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6) em frente própria (Frente 19), a instalar sob `/usr` e auditar na requalificação (Frente 20), com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Até lá, nenhum programa instalado satisfaz este campo; interpretadores genéricos e o fake de teste **não** o satisfazem |
+| Worker concreto | **PENDENTE — não qualificado, mas agora nomeado para implementação:** `gubern-agent-bridge` definido pelo agente na Frente 18 (§10.4) — programa Python 3 (biblioteca padrão) a implementar integralmente `gubern.runtime.v2` (journal + reconciliação, `docs/39` §§4–6) em frente própria (Frente 19), a instalar sob `/usr` e auditar na requalificação (Frente 20), com nome, procedência, versão auto-reportada conferida, digest SHA-256 (§4 item 4) e checklist §5 demonstrado item a item. Até lá, nenhum programa instalado satisfaz este campo; interpretadores genéricos e o fake de teste **não** o satisfazem. **Atualização da Frente 19:** a fonte do programa existe e está testada (§11), mas ele continua **não instalado e não auditado** — este campo permanece PENDENTE até a requalificação (Frente 20) |
 | Host-alvo | **PENDENTE nos dois arranjos examinados.** Este host (§2): probe VERMELHO/indisponível (`available: false` executado). VPS substituto examinado só por leitura na Frente 18 (§10.2): Linux `6.8.0-155-generic` x86_64, acesso UID 0, `prlimit` 2.39.3 presente e **`bwrap` ausente** de `/usr/bin`, `/bin` e `/usr/local/bin` — probe pelo código real não executado lá (UID 0 é recusado pelo probe e nenhum código foi enviado ao host). O host da requalificação/fase 2 precisa de usuário ≠ 0, `bwrap`/`prlimit` sob os diretórios do probe e probe verde **executado** nele |
 | Runtime/perfil e limites (os do exemplo vigente em `config/runtime-worker-profile.example.yaml`, a materializar num perfil real só na frente da fase 2) | `protocol_version: 2`; `timeout_seconds: 1800`; `cpu_seconds: 1200`; `memory_mb: 4096`; `process_limit: 64`; `file_size_mb: 512`; `max_output_bytes: 1048576`. **Sem** bloco `automatic_retry` (P8 é portão separado — abaixo) |
 | Budget/custo | Classe A local: nenhum custo de provider/billing; nenhum valor monetário é afirmado. O uso reportado pelo worker, se houver métricas, é registrado metadata-only como dado do worker, sem verificação de custo |
@@ -410,3 +418,69 @@ momento e nada aqui o apresenta como qualificado:
   nenhuma elevação de teto de processos ou alteração de probe/runner;
   nenhuma promoção do v2 a obrigatório; P8, GUB-008, GUB-013 e
   GUB-016 intocados.
+
+## 11. Registro da Frente 19 — implementação do `gubern-agent-bridge`
+
+A Frente 19 implementou o worker definido na §10.4 como **programa real
+versionado** (ADR-0033), sem instalá-lo em host algum e sem qualquer
+alegação nova de qualificação. O registro histórico das §§1–10 permanece
+intacto; esta seção é o registro novo.
+
+### 11.1 O programa
+
+| Campo | Valor entregue |
+|---|---|
+| Fonte | `workers/gubern-agent-bridge/gubern-agent-bridge` (programa único, executável, versionado neste repositório) |
+| Forma | Python 3 somente biblioteca padrão (`hashlib`, `json`, `os`, `re`, `sys`), `#!/usr/bin/python3`; `py_compile` limpo; sem rede, sem credenciais/segredos, sem dependências de terceiros (auditoria textual de imports no teste B6) |
+| Versão auto-reportada | `gubern-agent-bridge 0.1.0` via `--version` (únicos args do modo worker: nenhum ou `--protocol gubern.runtime.v2`; qualquer outro falha fechado) |
+| Digest SHA-256 da fonte | `fdb11cb6144e221961fedef219bd77c90a24ebce391f901986cff70b48ab8c5b` (da fonte congelada desta frente; qualquer edição posterior invalida o valor e exige re-registro na requalificação) |
+| Operação/efeito | `append-record` única; `effect_key = SHA-256(effect_scope ":" "append-record")`; efeito-fixture = uma linha metadata-only em `.gubern-worker/effects.ndjson` no worktree gravável, nenhum sistema externo |
+| Journal | `.gubern-worker/effect-journal.jsonl`, registros `{effect_key, attempt_id, phase}` metadata-only; `started` com flush+fsync **antes** do efeito; desfecho com flush+fsync depois; sem desfecho = `unknown`; journal malformado falha fechado |
+| Reconciliação | Em `attempt_number > 1`, frame `reconciliation` primeiro e único por chave derivada do escopo corrente (último registro do journal vence; ausência de entrada = `unknown` fail-closed): `completed` nunca reexecutado, `failed` uma vez sob a mesma chave, `unknown` sem novo efeito |
+| Instalação/procedência | **Não instalado** em host algum (nem neste, nem no VPS do FIRMVS); instalação-alvo continua `/usr/local/bin/gubern-agent-bridge`, ato exclusivo da Frente 20 |
+
+Decisões completas (validação fail-closed campo a campo, tentativa inicial
+com estado prévio no journal, falha de efeito reportada in-band, exemplo
+de perfil alinhado ao v2) estão fixadas na ADR-0033.
+
+### 11.2 Evidência comportamental sobre o próprio programa
+
+Matriz B1–B11 em `test/runtime-real-bridge.test.ts`, com o comportamento
+do fake contratual (`test/runtime-effect-identity.test.ts`) como oráculo:
+
+- **Diretos (subprocesso NDJSON):** tentativa inicial com `started` antes
+  da linha de efeito e frames `tool`/`result` v2 (B1); retry com
+  `completed` reconciliando primeiro, sem novo `tool` nem novo efeito
+  (B2); retry com `failed` reexecutando exatamente uma vez sob a mesma
+  chave (B3); journal só com `started` tratado como `unknown` sem novo
+  efeito (B4); malformados (JSON inválido, `protocol` v1, sem/malformado
+  `effect_scope`, retry sem `attempt_id`, stdin vazio) fail-closed sem
+  efeito nem journal (B5); `--version`, argumento desconhecido e
+  auditoria de imports (B6).
+- **Pelo adapter:** `runtime run` v4 com o programa real como worker via
+  host injetado (B7), e retry v4 após `interrupted` reconciliando
+  `completed` (B8), `failed` (B9) e `unknown` (B10) produzidos pelo
+  próprio programa — inclusive `effect_attestation: contract worker` e
+  os resumos auditados nas reconciliações; a execução sandboxed real
+  (B11) roda somente onde `probeSandboxTools` estiver verde e, neste
+  host de implementação, registra o skip honesto com o motivo do probe
+  (padrão E12/S12), sem alegação de sandbox.
+
+Esta evidência cobre o comportamento **deste programa** em teste; ela não
+é a auditoria da §4 nem o checklist da §5/`docs/42` §6 demonstrados num
+host com probe verde — esses continuam pendentes da requalificação.
+
+### 11.3 O que esta frente não fez (fronteiras)
+
+- Nenhuma instalação sob `/usr` em host algum, nenhuma escrita fora do
+  worktree dedicado, nenhum comando `runtime` sobre estado real, nenhum
+  `.gubern` real tocado, nenhum segredo lido ou delegado.
+- Nenhuma qualificação/auditoria do worker (Frente 20), nenhuma
+  execução de P1–P10 (fase 2), nenhuma mudança de probe/runner, adapter,
+  Task Envelope, scheduler, perfis de sandbox ou autoridade; nenhuma
+  promoção do v2 a obrigatório, nenhum `automatic_retry` em perfil real
+  (P8), nenhum provider/rede/credencial/egress (GUB-008/GUB-013), nenhum
+  reconnect/resume (GUB-016).
+- Nenhuma alegação de exactly-once fora dos testes diretos e via adapter
+  deste programa, nenhum suporte de sandbox alegado neste host e
+  GUB-005 permanece parcial.

@@ -50,10 +50,12 @@ chmod 600 .gubern/runner-profiles.yaml
 gubern runner profiles
 ```
 
-O exemplo aponta para `/usr/local/bin/gubern-agent-bridge`, que **não é distribuído neste
-repositório**. Substitua pelo worker local que você instalou e auditou. O caminho deve
-existir, ser executável e estar nas raízes de sistema permitidas. Não adicione segredos aos
-argumentos do perfil.
+O exemplo aponta para `/usr/local/bin/gubern-agent-bridge` e declara o protocolo v2. A
+fonte desse worker é distribuída neste repositório em `workers/gubern-agent-bridge/`
+(ADR-0033), mas **não instalada** por ele: instalar sob `/usr` e auditar é ato posterior
+da qualificação (`docs/43`). Substitua pelo worker local que você instalou e auditou. O
+caminho deve existir, ser executável e estar nas raízes de sistema permitidas. Não
+adicione segredos aos argumentos do perfil.
 
 ## Executar e consultar sessão
 

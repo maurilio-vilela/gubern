@@ -31,3 +31,7 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0027 — Recuperação durable de dispatch local após reinício](ADR-0027-durable-local-dispatch-recovery.md)
 - [ADR-0028 — Nova tentativa explícita após `interrupted`](ADR-0028-runtime-retry-after-interrupted.md)
 - [ADR-0029 — Identidade durable de efeitos do worker](ADR-0029-worker-effect-identity.md)
+- [ADR-0030 — Retry automático local com orçamento e backoff](ADR-0030-runtime-automatic-retry.md)
+- [ADR-0031 — Supervisor local de vencimento de backoff](ADR-0031-runtime-backoff-supervisor.md)
+- [ADR-0032 — Critérios de auditoria de worker real e prova da fase 2](ADR-0032-real-worker-audit-proof.md)
+- [ADR-0033 — Worker real `gubern-agent-bridge` de classe A (implementação)](ADR-0033-real-bridge-worker.md)
