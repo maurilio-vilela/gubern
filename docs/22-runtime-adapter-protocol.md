@@ -221,7 +221,13 @@ operador, não testa PID, não inicia/mata/reconecta worker e não remove o lock
   implementada na Frente 8/13 somente para perfis v2 com worker contratual (journal +
   reconciliação), provada com o fake local da matriz E1–E12; nenhum worker real foi
   auditado sob o v2 e nenhuma alegação de idempotência de efeitos se aplica a workers
-  v1/arbitrários, que seguem sob o limite de `docs/38` seção 8.
+  v1/arbitrários, que seguem sob o limite de `docs/38` seção 8. Os critérios de auditoria
+  do worker real e da prova da fase 2 (definição operacional de worker real auditado,
+  classes A local/B provider, checklist v2, probe verde no host-alvo, evidência
+  independente da CLI e matriz P1–P10) foram desenhados na Frente 16 em
+  [`docs/42-real-worker-audit-proof.md`](42-real-worker-audit-proof.md)/ADR-0032; nenhum
+  worker real foi qualificado, nenhuma prova foi executada e a GUB-008 (worker de
+  provider) continua pendente de definição própria.
 - Verificação de conteúdo/diff por reviewer independente e transição formal da tarefa para
   `completed`. Relatórios metadata-only de mudanças estão descritos em
   [`docs/24-execution-reports.md`](24-execution-reports.md). Gates determinísticos locais estão descritos em

@@ -431,6 +431,14 @@ fixture, não só pela saída da CLI.
 - **Gateway autenticado:** GUB-013, frente separada; nada aqui autentica,
   concede ou expõe o control plane.
 
+- **Ponteiro da Frente 16:** os critérios da prova por worker real
+  auditado — condição desta seção 10 e de `docs/39` seção 9 — foram
+  desenhados em `docs/42`/ADR-0032 (definição operacional de worker real
+  auditado, classes A/B, checklist v2, probe verde no host-alvo, evidência
+  independente da CLI, matriz P1–P10 e Definition of Ready da fase 2). A
+  prova continua pendente; nenhum verde de A1–A12 sobre o fake a substitui
+  e nenhum cenário da fase 2 foi executado.
+
 ## 11. Registro da Frente 10/13
 
 - Base: `main` integrada após o merge autorizado da PR #34

@@ -145,6 +145,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Worker effect identity — ADR-0029 protocol v2 design, Definition of Ready and implementation](docs/39-worker-effect-identity.md)
 - [Automatic retry budget/backoff — ADR-0030 design, Definition of Ready and fake-local implementation](docs/40-runtime-automatic-retry.md)
 - [Local backoff due-time supervisor — ADR-0031 design, Definition of Ready and fake-local implementation](docs/41-runtime-backoff-supervisor.md)
+- [Real worker audit proof criteria — ADR-0032 design for the pending phase-2 proof](docs/42-real-worker-audit-proof.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 

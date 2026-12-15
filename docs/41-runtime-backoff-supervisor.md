@@ -523,3 +523,11 @@ e arquivos de fixture, não só pela saída da CLI ou do log do supervisor.
   (GUB-008), gateway autenticado (GUB-013), auto-start/serviço de sistema
   e exactly-once fora do fake continuam fora desta fatia e exigem
   definições próprias.
+
+**Ponteiro da Frente 16:** os critérios da prova por worker real auditado
+— condição registrada nesta seção e em `docs/39` seção 9 — foram
+desenhados em `docs/42`/ADR-0032 (definição operacional de worker real
+auditado, classes A/B, checklist v2, probe verde no host-alvo, evidência
+independente da CLI, matriz P1–P10 e Definition of Ready da fase 2). A
+prova continua pendente; nenhum verde de S1–S12 sobre o fake a substitui
+e nenhum cenário da fase 2 foi executado.
