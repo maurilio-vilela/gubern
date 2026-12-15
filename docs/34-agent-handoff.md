@@ -2790,6 +2790,89 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   somente em fixtures dentro do contêiner nomeado; nenhum `.gubern`
   real do host, nenhum segredo lido ou delegado.
 
+### Registro da Frente 42 (leitura somente leitura em `ledger freshness` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-freshness-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-freshness-readonly`, a partir de
+  `origin/main` `b571a18` (merge da PR #66, Frente 41).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Frente 21 concluiu não qualificado, logo a aprovação
+  prévia de sprint para a fase 2 não se aplica (a qualificação da Frente 23
+  vale somente no arranjo do contêiner persistente), e a Trilha B executa a
+  fase 2 em frente própria supervisionada — nenhum `claimed_paths` dela
+  (`docs/42`, `docs/43`, `docs/45`, `scripts/validate-blueprint.sh`) foi
+  tocado. Aplicado o desvio seguro de fila, na sugestão exata deixada pela
+  Frente 41: fatia 100% local e independente do GUB-017
+  (observabilidade/auditoria), sem tracing distribuído, sem
+  produtor/consulta externa, sem rede/provider/credenciais/grants e sem
+  autoridade nova. Coordenação com a Trilha B: `claim-human.md` ativo
+  (Fase 2 GUB-005 no contêiner `gubern-qual-front21`, aprovação exata do
+  operador em sessão supervisionada) com os `claimed_paths` acima —
+  nenhum tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início
+  da frente; hot files ajustados no fechamento após `git fetch origin`
+  (`origin/main` avançou no fechamento com o merge da fase 2 da Trilha B, PR #67 em `ad0da8d`; rebase sobre ela resolveu `docs/25`/`docs/34` preservando os dois registros, com gates reexecutados) e merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern ledger freshness` em `src/cli.ts` (ramo `freshness` de
+  `ledgerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`, `--stale-after` e
+  `--workspace`, cada um no máximo uma vez; `--stale-after` validado como
+  inteiro entre 1 e 31536000 e workspace validado sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) antes de qualquer leitura; leitura da
+  localização do estado com `assertStateInsideProjectReadOnly` e workspace
+  exigido no registry configurado, **sem criar `.gubern`** em projeto vazio
+  — `readEventLedger` sem estado já retorna vazio desde a Frente 40, sem
+  mudança em `src/event-ledger.ts`; `list` mantém a preparação de estado
+  existente; saída inalterada (`sources` vazio e `stale_after_seconds`
+  ecoado em ledger vazio); nenhum evento, registry ou ledger escrito; ajuda
+  da CLI marcada `(read-only)`). Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` sem filtro e com
+  `--workspace firmvs`, limiar ausente/fora do intervalo, opção estranha
+  `--event-type`/`--limit`, workspace sintaticamente inválido, workspace
+  fora do registry e opções repetidas falham fechados sem criar estado,
+  estado existente indicado com ledger e diretório inalterados). Ponteiros
+  em `docs/18`, `docs/11` (GUB-017), `docs/25` (GUB-017) e este handoff
+  (sintaxe inalterada). Nenhum contrato em `contracts/`, perfil,
+  cadeia de hash ou autoridade foi alterado.
+- Validação: baseline sobre `b571a18` com `npm run check` verde (218
+  testes: 216 pass, 2 skips de probe registrados); pós-implementação com
+  `npm run check` verde (219 testes: 216 pass, 3 skips de probe
+  registrados, 0 fail), typecheck e build incluídos, sem alegação além da
+  evidência; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes. Checks remotos da PR #68 (commit de implementação `7d8298e` e, após o
+  rebase sobre `ad0da8d`, o novo head): `validate (22/24/26)` e
+  GitGuardian verdes. O
+  `package-lock.json` do `npm install` local não é versionado e foi removido
+  sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `ledgerCommand`, `src/event-ledger.ts` `summarizeSourceFreshness`,
+  `test/cli.test.ts`, `docs/18`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi lido
+  ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a verificação da cadeia nem o cálculo de frescor (um ledger
+  inválido continua falhando fechado na leitura) e `ledger freshness`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se a
+  `ledger verify`/`ledger summary` (`list` preserva a preparação
+  existente); um `state_dir` que escape do projeto continua bloqueando a
+  leitura pela assertiva somente leitura. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000 — executada pela Trilha B em frente
+  própria supervisionada, fora desta frente), Portão P8
+  (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso
+  — a indicação lê somente a própria cadeia local já indicável por
+  `ledger freshness`, com workspace exigido no registry configurado e
+  eventos não escopados excluídos da indicação filtrada; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (matriz P1–P10) foi **executada** na Trilha B com aprovação
@@ -2807,16 +2890,20 @@ promoção do `gubern.runtime.v2` a obrigatório também permanecem
 **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria. Se a
 aprovação exata do P8 não estiver concedida, a iteração seguinte não
 fica ociosa: executa, conforme as regras de sprint, **uma** frente 100%
-local, independente e segura do backlog (Frentes 24–41 já entregaram as
+local, independente e segura do backlog (Frentes 24–42 já entregaram as
 fatias de GUB-004/006/009/010/011/017 registradas acima; a seguinte deve
-ser outra fatia local independente — p.ex. `gubern ledger freshness`
-somente leitura sem criar estado, ramo `freshness` de `ledgerCommand`
+ser outra fatia local independente — p.ex. `gubern ledger list`
+somente leitura sem criar estado, ramo `list` de `ledgerCommand`
 antes de `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
-aceitando somente `--config`, `--stale-after` e `--workspace`, com
-`--stale-after` validado como hoje antes de qualquer leitura e o
-workspace validado sintaticamente e contra o registry configurado;
-projeto vazio não ganha `.gubern` somente para indicar frescor e a saída
-de ledger vazio permanece inalterada; **não** usar `connector list` como
+aceitando somente `--config`, `--limit`, `--workspace` e `--event-type`
+(cada um no máximo uma vez), com `--limit` validado como hoje (inteiro
+entre 1 e 200), o workspace validado sintaticamente e contra o registry
+configurado e o `--event-type` no formato `domínio.acao` gravável, todos
+antes de qualquer leitura; projeto vazio não ganha `.gubern` somente para
+listar e a saída de ledger vazio permanece inalterada
+(`total_events: 0`, `filtered_events: 0`, `returned: 0`, `records: []`),
+com `--limit` aplicado depois do filtro; após essa fatia, `list` deixa de
+ser o único ramo de `ledger` com preparação de estado; **não** usar `connector list` como
 fatia segura, pois GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA),
 preservando todos os gates acima como pendentes no handoff.
 
