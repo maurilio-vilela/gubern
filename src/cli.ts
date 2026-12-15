@@ -5,7 +5,7 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writ
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
-import { createGateCheckId, listGateCheckRecords, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
+import { createGateCheckId, filterQualityGates, listGateCheckRecords, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
 import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, readExecutionReport, saveExecutionReport } from './execution-report.js';
 import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, listReviewRecords, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
 import { loadReviewerProfiles } from './review-registry.js';
@@ -84,7 +84,7 @@ const HELP = [
   '  runner profiles          List locally authorized static command profiles',
   '  runner run <task>        Run a fixed command profile in the task worktree',
   '  runner runs              List recent runner execution metadata',
-  '  gate list                List configured deterministic quality gates',
+  '  gate list                List configured deterministic quality gates, optionally filtered by --workspace (read-only)',
   '  gate check <task>        Run workspace gates in the managed task worktree',
   '  gate checks              List recent quality gate check metadata',
   '  report <task>            Create a metadata-only worktree change report',
@@ -159,7 +159,7 @@ const HELP = [
   '  gubern runner doctor',
   '  gubern runner profiles',
   '  gubern runner runs',
-  '  gubern gate list',
+  '  gubern gate list [--workspace firmvs]',
   '  gubern gate checks',
   '  gubern report <task-id>',
   '  gubern review list',
@@ -966,8 +966,47 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 
 async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
+
+  // `gate list` é somente leitura (fatia local do GUB-009): valida as
+  // opções e o workspace antes de ler, usa a assertiva somente leitura sem
+  // criar estado e aplica `filterQualityGates` sobre os gates já validados
+  // por `loadQualityGates`. `check`/`checks` mantêm a preparação de estado
+  // existente abaixo.
+  if (operation === 'list' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
+      throw new GubernError('gate list aceita somente --config e --workspace.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para gate list.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const allGates = await loadQualityGates(project.stateDirectory);
+    const gates = filterQualityGates(allGates, {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+    });
+    if (gates.length === 0) {
+      io.stdout(workspaceId !== undefined && allGates.length > 0
+        ? 'Nenhum gate corresponde ao filtro.\n'
+        : 'Nenhum gate configurado. Edite .gubern/gates.yaml e referencie perfis de .gubern/runner-profiles.yaml.\n');
+      return;
+    }
+    io.stdout('GATE                 WORKSPACE       PROFILE          REQUIRED\n');
+    for (const gate of gates) {
+      io.stdout(gate.id.padEnd(21) + ' ' + gate.workspace_id.padEnd(15) + ' '
+        + gate.profile_id.padEnd(20) + (gate.required ? 'yes' : 'no') + '\n');
+    }
+    return;
+  }
+
+  await ensureStateInsideProject(project);
   if (operation === 'checks' && args.positionals.length === 1) {
     const filters = parseHistoryFilters(args, ['running', 'passed', 'failed'], 'gate checks');
     const all = await listGateCheckRecords(project.stateDirectory);
@@ -982,19 +1021,6 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
   const gates = await loadQualityGates(project.stateDirectory);
 
-  if (operation === 'list' && args.positionals.length === 1) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate list aceita somente --config.');
-    if (gates.length === 0) {
-      io.stdout('Nenhum gate configurado. Edite .gubern/gates.yaml e referencie perfis de .gubern/runner-profiles.yaml.\n');
-      return;
-    }
-    io.stdout('GATE                 WORKSPACE       PROFILE          REQUIRED\n');
-    for (const gate of gates) {
-      io.stdout(gate.id.padEnd(21) + ' ' + gate.workspace_id.padEnd(15) + ' '
-        + gate.profile_id.padEnd(20) + (gate.required ? 'yes' : 'no') + '\n');
-    }
-    return;
-  }
   if (operation === 'check' && args.positionals.length === 2) {
     if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate check aceita somente --config.');
     const taskId = args.positionals[1]!;

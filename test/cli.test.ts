@@ -1427,6 +1427,85 @@ test('gate list shows workspace-scoped deterministic checks and gate check fails
   await assert.rejects(readdir(join(root, '.gubern', 'runner-locks')));
 });
 
+test('gate list filters by workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const emptyMessage = 'Nenhum gate configurado. Edite .gubern/gates.yaml e referencie perfis de .gubern/runner-profiles.yaml.\n';
+
+  // Estado vazio filtrado e sem filtro são somente leitura e não criam .gubern.
+  for (const args of [['gate', 'list'], ['gate', 'list', '--workspace', 'firmvs']]) {
+    const empty = capture(root, env);
+    assert.equal(await runCli(args, empty.io), 0, empty.output().stderr);
+    assert.equal(empty.output().stdout, emptyMessage);
+    await assert.rejects(stat(join(root, '.gubern')));
+  }
+
+  // Estado existente sem gates.yaml continua falhando fechado.
+  await mkdir(join(root, '.gubern'), { mode: 0o700 });
+  const missingRegistry = capture(root, env);
+  assert.equal(await runCli(['gate', 'list'], missingRegistry.io), 1);
+  assert.match(missingRegistry.output().stderr, /Registry de gates não encontrado/);
+
+  const gatesPath = join(root, '.gubern', 'gates.yaml');
+  await writeFile(gatesPath, [
+    'version: 1', 'gates:',
+    '  - id: typecheck', '    workspace_id: firmvs', '    profile_id: typecheck', '    required: true',
+    '  - id: unit-tests', '    workspace_id: firmvs', '    profile_id: node-tests', '    required: false', '',
+  ].join('\n'), { mode: 0o600 });
+
+  // Registra também dialogix (sem gates) para o filtro sem casamento.
+  const registryWithSecond = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithSecond);
+
+  const listOutput = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return run.output().stdout;
+  };
+  const all = await listOutput(['gate', 'list']);
+  assert.match(all, /typecheck\s+firmvs\s+typecheck\s+yes/);
+  assert.match(all, /unit-tests\s+firmvs\s+node-tests\s+no/);
+  const byWorkspace = await listOutput(['gate', 'list', '--workspace', 'firmvs']);
+  assert.equal(byWorkspace, all);
+  assert.equal(await listOutput(['gate', 'list', '--workspace', 'dialogix']), 'Nenhum gate corresponde ao filtro.\n');
+
+  // A filtragem não escreve o registry nem cria registros de check.
+  const gatesBefore = await readFile(gatesPath, 'utf8');
+  await listOutput(['gate', 'list', '--workspace', 'firmvs']);
+  assert.equal(await readFile(gatesPath, 'utf8'), gatesBefore);
+  await assert.rejects(readdir(join(root, '.gubern', 'gate-checks')));
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['gate', 'list', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para gate list/);
+  const unknownWorkspace = capture(root, env);
+  assert.equal(await runCli(['gate', 'list', '--workspace', 'mundo'], unknownWorkspace.io), 1);
+  assert.match(unknownWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['gate', 'list', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['gate', 'list', '--risk', 'L1'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /gate list aceita somente --config e --workspace/);
+  const checkWithWorkspace = capture(root, env);
+  assert.equal(await runCli(['gate', 'check', 'task_123', '--workspace', 'firmvs'], checkWithWorkspace.io), 1);
+  assert.match(checkWithWorkspace.output().stderr, /gate check aceita somente --config/);
+});
+
 test('review list is local and review run fails closed when reviewer profile is not authorized', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, chmod, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listGateCheckRecords, loadQualityGates, parseQualityGates, saveGateCheckRecord, type GateCheckRecord } from '../src/gate-registry.js';
+import { filterQualityGates, listGateCheckRecords, loadQualityGates, parseQualityGates, saveGateCheckRecord, type GateCheckRecord } from '../src/gate-registry.js';
 
 test('quality gate parser accepts workspace-scoped static profiles and rejects malformed entries', () => {
   assert.deepEqual(parseQualityGates({ version: 1, gates: [
@@ -17,6 +17,30 @@ test('quality gate parser accepts workspace-scoped static profiles and rejects m
     { id: 'unit-tests', workspace_id: 'firmvs', profile_id: 'node-tests', required: false },
   ] }), /duplicado/);
   assert.throws(() => parseQualityGates({ version: 2, gates: [] }), /version: 1/);
+});
+
+test('quality gate list filter is a pure workspace projection and fails closed on invalid workspace', () => {
+  const gates = [
+    { id: 'types', workspace_id: 'firmvs', profile_id: 'typecheck', required: true },
+    { id: 'unit-tests', workspace_id: 'firmvs', profile_id: 'node-tests', required: true },
+    { id: 'types', workspace_id: 'dialogix', profile_id: 'typecheck', required: false },
+  ];
+  assert.deepEqual(filterQualityGates(gates), gates);
+  assert.deepEqual(filterQualityGates(gates, {}), gates);
+  assert.deepEqual(filterQualityGates(gates, { workspace_id: 'firmvs' }), gates.slice(0, 2));
+  assert.deepEqual(filterQualityGates(gates, { workspace_id: 'dialogix' }), gates.slice(2));
+  assert.deepEqual(filterQualityGates(gates, { workspace_id: 'mundo' }), []);
+  assert.deepEqual(filterQualityGates([], { workspace_id: 'firmvs' }), []);
+  assert.throws(() => filterQualityGates(gates, { workspace_id: 'Firmvs' }), /Filtro de workspace inválido para gate list/);
+  assert.throws(() => filterQualityGates(gates, { workspace_id: '' }), /Filtro de workspace inválido para gate list/);
+  assert.throws(() => filterQualityGates(gates, { workspace_id: '-firmvs' }), /Filtro de workspace inválido para gate list/);
+});
+
+test('loadQualityGates returns empty without state when the state directory is missing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-gates-missing-state-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  assert.deepEqual(await loadQualityGates(join(root, '.gubern')), []);
+  await assert.rejects(stat(join(root, '.gubern')));
 });
 
 test('quality gate registry requires private regular files', async (t) => {

@@ -1673,9 +1673,86 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   exigido no registry configurado; nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 29 (filtro somente leitura em `gate list` — fatia local do GUB-009)
+
+- Branch: `feat/gub-009-gate-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-009-gate-list-filter`, a partir de
+  `origin/main` `4d270b6` (merge da PR #52, Frente 28).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 28: fatia 100% local e
+  independente do GUB-009 (quality gate registry), sem escrita/transição/
+  dispatch, sem rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterQualityGates` em `src/gate-registry.ts` (projeção pura
+  sobre os gates já validados por `loadQualityGates`: filtro exato por
+  `workspace_id`, ordem preservada, falha fechada em workspace fora do
+  contrato) e `loadQualityGates` retorna `[]` quando o diretório de estado
+  ainda não existe (`ENOENT` do `realpath`), sem criar estado — o caminho
+  de `gate check`/`checks` prepara o estado antes e não depende desse
+  `ENOENT`; um estado existente sem `gates.yaml` continua falhando fechado
+  com o erro de registry não encontrado. `gubern gate list [--workspace
+  <id>]` em `src/cli.ts` (ramo `list` de `gateCommand` somente leitura:
+  aceita somente `--config` e `--workspace`, cada um no máximo uma vez;
+  workspace validado sintaticamente e contra o registry configurado,
+  mesmo precedente de `plan list`/`task list`/`worktree list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `check`/`checks` mantêm a preparação de estado existente; mensagens
+  distintas para estado vazio (`Nenhum gate configurado. …`) e filtro sem
+  casamento (`Nenhum gate corresponde ao filtro.`); nenhum registry,
+  registro de check ou ledger escrito). Testes novos em
+  `test/gate-registry.test.ts` (projeção pura: nenhum/workspace/sem
+  casamento/vazio, inválidos fail-closed; leitura vazia sem estado) e em
+  `test/cli.test.ts` (integração: vazio filtrado e sem filtro read-only sem
+  criar `.gubern`, estado sem `gates.yaml` fail-closed, sem filtro, por
+  workspace, sem casamento, registry persistido inalterado e nenhum
+  `gate-checks` criado, workspace inválido/fora do registry, opção
+  repetida e desconhecida falham fechados, `gate check --workspace`
+  continua recusado). Ponteiros em `docs/23`, `docs/11` (GUB-009),
+  `docs/25` (GUB-009), `README.md` e ajuda da CLI. Nenhum contrato em
+  `contracts/`, perfil, scheduler ou autoridade foi alterado;
+  `gate check`/`checks` permanecem como estavam.
+- Validação: baseline sobre `4d270b6` com `npm run check` (196 testes:
+  194 pass, 1 skip de probe e 1 fail do flake S12 do supervisor já
+  registrado nas Frentes 22–28, confirmado verde isolado 14/14 com o
+  sandbox real); pós-implementação com `npm run check` verde em
+  reexecução (199 testes: 197 pass, 2 skips de probe registrados,
+  0 fail), typecheck e build incluídos — a primeira execução completa
+  pós-implementação observou o flake E12 já registrado (probe fechado sob
+  carga paralela do mesmo UID), confirmado verde isolado
+  (`runtime-effect-identity` + `gate-registry` 20/20 com o sandbox real;
+  `gate list` na CLI 2/2); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e é removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/gate-registry.ts`, `src/cli.ts` `gateCommand`,
+  `test/gate-registry.test.ts`, `test/cli.test.ts`, `docs/23`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-009 permanece implementado localmente
+  como registry; esta fatia não altera execução de gates nem a validação
+  do registry (um registry inválido continua bloqueando a leitura antes
+  do filtro) e `gate list` deixa de criar o diretório de estado em
+  projeto vazio, alinhando-se a `plan list`/`task list`/`worktree list`
+  (`check`/`checks` preservam a preparação existente). **PENDENTE DE
+  APROVAÇÃO HUMANA (preservados, não aprovados nem executados):** fase 2
+  P1–P10 (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o filtro
+  lê somente o próprio registry local já legível por `gate list` sem
+  filtro, com workspace exigido no registry configurado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–28 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–29 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -1703,14 +1780,17 @@ GUB-017, e a Frente 27, filtro somente leitura em `task list`
 `--status/--workspace` reusando `filterTaskPlans` como terceira fatia
 local de GUB-004, e a Frente 28, filtro somente leitura em
 `worktree list --workspace <id>` reusando `filterManagedWorktrees` como
-fatia local de GUB-006; a seguinte deve ser outra fatia local
-independente — p.ex. filtro somente leitura em `gate list --workspace
-<id>` (projeção pura em `src/gate-registry.ts` sobre os gates já
-validados por `loadQualityGates`, workspace validado no registry, sem
-escrita/transição/dispatch nem criação de estado — verificar antes o
-comportamento de `loadQualityGates`/`gateCommand` sem estado criado) —
-após ler somente os arquivos-alvo dessa fatia), preservando todos os
-gates acima como pendentes no handoff.
+fatia local de GUB-006, e a Frente 29, filtro somente leitura em
+`gate list --workspace <id>` reusando `filterQualityGates` como fatia
+local de GUB-009; a seguinte deve ser outra fatia local independente —
+p.ex. filtro somente leitura em `review list --workspace <id>`
+(projeção pura em `src/review-registry.ts` sobre os reviewers já
+validados por `loadReviewerProfiles`, workspace validado no registry,
+sem escrita/transição/dispatch nem criação de estado — verificar antes
+o comportamento de `loadReviewerProfiles`/`reviewCommand` sem estado
+criado, no mesmo padrão das Frentes 28/29) — após ler somente os
+arquivos-alvo dessa fatia), preservando todos os gates acima como
+pendentes no handoff.
 
 - **Objetivo (fase 2, gated):** executar a matriz P1–P10 de
   `docs/42` §9 somente dentro do contêiner persistente nomeado

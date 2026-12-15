@@ -31,9 +31,17 @@ perfil fixo do runner. Perfil ausente ou não autorizado bloqueia o check antes 
 ## Comandos e evidência
 
 ```bash
-gubern gate list
+gubern gate list [--workspace <id>]
 gubern gate check <task-id>
 ```
+
+`gate list` é somente leitura: aceita apenas `--config` e `--workspace` (exato,
+validado sintaticamente e contra o registry configurado), não cria o estado
+quando ele ainda não existe e não escreve registro nem despacha nada. Com
+`--workspace`, somente os gates daquele workspace validado são exibidos; um
+registry inválido ou ausente num estado existente continua falhando fechado
+antes do filtro. `gate check` permanece sem `--workspace` e exige tarefa
+`queued` elegível.
 
 O check grava `.gubern/gate-checks/<check-id>.json` com IDs, status, hash do comando,
 duração, exit code e contagens de bytes. Nenhum stdout/stderr bruto é persistido. A saída
