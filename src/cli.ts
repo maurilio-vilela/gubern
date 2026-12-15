@@ -86,7 +86,7 @@ const HELP = [
   '  runner runs              List recent runner execution metadata, optionally filtered by --workspace (read-only)',
   '  gate list                List configured deterministic quality gates, optionally filtered by --workspace (read-only)',
   '  gate check <task>        Run workspace gates in the managed task worktree',
-  '  gate checks              List recent quality gate check metadata',
+  '  gate checks              List recent quality gate check metadata, optionally filtered by --workspace (read-only)',
   '  report <task>            Create a metadata-only worktree change report',
   '  report show <report-id>  Show a stored change report',
   '  review list              List configured independent reviewers, optionally filtered by --workspace (read-only)',
@@ -160,7 +160,7 @@ const HELP = [
   '  gubern runner profiles',
   '  gubern runner runs [--workspace firmvs]',
   '  gubern gate list [--workspace firmvs]',
-  '  gubern gate checks',
+  '  gubern gate checks [--workspace firmvs]',
   '  gubern report <task-id>',
   '  gubern review list [--workspace firmvs]',
   '  gubern review history',
@@ -1040,12 +1040,28 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
+  // `gate checks` é somente leitura (fatia local do GUB-017, estendendo os
+  // filtros de histórico com --workspace): valida as opções e o workspace
+  // antes de ler, usa a assertiva somente leitura sem criar estado e não
+  // despacha nem transiciona. `check` mantém a preparação de estado
+  // existente abaixo.
   if (operation === 'checks' && args.positionals.length === 1) {
-    const filters = parseHistoryFilters(args, ['running', 'passed', 'failed'], 'gate checks');
+    const filters = parseHistoryFilters(args, ['running', 'passed', 'failed'], 'gate checks', { allowWorkspace: true });
+    await assertStateInsideProjectReadOnly(project);
+    if (filters.workspace_id !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === filters.workspace_id)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
     const all = await listGateCheckRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
-    if (records.length === 0) { io.stdout('Nenhum gate check registrado.\n'); return; }
+    if (records.length === 0) {
+      io.stdout(filters.workspace_id !== undefined && all.length > 0
+        ? 'Nenhum gate check corresponde ao filtro.\n'
+        : 'Nenhum gate check registrado.\n');
+      return;
+    }
     io.stdout('CHECK                                TASK                              WORKSPACE       STATUS   STARTED\n');
     for (const record of records) io.stdout(record.check_id.padEnd(37) + record.task_id.padEnd(34)
       + record.workspace_id.padEnd(16) + record.status.padEnd(9) + record.started_at + '\n');
@@ -1053,6 +1069,8 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     io.stdout('Checks em running podem ter sido interrompidos; nenhuma recuperação automática é executada.\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
   const gates = await loadQualityGates(project.stateDirectory);
 
   if (operation === 'check' && args.positionals.length === 2) {
