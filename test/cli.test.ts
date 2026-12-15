@@ -1056,6 +1056,44 @@ test('ledger records safe plan metadata, lists events and detects tampering', as
   assert.match(invalid.output().stderr, /Hash inválido/);
 });
 
+test('ledger verify is read-only without creating state and fails closed on invalid options', async (t) => {
+  const root = await setup(t);
+
+  // Sem estado, `ledger verify` não cria .gubern somente para verificar a
+  // cadeia: ledger vazio válido, nenhum diretório de estado criado.
+  const empty = capture(root);
+  assert.equal(await runCli(['ledger', 'verify'], empty.io), 0);
+  assert.match(empty.output().stdout, /Integridade OK: 0 evento\(s\) verificado\(s\)\./);
+  assert.match(empty.output().stdout, /Hash atual: ledger vazio/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Opção estranha e --config repetido falham fechados, sem criar estado.
+  const badOption = capture(root);
+  assert.equal(await runCli(['ledger', 'verify', '--workspace', 'firmvs'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /ledger verify aceita somente --config/);
+  const repeated = capture(root);
+  assert.equal(await runCli(['ledger', 'verify', '--config', 'a.yaml', '--config', 'b.yaml'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente: verifica a cadeia sem escrever o ledger nem criar artefato.
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const plan = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope for ledger verify read-only',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], plan.io), 0);
+  const ledgerPath = join(root, '.gubern', 'events', 'ledger.ndjson');
+  const before = await readFile(ledgerPath, 'utf8');
+  const stateBefore = await readdir(join(root, '.gubern'));
+  const verified = capture(root);
+  assert.equal(await runCli(['ledger', 'verify'], verified.io), 0);
+  assert.match(verified.output().stdout, /Integridade OK: 1 evento\(s\) verificado\(s\)\./);
+  assert.match(verified.output().stdout, /Hash atual: [0-9a-f]{64}/);
+  assert.equal(await readFile(ledgerPath, 'utf8'), before);
+  assert.deepEqual(await readdir(join(root, '.gubern')), stateBefore);
+});
+
 test('ledger list filters by exact workspace and event type without writing events', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');

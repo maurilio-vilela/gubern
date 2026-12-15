@@ -280,7 +280,16 @@ function validateAndVerifyRecords(content: string): LedgerRecord[] {
 }
 
 async function readLedgerContent(stateDirectory: string): Promise<string> {
-  const stateRoot = await realpath(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura, p.ex. `ledger verify`
+    // em projeto vazio): ledger vazio, sem criar estado. Os chamadores que
+    // escrevem preparam o estado antes e não dependem deste ENOENT.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
+  }
   const eventsDirectory = join(stateRoot, 'events');
   let directoryInfo;
   try { directoryInfo = await lstat(eventsDirectory); }

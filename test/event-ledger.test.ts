@@ -1,9 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeSourceFreshness } from '../src/event-ledger.js';
+import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeSourceFreshness, verifyEventLedger } from '../src/event-ledger.js';
+
+test('read and verify return an empty valid ledger when the state directory is missing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-ledger-missing-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const missing = join(root, '.gubern');
+  assert.deepEqual(await readEventLedger(missing), []);
+  assert.deepEqual(await verifyEventLedger(missing), { valid: true, event_count: 0, head_hash: null });
+  await assert.rejects(stat(missing));
+});
 
 test('source provenance is stored outside payload and freshness uses latest receipt per source', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'gubern-ledger-source-'));
