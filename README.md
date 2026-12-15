@@ -69,7 +69,7 @@ gubern task queue <task-id>
 gubern task scheduler
 gubern runner doctor
 gubern runner profiles
-gubern runner runs
+gubern runner runs [--workspace firmvs]
 gubern runner run <task-id> --profile <id>
 gubern gate list [--workspace firmvs]
 gubern gate checks

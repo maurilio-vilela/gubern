@@ -365,9 +365,117 @@ test('runtime list filters by workspace read-only and fails closed on invalid fi
   assert.equal(await runCli(['runtime', 'list', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para runtime list/);
   // Os demais históricos seguem sem --workspace nesta fatia.
-  const runnerWithWorkspace = capture(root, env);
-  assert.equal(await runCli(['runner', 'runs', '--workspace', 'firmvs'], runnerWithWorkspace.io), 1);
-  assert.match(runnerWithWorkspace.output().stderr, /runner runs aceita somente --config, --task, --status e --limit/);
+  const gateChecksWithWorkspace = capture(root, env);
+  assert.equal(await runCli(['gate', 'checks', '--workspace', 'firmvs'], gateChecksWithWorkspace.io), 1);
+  assert.match(gateChecksWithWorkspace.output().stderr, /gate checks aceita somente --config, --task, --status e --limit/);
+});
+
+test('runner runs filters by workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };
+  const emptyMessage = 'Nenhuma execução runner registrada.\n';
+
+  // Estado vazio filtrado e sem filtro são somente leitura e não criam .gubern.
+  for (const args of [['runner', 'runs'], ['runner', 'runs', '--workspace', 'firmvs']]) {
+    const empty = capture(root, env);
+    assert.equal(await runCli(args, empty.io), 0, empty.output().stderr);
+    assert.equal(empty.output().stdout, emptyMessage);
+    await assert.rejects(stat(join(root, '.gubern')));
+  }
+
+  // Registra dialogix/mundo no registry (o setup padrão só traz firmvs) para
+  // o filtro por workspace, o sem casamento e o workspace não configurado.
+  const registryWithOthers = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'mundo', display_name: 'Mundo', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_MUNDO',
+        default_branch: 'main', context_sources: [], policy: 'mundo-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithOthers);
+
+  const state = join(root, '.gubern');
+  const runsDir = join(state, 'runs');
+  await mkdir(runsDir, { recursive: true, mode: 0o700 });
+  const taskA = 'task_11111111-1111-4111-8111-111111111111';
+  const taskB = 'task_22222222-2222-4222-8222-222222222222';
+  const runA = '41111111-1111-4111-8111-111111111111';
+  const runB = '42222222-2222-4222-8222-222222222222';
+  const runC = '43333333-3333-4333-8333-333333333333';
+  const put = async (id: string, task: string, workspace: string, status: string, started: string) =>
+    writeFile(join(runsDir, id + '.json'), JSON.stringify({
+      schema_version: 1, run_id: id, task_id: task,
+      workspace_id: workspace, profile_id: 'worker', command_sha256: 'a'.repeat(64), status, started_at: started,
+    }), { mode: 0o600 });
+  // Datas distintas: a ordenação decrescente põe dialogix primeiro, então o
+  // teste de --limit prova que o limite é aplicado depois do filtro.
+  await put(runA, taskA, 'firmvs', 'running', '2026-12-12T12:00:00.000Z');
+  await put(runB, taskB, 'dialogix', 'completed', '2026-12-14T12:00:00.000Z');
+  await put(runC, taskB, 'firmvs', 'completed', '2026-12-13T12:00:00.000Z');
+
+  const listOutput = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return run.output().stdout;
+  };
+  const all = await listOutput(['runner', 'runs']);
+  assert.match(all, new RegExp(runA));
+  assert.match(all, new RegExp(runB));
+  assert.match(all, new RegExp(runC));
+  const byWorkspace = await listOutput(['runner', 'runs', '--workspace', 'firmvs']);
+  assert.match(byWorkspace, new RegExp(runA));
+  assert.match(byWorkspace, new RegExp(runC));
+  assert.doesNotMatch(byWorkspace, new RegExp(runB));
+  const dialogix = await listOutput(['runner', 'runs', '--workspace', 'dialogix']);
+  assert.match(dialogix, new RegExp(runB));
+  assert.doesNotMatch(dialogix, new RegExp(runA));
+  const combinedStatus = await listOutput(['runner', 'runs', '--workspace', 'firmvs', '--status', 'completed']);
+  assert.match(combinedStatus, new RegExp(runC));
+  assert.doesNotMatch(combinedStatus, new RegExp(runA));
+  assert.doesNotMatch(combinedStatus, new RegExp(runB));
+  const combinedTask = await listOutput(['runner', 'runs', '--workspace', 'firmvs', '--task', taskA]);
+  assert.match(combinedTask, new RegExp(runA));
+  assert.doesNotMatch(combinedTask, new RegExp(runC));
+  const limited = await listOutput(['runner', 'runs', '--workspace', 'firmvs', '--limit', '1']);
+  assert.match(limited, new RegExp(runC));
+  assert.doesNotMatch(limited, new RegExp(runB));
+  assert.match(limited, /Exibindo 1 de 2 execuções correspondentes/);
+  assert.equal(await listOutput(['runner', 'runs', '--workspace', 'mundo']), 'Nenhuma execução runner corresponde ao filtro.\n');
+
+  // A filtragem não escreve nem remove registros persistidos.
+  const before = await readFile(join(runsDir, runB + '.json'), 'utf8');
+  await listOutput(['runner', 'runs', '--workspace', 'firmvs']);
+  assert.equal(await readFile(join(runsDir, runB + '.json'), 'utf8'), before);
+  assert.equal((await readdir(runsDir)).length, 3);
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['runner', 'runs', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para runner runs/);
+  const unknownFilterWorkspace = capture(root, env);
+  assert.equal(await runCli(['runner', 'runs', '--workspace', 'unconfigured'], unknownFilterWorkspace.io), 1);
+  assert.match(unknownFilterWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['runner', 'runs', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['runner', 'runs', '--risk', 'low'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /runner runs aceita somente --config, --task, --status, --limit e --workspace/);
+  const badStatus = capture(root, env);
+  assert.equal(await runCli(['runner', 'runs', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
+  assert.match(badStatus.output().stderr, /--status inválido para runner runs/);
 });
 
 test('doctor and workspace list report local readiness without exposing the path', async (t) => {
