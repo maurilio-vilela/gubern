@@ -37,6 +37,8 @@ required = [
     "docs/adr/ADR-0034-sandbox-probe-task-baseline.md",
     "docs/44-authorization-gateway-design.md", "docs/adr/ADR-0035-authorization-gateway.md",
     "docs/45-phase2-p1-p10-execution.md", "docs/46-p8-real-automatic-retry.md",
+    "docs/47-integration-evaluation.md", "docs/adr/ADR-0036-local-integration-evidence-evaluation.md", "src/integration-evaluation.ts",
+    "test/integration-evaluation.test.ts",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]

@@ -1876,6 +1876,125 @@ test('task show is read-only without creating state and fails closed on invalid 
   assert.deepEqual(await readdir(join(root, '.gubern', 'plans')), plansBefore);
 });
 
+test('integration evaluate is read-only, blocks deterministically on impeding evidence, and fails closed on invalid input', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const taskId = 'task_11111111-1111-4111-8111-111111111111';
+  const otherTaskId = 'task_22222222-2222-4222-8222-222222222222';
+  const reportId = '51111111-1111-4111-8111-111111111111';
+  const reviewId = '71111111-1111-4111-8111-111111111111';
+  const sha = 'a'.repeat(64);
+
+  // Sem estado, `integration evaluate` não cria .gubern: tarefa ausente
+  // falha fechado, e ID/opções inválidos falham antes de qualquer leitura.
+  const empty = capture(root, env);
+  assert.equal(await runCli(['integration', 'evaluate', taskId], empty.io), 1);
+  assert.match(empty.output().stderr, /Plano não encontrado: task_11111111-1111-4111-8111-111111111111/);
+  assert.equal(empty.output().stdout, '');
+  await assert.rejects(stat(join(root, '.gubern')));
+  for (const [args, pattern] of [
+    [['integration', 'evaluate', 'not-a-task-id'], /Task ID inválido/],
+    [['integration', 'evaluate', taskId, '--workspace', 'firmvs'], /integration evaluate aceita somente/],
+    [['integration', 'evaluate', taskId, '--output', 'yaml'], /--output aceita somente o valor json/],
+    [['integration', 'evaluate', taskId, '--output', 'json', '--output', 'json'], /só pode ser informada uma vez/],
+    [['integration'], /Uso inválido/],
+    [['integration', 'evaluate'], /Uso inválido/],
+    [['integration', 'evaluate', taskId, 'extra'], /Uso inválido/],
+    [['integration', 'approve', taskId], /Uso inválido/],
+  ] as const) {
+    const rejected = capture(root, env);
+    assert.equal(await runCli([...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado existente com tarefa queued e evidência consistente persistida:
+  // gates aprovados após o relatório e review completed sem findings.
+  const state = join(root, '.gubern');
+  const put = async (dir: string, name: string, value: unknown) => {
+    await mkdir(join(state, dir), { recursive: true, mode: 0o700 });
+    await writeFile(join(state, dir, name), JSON.stringify(value) + '\n', { mode: 0o600 });
+  };
+  const putPlan = async (id: string) => put('plans', id + '.json', {
+    task_id: id, workspace_id: 'firmvs', objective: 'Evaluate integration evidence',
+    status: 'queued', dependencies: [], context_refs: [], constraints: [],
+    acceptance_criteria: ['deterministic verdict'], risk_level: 'L2',
+    budget: { max_estimated_cost: 0, currency: 'USD', max_runtime_seconds: 60 },
+    created_at: '2026-12-15T10:00:00.000Z',
+  });
+  await putPlan(taskId);
+  await putPlan(otherTaskId);
+  await put('reports', reportId + '.json', {
+    schema_version: 1, report_id: reportId, task_id: taskId, workspace_id: 'firmvs',
+    branch: 'feat/example', base_commit: 'b'.repeat(40), head_commit: 'c'.repeat(40),
+    generated_at: '2026-12-15T10:30:00.000Z', changed_file_count: 0, total_bytes: 0, files: [],
+  });
+  await put('reviews', reviewId + '.json', {
+    schema_version: 1, protocol: 'gubern.review.v1', review_id: reviewId, task_id: taskId,
+    workspace_id: 'firmvs', report_id: reportId, reviewer_id: 'reviewer-1',
+    profile_id: 'reviewer-profile', command_sha256: sha, status: 'completed',
+    runner_status: 'completed', exit_code: 0, duration_ms: 1,
+    started_at: '2026-12-15T11:00:00.000Z', finished_at: '2026-12-15T11:01:00.000Z', findings: [],
+  });
+  const passedCheckId = '61111111-1111-4111-8111-111111111111';
+  await put('gate-checks', passedCheckId + '.json', {
+    schema_version: 1, check_id: passedCheckId, task_id: taskId, workspace_id: 'firmvs',
+    status: 'passed', started_at: '2026-12-15T12:00:00.000Z', finished_at: '2026-12-15T12:01:00.000Z',
+    gates: [{
+      gate_id: 'tests', profile_id: 'tests', required: true, status: 'completed',
+      command_sha256: sha, duration_ms: 1, exit_code: 0, signal: null, stdout_bytes: 0, stderr_bytes: 0,
+    }],
+  });
+  const snapshot = async () => JSON.stringify({
+    plan: await readFile(join(state, 'plans', taskId + '.json'), 'utf8'),
+    checks: await readdir(join(state, 'gate-checks')),
+    reviews: await readdir(join(state, 'reviews')),
+    reports: await readdir(join(state, 'reports')),
+  });
+  const before = await snapshot();
+
+  const passed = capture(root, env);
+  assert.equal(await runCli(['integration', 'evaluate', taskId], passed.io), 0, passed.output().stderr);
+  assert.match(passed.output().stdout, /Veredito: no_impeding_evidence/);
+  assert.match(passed.output().stdout, /não autoriza integração/);
+  assert.equal(await snapshot(), before);
+
+  const passedJson = capture(root, env);
+  assert.equal(await runCli(['integration', 'evaluate', taskId, '--output', 'json'], passedJson.io), 0, passedJson.output().stderr);
+  const evaluation = JSON.parse(passedJson.output().stdout) as Record<string, unknown>;
+  assert.equal(evaluation.verdict, 'no_impeding_evidence');
+  assert.equal(evaluation.integration_authorized, false);
+  assert.equal(evaluation.gate_snapshot_binding, 'unavailable');
+  assert.equal(evaluation.report_id, reportId);
+  assert.deepEqual(evaluation.reasons, []);
+
+  // Tarefa queued sem nenhuma evidência: incompleta, exit não-zero, sem escrita.
+  const incomplete = capture(root, env);
+  assert.equal(await runCli(['integration', 'evaluate', otherTaskId], incomplete.io), 1);
+  assert.match(incomplete.output().stdout, /Veredito: incomplete/);
+  assert.match(incomplete.output().stdout, /missing_gate_check, missing_review/);
+  assert.match(incomplete.output().stderr, /Avaliação de integração incomplete/);
+
+  // Gate check mais novo com gate obrigatório falho: bloqueio determinístico,
+  // também em JSON (stdout permanece parseável apesar do exit não-zero).
+  const failedCheckId = '62222222-2222-4222-8222-222222222222';
+  await put('gate-checks', failedCheckId + '.json', {
+    schema_version: 1, check_id: failedCheckId, task_id: taskId, workspace_id: 'firmvs',
+    status: 'failed', started_at: '2026-12-15T13:00:00.000Z', finished_at: '2026-12-15T13:01:00.000Z',
+    gates: [{
+      gate_id: 'tests', profile_id: 'tests', required: true, status: 'failed',
+      command_sha256: sha, duration_ms: 1, exit_code: 1, signal: null, stdout_bytes: 0, stderr_bytes: 0,
+    }],
+  });
+  const blocked = capture(root, env);
+  assert.equal(await runCli(['integration', 'evaluate', taskId, '--output', 'json'], blocked.io), 1);
+  const blockedEvaluation = JSON.parse(blocked.output().stdout) as Record<string, unknown>;
+  assert.equal(blockedEvaluation.verdict, 'blocked');
+  assert.deepEqual(blockedEvaluation.reasons, ['required_gate_failed']);
+  assert.deepEqual(blockedEvaluation.failed_required_gate_ids, ['tests']);
+  assert.match(blocked.output().stderr, /Avaliação de integração blocked: required_gate_failed/);
+});
+
 test('runtime status is read-only without creating state and fails closed on invalid input', async (t) => {
   const root = await setup(t);
   const sessionId = '31111111-1111-4111-8111-111111111111';

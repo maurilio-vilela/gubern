@@ -57,8 +57,11 @@ Ledger registra contagens, IDs e status, sem textos dos findings.
 
 O reviewer não recebe canal de escrita: `/workspace` é read-only, o perfil é fixo, não há
 campo de aprovação no protocolo, e o resultado não muda lifecycle ou branch. Findings
-impeditivas são evidência para uma futura decisão de integração; este slice ainda não aplica
-enforcement no merge nem altera a tarefa. Não existe merge ou aprovação automática.
+impeditivas são evidência para uma futura decisão de integração. A avaliação local somente-leitura
+`gubern integration evaluate <task-id>` aplica esse bloqueio sobre os registros mais novos (gate check,
+review e relatório mais novos da tarefa) sem alterar a tarefa nem aplicar enforcement no merge; o veredito
+positivo é apenas ausência de evidência impeditiva. Semântica completa em [docs/47](47-integration-evaluation.md).
+Não existe merge ou aprovação automática.
 
 ## Limites e recuperação
 

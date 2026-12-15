@@ -152,6 +152,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Authorization gateway — ADR-0035 design only: single fail-closed decision point, bound human confirmation, X1–X12 cross-denial matrix; no implementation, grants, vault, provider or external effect](docs/44-authorization-gateway-design.md)
 - [Phase-2 execution — P1–P10 matrix run with exact human approval only in the persistent `gubern-qual-front21` container: P1–P7/P10 PASS with independent counters, P9 not demonstrable (no real v1 worker exists), P8 preserved as a pending human gate; valid only for bridge 0.1.0 in this arrangement](docs/45-phase2-p1-p10-execution.md)
 - [Gate P8 — automatic retry on the real worker, executed with exact human approval only in the same persistent container: 4/4 scenarios PASS (eligibility/backoff, unknown gate, exhausted budget, supervisor with graceful stop); real profiles outside the container remain manual-only and v2 is not promoted](docs/46-p8-real-automatic-retry.md)
+- [Local integration evidence evaluation — read-only deterministic block on failed required gates or blocking review findings over the newest persisted records; never authorizes integration](docs/47-integration-evaluation.md)
 - [Initial backlog](docs/11-initial-backlog.md)
 - [Architecture decisions](docs/adr/)
 

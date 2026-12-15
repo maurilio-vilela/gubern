@@ -6,7 +6,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { createGateCheckId, filterQualityGates, listGateCheckRecords, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
-import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, readExecutionReport, saveExecutionReport } from './execution-report.js';
+import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, listExecutionReports, readExecutionReport, saveExecutionReport } from './execution-report.js';
+import { evaluateIntegrationEvidence } from './integration-evaluation.js';
 import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, listReviewRecords, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
 import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.js';
 import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
@@ -87,6 +88,7 @@ const HELP = [
   '  gate list                List configured deterministic quality gates, optionally filtered by --workspace (read-only)',
   '  gate check <task>        Run workspace gates in the managed task worktree',
   '  gate checks              List recent quality gate check metadata, optionally filtered by --workspace (read-only)',
+  '  integration evaluate <task> Evaluate persisted gate/review evidence for a task (read-only; never authorizes integration)',
   '  report <task>            Create a metadata-only worktree change report',
   '  report show <report-id>  Show a stored change report (read-only)',
   '  review list              List configured independent reviewers, optionally filtered by --workspace (read-only)',
@@ -1752,6 +1754,61 @@ async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout('Ações declaradas são metadados; catálogo não concede grants nem indica conexão disponível.\n');
 }
 
+// `integration evaluate` é somente leitura (fatias locais do GUB-009/
+// GUB-010): combina os registros já persistidos de gate checks, reviews e
+// relatórios pelo avaliador puro de `integration-evaluation.ts` e falha
+// fechada (exit não-zero) quando há evidência impeditiva ou ausente. Não
+// executa gates/review, não transiciona a tarefa, não toca branches e
+// nunca autoriza integração; ver docs/47.
+async function integrationCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  const operation = args.positionals[0];
+  if (operation !== 'evaluate' || args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern integration evaluate <task-id>.');
+  }
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+    throw new GubernError('integration evaluate aceita somente --config e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
+  const taskId = args.positionals[1]!;
+  if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
+  await assertStateInsideProjectReadOnly(project);
+  const plan = await getTaskPlan(project.stateDirectory, taskId);
+  const evaluation = evaluateIntegrationEvidence({
+    plan,
+    gateChecks: await listGateCheckRecords(project.stateDirectory),
+    reviews: await listReviewRecords(project.stateDirectory),
+    reports: await listExecutionReports(project.stateDirectory),
+  });
+  if (output === 'json') {
+    io.stdout(JSON.stringify(evaluation, null, 2) + '\n');
+  } else {
+    io.stdout('Avaliação de integração | tarefa ' + evaluation.task_id + ' | workspace ' + evaluation.workspace_id
+      + ' | risco ' + evaluation.risk_level + ' | estado ' + evaluation.task_status + '\n');
+    io.stdout('Veredito: ' + evaluation.verdict + '\n');
+    io.stdout('Motivos: ' + (evaluation.reasons.length > 0 ? evaluation.reasons.join(', ') : 'nenhum') + '\n');
+    io.stdout(evaluation.gate_check_id === null
+      ? 'Gate check: nenhum registrado para a tarefa\n'
+      : 'Gate check: ' + evaluation.gate_check_id + ' (' + evaluation.gate_check_status + ', ' + evaluation.gate_check_started_at
+      + ') | obrigatórios: ' + evaluation.required_gate_count
+      + ' | obrigatórios com falha: ' + (evaluation.failed_required_gate_ids.join(', ') || 'nenhum')
+      + ' | opcionais com falha: ' + (evaluation.failed_optional_gate_ids.join(', ') || 'nenhum') + '\n');
+    io.stdout(evaluation.review_id === null
+      ? 'Review: nenhuma registrada para a tarefa\n'
+      : 'Review: ' + evaluation.review_id + ' (' + evaluation.review_status + ', ' + evaluation.review_started_at
+      + ') | findings impeditivas: ' + (evaluation.blocking_finding_ids.join(', ') || 'nenhuma') + '\n');
+    io.stdout(evaluation.report_id === null
+      ? 'Relatório revisado: nenhum vinculado\n'
+      : 'Relatório revisado: ' + evaluation.report_id + '\n');
+    io.stdout('Vínculo gate↔snapshot do relatório: unavailable (gate checks não registram o relatório/head avaliado; a regra temporal de docs/47 foi aplicada).\n');
+    io.stdout('Esta avaliação não autoriza integração, não altera a tarefa nem branches e não substitui gates, revisão ou aprovação exigidos por política.\n');
+  }
+  if (evaluation.verdict !== 'no_impeding_evidence') {
+    throw new GubernError('Avaliação de integração ' + evaluation.verdict + ': ' + evaluation.reasons.join(', ') + '.');
+  }
+}
+
 async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
@@ -2973,6 +3030,7 @@ export async function runCli(
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
+    if (command === 'integration') { await integrationCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }
     if (command === 'runtime') { await runtimeCommand(args, io, createRuntimeAdapter); return 0; }

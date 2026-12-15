@@ -3440,6 +3440,88 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   skills já validável por `skill validate`; nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 49 (avaliação local de evidência para integração — fatias locais do GUB-009/GUB-010)
+
+- Branch: `feat/gub-009-gub-010-integration-evaluation`; worktree:
+  `.Codex/worktrees/feat-gub-009-gub-010-integration-evaluation`, a partir de
+  `origin/main` `6c38ea0` (merge da PR #75, Frente 48).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, com a fila profunda de alto impacto substituindo a fatia micro
+  somente-leitura sugerida pela Frente 48 (`runtime supervisor status`):
+  nenhuma PR dedicada a flag/suboperação trivial foi aberta. A próxima
+  workstream exata definida no handoff (implementação do GUB-013) segue
+  **PENDENTE DE APROVAÇÃO HUMANA (L4)** e não foi aprovada nem executada.
+  Escolhida a Camada 1 (d) do sprint: enforcement local do GUB-009/GUB-010 —
+  a flag `required` de gates e a flag `blocking` de findings já existiam nos
+  registros, mas nenhum ponto local as combinava (`docs/26` registrava o
+  enforcement como decisão futura). Coordenação com a Trilha B:
+  `claim-human.md` idle no início (nenhum `claimed_paths` a respeitar),
+  nenhuma mensagem `[ABERTA]` em `inbox-sprint.md`; claim da Trilha A
+  registrado em `.Codex/coord/claim-sprint.md` durante a frente. Sem
+  subagentes pagos e sem reexploração ampla — leitura direta do handoff,
+  backlog, gestão de projeto e somente os arquivos-alvo (`src/cli.ts`
+  gate/review/task/route, `src/gate-registry.ts`, `src/review-adapter.ts`,
+  `src/execution-report.ts`, `src/model-routing.ts`, `docs/23`, `docs/26`,
+  `docs/29`, `docs/06`, `docs/10`).
+- Entrega: novo módulo puro `src/integration-evaluation.ts`
+  (`evaluateIntegrationEvidence`: seleção determinística do gate check, da
+  review e do relatório mais novos por tarefa — desempate por ID máximo,
+  independente da ordem de entrada — com vereditos `blocked`/`incomplete`/
+  `no_impeding_evidence`, códigos de motivo ordenados, agregação de gates
+  obrigatórios recalculada dos itens, findings impeditivas da review mais
+  nova, correlação tarefa/workspace/relatório, regra temporal
+  gate-check-posterior-ao-relatório-revisado e relatório revisado ainda o
+  mais novo; `gate_snapshot_binding: "unavailable"` e
+  `integration_authorized: false` sempre); `listExecutionReports` em
+  `src/execution-report.ts` (mesmos limites privados de inspeção dos demais
+  históricos, sem criar estado); comando somente-leitura
+  `gubern integration evaluate <task-id> [--config] [--output json]` em
+  `src/cli.ts` (valida Task ID/opções antes de ler, usa a assertiva somente
+  leitura, falha fechado sem criar `.gubern` em projeto vazio e sai
+  não-zero salvo em `no_impeding_evidence`, no padrão de `gate check`
+  falho). Documentação: novo `docs/47-integration-evaluation.md` e
+  ADR-0036 (avaliação somente-bloqueante; nenhuma autoridade ampliada),
+  ponteiros em `docs/23`, `docs/26`, `docs/11` (GUB-009/GUB-010),
+  `docs/25`, `README.md`, índice de ADRs, `scripts/validate-blueprint.sh` e
+  este handoff. Nenhum contrato em `contracts/`, schema de registro, Task
+  Envelope, lifecycle, sandbox ou ledger foi alterado.
+- Validação: baseline sobre `6c38ea0` com `npm run check` verde (225
+  testes); testes puros novos 9/9 (`test/integration-evaluation.test.ts`:
+  veredito limpo, gate obrigatório falho vs. opcional, inconsistência
+  status/itens e `finished_at`, evidência ausente/`running`/vazia, tarefa
+  não-`queued`, findings impeditivas vs. informativas, mismatch de
+  workspace, relatório superado/anterior/posterior, seleção determinística
+  com empate e review impeditiva superada) e teste de CLI novo verde
+  (`integration evaluate is read-only...`: projeto vazio sem criar estado,
+  inválidos antes de ler, JSON parseável, incompleto sem evidência e
+  bloqueado com gate obrigatório falho, registros inalterados);
+  pós-implementação `npm run check` com 235 testes observando os flakes de
+  probe já registrados nas Frentes 22–48 sob carga paralela do mesmo UID
+  (S12 `created` vs. `failed-closed` na primeira execução completa e B11 na
+  seguinte), ambos confirmados verdes isolados
+  (`runtime-backoff-supervisor.test.ts` 14/14,
+  `runtime-real-bridge.test.ts` 11/11), sem alegação além da evidência;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e foi
+  removido sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-009 permanece sem reviewer/integração
+  reais e GUB-010 sem worker auditado/identidade autenticada — esta fatia
+  não altera execução de gates/reviews, `reviewer_id` continua identidade
+  configurada localmente e o vínculo gate↔snapshot permanece
+  `unavailable` por desenho dos registros atuais (a regra temporal é
+  conservadora, não prova de vínculo; vincular gate checks a
+  relatório/`head_commit` exigiria mudança de schema em frente própria);
+  o veredito positivo é apenas ausência de evidência impeditiva, nunca
+  aprovação ou autorização de integração, e aprovação humana/política por
+  risco continua exigida para qualquer decisão futura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** implementação do GUB-013 (L4), GUB-012,
+  GUB-008, GUB-016 e a promoção do `gubern.runtime.v2` a obrigatório.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso novo —
+  a avaliação lê somente registros locais já persistidos da própria tarefa
+  e falha fechado em qualquer divergência de workspace; nenhuma autoridade,
+  grant, credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -3453,25 +3535,53 @@ Perfis reais fora desse arranjo permanecem somente-manuais e o
 definição não a aprova nem a executa. GUB-012, GUB-008, GUB-016 e a
 promoção do v2 também permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada
 um em frente própria. Se a aprovação exata de GUB-013 não estiver
-concedida, a iteração seguinte não fica ociosa: executa, conforme as
-regras de sprint, **uma** frente 100% local, independente e segura do
-backlog (Frentes 24–48 já entregaram as fatias locais registradas acima;
-a seguinte deve ser outra fatia local independente — p.ex. `gubern
-runtime supervisor status` somente leitura sem criar estado, suboperação
-`status` do ramo `supervisor` de `runtimeCommand` extraída para antes de
-`ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
-aceitando somente `--config` (no máximo uma vez, via
-`loadProject`/`option`) e as mensagens existentes de opção não permitida
-em `runtime supervisor status` e de `Uso inválido` para aridade/suboperação,
-validadas antes de ler; projeto vazio não ganha `.gubern` somente para
-consultar o supervisor — `readSupervisorStatus` hoje falha com `ENOENT`
-do `realpath` do estado ausente, convertido no ramo CLI para a saída já
-existente `Supervisor: não em execução`, sem criar artefato, e estado
-existente exibe o status persistido inalterado; `start`/`stop`/`run`
-mantêm a preparação de estado existente (stop gracioso e ciclo de vida do
-processo destacado não são somente leitura); **não** usar `connector
-list` como fatia segura, pois GUB-012 permanece PENDENTE DE APROVAÇÃO
-HUMANA), preservando todos os gates acima como pendentes no handoff.
+concedida, a iteração seguinte não fica ociosa nem abre micro-PR de
+flag/suboperação somente-leitura: executa, conforme as regras de sprint
+(Camada 1c), a **Frente 50 — resolução de capabilities e orçamento locais
+do GUB-014**: novo avaliador puro sobre o catálogo local já validado
+(`src/model-routing.ts`, `config/model-routing.yaml`, `docs/29`) e o
+envelope persistido, expondo uma decisão fundamentada e auditável **sem
+chamadas externas, sem dispatch e sem persistir reserva**: perfil lógico
+explícito resolve deterministicamente para a capability do catálogo (nunca
+para um ID de modelo concreto); candidates são tratados na ordem do
+catálogo como referências opacas (selecionado = primeiro, fallbacks =
+seguintes, com motivos estáveis por regra), sempre rotulados `unverified`
+quanto a suporte de capability, habilitação e quota — o catálogo
+deliberadamente não interpreta esses IDs nem confirma provider
+instalado/habilitado/autenticado; o orçamento do envelope
+(`max_estimated_cost`/`currency`/`max_runtime_seconds`/`max_model_calls`)
+é validado como teto declarado, e sem tabela de preços versionada o custo
+permanece explicitamente não-verificado (nenhuma reserva persistida nem
+estimativa apresentada como fatura/quota oficial, nos termos de `docs/06`);
+tarefas de risco alto (L3/L4 do envelope) falham fechadas enquanto
+quota/política do provider for desconhecida, aplicando a regra já
+declarada no catálogo
+`fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks`.
+Decisões de entrada obrigatórias da Frente 50 (registrar antes de escrever
+código): (1) política de exibição das referências de candidates — `route
+list` hoje as omite deliberadamente; a resolução precisa decidir e
+documentar se expõe índices/refs somente ao operador local via `--output
+json` ou apenas contadores, sem vazar segredos (refs validadas já rejeitam
+padrões de credencial em `safeReference`); (2) forma exata do comando
+(proposta: `gubern route resolve <perfil-logico> [--task <task-id>]
+[--config] [--output json]`, somente leitura quanto ao estado, nunca
+selecionando provider/modelo real nem despachando); (3) se a vinculação
+por `--task` é exigida para budget/risco ou se o perfil sozinho basta com
+orçamento ausente declarado — nunca inferir teto. Escopo fora:
+provider/model ID concreto, dispatch, fallback executado, reserva
+persistida, billing/quota oficiais, rede/egress, GUB-008, e qualquer
+alteração das regras obrigatórias do catálogo. Critérios de aceite: matriz
+determinística verde (perfil inválido, catálogo inválido continua falhando
+fechado na carga, sem candidates = não-resolvido honesto, ordem de fallback
+estável, L3/L4 bloqueado por quota desconhecida, budget ausente/inválido
+nunca tratado como reservado), `npm run check`, `bash
+./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
+dedicado, sem `package-lock.json` versionado, e este handoff atualizado
+com o registro da frente e a seguinte exatamente definida.
+Branch/worktree sugeridos: `feat/gub-014-route-resolve`, worktree sob
+`.Codex/worktrees/` a partir da `main` integrada então vigente. GUB-012,
+GUB-008, GUB-016, a promoção do v2 e a implementação do GUB-013 permanecem
+**PENDENTE DE APROVAÇÃO HUMANA**, preservados como pendentes no handoff.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar
@@ -3512,9 +3622,11 @@ HUMANA), preservando todos os gates acima como pendentes no handoff.
   `feat/gub-013-authorization-gateway` (Trilha A) ou com prefixo
   `human-` (Trilha B), worktree dedicado sob `.Codex/worktrees/`, a
   partir da `main` integrada então vigente.
-- **Sequência:** GUB-013 implementação (**PENDENTE DE APROVAÇÃO HUMANA
-  L4**) → demais frentes gated (GUB-012, GUB-008, GUB-016, promoção do
-  v2), cada uma com definição e aprovação próprias. Ao concluir a frente
+- **Sequência:** se GUB-013 (L4) não estiver aprovado, Frente 50
+  (GUB-014 local) → demais fatias locais da fila do sprint → GUB-013
+  implementação (**PENDENTE DE APROVAÇÃO HUMANA L4**) e demais frentes
+  gated (GUB-012, GUB-008, GUB-016, promoção do v2), cada uma com
+  definição e aprovação próprias. Ao concluir a frente
   executada, registrar o resultado neste handoff **e deixar a frente
   seguinte exatamente definida** (ou o bloqueio honesto), sem deixar PR
   aberta. Rode `npm run check`, `bash ./scripts/validate-blueprint.sh`
