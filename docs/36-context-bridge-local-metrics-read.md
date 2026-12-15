@@ -49,6 +49,24 @@ timestamps/origem do pacote. Nenhum ID ou valor de métrica é copiado para a au
 registro falhar, a leitura falha antes de exibir o pacote. A operação não executa ferramenta
 e não muda task/worker.
 
+## Brief local composto (`bridge brief`)
+
+```bash
+gubern bridge brief <producer-workspace> --workspace <consumer-workspace> [--output json]
+```
+
+O `bridge brief` compõe, numa única leitura auditável, as métricas deste documento com as
+capabilities de [`docs/33`](33-context-bridge-local-capabilities-read.md), reutilizando os
+mesmos parsers validados e exigindo os dois grants exatos separados
+(`project.capabilities.read` e `project.metrics.read`) antes de ler qualquer artefato —
+qualquer negação nega o brief inteiro, sem saída parcial. Cada seção preserva a
+proveniência do seu próprio pacote (sem mesclar cabeçalhos) e as métricas permanecem dado
+reportado com o `status` publicado (`reported_data_verification: "unverified"` no JSON;
+nunca billing oficial). A leitura grava um único evento metadata-only
+`contextbridge.brief.read` (contagens e proveniência dos dois artefatos, sem IDs/valores
+de métrica). Contrato completo, decisões e limites:
+[`docs/33`](33-context-bridge-local-capabilities-read.md) seção “Brief local composto”.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -58,5 +76,6 @@ e não muda task/worker.
   fronteira para usuários hostis no mesmo sistema.
 - A fatia não lê summaries textuais, dados de cliente, issues, repositórios ou caminhos
   arbitrários; não faz escrita no workspace produtor.
-- Não há comando para criar grants; briefs, work requests e o gateway remoto seguem
+- Não há comando para criar grants; o brief local composto (`bridge brief`, com os dois
+  grants exatos) está implementado nesta fatia, e work requests e o gateway remoto seguem
   pendentes.

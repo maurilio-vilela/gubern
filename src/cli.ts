@@ -109,6 +109,7 @@ const HELP = [
   '  route resolve <profile> Resolve a logical profile against the local catalog (read-only; never dispatches or reserves)',
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
+  '  bridge brief <producer>        Read published capabilities and metrics for a workspace (both exact grants required)',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record (read-only)',
   '  runtime recover <session> Mark a v2/v3 session interrupted after explicit operator confirmation',
@@ -159,6 +160,7 @@ const HELP = [
   '  gubern ledger freshness --stale-after 3600',
   '  gubern bridge capabilities dialogix --workspace mundo-das-dunas',
   '  gubern bridge metrics dialogix --workspace mundo-das-dunas',
+  '  gubern bridge brief dialogix --workspace mundo-das-dunas [--output json]',
   '  gubern ledger verify',
   '  gubern ledger gaps [--workspace firmvs] [--output json]',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
@@ -1945,11 +1947,119 @@ async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout('Candidate IDs são omitidos; nenhum provider é selecionado ou invocado.\n');
 }
 
+// `bridge brief` (GUB-015, Frente 53) compõe numa única leitura auditável
+// os dois artefatos já publicados e já legíveis separadamente
+// (`bridge capabilities`/`bridge metrics`): as duas permissões exatas são
+// exigidas antes de ler qualquer artefato (fail-closed simétrico), cada
+// seção mantém a proveniência do seu próprio artefato validado e nenhum
+// valor é inventado ou preenchido. Ver docs/33 e docs/36.
+async function contextBridgeBriefCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const denied = 'Acesso ao Context Bridge negado.';
+  if (args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern bridge brief <producer> --workspace <consumer> [--output json].');
+  }
+  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+    throw new GubernError('bridge brief aceita somente --config, --workspace e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError('bridge brief aceita somente --output json.');
+  }
+  const consumerId = option(args, 'workspace');
+  if (!consumerId) throw new GubernError('Informe --workspace com o workspace consumidor.');
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(consumerId)) {
+    throw new GubernError('--workspace inválido para bridge brief.');
+  }
+  const producerId = args.positionals[1]!;
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(producerId)) {
+    throw new GubernError('Workspace produtor inválido para bridge brief.');
+  }
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const workspaces = await loadWorkspaces(project);
+  const consumer = workspaces.find((workspace) => workspace.id === consumerId && workspace.enabled);
+  const producer = workspaces.find((workspace) => workspace.id === producerId && workspace.enabled);
+  if (!consumer || !producer) throw new GubernError(denied);
+  let grants: Awaited<ReturnType<typeof loadContextBridgeAccess>>;
+  try { grants = await loadContextBridgeAccess(project.stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    grants = [];
+  }
+  try {
+    authorizeContextBridgeRead(grants, consumer.id, producer.id, 'project.capabilities.read');
+    authorizeContextBridgeRead(grants, consumer.id, producer.id, 'project.metrics.read');
+  } catch { throw new GubernError(denied); }
+  const producerRoot = await resolveWorkspace(producer, io.env);
+  const capabilities = await readPublishedCapabilities(producerRoot, producer.id);
+  const metrics = await readPublishedMetrics(producerRoot, producer.id);
+  await ensureStateInsideProject(project);
+  await appendLedgerEvent(project.stateDirectory, {
+    event_type: 'contextbridge.brief.read',
+    workspace_id: consumer.id,
+    payload: {
+      producer_workspace_id: producer.id,
+      capability_count: capabilities.capabilities.length,
+      metric_count: metrics.metrics.length,
+      capabilities_classification: capabilities.classification,
+      metrics_classification: metrics.classification,
+      capabilities_source_system: capabilities.source_system,
+      metrics_source_system: metrics.source_system,
+      capabilities_source_updated_at: capabilities.source_updated_at,
+      metrics_source_updated_at: metrics.source_updated_at,
+      capabilities_publication_time: capabilities.published_at,
+      metrics_publication_time: metrics.published_at,
+    },
+  });
+  if (output === 'json') {
+    io.stdout(JSON.stringify({
+      consumer_workspace_id: consumer.id,
+      producer_workspace_id: producer.id,
+      reported_data_verification: 'unverified',
+      capabilities: {
+        published_at: capabilities.published_at,
+        source_system: capabilities.source_system,
+        source_updated_at: capabilities.source_updated_at,
+        classification: capabilities.classification,
+        capabilities: capabilities.capabilities,
+      },
+      metrics: {
+        published_at: metrics.published_at,
+        source_system: metrics.source_system,
+        source_updated_at: metrics.source_updated_at,
+        classification: metrics.classification,
+        metrics: metrics.metrics,
+      },
+    }, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Context Bridge brief: consumer=' + consumer.id + ' producer=' + producer.id + '\n');
+  io.stdout('Capabilities (' + capabilities.source_system + ', ' + capabilities.classification
+    + ', published_at=' + capabilities.published_at
+    + ', source_updated_at=' + capabilities.source_updated_at + '):\n');
+  if (capabilities.capabilities.length === 0) io.stdout('  (nenhuma)\n');
+  for (const capability of capabilities.capabilities) io.stdout('  - ' + capability + '\n');
+  io.stdout('Metrics (' + metrics.source_system + ', ' + metrics.classification
+    + ', published_at=' + metrics.published_at
+    + ', source_updated_at=' + metrics.source_updated_at + '):\n');
+  if (metrics.metrics.length === 0) io.stdout('  (nenhuma)\n');
+  for (const metric of metrics.metrics) {
+    const value = metric.value === null ? 'null' : String(metric.value);
+    const unit = metric.unit !== undefined ? ' ' + metric.unit : '';
+    const period = metric.period_start !== undefined && metric.period_end !== undefined
+      ? ' period=' + metric.period_start + '/' + metric.period_end : '';
+    io.stdout('  - ' + metric.id + ': ' + value + unit + ' (' + metric.status + ')' + period + '\n');
+  }
+  io.stdout('Dados reportados pelo produtor, com status preservado; nenhuma verificação de custo/billing foi executada (unverified).\n');
+}
+
 async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const operation = args.positionals[0];
+  if (operation === 'brief') { await contextBridgeBriefCommand(args, io); return; }
   if ((operation !== 'capabilities' && operation !== 'metrics') || args.positionals.length !== 2) {
-    throw new GubernError('Uso inválido. Execute gubern bridge capabilities <producer> --workspace <consumer>'
-      + ' ou gubern bridge metrics <producer> --workspace <consumer>.');
+    throw new GubernError('Uso inválido. Execute gubern bridge capabilities <producer> --workspace <consumer>,'
+      + ' gubern bridge metrics <producer> --workspace <consumer>'
+      + ' ou gubern bridge brief <producer> --workspace <consumer> [--output json].');
   }
   const permission: ContextBridgePermission = operation === 'metrics' ? 'project.metrics.read' : 'project.capabilities.read';
   const denied = operation === 'metrics' ? 'Acesso às métricas do Context Bridge negado.' : 'Acesso ao pacote de capabilities negado.';

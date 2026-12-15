@@ -3793,6 +3793,96 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   exato por workspace validado no registry; nenhuma autoridade, grant,
   credencial, rede, provider ou escrita fora do worktree da frente.
 
+### Registro da Frente 53 (brief local somente leitura do Context Bridge — fatia do GUB-015)
+
+- Branch: `feat/gub-015-bridge-brief`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-brief`, a partir de `origin/main`
+  `2d48cde` (merge da PR #80, Frente 52).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 52
+  (Frente 53 — GUB-015 brief local, Camada 1e). Nenhuma micro-PR de flag
+  trivial. Decisões de entrada registradas antes do código e em `docs/33`/
+  `docs/36`: (1) fail-closed simétrico — os dois grants exatos
+  `project.capabilities.read` e `project.metrics.read` são exigidos antes de
+  ler qualquer artefato; qualquer negação (grant ausente/`revoked`, outro par
+  consumer/producer, workspace fora do registry/desabilitado) nega o brief
+  inteiro com mensagem genérica, sem saída parcial e sem criar estado;
+  nenhum grant novo, implícito ou cruzado é criado ou aceito; (2) composição
+  sem fabricação — cada seção mantém a proveniência do seu próprio artefato
+  validado pelos parsers existentes (proveniências divergentes são exibidas
+  separadamente, nunca mescladas); artefato ausente/malformado falha fechado
+  antes de saída/auditoria; forma padrão texto revisável, `--output json`
+  com seções `capabilities`/`metrics` e
+  `reported_data_verification: "unverified"` (métricas/custo reportado pelo
+  produtor, com `status` preservado, nunca billing oficial); (3) um único
+  evento metadata-only `contextbridge.brief.read` (contagens e proveniência
+  dos dois artefatos, sem IDs/valores de métrica nem caminhos), gravado após
+  a leitura dos dois artefatos e antes de exibir o brief; nenhuma escrita no
+  workspace produtor. Coordenação com a Trilha B: `claim-human.md` ativo na
+  Fatia 1 do GUB-012 (aprovação do operador; `claimed_paths`:
+  `contracts/connector-grant.schema.json`, `src/connector-grants.ts`,
+  `test/connector-grants.test.ts`, `docs/48-connector-grants-design.md`,
+  `docs/adr/ADR-0037-connector-grants.md`,
+  `scripts/validate-blueprint.sh`) — nenhum desses paths foi tocado
+  (`scripts/validate-blueprint.sh` intacto; nenhum documento/contrato novo
+  exigido pelo blueprint); a mensagem `[ABERTA]` de 23:20 em
+  `inbox-sprint.md` foi marcada `[LIDA]` e respondida em `inbox-human.md`.
+  Arquivos quentes (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`)
+  reconciliados via fetch/rebase sob merge lock no fechamento. Claim da
+  Trilha A registrado e encerrado em `.Codex/coord/claim-sprint.md`. Sem
+  subagentes pagos e sem reexploração ampla — leitura direta do handoff,
+  backlog, gestão, coordenação e somente os arquivos-alvo
+  (`src/context-bridge.ts`, `src/context-bridge-access.ts`, `src/cli.ts`
+  bridge, `test/cli.test.ts`/`test/context-bridge.test.ts`, `docs/33`,
+  `docs/36`). Nenhum segredo foi lido ou delegado.
+- Entrega: comando somente leitura quanto aos artefatos
+  `gubern bridge brief <producer> --workspace <consumer> [--config]
+  [--output json]` em `src/cli.ts` (opções fechadas e `--output` validados
+  antes de ler; assertiva somente leitura do estado; workspaces exigidos
+  habilitados no registry; os dois `authorizeContextBridgeRead` antes de
+  `resolveWorkspace`/leitores; `readPublishedCapabilities`+
+  `readPublishedMetrics` existentes sem duplicar parsers; ajuda da CLI).
+  Documentação: seção “Brief local composto” em `docs/33` (contrato
+  completo e as três decisões) e ponteiro em `docs/36`; ponteiros em
+  `docs/11` (GUB-015), `docs/25`, `README.md` e este handoff. Nenhum
+  contrato em `contracts/`, schema de publicação/policy, parser, lifecycle,
+  sandbox ou formato do ledger foi alterado; `bridge capabilities`/`metrics`
+  e seus eventos permanecem intactos.
+- Validação: baseline sobre `2d48cde` com `npm run check` verde (281
+  testes: 278 pass, 3 skips registrados de probe); novo teste de CLI verde
+  (`Context Bridge brief composes...`: sem grants/só capabilities/só
+  metrics/par invertido/revoked/workspace fora do registry negam sem saída;
+  texto padrão e JSON com proveniências separadas — inclusive divergência
+  `published_at` entre artefatos preservada por seção —, refs/caminhos fora
+  da saída e do ledger; artefato de métricas ausente falha sem saída parcial
+  nem novo evento; `--output` não-json, opção estranha, repetida, ausência
+  de `--workspace` e IDs inválidos falham fechados; evento
+  `contextbridge.brief.read` conferido metadata-only e cadeia verificada);
+  `npm run check` pós-implementação com 282 testes (280 pass, 2 skips
+  registrados de probe E12/S12/B11 sob carga do mesmo UID — variação de
+  skips já registrada nas Frentes 22–52, sem alegação além da evidência);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes. O
+  `package-lock.json` do `npm install` local não é versionado e foi removido
+  sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-015 permanece parcial — gateway
+  autenticado/multiusuário, work requests, publicação de novos artefatos,
+  produtores externos e briefs distribuídos/agendados seguem pendentes e
+  nenhum foi simulado; este brief só compõe os dois artefatos locais já
+  publicados sob grants do operador (não é consentimento OAuth nem fronteira
+  para usuários hostis no mesmo filesystem, como em `docs/33`/`docs/36`).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** integração CLI/vault do GUB-013 (Fatia 1 já integrada
+  pela Trilha B), GUB-012 (em execução na Trilha B com aprovação própria em
+  paths exclusivos reivindicados), GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; fase 2 P1–P10 e Portão P8 foram
+  executados pela Trilha B com aprovações exatas próprias (`docs/45`/`46`),
+  somente no contêiner persistente nomeado. Impacto de
+  segurança/autorização e multi-workspace: nenhum acesso novo — o brief lê
+  somente os dois artefatos fixos já legíveis separadamente, sob os dois
+  grants exatos já existentes, e grava apenas o evento de auditoria local
+  do consumidor; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita no produtor foi criada.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -3800,60 +3890,54 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 53 — brief local somente
-leitura do Context Bridge (GUB-015, Camada 1e)**: novo comando
-`gubern bridge brief <producer> --workspace <consumer> [--config]
-[--output json]` que compõe, numa única leitura auditável, os dois artefatos
-já publicados e já legíveis separadamente por `bridge capabilities` e
-`bridge metrics` — as capabilities publicadas pelo produtor e as métricas
-agregadas publicadas — reutilizando exatamente os grants separados por
-permissão já existentes (`project.capabilities.read` e
-`project.metrics.read` via `authorizeContextBridgeRead`) e os mesmos parsers
-validados (`readPublishedCapabilities`/`readPublishedMetrics` em
-`src/context-bridge.ts`). A Fatia 1 do GUB-013 foi integrada pela Trilha B
-(PR #78, `ee86428`); os arquivos quentes compartilhados (`docs/11`/`25`/`34`,
+A próxima workstream exata da Trilha A é a **Frente 54 — tracing local por
+`correlation_id` (GUB-017, Camada 1b)**: novo comando somente leitura
+`gubern ledger trace --correlation <id> [--config] [--output json]` que,
+sobre o ledger já verificado pela cadeia (`readEventLedger`), reúne os
+eventos com aquele `correlation_id` já persistido (hoje, em geral, o Task ID
+gravado pelos produtores locais) numa trilha ordenada por `sequence`, com
+contadores por tipo de evento/workspace/ator, primeiro/último
+`recorded_at` e duração derivada — sem copiar payload, sem criar estado e
+sem gravar evento. Os arquivos quentes compartilhados (`docs/11`/`25`/`34`,
 `README.md`, `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase
 final sob merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
-`.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016 e a promoção do v2
-permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 53 (registrar antes de escrever
-código): (1) fail-closed simétrico — qualquer uma das duas permissões
-negadas nega o brief inteiro antes de qualquer leitura de artefato; nenhum
-grant novo, implícito ou cruzado entre workspaces/permissões é criado ou
-aceito (grants continuam iniciando vazios na preparação de estado existente);
-(2) composição sem fabricação — o brief contém somente o que os dois
-artefatos publicados contêm, já validados pelos parsers existentes (seção
-ausente, não publicada ou malformada falha fechada pelo leitor existente,
-nunca é preenchida com valores presumidos); custo/uso, se ecoado das
-métricas publicadas, permanece dado reportado `unverified`, nunca billing
-oficial; (3) auditoria metadata-only no padrão dos eventos existentes
-`contextbridge.capabilities.read`/`contextbridge.metrics.read` (contagens e
-identificadores já persistidos, sem conteúdo além do publicado e autorizado
-para aquele consumer), sem escrita em workspace de produtor/consumidor além
-do evento de auditoria local já previsto pelos comandos atuais.
-Escopo dentro (proposta a detalhar na frente): comando `bridge brief` em
-`src/cli.ts` reutilizando `authorizeContextBridgeRead`/
-`loadContextBridgeAccess` e os dois leitores de `src/context-bridge.ts`
-(tipo próprio somente se a composição exigir, sem duplicar parsers),
-ajuda da CLI, testes de CLI da matriz abaixo (padrão de fixture dos testes
-atuais de bridge em `test/cli.test.ts`/`test/context-bridge.test.ts`),
-registro em `docs/33`/`docs/36` (documentos vigentes das leituras locais de
-capabilities/metrics) e ponteiros em `docs/11` (GUB-015), `docs/25`,
-`README.md` e este handoff.
-Escopo fora: gateway autenticado/multiusuário, work requests, publicação de
-novos artefatos ou produtores externos/rede, grants além dos dois exatos já
-existentes, briefs distribuídos/agendados, GUB-008/012/013 (integração
-CLI/vault)/016 e qualquer escrita em workspace de produtor/consumidor além
-da auditoria local existente. Critérios de aceite: matriz determinística
-verde (brief completo com os dois grants exatos devolve capabilities e
-métricas publicadas sem inventar campos; falta de qualquer grant, grant de
-outro workspace ou de outra permissão, workspace fora do registry, opções
-inválidas/repetidas e artefato malformado/não publicado falham fechados sem
-leitura parcial silenciosa; evento de auditoria metadata-only conferido),
+`.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
+CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
+HUMANA**, cada um em frente própria.
+Decisões de entrada obrigatórias da Frente 54 (registrar antes de escrever
+código): (1) somente leitura quanto ao estado — o trace nunca cria
+`.gubern`, nunca grava evento e nunca transiciona tarefa/sessão; projeto sem
+estado ou sem eventos com aquele correlation relata zero eventos em saída
+válida (exit `0`), no padrão de `ledger gaps`; (2) identificação exata e
+fail-closed — `--correlation` validado com as mesmas regras de identificador
+do ledger (não vazio, sem espaços nas bordas, ≤128, sem controles) e opções
+fechadas (`--config`/`--correlation`/`--output json`, cada uma no máximo uma
+vez) antes de ler; ledger inválido continua falhando fechado antes do trace;
+eventos sem `correlation_id` nunca são incluídos por inferência; (3) saída
+metadata-only — por evento: `sequence`, `event_type`, `occurred_at`,
+`recorded_at`, `workspace_id` quando persistido e ator (`type`/`id`);
+contadores por tipo/workspace/ator e workspaces envolvidos derivados só dos
+registros verificados; nenhum payload, objetivo ou conteúdo é copiado;
+duração é derivada dos timestamps já persistidos, nunca medida de relógio.
+Escopo dentro (proposta a detalhar na frente): módulo puro novo
+`src/ledger-trace.ts` (`evaluateLedgerCorrelationTrace` sobre
+`LedgerRecord[]` já verificado, sem duplicar a leitura/verificação do
+ledger) com testes puros; comando `ledger trace` em `src/cli.ts` usando a
+assertiva somente leitura existente (forma texto revisável ou
+`--output json`), ajuda da CLI; registro em `docs/18` e seção em `docs/30`;
+ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md` e este handoff.
+Escopo fora: tracing distribuído/produtores externos, gateway autenticado,
+alertas externos/agendados, cost/billing verificado, qualquer escrita,
+reparo/backfill e as frentes gated acima. Critérios de aceite: matriz
+determinística verde (trace de plano/sessão existentes devolve os eventos
+na ordem do ledger com contadores conferentes; correlation desconhecido e
+ledger vazio relatam zero sem criar estado; correlation/opções inválidas,
+repetidas ou estranhas e ledger corrompido falham fechados antes/depois da
+leitura conforme a decisão, sem escrita; saída sem payload conferida),
 `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`
 verdes no worktree dedicado, sem `package-lock.json` versionado, e este
 handoff atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-015-bridge-brief`, worktree sob
+Branch/worktree sugeridos: `feat/gub-017-ledger-trace`, worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
 
@@ -3896,9 +3980,9 @@ os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
   `feat/gub-013-authorization-gateway` (Trilha A) ou com prefixo
   `human-` (Trilha B), worktree dedicado sob `.Codex/worktrees/`, a
   partir da `main` integrada então vigente.
-- **Sequência:** a implementação do GUB-013 está em execução na Trilha B
-  com aprovação L4 explícita (Fatia 1, paths exclusivos reivindicados);
-  para a Trilha A, Frente 53 (GUB-015 brief local do Context Bridge) → demais
+- **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
+  aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
+  para a Trilha A, Frente 54 (GUB-017 tracing local por `correlation_id`) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
