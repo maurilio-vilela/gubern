@@ -72,7 +72,7 @@ gubern runner profiles
 gubern runner runs [--workspace firmvs]
 gubern runner run <task-id> --profile <id>
 gubern gate list [--workspace firmvs]
-gubern gate checks
+gubern gate checks [--workspace firmvs]
 gubern gate check <task-id>
 gubern report <task-id>
 gubern review list [--workspace firmvs]

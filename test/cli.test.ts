@@ -365,9 +365,9 @@ test('runtime list filters by workspace read-only and fails closed on invalid fi
   assert.equal(await runCli(['runtime', 'list', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para runtime list/);
   // Os demais históricos seguem sem --workspace nesta fatia.
-  const gateChecksWithWorkspace = capture(root, env);
-  assert.equal(await runCli(['gate', 'checks', '--workspace', 'firmvs'], gateChecksWithWorkspace.io), 1);
-  assert.match(gateChecksWithWorkspace.output().stderr, /gate checks aceita somente --config, --task, --status e --limit/);
+  const reviewHistoryWithWorkspace = capture(root, env);
+  assert.equal(await runCli(['review', 'history', '--workspace', 'firmvs'], reviewHistoryWithWorkspace.io), 1);
+  assert.match(reviewHistoryWithWorkspace.output().stderr, /review history aceita somente --config, --task, --status e --limit/);
 });
 
 test('runner runs filters by workspace read-only and fails closed on invalid filters', async (t) => {
@@ -476,6 +476,114 @@ test('runner runs filters by workspace read-only and fails closed on invalid fil
   const badStatus = capture(root, env);
   assert.equal(await runCli(['runner', 'runs', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para runner runs/);
+});
+
+test('gate checks filters by workspace read-only and fails closed on invalid filters', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };
+  const emptyMessage = 'Nenhum gate check registrado.\n';
+
+  // Estado vazio filtrado e sem filtro são somente leitura e não criam .gubern.
+  for (const args of [['gate', 'checks'], ['gate', 'checks', '--workspace', 'firmvs']]) {
+    const empty = capture(root, env);
+    assert.equal(await runCli(args, empty.io), 0, empty.output().stderr);
+    assert.equal(empty.output().stdout, emptyMessage);
+    await assert.rejects(stat(join(root, '.gubern')));
+  }
+
+  // Registra dialogix/mundo no registry (o setup padrão só traz firmvs) para
+  // o filtro por workspace, o sem casamento e o workspace não configurado.
+  const registryWithOthers = JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'mundo', display_name: 'Mundo', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_MUNDO',
+        default_branch: 'main', context_sources: [], policy: 'mundo-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), registryWithOthers);
+
+  const state = join(root, '.gubern');
+  const checksDir = join(state, 'gate-checks');
+  await mkdir(checksDir, { recursive: true, mode: 0o700 });
+  const taskA = 'task_11111111-1111-4111-8111-111111111111';
+  const taskB = 'task_22222222-2222-4222-8222-222222222222';
+  const gateA = '51111111-1111-4111-8111-111111111111';
+  const gateB = '52222222-2222-4222-8222-222222222222';
+  const gateC = '53333333-3333-4333-8333-333333333333';
+  const put = async (id: string, task: string, workspace: string, status: string, started: string) =>
+    writeFile(join(checksDir, id + '.json'), JSON.stringify({
+      schema_version: 1, check_id: id, task_id: task,
+      workspace_id: workspace, status, started_at: started, gates: [],
+    }), { mode: 0o600 });
+  // Datas distintas: a ordenação decrescente põe dialogix primeiro, então o
+  // teste de --limit prova que o limite é aplicado depois do filtro.
+  await put(gateA, taskA, 'firmvs', 'running', '2026-12-12T12:00:00.000Z');
+  await put(gateB, taskB, 'dialogix', 'passed', '2026-12-14T12:00:00.000Z');
+  await put(gateC, taskB, 'firmvs', 'passed', '2026-12-13T12:00:00.000Z');
+
+  const listOutput = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    assert.equal(run.output().stderr, '');
+    return run.output().stdout;
+  };
+  const all = await listOutput(['gate', 'checks']);
+  assert.match(all, new RegExp(gateA));
+  assert.match(all, new RegExp(gateB));
+  assert.match(all, new RegExp(gateC));
+  const byWorkspace = await listOutput(['gate', 'checks', '--workspace', 'firmvs']);
+  assert.match(byWorkspace, new RegExp(gateA));
+  assert.match(byWorkspace, new RegExp(gateC));
+  assert.doesNotMatch(byWorkspace, new RegExp(gateB));
+  const dialogix = await listOutput(['gate', 'checks', '--workspace', 'dialogix']);
+  assert.match(dialogix, new RegExp(gateB));
+  assert.doesNotMatch(dialogix, new RegExp(gateA));
+  const combinedStatus = await listOutput(['gate', 'checks', '--workspace', 'firmvs', '--status', 'passed']);
+  assert.match(combinedStatus, new RegExp(gateC));
+  assert.doesNotMatch(combinedStatus, new RegExp(gateA));
+  assert.doesNotMatch(combinedStatus, new RegExp(gateB));
+  const combinedTask = await listOutput(['gate', 'checks', '--workspace', 'firmvs', '--task', taskA]);
+  assert.match(combinedTask, new RegExp(gateA));
+  assert.doesNotMatch(combinedTask, new RegExp(gateC));
+  const limited = await listOutput(['gate', 'checks', '--workspace', 'firmvs', '--limit', '1']);
+  assert.match(limited, new RegExp(gateC));
+  assert.doesNotMatch(limited, new RegExp(gateB));
+  assert.match(limited, /Exibindo 1 de 2 checks correspondentes/);
+  assert.equal(await listOutput(['gate', 'checks', '--workspace', 'mundo']), 'Nenhum gate check corresponde ao filtro.\n');
+
+  // A filtragem não escreve nem remove registros persistidos.
+  const before = await readFile(join(checksDir, gateB + '.json'), 'utf8');
+  await listOutput(['gate', 'checks', '--workspace', 'firmvs']);
+  assert.equal(await readFile(join(checksDir, gateB + '.json'), 'utf8'), before);
+  assert.equal((await readdir(checksDir)).length, 3);
+
+  const badWorkspace = capture(root, env);
+  assert.equal(await runCli(['gate', 'checks', '--workspace', 'Firmvs'], badWorkspace.io), 1);
+  assert.match(badWorkspace.output().stderr, /--workspace inválido para gate checks/);
+  const unknownFilterWorkspace = capture(root, env);
+  assert.equal(await runCli(['gate', 'checks', '--workspace', 'unconfigured'], unknownFilterWorkspace.io), 1);
+  assert.match(unknownFilterWorkspace.output().stderr, /Workspace não consta no registry configurado/);
+  const repeated = capture(root, env);
+  assert.equal(await runCli(['gate', 'checks', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
+  assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['gate', 'checks', '--risk', 'low'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /gate checks aceita somente --config, --task, --status, --limit e --workspace/);
+  const badStatus = capture(root, env);
+  assert.equal(await runCli(['gate', 'checks', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
+  assert.match(badStatus.output().stderr, /--status inválido para gate checks/);
 });
 
 test('doctor and workspace list report local readiness without exposing the path', async (t) => {

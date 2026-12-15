@@ -173,6 +173,15 @@ export async function saveGateCheckRecord(stateDirectory: string, record: GateCh
 }
 
 export async function listGateCheckRecords(stateDirectory: string): Promise<readonly GateCheckRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    // Estado ainda não criado (leitura somente leitura, p.ex. `gate checks`
+    // em projeto vazio): nenhum gate check registrado, sem criar estado. Os
+    // demais chamadores preparam o estado antes e não dependem deste ENOENT.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   const entries = await readPrivateJsonRecords(stateDirectory, 'gate-checks', /^[a-z0-9][a-z0-9-]{0,47}$/i, 256 * 1024);
   const statuses = new Set(['running', 'passed', 'failed']);
   return entries.map(({ id, value }) => {
