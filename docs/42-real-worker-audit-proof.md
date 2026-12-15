@@ -420,7 +420,18 @@ Este desenho **não**:
 - **Fase 2 — execução da prova (registro anterior à execução):** a
   matriz P1–P10 era exigência, não registro (desvio exato em
   `docs/43` seção 9 e em `docs/34-agent-handoff.md`).
-- **Portão P8 (automático em perfil real):** decisão própria do operador,
-  com evidência da prova, nunca consequência automática do verde.
+- **Portão P8 (automático em perfil real):** **executado em 2026-12-15**
+  com aprovação humana exata do operador baseada em `docs/45`, somente
+  no contêiner persistente `gubern-qual-front21` — `docs/46`: 4/4
+  cenários PASS com contadores independentes (elegibilidade com backoff
+  real e `not-due` sem spawn, portão `unknown` que aborta antes dos
+  efeitos e termina a cadeia, orçamento esgotado sem nova sessão/spawn,
+  supervisor real com `created` no vencimento e parada graciosa por
+  SIGTERM de outro processo). Escopo inalterado: somente o bridge
+  0.1.0 `fdb11cb6…c5b` neste arranjo; perfis reais fora dele seguem
+  somente-manuais; v2 não promovido; nenhum outro gate autorizado.
+- **Portão P8 (registro anterior à execução):** era decisão própria do
+  operador, com evidência da prova, nunca consequência automática do
+  verde.
 - **Promoção do v2, GUB-008, GUB-013, GUB-016:** frentes separadas, cada
   uma com definição própria do operador.
