@@ -2495,6 +2495,82 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   Impacto de segurança/autorização e multi-workspace: nenhum — frente
   exclusivamente documental, sem leitura de segredos.
 
+### Registro da Frente 39 (leitura somente leitura em `runner doctor` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runner-doctor-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-runner-doctor-readonly`, a partir de
+  `origin/main` `8e21bb1` (merge da PR #63, Frente 38).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 38: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (GUB-013 desenho docs-only) com `claimed_paths`
+  `docs/44`, `docs/adr/ADR-0035-*`, `docs/08` e
+  `scripts/validate-blueprint.sh` — nenhum tocado; hot files ajustados no
+  fechamento após `git fetch origin && git rebase origin/main` e merge
+  sob `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado
+  em `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern runner doctor` em `src/cli.ts` (ramo `doctor` de
+  `runnerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`, cada opção no
+  máximo uma vez via `option()` existente; leitura da localização do
+  estado com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**
+  em projeto vazio — o probe `probeSandboxTools` não depende do estado
+  local; `run` mantém a preparação de estado existente e
+  `profiles`/`runs` mantêm preparação/filtros existentes; mensagens e
+  falha fechada do probe inalteradas; nenhum registry, registro ou
+  ledger escrito). Teste novo em `test/cli.test.ts` (integração: projeto
+  vazio sem criar `.gubern` sob qualquer desfecho do probe, opção
+  estranha `--workspace` e `--config` repetido falham fechados sem criar
+  estado, estado existente com registry inalterado e nenhum artefato
+  criado). Ponteiros em `docs/21`, `docs/11` (GUB-017), `docs/25`
+  (GUB-017) e este handoff (sintaxe/ajuda da CLI inalteradas). Nenhum
+  contrato em `contracts/`, perfil, probe/sandbox ou autoridade foi
+  alterado.
+- Validação: baseline sobre `8e21bb1` com `npm run check` verde (214
+  testes: 211 pass, 3 skips de probe registrados); pós-implementação com
+  `npm run check` verde (215 testes: 212 pass, 3 skips de probe
+  registrados, 0 fail), typecheck e build incluídos — execuções completas
+  desta frente reobservaram os flakes já registrados nas Frentes 22–38
+  (B11/E12 fechados no probe sob carga paralela do mesmo UID e supervisor
+  `created` vs `failed-closed`), confirmados verdes isolados
+  (`runtime-real-bridge.test.ts` 11 testes sem fail; `runner doctor` na
+  CLI 1/1) e na reexecução completa sem alegação além da evidência;
+  o desfecho do probe é dependente do host/carga e o teste fixa os
+  invariantes de estado sob qualquer desfecho; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao fechar
+  a frente. O `package-lock.json` do `npm install` local não é
+  versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `runnerCommand`, `test/cli.test.ts`, `docs/21`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera o probe nem a validação da localização do estado (um
+  `state_dir` que escape do projeto continua bloqueando a leitura) e
+  `runner doctor` deixa de criar o diretório de estado em projeto vazio,
+  alinhando-se a `runner profiles`/`runner runs` (as demais operações de
+  `runner` preservam a preparação existente); nenhum suporte de sandbox
+  é alegado além da evidência do probe registrado em cada execução.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o diagnóstico acessa somente a validação somente leitura
+  da localização do próprio estado local e o probe de ferramentas já
+  alcançável por `runner doctor`; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
 As Frentes 14/14–37 estão registradas acima. A Frente 23 demonstrou,
@@ -2547,15 +2623,18 @@ filtro somente leitura em `task scheduler --workspace <id>` reusando a
 fila já validada por `getSchedulerQueue`/`listTaskPlans` como quarta
 fatia local de GUB-004, e a Frente 38,
 leitura somente leitura sem criar estado em `runner profiles` como
+fatia local de GUB-017, e a Frente 39,
+leitura somente leitura sem criar estado em `runner doctor` como
 fatia local de GUB-017; a seguinte
-deve ser outra fatia local independente — p.ex. `gubern runner doctor`
-somente leitura sem criar estado (ramo `doctor` de `runnerCommand`
+deve ser outra fatia local independente — p.ex. `gubern ledger verify`
+somente leitura sem criar estado (ramo `verify` de `ledgerCommand`
 antes de `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`
-e aceitando somente `--config`: o probe `probeSandboxTools` não depende
-do estado local, portanto `doctor`/`run`/`runs`/`profiles` mantêm a
+e aceitando somente `--config`: a verificação é somente leitura sobre o
+ledger local, portanto `summary`/`freshness`/`list` mantêm a
 preparação/filtros existentes e projeto vazio não ganha `.gubern`
-somente para diagnosticar o sandbox; no mesmo padrão fail-closed das
-Frentes 24–38; **não** usar `connector list` como fatia segura, pois
+somente para verificar a cadeia; conferir o comportamento de
+`verifyEventLedger` sem estado no mesmo padrão fail-closed das
+Frentes 24–39; **não** usar `connector list` como fatia segura, pois
 GUB-012 permanece PENDENTE DE APROVAÇÃO HUMANA) — após ler somente os arquivos-alvo dessa
 fatia), preservando todos os gates acima como pendentes no handoff.
 

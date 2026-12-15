@@ -850,8 +850,8 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // `runner profiles` é somente leitura (fatia local do GUB-017): valida as
   // opções antes de ler, usa a assertiva somente leitura sem criar estado e
   // não despacha nem transiciona. Perfis runner não têm `workspace_id`,
-  // portanto não há filtro `--workspace` nesta fatia. `doctor`/`run`
-  // mantêm a preparação de estado existente abaixo.
+  // portanto não há filtro `--workspace` nesta fatia. `run` mantém a
+  // preparação de estado existente abaixo.
   if (operation === 'profiles' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => key !== 'config')) {
       throw new GubernError('runner profiles aceita somente --config.');
@@ -872,15 +872,23 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
-
+  // `runner doctor` é somente leitura (fatia local do GUB-017): o probe não
+  // depende do estado local, portanto valida as opções antes de sondar, usa
+  // a assertiva somente leitura sem criar estado e não escreve registro nem
+  // ledger. `run` mantém a preparação de estado existente abaixo.
   if (operation === 'doctor' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => key !== 'config')) {
+      throw new GubernError('runner doctor aceita somente --config.');
+    }
+    await assertStateInsideProjectReadOnly(project);
     const probe = await probeSandboxTools();
     if (!probe.available) throw new GubernError(probe.detail);
     io.stdout('Sandbox Linux disponível: ' + probe.detail + '\n');
     io.stdout('Rede isolada, sistema base somente leitura, worktree gravável e limites de processo ativos.\n');
     return;
   }
+
+  await ensureStateInsideProject(project);
 
   if (operation === 'run' && args.positionals.length === 2) {
     for (const key of args.options.keys()) {
