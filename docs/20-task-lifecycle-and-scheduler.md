@@ -154,6 +154,11 @@ gubern task scheduler [--workspace <id>]
   mesma validação fail-closed e leitura somente leitura sem criar estado; um grafo
   inválido continua bloqueando a leitura antes do filtro e nenhum envelope é
   transicionado.
+- `task show <task-id>` lê somente leitura sem criar estado: aceita somente `--config`
+  (no máximo uma vez) e valida o Task ID antes de qualquer leitura; sem estado ou sem
+  plano, falha fechado com `Plano não encontrado: <id>.` sem criar artefato, e a saída
+  (projeção de identidade/status/dependências do envelope) não muda; `ready`/`queue`/
+  `cancel` mantêm a preparação de estado existente.
 - `task scheduler --workspace` filtra somente leitura por workspace exato do registry
   sobre a fila já validada pela lista completa; um grafo inválido fora do filtro continua
   falhando fechado antes da projeção e nenhum envelope é escrito ou transicionado.
