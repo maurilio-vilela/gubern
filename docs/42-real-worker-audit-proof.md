@@ -329,12 +329,16 @@ Este desenho **não**:
 
 ## 12. Evolução posterior
 
-- **Frente 17 — qualificação do worker concreto e do host:** escolha de
-  um worker candidado (classe A ou B) e de um host-alvo com probe verde,
-  preenchendo o checklist da seção 6 e o registro da seção 4 com
-  evidência real. Definição exata em `docs/34-agent-handoff.md`.
-- **Fase 2 — execução da prova:** somente após a qualificação e as
-  decisões de entrada da seção 10, com a matriz P1–P10 como exigência.
+- **Frente 17 — qualificação do worker concreto e do host:** executada
+  na classe A (local neste host) e concluída como **não qualificado** —
+  probe indisponível neste host e nenhum worker real v2 local instalado
+  (somente o fake contratual); registro completo, plano de
+  instrumentação e Definition of Ready atualizada em `docs/43`. Nenhuma
+  alegação desta seção muda.
+- **Fase 2 — execução da prova:** somente após desbloqueio e
+  requalificação com probe verde e worker auditado (desvio exato em
+  `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz
+  P1–P10 como exigência.
 - **Portão P8 (automático em perfil real):** decisão própria do operador,
   com evidência da prova, nunca consequência automática do verde.
 - **Promoção do v2, GUB-008, GUB-013, GUB-016:** frentes separadas, cada
