@@ -3976,6 +3976,105 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   solicitada; nenhuma autoridade, grant, credencial, rede, provider ou
   escrita foi criada.
 
+### Registro da Frente 55 (alertas operacionais locais — fatia do GUB-017)
+
+- Branch: `feat/gub-017-operational-alerts`; worktree:
+  `.Codex/worktrees/sprint-gub017-operational-alerts`, a partir de
+  `origin/main` `c1d0558` (merge da PR #83, Frente 54).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 54
+  (Frente 55 — alertas operacionais locais, Camada 1b). Nenhuma micro-PR de
+  flag trivial. Decisões de entrada registradas antes do código e em
+  `docs/35`/`docs/30`: (1) somente leitura quanto ao estado — o comando
+  nunca cria `.gubern`, grava evento, transiciona, remove locks ou sinaliza
+  processos; projeto sem estado relata zero alertas com exit 0 e fontes
+  vazias declaradas; (2) limiar/opções fail-closed — `--stale-after`
+  obrigatório inteiro 1..31536000 e opções fechadas
+  (`--config`/`--stale-after`/`--output json`, no máximo uma vez) antes de
+  ler; qualquer fonte inválida (inspeção de recuperação, grafo de planos,
+  cadeia do ledger, registros de sessão) falha fechado antes dos alertas;
+  (3) relógio explícito — o avaliador puro recebe `now` injetável (a CLI
+  passa o relógio atual só neste comando, precedente de `ledger freshness`),
+  toda idade deriva de timestamps persistidos, timestamp ilegível não gera
+  stale por idade (lock segue presente) e nenhum PID é carregado nem usado
+  para alegar vida. Coordenação com a Trilha B: `claim-human.md` ativo na
+  Fatia 1 do GUB-008 (`claimed_paths`:
+  `contracts/egress-policy.schema.json`, `src/egress-policy.ts`,
+  `test/egress-policy.test.ts`, `docs/49-provider-worker-egress-design.md`,
+  `docs/adr/ADR-0038-provider-worker-egress-policy.md`,
+  `docs/adr/README.md`, `scripts/validate-blueprint.sh`) — nenhum desses
+  paths foi tocado (`scripts/validate-blueprint.sh` intacto; o blueprint
+  verde não exige listar os módulos novos desta frente). Sem subagentes
+  pagos — leitura direta do handoff, estado git/PRs, coordenação e somente
+  os arquivos-alvo (`src/recovery-inspection.ts`, `src/audit-gaps.ts`,
+  `src/event-ledger.ts` frescor, `src/cli.ts` ramos `ledger`/`recovery`,
+  `test/audit-gaps.test.ts`, `test/cli.test.ts` gaps/trace). Claim da
+  Trilha A registrado e encerrado em `.Codex/coord/claim-sprint.md`.
+  Arquivos quentes (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`)
+  reconciliados via fetch/rebase sob merge lock no fechamento.
+- Entrega: módulo puro novo `src/operational-alerts.ts`
+  (`evaluateOperationalAlerts` sobre `RecoveryInspection`, o relatório de
+  `evaluateAuditGaps` e as entradas de `summarizeSourceFreshness`, com
+  `now`/limiar injetados; códigos `runtime_session_stale`,
+  `runner_run_stale`, `local_lock_present`, `local_lock_stale`,
+  `audit_gaps_present` agregado com total e contadores por código,
+  `source_stale`/`source_future_dated`; ordenação determinística por código
+  e identificadores; contadores por código e das fontes verificadas;
+  `read_only: true`; saída sem payload/objetivo/PID) e comando somente
+  leitura `gubern alerts --stale-after <s> [--config] [--output json]` em
+  `src/cli.ts` (opções fechadas e limiar validados antes de ler; carrega e
+  valida integralmente inspeção, planos, ledger verificado e sessões antes
+  de compor; forma texto revisável ou JSON; ajuda da CLI; nenhuma escrita,
+  remoção de lock ou sinalização). Documentação: seção completa e decisões
+  em `docs/35`, ponteiro em `docs/30`; ponteiros em `docs/11` (GUB-017),
+  `docs/25`, `README.md` e este handoff. Nenhum contrato em `contracts/`,
+  schema, parser, lifecycle, sandbox ou formato do ledger foi alterado;
+  `doctor`/`recovery plan`/`ledger gaps|trace|freshness` intactos.
+- Validação: baseline sobre `c1d0558` com `npm run check` observando apenas
+  o flake de probe já documentado (B11 `Sandbox indisponível ou user
+  namespaces bloqueados` sob carga do mesmo UID); testes puros novos 6/6
+  (`test/operational-alerts.test.ts`: vazio com contadores declarados;
+  sessão/runner stale além do limiar e dentro dele ignorados, terminal
+  ignorado; lock presente sempre e stale só com `started_at` legível/opcional
+  ausente, sem PID na saída; gaps agregado sem objetivo e fontes
+  stale/future-dated/`unscoped`; ordenação determinística independente da
+  entrada e não-mutação; relógio/limiar inválidos fail-closed e fronteiras
+  1/31536000 aceitas) e teste de CLI novo verde (`alerts is read-only...`:
+  sem estado zero nos dois formatos sem criar `.gubern`; ausente/inválido/
+  antigão/repetido/opção estranha/`--output` não-json/positional falham
+  fechados sem saída; estado legado simulado — plano com ledger esvaziado
+  mais fonte externa antiga — relata `audit_gaps_present` agregado e
+  `source_stale` sem objetivo/marcador de payload e sem escrita; ledger
+  corrompido falha fechado sem saída); `npm run check` pós-implementação
+  verde com **312 testes (309 pass, 0 fail, 3 skips registrados de probe)**;
+  após o rebase de fechamento sobre `01b67ea` (PR #84 da Trilha B, sem
+  conflitos), a reexecução completa ficou verde com **323 testes (320 pass,
+  0 fail, 3 skips de probe)** — a primeira reexecução pós-rebase observou o
+  flake B11 já documentado, verde na seguinte; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes, sem
+  `package-lock.json` versionado. No CI da PR #85, a primeira rodada
+  exibiu os flakes S12/E12 de probe sob carga já documentados nas
+  Frentes 22–54 (`failed-closed` vs `created`; spawn recusado), com rerun
+  dos jobs falhos verde na mesma árvore (validate 22/24/26 +
+  GitGuardian).
+- Limites e riscos residuais: GUB-017 permanece parcial — notificações
+  externas, agendamento/daemon, escrita/reparo, remoção de locks,
+  auto-retry a partir de alertas, tracing distribuído, produtores externos,
+  gateway autenticado e custo/billing verificado seguem pendentes e nenhum
+  foi simulado; alerta presente é achado diagnóstico (exit 0), não gate, e
+  idade de lock/sessão não prova processo morto ou vivo. **PENDENTE DE
+  APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha
+  A):** integração CLI/vault do GUB-013 (Fatia 1 já integrada pela Trilha B),
+  GUB-012 e GUB-008 (em execução na Trilha B com aprovações próprias em
+  paths exclusivos reivindicados), GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; fase 2 P1–P10 e Portão P8 foram
+  executados pela Trilha B com aprovações exatas próprias (`docs/45`/`46`),
+  somente no contêiner persistente nomeado. Impacto de
+  segurança/autorização e multi-workspace: nenhum acesso novo — os alertas
+  leem somente diagnósticos locais já legíveis separadamente pelas consultas
+  existentes e não escrevem em nenhum workspace; nenhuma autoridade, grant,
+  credencial, rede ou provider foi criada.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -3983,64 +4082,63 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 55 — alertas
-operacionais locais (GUB-017, Camada 1b)**: novo comando somente leitura
-`gubern alerts --stale-after <s> [--config] [--output json]` que compõe, sem
-escrever nada, os diagnósticos locais já existentes — inspeção de
-recuperação (`inspectRecoveryState`: sessões/runtime e execuções runner não
-finais, locks locais), lacunas de auditoria (`evaluateAuditGaps` sobre planos
-validados, ledger verificado e sessões carregáveis) e frescor de fontes
-(`summarizeSourceFreshness`) — e relata alertas operacionais com códigos
-estáveis: `runtime_session_stale` (sessão não final `starting`/`running`/
-`waiting` com `started_at` além do limiar), `runner_run_stale` (execução
-runner `running` além do limiar), `local_lock_present` (cada lock local) e
-`local_lock_stale` (lock com `started_at` além do limiar), `audit_gaps_present`
-(um alerta agregado quando há lacunas, com total e contadores por código) e
-`source_stale`/`source_future_dated` (por entrada de frescor). Os arquivos
-quentes compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+A próxima workstream exata da Trilha A é a **Frente 56 — materialização
+validada da decomposição do planner em planos draft (GUB-004, Camada 1a)**:
+persistir, somente mediante confirmação explícita do operador, a proposta
+estruturada já avaliada por `gubern plan decompose --file <path>` como
+envelopes `draft` (um por passo), remapeando dependências por chave simbólica
+para os Task IDs cunhados e gravando os eventos de criação existentes —
+sem `ready`/`queue`, sem transição automática, sem dispatch e sem seleção de
+provider/modelo. Forma proposta a fixar na frente: flag explícita
+`--apply` sobre o comando `plan decompose` (o padrão sem a flag permanece
+somente leitura, intacto), com `--output json` relatando o mapa
+chave→`task_id` criado. Os arquivos quentes compartilhados
+(`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 55 (registrar antes de escrever
-código): (1) somente leitura quanto ao estado — o comando nunca cria
-`.gubern`, nunca grava evento, nunca transiciona tarefa/sessão e nunca remove
-locks; projeto sem estado relata zero alertas em saída válida (exit 0), no
-padrão de `ledger gaps`/`ledger trace`, com as fontes vazias declaradas;
-(2) limiar e opções fail-closed — `--stale-after` obrigatório, inteiro entre
-1 e 31536000 (mesma faixa de `ledger freshness`), e opções fechadas
-(`--config`/`--stale-after`/`--output json`, cada uma no máximo uma vez)
-validadas antes de ler; qualquer fonte inválida (inspeção de recuperação,
-grafo de planos, cadeia do ledger, registros de sessão) continua falhando
-fechado antes dos alertas, inclusive fora de qualquer subconjunto;
-(3) relógio explícito e idades derivadas — o avaliador puro recebe `now`
-injetável (a CLI passa o relógio atual somente neste comando, precedente de
-`ledger freshness`) e toda idade é derivada de timestamps já persistidos
-(`started_at` de sessões/execuções/locks) contra esse `now`; timestamps
-ilegíveis não geram alerta de stale por idade (o lock continua relatado como
-presente) e nenhum processo é sinalizado nem tem vida alegada a partir de
-PID. Escopo dentro (proposta a detalhar na frente): módulo puro novo
-`src/operational-alerts.ts` (`evaluateOperationalAlerts` sobre
-`RecoveryInspection`, o relatório de `evaluateAuditGaps` e as entradas de
-`summarizeSourceFreshness`, com `now` e limiar injetados e ordenação
-determinística de alertas e contadores) com testes puros de relógio fixo;
-comando `alerts` em `src/cli.ts` reusando os carregadores somente leitura
-existentes (sem duplicar inspeção, gaps ou frescor), ajuda da CLI; registro
-em `docs/35` e ponteiro em `docs/30`; ponteiros em `docs/11` (GUB-017),
-`docs/25`, `README.md` e este handoff. Escopo fora: notificações externas,
-agendamento/daemon, escrita, reparo, remoção de locks, auto-retry,
-tracing distribuído, custo/billing verificado e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (puros: sessão/runner
-antigos além do limiar geram stale e dentro do limiar não; lock presente e
-stale com/sem `started_at`; gaps agregado com contadores; fonte stale/
-future-dated; ordenação estável; CLI: sem estado zero alertas sem criar
-`.gubern`, limiar/opções inválidas, repetidas ou estranhas e fonte corrompida
-falham fechados sem escrita, saída sem payload conferida), `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
+Decisões de entrada obrigatórias da Frente 56 (registrar antes de escrever
+código): (1) validação completa antes de qualquer escrita — a proposta
+inteira (parser estrito, ciclo, dependências, risco/orçamento pelo contrato
+do envelope, perfil lógico contra o catálogo local, workspace no registry)
+é avaliada pela avaliação pura existente antes de cunhar o primeiro Task
+ID; proposta inválida não cria estado nem envelope parcial;
+(2) fronteira de escrita mínima e auditável — cada envelope nasce `draft`
+com `dependencies` já remapeadas para Task IDs do mesmo workspace, criado
+pelo mesmo caminho de persistência/evento `task.plan.created` do
+`gubern plan` (sem formato novo, sem transação ACID alegada entre plano e
+ledger); falha de I/O no meio é relatada sem alegar atomicidade e o
+diagnóstico `ledger gaps`/`alerts` deve continuar enxergando o estado
+parcial resultante; (3) confirmação explícita e irreversível por flag —
+sem `--apply` nada é persistido nem cunhado; com `--apply`, a saída lista
+os Task IDs criados e lembra que revisão humana precede `ready`/`queue`;
+nenhum passo é despachado nem transicionado pela materialização.
+Escopo dentro (proposta a detalhar na frente): mapeamento puro
+chave→identidade em `src/plan-decomposition.ts` ou módulo novo dedicado
+(consumindo a proposta já validada, sem duplicar parser/catálogo), com
+testes puros de remapeamento/níveis; fiação em `src/cli.ts` no ramo
+`plan decompose` reusando `loadPlanDecompositionProposal`,
+`evaluatePlanDecomposition`, a persistência de planos e o evento de
+criação existentes, ajuda da CLI; registro em `docs/20` (seção de
+decomposição) e ponteiros em `docs/11` (GUB-004), `docs/25`, `README.md`
+e este handoff. Escopo fora: decomposição automática a partir de texto
+livre, redisparo/reexecução sobre planos já materializados (idempotência
+de reaplicação fica para desenho explícito se necessária — reaplicar deve
+ao menos não envolver dispatch), `ready`/`queue` automáticos, reserva de
+orçamento, runtime/provider e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (puros: remapeamento de
+dependências por nível preservando ordem e bloqueios; CLI: sem `--apply`
+nada muda e `.gubern` não é criado; com `--apply`, envelopes `draft`
+persistidos com dependências remapeadas no mesmo workspace, eventos de
+criação conferidos e `plan dag`/`task scheduler` enxergando o grafo;
+proposta inválida ou workspace fora do registry falha fechado sem envelope
+parcial conferível; opções estranhas/repetidas falham fechadas), `npm run
+check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
+no worktree dedicado, sem `package-lock.json` versionado, e este handoff
 atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-017-operational-alerts`, worktree sob
+Branch/worktree sugeridos: `feat/gub-004-plan-materialization`, worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
 
@@ -4085,7 +4183,8 @@ os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 55 (GUB-017 alertas operacionais locais) → demais
+  para a Trilha A, Frente 56 (GUB-004 materialização validada da
+  decomposição em planos draft) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

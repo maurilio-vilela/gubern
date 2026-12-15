@@ -25,6 +25,7 @@ import { retrieveWorkspaceContext } from './workspace-context.js';
 import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { evaluateAuditGaps } from './audit-gaps.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
+import { evaluateOperationalAlerts } from './operational-alerts.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
 import {
@@ -78,6 +79,7 @@ const HELP = [
   '  ledger verify            Verify the local hash-chained event ledger (read-only)',
   '  ledger gaps              Report legacy audit gaps across plans, ledger and runtime sessions (read-only; never backfills evidence)',
   '  ledger trace             Trace verified local events by exact correlation ID, metadata-only (read-only)',
+  '  alerts                   Report local operational alerts from recovery, audit gaps and source freshness (read-only; never writes or removes locks)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
@@ -144,7 +146,7 @@ const HELP = [
   '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
-  '  --stale-after <seconds> Mark source observations stale above this age (required for ledger freshness)',
+  '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness and alerts)',
   '  --event-type <type>     Filter ledger list by exact event type (e.g. task.plan.created)',
   '  --correlation <id>      Trace ledger events by exact correlation ID (required by ledger trace)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
@@ -167,6 +169,7 @@ const HELP = [
   '  gubern ledger verify',
   '  gubern ledger gaps [--workspace firmvs] [--output json]',
   '  gubern ledger trace --correlation <task-id> [--output json]',
+  '  gubern alerts --stale-after 3600 [--output json]',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list [--workspace firmvs]',
   '  gubern task list [--status draft] [--workspace firmvs]',
@@ -917,6 +920,81 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
   throw new GubernError('Uso inválido. Execute gubern ledger list, gubern ledger summary, gubern ledger freshness, gubern ledger verify, gubern ledger gaps ou gubern ledger trace.');
+}
+
+// `alerts` (GUB-017, Frente 55) é somente leitura quanto ao estado: valida
+// as opções fechadas e o limiar antes de ler, carrega integralmente as
+// fontes já legíveis (inspeção de recuperação, planos, ledger verificado e
+// registros de sessão) e compõe os alertas sem escrever nada — nunca cria
+// `.gubern`, grava evento, transiciona, remove locks ou sinaliza processos.
+// Projeto sem estado relata zero alertas (exit 0); alerta encontrado é
+// achado relatado, e somente opção ou fonte inválida falham fechado.
+async function alertsCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  if (args.positionals.length !== 0
+    || [...args.options.keys()].some((key) => !['config', 'stale-after', 'output'].includes(key))) {
+    throw new GubernError('alerts aceita somente --config, --stale-after e --output json.');
+  }
+  const staleAfter = option(args, 'stale-after');
+  if (staleAfter === undefined) {
+    throw new GubernError('alerts exige --stale-after <segundos>.');
+  }
+  const threshold = parseNumber(staleAfter, Number.NaN, 'stale-after');
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
+    throw new GubernError('--stale-after precisa ser um inteiro entre 1 e 31536000 segundos.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError('alerts aceita somente --output json.');
+  }
+  await assertStateInsideProjectReadOnly(project);
+  const inspection = await loadRecoveryDiagnosis(project.stateDirectory);
+  const recovery: RecoveryInspection = inspection ?? { runtime: [], runner: [], gates: [], reviews: [], locks: [] };
+  const plans = await listTaskPlans(project.stateDirectory);
+  const records = await readEventLedger(project.stateDirectory);
+  const sessions = await listRuntimeSessionRecords(project.stateDirectory);
+  const now = new Date();
+  const report = evaluateOperationalAlerts({
+    recovery,
+    gaps: evaluateAuditGaps({ plans, records, sessions }),
+    sources: summarizeSourceFreshness(records, now, threshold),
+    now,
+    staleAfterSeconds: threshold,
+  });
+  if (output === 'json') {
+    io.stdout(JSON.stringify(report, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Alertas operacionais: ' + report.total_alerts + ' alerta(s) '
+    + '(limiar de stale: ' + report.stale_after_seconds + 's; sessões de runtime verificadas: '
+    + report.runtime_sessions_checked + '; execuções runner verificadas: '
+    + report.runner_runs_checked + '; locks verificados: ' + report.locks_checked
+    + '; lacunas de auditoria: ' + report.audit_gaps_checked
+    + '; fontes verificadas: ' + report.sources_checked
+    + '; somente leitura, sem escrita nem remoção de locks).\n');
+  for (const alert of report.alerts) {
+    const parts: string[] = [alert.code];
+    if (alert.workspace_id !== undefined) parts.push('workspace=' + alert.workspace_id);
+    if (alert.task_id !== undefined) parts.push('task=' + alert.task_id);
+    if (alert.session_id !== undefined) parts.push('session=' + alert.session_id);
+    if (alert.run_id !== undefined) parts.push('run=' + alert.run_id);
+    if (alert.status !== undefined) parts.push('status=' + alert.status);
+    if (alert.started_at !== undefined) parts.push('started_at=' + alert.started_at);
+    if (alert.age_seconds !== undefined) parts.push('age=' + String(alert.age_seconds) + 's');
+    if (alert.lock_kind !== undefined) parts.push('lock=' + alert.lock_kind + ':' + (alert.lock_name ?? ''));
+    if (alert.lock_metadata !== undefined) parts.push('lock_metadata=' + alert.lock_metadata);
+    if (alert.total_gaps !== undefined) {
+      parts.push('total_gaps=' + String(alert.total_gaps));
+      for (const [code, count] of Object.entries(alert.counts_by_code ?? {})) {
+        parts.push('gap=' + code + ':' + String(count));
+      }
+    }
+    if (alert.source_system !== undefined) parts.push('source=' + alert.source_system + ':' + (alert.connection_id ?? ''));
+    if (alert.observed_age_seconds !== undefined) parts.push('observed_age=' + String(alert.observed_age_seconds) + 's');
+    if (alert.received_age_seconds !== undefined) parts.push('received_age=' + String(alert.received_age_seconds) + 's');
+    io.stdout('  ' + parts.join(' ') + '\n');
+  }
+  if (report.total_alerts === 0) io.stdout('  Nenhum alerta operacional local.\n');
 }
 
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -3342,6 +3420,7 @@ export async function runCli(
       return 0;
     }
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
+    if (command === 'alerts') { await alertsCommand(args, io); return 0; }
     if (command === 'worktree') { await manageWorktree(args, io); return 0; }
     if (command === 'task') { await manageTasks(args, io); return 0; }
     if (command === 'runner') { await runnerCommand(args, io); return 0; }

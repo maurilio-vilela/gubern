@@ -1400,6 +1400,120 @@ test('ledger trace is read-only without creating state, reports metadata-only tr
   assert.equal(corrupt.output().stdout, '');
 });
 
+test('alerts is read-only without creating state, composes local diagnostics and fails closed on invalid options or corrupt source', async (t) => {
+  const root = await setup(t);
+
+  type AlertsReport = {
+    stale_after_seconds: number; evaluated_at: string;
+    runtime_sessions_checked: number; runner_runs_checked: number; locks_checked: number;
+    audit_gaps_checked: number; sources_checked: number; total_alerts: number;
+    counts_by_code: Record<string, number>;
+    alerts: {
+      code: string; workspace_id?: string; task_id?: string; session_id?: string; run_id?: string;
+      total_gaps?: number; counts_by_code?: Record<string, number>;
+      source_system?: string; connection_id?: string; source_status?: string;
+    }[];
+    read_only: boolean;
+  };
+  const parseAlerts = (stdout: string) => JSON.parse(stdout) as AlertsReport;
+
+  // Sem estado: zero alertas válidos nos dois formatos, sem criar .gubern.
+  const emptyJson = capture(root);
+  assert.equal(await runCli(['alerts', '--stale-after', '3600', '--output', 'json'], emptyJson.io), 0);
+  const emptyReport = parseAlerts(emptyJson.output().stdout);
+  assert.equal(emptyReport.total_alerts, 0);
+  assert.deepEqual(emptyReport.alerts, []);
+  assert.equal(emptyReport.runtime_sessions_checked, 0);
+  assert.equal(emptyReport.sources_checked, 0);
+  assert.equal(emptyReport.read_only, true);
+  const emptyHuman = capture(root);
+  assert.equal(await runCli(['alerts', '--stale-after', '3600'], emptyHuman.io), 0);
+  assert.match(emptyHuman.output().stdout, /0 alerta\(s\)/);
+  assert.match(emptyHuman.output().stdout, /Nenhum alerta operacional local/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Positional estranho, limiar ausente/inválido, --output não-json, opção
+  // estranha e opções repetidas falham fechados, sem saída e sem criar estado.
+  for (const [args, pattern] of [
+    [[], /alerts exige --stale-after/],
+    [['extra'], /alerts aceita somente --config, --stale-after e --output json/],
+    [['--stale-after', '0'], /--stale-after precisa ser um inteiro entre 1 e 31536000/],
+    [['--stale-after', '-1'], /--stale-after precisa ser um inteiro entre 1 e 31536000/],
+    [['--stale-after', '31536001'], /--stale-after precisa ser um inteiro entre 1 e 31536000/],
+    [['--stale-after', '1.5'], /--stale-after precisa ser um inteiro entre 1 e 31536000/],
+    [['--stale-after', 'abc'], /--stale-after precisa ser numérico/],
+    [['--stale-after', '3600', '--output', 'yaml'], /alerts aceita somente --output json/],
+    [['--stale-after', '3600', '--workspace', 'firmvs'], /alerts aceita somente --config, --stale-after e --output json/],
+    [['--stale-after', '3600', '--limit', '1'], /alerts aceita somente --config, --stale-after e --output json/],
+    [['--stale-after', '3600', '--stale-after', '3600'], /só pode ser informada uma vez/],
+    [['--stale-after', '3600', '--output', 'json', '--output', 'json'], /só pode ser informada uma vez/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli(['alerts', ...args], rejected.io), 1);
+    assert.match(rejected.output().stderr, pattern);
+    assert.equal(rejected.output().stdout, '');
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Estado com lacuna legada simulada (plano persistido, ledger esvaziado) e
+  // fonte stale: o agregado de gaps e o alerta de fonte são relatados, sem
+  // objetivo/payload na saída e sem escrever nada.
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const planned = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'Envelope for alerts read-only',
+    '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'A safe acceptance criterion',
+  ], planned.io), 0);
+  const stateDirectory = join(root, '.gubern');
+  const ledgerPath = join(stateDirectory, 'events', 'ledger.ndjson');
+  await writeFile(ledgerPath, '');
+  await appendLedgerEvent(stateDirectory, {
+    event_type: 'source.snapshot.completed',
+    workspace_id: 'firmvs',
+    source_system: 'external-system',
+    source_event_id: 'obs-1',
+    source_observed_at: '2020-01-01T00:00:00.000Z',
+    connection_id: 'conn-alerts-test',
+    payload: { marker: 'alerts-marker-must-not-leak' },
+  });
+  const ledgerBefore = await readFile(ledgerPath, 'utf8');
+  const stateBefore = await readdir(stateDirectory);
+
+  const reported = capture(root);
+  assert.equal(await runCli(['alerts', '--stale-after', '3600', '--output', 'json'], reported.io), 0);
+  const report = parseAlerts(reported.output().stdout);
+  assert.deepEqual(report.counts_by_code, { audit_gaps_present: 1, source_stale: 1 });
+  assert.equal(report.audit_gaps_checked, 1);
+  assert.equal(report.sources_checked, 1);
+  const gapsAlert = report.alerts.find((alert) => alert.code === 'audit_gaps_present')!;
+  assert.equal(gapsAlert.total_gaps, 1);
+  assert.deepEqual(gapsAlert.counts_by_code, { plan_missing_creation_event: 1 });
+  const sourceAlert = report.alerts.find((alert) => alert.code === 'source_stale')!;
+  assert.equal(sourceAlert.source_system, 'external-system');
+  assert.equal(sourceAlert.connection_id, 'conn-alerts-test');
+  assert.equal(sourceAlert.source_status, 'stale');
+  assert.equal(reported.output().stdout.includes('Envelope for alerts'), false);
+  assert.equal(reported.output().stdout.includes('alerts-marker-must-not-leak'), false);
+
+  const reportedHuman = capture(root);
+  assert.equal(await runCli(['alerts', '--stale-after', '3600'], reportedHuman.io), 0);
+  assert.match(reportedHuman.output().stdout, /2 alerta\(s\)/);
+  assert.match(reportedHuman.output().stdout, /audit_gaps_present/);
+  assert.match(reportedHuman.output().stdout, /source_stale/);
+  assert.equal(reportedHuman.output().stdout.includes('alerts-marker-must-not-leak'), false);
+
+  // Nada foi escrito pelos alertas além dos artefatos do preparo do teste.
+  assert.equal(await readFile(ledgerPath, 'utf8'), ledgerBefore);
+  assert.deepEqual(await readdir(stateDirectory), stateBefore);
+
+  // Fonte corrompida (ledger) falha fechado antes de qualquer saída.
+  await writeFile(ledgerPath, 'not-json\n');
+  const corrupt = capture(root);
+  assert.equal(await runCli(['alerts', '--stale-after', '3600', '--output', 'json'], corrupt.io), 1);
+  assert.match(corrupt.output().stderr, /JSON inválido/);
+  assert.equal(corrupt.output().stdout, '');
+});
+
 test('ledger freshness is read-only without creating state and fails closed on invalid options', async (t) => {
   const root = await setup(t);
 

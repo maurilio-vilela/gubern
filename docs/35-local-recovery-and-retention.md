@@ -67,6 +67,45 @@ arquivamento/remoção pelo operador, com cópia de segurança e verificação d
 auditoria. Não há política automática de expurgo implementada. Se o limite for atingido,
 preserve o diretório e planeje arquivamento offline antes de remover qualquer evidência.
 
+## Alertas operacionais locais (`alerts`, GUB-017 Frente 55)
+
+`gubern alerts --stale-after <s> [--config <path>] [--output json]` compõe os
+diagnósticos locais já existentes — inspeção de recuperação, lacunas de
+auditoria (`ledger gaps`) e frescor de fontes (`ledger freshness`) — num
+relatório somente leitura de alertas operacionais, sem escrever nada:
+
+- Códigos estáveis: `runtime_session_stale` (sessão não final
+  `starting`/`running`/`waiting` com `started_at` além do limiar),
+  `runner_run_stale` (execução runner `running` além do limiar),
+  `local_lock_present` (cada lock local) e `local_lock_stale` (lock com
+  `started_at` além do limiar; um lock stale produz os dois alertas),
+  `audit_gaps_present` (um alerta agregado quando há lacunas, com total e
+  contadores por código) e `source_stale`/`source_future_dated` (por entrada
+  de frescor não-`fresh`).
+- Decisões fixadas: (1) o comando nunca cria `.gubern`, grava evento,
+  transiciona tarefa/sessão, remove locks ou sinaliza processos; projeto sem
+  estado relata zero alertas com exit 0, com as fontes vazias declaradas;
+  (2) `--stale-after` é obrigatório, inteiro entre 1 e 31536000, e as opções
+  são fechadas (`--config`/`--stale-after`/`--output json`, no máximo uma vez),
+  validadas antes de ler; qualquer fonte inválida falha fechado antes dos
+  alertas; (3) toda idade é derivada de timestamps já persistidos contra o
+  relógio injetado no avaliador puro `evaluateOperationalAlerts`
+  (`src/operational-alerts.ts`); timestamp ilegível não gera alerta de stale
+  por idade (o lock continua relatado como presente) e nenhum PID é usado
+  para alegar vida — o relatório nem carrega PID.
+- A saída é metadata-only: identificadores e timestamps já persistidos,
+  contadores e idades derivadas, ordenação determinística por código e
+  identificadores; nenhum payload, objetivo ou conteúdo é copiado.
+  `--output json` emite o relatório completo (`stale_after_seconds`,
+  `evaluated_at`, contadores das fontes verificadas, `counts_by_code`,
+  `alerts`, `read_only: true`); a forma padrão é texto revisável, uma linha
+  por alerta. Alerta presente é achado relatado com exit 0 — o comando é um
+  diagnóstico, não um gate.
+- Fora do escopo: notificações externas, agendamento/daemon, escrita,
+  reparo, remoção de locks, auto-retry, tracing distribuído e
+  custo/billing verificado, além das frentes gated (GUB-012/GUB-008/GUB-016,
+  integração CLI/vault do GUB-013 e promoção do v2).
+
 ## Referências
 
 - [Ciclo de tarefa e scheduler](20-task-lifecycle-and-scheduler.md)
