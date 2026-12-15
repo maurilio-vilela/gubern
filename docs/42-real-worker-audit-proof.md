@@ -364,6 +364,21 @@ Este desenho **não**:
   de pacotes autorizado). Nenhuma alegação desta seção muda; os
   campos da Definition of Ready em `docs/43` §7 seguem PENDENTE até
   a requalificação corretiva (Frente 21 no handoff).
+- **Frente 21 — requalificação corretiva em contêiner persistente:**
+  tentada no contêiner nomeado `gubern-qual-front21` (mantido UP por
+  instrução expressa, não destruído) e concluída como **não
+  qualificado** (`docs/43` seção 13): o bridge ficou instalado
+  persistentemente sob `/usr/local/bin` no contêiner com
+  digest/versão conferidos e comportamento direto demonstrado como
+  UID 2000, e os bloqueios do arranjo da Frente 20 foram corrigidos
+  (UID dedicado; `/proc` sem mascaramento — vetor fiel completo
+  exit 0), mas o probe pelo código real (Node) continuou vermelho
+  por causa residual nova (o kernel conta as threads do processo
+  Node no `RLIMIT_NPROC`; o baseline do probe conta processos e
+  soma a margem fixa 8), com o adapter atrás do sandbox falhando
+  fechado nesse portão. Nenhuma alegação desta seção muda; os campos
+  da Definition of Ready em `docs/43` §7 seguem PENDENTE até a
+  correção do probe em frente própria de código (handoff).
 - **Fase 2 — execução da prova:** somente após desbloqueio e
   requalificação com probe verde e worker auditado (desvio exato em
   `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz

@@ -1039,127 +1039,245 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   `seccomp=unconfined`/`apparmor=unconfined` valeram somente para o
   contêiner efêmero destruído e não são alegação de suporte.
 
+### Registro da Frente 21 (requalificação corretiva em contêiner persistente — não qualificado)
+
+- Branch: `docs/gub-005-front21-requalification-correction`; worktree:
+  `.Codex/worktrees/docs-gub-005-front21-requalification-correction`,
+  a partir de `origin/main` `1572a29` (merge da PR #44, Frente 20).
+- Definição/aprovação: a Frente 21 já estava exatamente definida na
+  seção “Próxima workstream exata” deixada pela Frente 20. Nesta
+  sessão o operador concedeu **aprovação humana explícita exata
+  antes de qualquer escrita**: (1) host-alvo somente o contêiner
+  Docker local **persistente** nomeado `gubern-qual-front21`, da
+  imagem `node:22-bookworm-slim`, usando exclusivamente
+  `--security-opt systempaths=unconfined --security-opt
+  seccomp=unconfined --security-opt apparmor=unconfined` (sem
+  `--privileged` e sem `--pid=host`), com usuário dedicado não-root
+  `gubernqual` UID 2000 (sem compartilhar o UID 1000 do host),
+  **não destruído ao concluir** (mantido para a fase 2), proibidos o
+  VPS do FIRMVS, `dialogix-vps`, qualquer host produtivo e qualquer
+  escrita em `/usr` do host local; (2) acesso via `docker exec` e
+  artefatos via `docker cp` (incluindo o build do repositório para o
+  código real), pacotes/runtimes exclusivamente `nodejs` v22 da
+  imagem base, `bubblewrap`, `util-linux` e `python3`; (3) instalação
+  persistente somente no contêiner de
+  `workers/gubern-agent-bridge/gubern-agent-bridge` em
+  `/usr/local/bin/gubern-agent-bridge`, com SHA-256 `fdb11cb6…c5b` e
+  `--version 0.1.0` conferidos; (4) write set estritamente
+  documental, gates, CI verde, merge na `main`, atualização da
+  `main` local e remoção do worktree. Registro completo em
+  `docs/43` §13.
+- Resultado: **não qualificado** — com os bloqueios do *arranjo*
+  corrigidos e um bloqueio residual novo isolado. O bridge está
+  instalado persistentemente no contêiner nomeado (digest/versão
+  reconferidos após restarts; contêiner deixado UP e limpo ao final)
+  e foi exercitado **diretamente** (sem sandbox) como UID 2000 —
+  tentativa inicial, reconciliações `completed`/`failed`/`unknown`
+  e malformados fail-closed demonstrados com efeitos/journal
+  contados por arquivo pelo harness (13 execuções do subprocesso
+  instalado; §13.3 de `docs/43`). O `/proc` do contêiner não tem as
+  submontagens mascaradas da Frente 20 (uma única linha no
+  `mountinfo`) e, com o UID 2000 dedicado (baseline 2 processos), a
+  **réplica fiel em Python do vetor completo do probe passou**
+  (`exit 0` com `--nproc=10`, inclusive `--unshare-pid`+`--proc`) —
+  ou seja, **B1** (compartilhamento do UID 1000 do host) e **B2**
+  (`EPERM` ao montar `/proc`) do arranjo anterior foram corrigidos.
+  O probe pelo **código real**, porém, continuou vermelho nas duas
+  vias (`probeSandboxTools` importado e `gubern runner doctor`,
+  `available:false` com `--nproc=10`, mesmo pós-restart limpo), e o
+  erro completo capturado de um processo Node é
+  `bwrap: Can't fork for pid 1: Resource temporarily unavailable`:
+  causa residual nova **B3** — o kernel conta *tasks* no
+  `RLIMIT_NPROC` (o processo Node tem 7 threads no startup, 11 após
+  E/S assíncrona, 8 com `UV_THREADPOOL_SIZE=1` em diagnóstico),
+  enquanto o baseline do probe conta *processos* (threads
+  principais) e soma a margem fixa 8; a réplica em Python (1 thread,
+  mesmo teto) passa, isolando as threads do pai Node. Variantes
+  diagnósticas de lançamento não reduziram as threads de startup;
+  nenhum teto/argumento do probe foi alterado para forçar verde.
+  Efeito secundário: execuções `bwrap` bem-sucedidas deixaram
+  monitores zumbis filhos do PID 1 `sleep` (10 contados; a
+  tentativa do adapter mediu baseline inflado `--nproc=20`), o que
+  não explica a falha limpa inicial e foi mitigado por restart com
+  a instalação persistida. O adapter real atrás do sandbox (perfil
+  fixture com o executável instalado, `protocol_version: 2`) falhou
+  **fechado no portão do probe**, com 0 sessões/efeitos/journal/
+  ledger na fixture. Os itens 10–11 do checklist (`docs/42` §6)
+  seguem demonstrados somente no host via adapter sem sandbox real
+  (B7–B10; B11 em skip honesto).
+- Entrega: exclusivamente documental — `docs/43` (atualização do
+  cabeçalho, campos worker/host da §7 que permanecem **PENDENTE**
+  com B3 nomeado, e nova §13 com comando literal, riscos/limites,
+  instalação persistente, probe real/réplica/threads/zumbis,
+  cenários diretos, tabela dos 9 itens persistente, tentativa do
+  adapter, critérios de aceite e veredito), `docs/42` §12,
+  `docs/11` (GUB-005), `docs/25` (GUB-005) e este handoff (com a
+  Frente 22 corretiva exatamente definida abaixo). Nenhum arquivo
+  de `src/`, `test/`, `contracts/`, `config/`, `README.md` ou
+  `scripts/validate-blueprint.sh` foi alterado; o contêiner
+  `gubern-qual-front21` **não foi destruído** (deixado UP após
+  restart limpo, instalação reconferida); nenhum comando `runtime`
+  sobre estado real foi executado e nenhum `.gubern` real foi
+  tocado.
+- Validação: baseline sobre `1572a29` neste worktree com
+  `npm run check` verde (182 testes: 179 pass, 3 skips registrados
+  E12/S12/B11 — probe pelo código real indisponível neste host, sem
+  alegação de sandbox); pós-mudança com os mesmos 182 testes
+  (179 pass, 3 skips), `bash ./scripts/validate-blueprint.sh` verde
+  e `git diff --check` limpo. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no
+  padrão anterior.
+- Orquestração: sessão executada diretamente pelo agente principal
+  sob a aprovação exata acima, sem subagentes e sem delegar escritas:
+  auditoria/leitura dos arquivos-alvo, operação do contêiner
+  persistente (não delegada, por envolver o host local), escrita
+  documental, gates e git/PR/merge na mesma sessão. Nenhum segredo
+  foi lido ou delegado.
+- Limites e riscos residuais: requalificação **não** concluída —
+  apesar da instalação persistente conferida no contêiner mantido
+  UP, nenhum probe verde de código real foi obtido (B3) e nenhum
+  checklist foi demonstrado atrás do sandbox do contrato; a fase 2
+  (P1–P10) continua não executável e GUB-005 permanece parcial, com
+  exactly-once valendo somente para o fake contratual e para o
+  comportamento direto/testado do bridge. A correção de B3 exige
+  frente própria de **código** (baseline do probe contar tasks, ou
+  desenho equivalente aprovado, com ADR/testes) — fora deste write
+  set documental — definida abaixo como Frente 22, a executar sobre
+  este mesmo contêiner persistente (restart limpo antes de medir,
+  por causa dos zumbis do PID 1 `sleep`). Impacto de
+  segurança/autorização e multi-workspace: nenhum no repositório —
+  frente documental e de execução somente dentro do contêiner
+  persistente aprovado; nenhuma mudança de autoridade, credenciais,
+  grants, dados ou escopo multi-workspace. As flags
+  `systempaths`/`seccomp`/`apparmor=unconfined` valem somente para
+  este contêiner local sem dados/credenciais e não são alegação de
+  suporte (riscos registrados em `docs/43` §13.1).
+
 ### Próxima workstream exata
 
-As Frentes 14/14–20 estão registradas acima (Frente 20: bridge
-instalado e exercitado diretamente num contêiner Docker descartável
-aprovado — `docs/43` §12 — mas **não qualificado**: vetor do probe
-bloqueado por `EAGAIN` sob `--nproc` e por `EPERM` em
-`--unshare-pid`+`--proc` sobre o `/proc` mascarado do Docker, e probe
-pelo código real/adapter v4 não executados no contêiner por Node
-estar fora do conjunto autorizado; contêiner destruído). **A próxima
-frente exata é a Frente 21 — requalificação corretiva do worker em
-host-alvo aprovado que corrija os bloqueios B1/B2 e o runtime do
-código real**, definida abaixo a partir da `main` integrada; a sessão
-seguinte deve executá-la diretamente a partir desta definição, sem
-reexplorar o repositório, após as decisões de entrada.
+As Frentes 14/14–21 estão registradas acima (Frente 21: bridge
+instalado persistentemente e exercitado diretamente no contêiner
+persistente nomeado `gubern-qual-front21` mantido UP — `docs/43`
+§13 — com B1/B2 do arranjo corrigidos (UID 2000 dedicado; `/proc`
+sem mascaramento; vetor fiel completo verde), mas **não
+qualificado**: o probe pelo código real (Node) falhou por B3 —
+`Can't fork for pid 1: EAGAIN`, porque o kernel conta as threads do
+processo Node no `RLIMIT_NPROC` enquanto o baseline do probe conta
+processos e soma a margem fixa 8 — e o adapter real atrás do
+sandbox falhou fechado nesse portão). **A próxima frente exata é a
+Frente 22 — correção do probe pelo código real (contagem de tasks)
+e requalificação sobre o contêiner persistente `gubern-qual-front21`**,
+definida abaixo a partir da `main` integrada; a sessão seguinte deve
+executá-la diretamente a partir desta definição, sem reexplorar o
+repositório, após as decisões de entrada.
 
-- **Objetivo:** qualificar (ou concluir honestamente que não é
-  possível) o `gubern-agent-bridge` como worker real auditado de
-  classe A para a fase 2, num host-alvo **persistente** nomeado (a
-  instalação efêmera destruída da Frente 20 não serve à fase 2),
-  preenchendo o registro de `docs/42` §4 (9 itens) para essa
-  instalação, demonstrando o checklist da §6 item a item com o
-  programa instalado sob `/usr` atrás do sandbox **do contrato**
-  executado pelo adapter real, e deixando a §7 de `docs/43` sem
-  PENDENTE **somente se verde**. Concluir a Frente 21 **não** executa
-  a fase 2 (P1–P10 é frente própria posterior) nem habilita
-  `automatic_retry` em perfil real (P8).
+- **Objetivo:** eliminar a causa residual B3 demonstrada na Frente
+  21 (baseline do probe por *processos* vs teto do kernel por
+  *tasks*, com o processo Node pai consumindo a margem de 8 em
+  threads do mesmo UID) por correção mínima e auditável do probe,
+  e então qualificar (ou concluir honestamente que não é possível)
+  o `gubern-agent-bridge` instalado no contêiner persistente
+  `gubern-qual-front21` (mantido UP pela Frente 21), demonstrando o
+  checklist da §6 de `docs/42` item a item com o programa instalado
+  atrás do sandbox **do contrato** executado pelo adapter real, e
+  deixando a §7 de `docs/43` sem PENDENTE **somente se verde**.
+  Concluir a Frente 22 **não** executa a fase 2 (P1–P10 é frente
+  própria posterior) nem habilita `automatic_retry` em perfil real
+  (P8).
 - **Decisões de entrada (tomar antes de qualquer escrita, com o
-  operador — nenhuma implícita):** (1) host-alvo descartável/
-  não-produtivo **nomeado e persistente** para a fase 2, com usuário
-  ≠ 0 cuja contagem de processos do kernel caiba no teto do probe
-  (sem compartilhar o UID com centenas de processos do host, causa
-  B1) e **sem** o mascaramento de `/proc` em contêiner que negou
-  montar `proc` para PID namespace aninhado (causa B2) — VM/host real
-  ou arranjo equivalente aprovado expressamente; flags como
-  `--privileged` ou `--pid=host`, se forem o arranjo, só com
-  aprovação exata desta decisão e riscos registrados, nunca por
-  inferência da Frente 20; o VPS do FIRMVS e qualquer host produtivo
-  seguem excluídos, e escrita em `/usr` do host local só se esse
-  host for nomeado e aprovado exatamente nesta decisão; (2) método e
-  conjunto exato de pacotes/runtimes aprovados no host-alvo,
-  **incluindo o runtime Node.js (versão verificada) necessário para
-  executar o código real construído do repositório** neste host,
-  além de `bwrap`/`prlimit` sob os diretórios do probe e `python3`;
-  qualquer instalação/upload fora desse mínimo exige aprovação exata
-  separada; (3) instalação aprovada do artefato: cópia de
-  `workers/gubern-agent-bridge/gubern-agent-bridge` para
-  `/usr/local/bin/gubern-agent-bridge` executável, com SHA-256
-  conferido contra `docs/43` §11.1 (`fdb11cb6…c5b`) ou reregistrado
-  com justificativa se a fonte tiver mudado, e `--version` 0.1.0
-  auto-reportado conferido no host; (4) write set e destino da PR
-  confirmados nesta decisão (padrão permanente: PR até o merge em
-  `main` na mesma sessão, sem PR aberta para a sessão seguinte).
-- **Escopo dentro:** (1) instalação aprovada no host nomeado e
-  conferência de identidade (digest/versão/caminho) para uma
-  instalação **persistente**; (2) probe verde **executado pelo código
-  real** no host-alvo (`probeSandboxTools`/`gubern runner doctor` a
-  partir do build deste repositório, com o Node aprovado) registrado
-  como evidência — sem probe verde, parar e registrar o bloqueio sem
-  alegações; (3) auditoria dos 9 itens de `docs/42` §4 com evidência
-  metadata-only para a instalação persistente; (4) checklist da §6
+  operador — nenhuma implícita):** (1) aprovar a frente de **código**
+  no probe — desenho mínimo sobre evidência demonstrada (ex.:
+  `getCurrentRealUidProcessCount` passar a contar *tasks* do UID
+  real via `/proc/<pid>/task/*`, preservando o fail-closed de
+  contagens ilegíveis, com ADR própria se o contrato/`docs/21`
+  mudarem); elevar a margem fixa, remover `--nproc`/`--proc`/
+  `--unshare-pid` ou usar `--privileged`/`--pid=host` para forçar
+  verde seguem proibidos sem justificativa de contrato registrada;
+  (2) reutilizar o contêiner persistente `gubern-qual-front21`
+  (restart limpo antes de cada sessão de medição por causa dos
+  zumbis do PID 1 `sleep`, digest/versão do bridge reconferidos —
+  P10 —, mesmos pacotes aprovados: Node v22 da imagem base,
+  `bwrap`, `prlimit`, `python3`; qualquer pacote/init adicional,
+  ex. coletor de zumbis, só com aprovação exata separada e riscos
+  registrados); (3) write set e destino da PR confirmados nesta
+  decisão (padrão permanente: PR até o merge em `main` na mesma
+  sessão, sem PR aberta para a sessão seguinte).
+- **Escopo dentro:** (1) reproduzir B3 em contêiner limpo como
+  evidência de regressão (probe real vermelho `--nproc=10`,
+  `Can't fork for pid 1`, réplica fiel verde) antes da correção;
+  (2) correção mínima do probe com testes (baseline por tasks do
+  UID real; comportamento fail-closed preservado; suíte existente
+  verde, sem converter skips E12/S12/B11 do host em alegações);
+  (3) probe verde **pelo código real** no contêiner
+  (`probeSandboxTools`/`gubern runner doctor` a partir do build
+  corrigido, **sem** variáveis/flags diagnósticas de threads),
+  registrado como evidência — sem probe verde, parar e registrar o
+  bloqueio sem alegações; (4) checklist da §6 de `docs/42`
   demonstrado item a item com o programa instalado atrás do sandbox
   do contrato pelo adapter real (perfil real só como fixture no
-  host: executável `/usr/local/bin/gubern-agent-bridge`,
+  contêiner: executável `/usr/local/bin/gubern-agent-bridge`,
   `protocol_version: 2`): eco de escopo, chave por operação, journal
   pré-efeito, reconciliação `completed`/`failed`/`unknown`, frames
   inválidos fail-closed, sessão v4/`effect_attestation` — com os
-  contadores independentes de `docs/43` §6 (sessões, spawns, efeitos
-  por chave, eventos e ausências); (5) registro completo em
-  `docs/43` (seção nova da Frente 21, preservando §§1–12; §7 sem
-  PENDENTE somente se tudo verde) e ponteiros de status em
-  `docs/42` §12, `docs/11` e `docs/25` (e `README.md` apenas se o
-  write set confirmado nesta decisão o incluir).
+  contadores independentes de `docs/43` §6; (5) tabela dos 9 itens
+  de `docs/42` §4 revalidada para a instalação persistente
+  (digest/versão pós-correção) e registro completo em `docs/43`
+  (seção nova da Frente 22, preservando §§1–13; §7 sem PENDENTE
+  somente se tudo verde) e ponteiros em `docs/42` §12, `docs/11`,
+  `docs/25` (e atualização de contrato/`docs/21` somente se a
+  correção os tocar, conforme a ADR).
 - **Escopo fora:** nenhuma execução da matriz P1–P10 (fase 2, frente
   própria); nenhuma escrita em host produtivo (incluindo o VPS do
-  FIRMVS) nem instalação fora do host nomeado; nenhuma mudança de
-  `src/`, `test/`, `contracts/` ou `config/` (perfil real só como
-  fixture no host) sem gap demonstrado e ADR própria; nenhuma
-  alteração de tetos do probe ou dos argumentos do sandbox para
-  forçar verde; nenhum provider/rede/credencial/egress
-  (GUB-008/GUB-013), reconnect/resume (GUB-016), portão P8, promoção
-  do v2 a obrigatório ou alegação de exactly-once fora do demonstrado.
-- **Write set proposto:** somente documentação — `docs/43` (seção
-  nova + campos da §7), `docs/42` §12, `docs/11` (GUB-005), `docs/25`
-  (GUB-005) e este handoff, conforme confirmado na decisão de
-  entrada. Artefatos de execução (perfil real, fixtures, contadores)
-  vivem apenas no host-alvo aprovado, fora do repositório. Se a
-  requalificação corretiva concluir **não qualificado**, o mesmo
-  write set documental registra a evidência e o bloqueio exato, sem
-  alegações.
-- **Critérios de aceite:** (1) host persistente nomeado + instalação
-  aprovada executada, com digest conferido contra `docs/43` §11.1
-  (ou reregistrado com justificativa) e versão auto-reportada
-  registrada; (2) probe verde executado **pelo código real** no
-  host-alvo registrado, **ou** bloqueio honesto com o motivo técnico
-  exato e nenhuma alegação de sandbox; (3) tabela dos 9 itens de
-  `docs/42` §4 completa para a instalação persistente e checklist
+  FIRMVS) nem instalação fora do contêiner nomeado; nenhuma mudança
+  além do mínimo do probe aprovada na decisão (adapter, scheduler,
+  Task Envelope, perfis ou autoridade intocados sem gap demonstrado
+  e ADR própria); nenhuma elevação arbitrária de margem/teto nem
+  remoção de argumentos do sandbox para forçar verde; nenhum
+  provider/rede/credencial/egress (GUB-008/GUB-013),
+  reconnect/resume (GUB-016), portão P8, promoção do v2 a obrigatório
+  ou alegação de exactly-once fora do demonstrado.
+- **Write set proposto:** correção mínima em `src/sandbox-runner.ts`
+  + testes do probe/baseline + ADR própria (se contrato mudar) +
+  documentação (`docs/43` seção nova + campos da §7, `docs/42` §12,
+  `docs/11` (GUB-005), `docs/25` (GUB-005), este handoff e
+  `docs/21` somente se o caveat do limite de processos mudar),
+  conforme confirmado na decisão de entrada. Artefatos de execução
+  (perfil real, fixtures, contadores, build copiado) vivem apenas
+  no contêiner persistente/home do `gubernqual`, fora do
+  repositório. Se a Frente 22 concluir não qualificado, o mesmo
+  write set registra a evidência e o bloqueio exato, sem alegações.
+- **Critérios de aceite:** (1) B3 reproduzido limpo antes da
+  correção e correção mínima do probe com testes verdes (baseline
+  por tasks; fail-closed preservado); (2) probe verde executado
+  **pelo código real** no contêiner persistente (import e CLI
+  doctor, sem hacks de threads), **ou** bloqueio honesto com o
+  motivo técnico exato e nenhuma alegação de sandbox; (3) checklist
   da §6 demonstrado item a item com o programa instalado atrás do
   sandbox do contrato pelo adapter real, com contadores
-  independentes coerentes; (4) §7 de `docs/43` sem PENDENTE somente
-  se (1)–(3) verdes, senão PENDENTE com o bloqueio nomeado;
-  (5) `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-  `git diff --check` verdes no worktree dedicado (frente documental
-  não deve mudar contagens), sem `package-lock.json` versionado.
+  independentes coerentes, e tabela dos 9 itens revalidada; (4) §7
+  de `docs/43` sem PENDENTE somente se (1)–(3) verdes, senão
+  PENDENTE com o bloqueio nomeado; (5) `npm run check`,
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes no worktree dedicado, sem `package-lock.json` versionado.
 - **Branch/worktree:** branch
-  `docs/gub-005-front21-requalification-correction`; worktree
-  `.Codex/worktrees/docs-gub-005-front21-requalification-correction`,
+  `docs/gub-005-front22-probe-taskcount-correction`; worktree
+  `.Codex/worktrees/docs-gub-005-front22-probe-taskcount-correction`,
   a partir da `main` integrada então vigente; nunca o checkout
-  principal local nem `/tmp` como worktree, e nenhuma escrita fora
-  do host aprovado.
-- **Sequência:** Frente 21 (requalificação corretiva) → se
-  qualificado, fase 2 (frente própria de execução de P1–P10 com os
-  contadores de `docs/43` §6) → portão P8 (decisão própria do
-  operador, com a evidência da prova). Se a Frente 21 concluir não
-  qualificado, registra o bloqueio e a frente corretiva exata (host,
-  runtime ou correção do programa) em vez de declarar a fase 2
-  liberada. Ao concluir a Frente 21, registrar o resultado neste
-  handoff **e deixar a frente seguinte exatamente definida** (ou o
-  bloqueio honesto), sem deixar PR aberta. Rode `npm run check`,
-  `bash ./scripts/validate-blueprint.sh` e `git diff --check`, faça
-  commit/PR até o merge em `main` na mesma sessão e pare ao concluir
-  essa única frente definida.
+  principal local nem `/tmp` como worktree, o contêiner persistente
+  `gubern-qual-front21` é reutilizado (restart limpo antes de
+  medir) e nenhuma escrita fora do host aprovado.
+- **Sequência:** Frente 22 (correção do probe + requalificação) →
+  se qualificado, fase 2 (frente própria de execução de P1–P10 com
+  os contadores de `docs/43` §6) → portão P8 (decisão própria do
+  operador, com a evidência da prova). Se a Frente 22 concluir não
+  qualificado, registra o bloqueio e a frente corretiva exata
+  (arranjo/init, runtime ou correção adicional do programa) em vez
+  de declarar a fase 2 liberada. Ao concluir a Frente 22, registrar
+  o resultado neste handoff **e deixar a frente seguinte exatamente
+  definida** (ou o bloqueio honesto), sem deixar PR aberta. Rode
+  `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check`, faça commit/PR até o merge em `main` na mesma
+  sessão e pare ao concluir essa única frente definida.
 
 ### Regra temporária de orquestração (enquanto o limite do OpenCode Go estiver atingido)
 
@@ -1280,3 +1398,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   e executou git/PR/merge na mesma sessão, sem deixar PR aberta e sem
   tocar nenhum host externo. Reavaliar esta regra quando a janela de
   5h for restabelecida.
+- Registro da Frente 21: sessão executada diretamente pelo agente
+  principal sob a aprovação exata do operador (contêiner persistente
+  nomeado, pacotes aprovados dentro dele, instalação do bridge e
+  write set documental), sem subagentes e sem delegar escritas: a
+  operação do contêiner no host local, o probe/bissecção, os cenários
+  diretos e a tentativa do adapter foram executados diretamente pelo
+  agente principal, que também escreveu os documentos, rodou os
+  gates e executou git/PR/merge na mesma sessão, sem deixar PR
+  aberta. Reavaliar esta regra quando a janela de 5h for
+  restabelecida.
