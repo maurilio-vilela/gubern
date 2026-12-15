@@ -1153,128 +1153,217 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   este contêiner local sem dados/credenciais e não são alegação de
   suporte (riscos registrados em `docs/43` §13.1).
 
+### Registro da Frente 22 (correção do probe por tasks — probe verde, qualificação incompleta)
+
+- Branch: `docs/gub-005-front22-probe-taskcount-correction`; worktree:
+  `.Codex/worktrees/docs-gub-005-front22-probe-taskcount-correction`,
+  a partir de `origin/main` `eca1f5e` (merge da PR #45, Frente 21).
+- Definição/decisões: a Frente 22 já estava exatamente definida na
+  seção “Próxima workstream exata” da Frente 21. Executada em sessão
+  autônoma de sprint (operador ausente) sob as regras do sprint:
+  decisões de entrada registradas sem ampliação — (1) desenho mínimo
+  fixado na definição (baseline por *tasks* via `/proc/<pid>/task/*`,
+  margem e fail-closed preservados, nenhuma elevação de teto nem
+  remoção de `--nproc`/`--proc`/`--unshare-pid`/`--privileged`),
+  formalizado na ADR-0034; (2) reutilização somente do contêiner
+  persistente local já nomeado
+  `gubern-qual-front21` (UID 2000, restart limpo antes de medir,
+  nenhum pacote/init adicional, proibidos `firmvs`/`dialogix-vps`/
+  host produtivo e escrita em `/usr` do host); (3) write set da
+  definição. A Frente 21 concluiu **não qualificado**, portanto a
+  aprovação de sprint para a fase 2 (P1–P10) **não** se aplica e
+  nenhuma fase 2 foi executada; o Portão P8 permanece intocado.
+- Entrega: correção mínima em `getCurrentRealUidProcessCount`
+  (`src/sandbox-runner.ts`): soma as entradas de `/proc/<pid>/task/*`
+  dos processos do UID real (antes: 1 por processo), preservando
+  recusa de UID/EUID 0, erro em `Uid` ilegível, contagem vazia e
+  `EACCES` do próprio UID, e `ENOENT`/outro-UID como antes; raiz/UID
+  injetáveis só para testes. ADR-0034; caveat de `docs/21`
+  atualizado; testes novos de baseline em
+  `test/sandbox-runner.test.ts` (tasks por UID com fixture, dois
+  fail-closed, UID 0, sanidade no `/proc` real); registro em
+  `docs/43` §14 (com reprodução de B3, probe verde, tentativa do
+  adapter e veredito), campos worker/host da §7 atualizados mas
+  **PENDENTE**, cabeçalho de `docs/43`, ponteiros em `docs/42` §12,
+  `docs/11`, `docs/25`, `README.md`, índice de ADRs e
+  `scripts/validate-blueprint.sh`. Nenhum outro `src/`, `contracts/`
+  ou `config/` foi alterado; nada foi instalado fora do contêiner.
+- Evidência no contêiner persistente (restart limpo antes de medir,
+  UID 2000, bridge SHA-256 `fdb11cb6…c5b`/`0.1.0` reconferidos):
+  **antes** da correção, reproduzida B3 limpa (`selfTasks=11`,
+  baseline por processos=1, `--nproc=9`, `available:false`);
+  **depois**, probe pelo código real **verde** nas duas vias
+  (`probeSandboxTools` importado: baseline por tasks=11,
+  `available:true`; `gubern runner doctor` exit 0), suíte B1–B11
+  dentro do contêiner com 11 pass / 0 fail / 0 skipped (B11
+  executando o sandbox real), e o harness da Frente 21 reexecutado
+  com o build corrigido: adapter real com o executável **instalado**
+  atrás do sandbox concluiu a tentativa inicial (sessão v4
+  `succeeded`, eventos tool/result/session_end, efeitos=1, journal
+  `started→completed`, `effect_attestation=none` correto para
+  tentativa inicial). No host, E12/S12/B11 deixaram de pular por
+  probe e executaram o sandbox real (ver Validação).
+- Validação: baseline sobre `eca1f5e` com `npm run check` verde
+  (182 testes: 179 pass, 3 skips E12/S12/B11 por probe); pós-correção
+  com `npm run check` verde (185 testes: 183 pass, 2 skipped
+  registrados sem relação com o probe — E12/S12/B11 executaram o
+  sandbox real neste host), blueprint e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não
+  é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma de sprint sem subagentes pagos e sem
+  reexploração ampla — leitura direta do handoff, estado git/PRs,
+  backlog e somente os arquivos-alvo (`src/sandbox-runner.ts`,
+  `test/sandbox-runner.test.ts`, `docs/21`, `docs/42`/`docs/43` §13,
+  ADR-0033 como formato); agente principal implementou, testou,
+  operou o contêiner persistente já aprovado (não delegado, por
+  envolver o host local) e executou os gates. Nenhum segredo foi
+  lido ou delegado.
+- Limites e riscos residuais: correção concluída, **qualificação não
+  concluída** — reconciliação `completed`/`failed`/`unknown`,
+  `effect_attestation` em retry reconciliado e frames malformados
+  **atrás do sandbox** não foram demonstrados no contêiner; a §7
+  permanece PENDENTE e a fase 2 (P1–P10) continua não executável.
+  A contagem de `/proc` segue instantânea/best-effort (não substitui
+  cgroup `pids.max`); zumbis do PID 1 `sleep` no contêiner continuam
+  exigindo restart antes de medir. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após qualificação completa), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: a correção reduz uma
+  subestimação do teto de processos ao alinhar o baseline à grandeza
+  do kernel, sem ampliar margem, caminhos, autoridade ou escopo;
+  nenhum acesso cross-workspace, grant, credencial, rede, provider
+  ou estado real; efeitos somente em fixtures dentro do contêiner
+  local persistente e nos testes locais. Flake residual registrado:
+  suítes completas repetidas neste host falharam intermitentemente
+  em B11/E12 fechados no probe sob carga paralela do mesmo UID
+  (margem fixa 8 vs spikes transitivos; probe isolado verde com
+  baseline 1922 tasks) — ver `docs/43` §14.3; a CI da PR é a
+  verificação aplicável à integração.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–21 estão registradas acima (Frente 21: bridge
-instalado persistentemente e exercitado diretamente no contêiner
-persistente nomeado `gubern-qual-front21` mantido UP — `docs/43`
-§13 — com B1/B2 do arranjo corrigidos (UID 2000 dedicado; `/proc`
-sem mascaramento; vetor fiel completo verde), mas **não
-qualificado**: o probe pelo código real (Node) falhou por B3 —
-`Can't fork for pid 1: EAGAIN`, porque o kernel conta as threads do
-processo Node no `RLIMIT_NPROC` enquanto o baseline do probe conta
-processos e soma a margem fixa 8 — e o adapter real atrás do
-sandbox falhou fechado nesse portão). **A próxima frente exata é a
-Frente 22 — correção do probe pelo código real (contagem de tasks)
-e requalificação sobre o contêiner persistente `gubern-qual-front21`**,
-definida abaixo a partir da `main` integrada; a sessão seguinte deve
-executá-la diretamente a partir desta definição, sem reexplorar o
-repositório, após as decisões de entrada.
+As Frentes 14/14–22 estão registradas acima. A Frente 22 corrigiu a
+causa B3 (ADR-0034: baseline do probe por *tasks*), reproduziu B3
+limpa antes da correção no contêiner persistente
+`gubern-qual-front21` (`selfTasks=11`, baseline por processos=1,
+`--nproc=9`, `available:false`) e, após a correção, obteve o primeiro
+**probe verde pelo código real** nos arranjos examinados (import:
+baseline por tasks=11, `available:true`; `gubern runner doctor`
+exit 0), com a tentativa inicial do `gubern-agent-bridge` **instalado**
+atrás do sandbox do contrato pelo adapter real concluída (sessão v4
+`succeeded`, 1 efeito, journal `started→completed`) e B1–B11 verdes
+sem skips dentro do contêiner (`docs/43` §14). Conclusão honesta:
+**ainda não qualificado** — reconciliação, attestation e malformados
+atrás do sandbox não foram demonstrados no contêiner; a §7 de
+`docs/43` permanece PENDENTE. **A próxima frente exata é a Frente 23
+— demonstração do restante do checklist atrás do sandbox no mesmo
+contêiner persistente, sem executar a fase 2**, definida abaixo a
+partir da `main` integrada; executar diretamente a partir desta
+definição, sem reexplorar o repositório, após as decisões de entrada.
+Os gates humanos abaixo ficam **preservados como PENDENTE DE
+APROVAÇÃO HUMANA** — esta definição não os aprova nem os executa:
+fase 2 (P1–P10), Portão P8, GUB-013, GUB-012, GUB-008 e GUB-016.
 
-- **Objetivo:** eliminar a causa residual B3 demonstrada na Frente
-  21 (baseline do probe por *processos* vs teto do kernel por
-  *tasks*, com o processo Node pai consumindo a margem de 8 em
-  threads do mesmo UID) por correção mínima e auditável do probe,
-  e então qualificar (ou concluir honestamente que não é possível)
-  o `gubern-agent-bridge` instalado no contêiner persistente
-  `gubern-qual-front21` (mantido UP pela Frente 21), demonstrando o
-  checklist da §6 de `docs/42` item a item com o programa instalado
-  atrás do sandbox **do contrato** executado pelo adapter real, e
-  deixando a §7 de `docs/43` sem PENDENTE **somente se verde**.
-  Concluir a Frente 22 **não** executa a fase 2 (P1–P10 é frente
-  própria posterior) nem habilita `automatic_retry` em perfil real
-  (P8).
-- **Decisões de entrada (tomar antes de qualquer escrita, com o
-  operador — nenhuma implícita):** (1) aprovar a frente de **código**
-  no probe — desenho mínimo sobre evidência demonstrada (ex.:
-  `getCurrentRealUidProcessCount` passar a contar *tasks* do UID
-  real via `/proc/<pid>/task/*`, preservando o fail-closed de
-  contagens ilegíveis, com ADR própria se o contrato/`docs/21`
-  mudarem); elevar a margem fixa, remover `--nproc`/`--proc`/
-  `--unshare-pid` ou usar `--privileged`/`--pid=host` para forçar
-  verde seguem proibidos sem justificativa de contrato registrada;
-  (2) reutilizar o contêiner persistente `gubern-qual-front21`
-  (restart limpo antes de cada sessão de medição por causa dos
-  zumbis do PID 1 `sleep`, digest/versão do bridge reconferidos —
-  P10 —, mesmos pacotes aprovados: Node v22 da imagem base,
-  `bwrap`, `prlimit`, `python3`; qualquer pacote/init adicional,
-  ex. coletor de zumbis, só com aprovação exata separada e riscos
-  registrados); (3) write set e destino da PR confirmados nesta
-  decisão (padrão permanente: PR até o merge em `main` na mesma
-  sessão, sem PR aberta para a sessão seguinte).
-- **Escopo dentro:** (1) reproduzir B3 em contêiner limpo como
-  evidência de regressão (probe real vermelho `--nproc=10`,
-  `Can't fork for pid 1`, réplica fiel verde) antes da correção;
-  (2) correção mínima do probe com testes (baseline por tasks do
-  UID real; comportamento fail-closed preservado; suíte existente
-  verde, sem converter skips E12/S12/B11 do host em alegações);
-  (3) probe verde **pelo código real** no contêiner
-  (`probeSandboxTools`/`gubern runner doctor` a partir do build
-  corrigido, **sem** variáveis/flags diagnósticas de threads),
-  registrado como evidência — sem probe verde, parar e registrar o
-  bloqueio sem alegações; (4) checklist da §6 de `docs/42`
-  demonstrado item a item com o programa instalado atrás do sandbox
-  do contrato pelo adapter real (perfil real só como fixture no
-  contêiner: executável `/usr/local/bin/gubern-agent-bridge`,
-  `protocol_version: 2`): eco de escopo, chave por operação, journal
-  pré-efeito, reconciliação `completed`/`failed`/`unknown`, frames
-  inválidos fail-closed, sessão v4/`effect_attestation` — com os
-  contadores independentes de `docs/43` §6; (5) tabela dos 9 itens
-  de `docs/42` §4 revalidada para a instalação persistente
-  (digest/versão pós-correção) e registro completo em `docs/43`
-  (seção nova da Frente 22, preservando §§1–13; §7 sem PENDENTE
-  somente se tudo verde) e ponteiros em `docs/42` §12, `docs/11`,
-  `docs/25` (e atualização de contrato/`docs/21` somente se a
-  correção os tocar, conforme a ADR).
+- **Objetivo:** demonstrar, somente dentro do contêiner persistente
+  local `gubern-qual-front21` (mantido UP, restart limpo antes de
+  medir pelos zumbis do PID 1 `sleep`, digest/versão do bridge
+  reconferidos — P10), com o `gubern-agent-bridge` **instalado**
+  (`/usr/local/bin/gubern-agent-bridge`, SHA-256 `fdb11cb6…c5b`,
+  `0.1.0`, `protocol_version: 2`) atrás do sandbox **do contrato**
+  pelo adapter real e pelo build então vigente, os itens do
+  checklist de `docs/42` §6 que a Frente 22 deixou sem demonstração
+  atrás do sandbox: reconciliação `completed` (nunca reexecutado),
+  `failed` (uma vez) e `unknown` (bloqueado, sem novo efeito) em
+  retry v4, `effect_attestation` restrita ao retry v4 reconciliado
+  terminado por result válido, e frames malformados fail-closed —
+  com os contadores independentes de `docs/43` §6 lidos por arquivo
+  após cada execução (sessões, ledger, efeitos/journal do worker),
+  nunca pela saída autodeclarada. Somente com tudo verde a §7 de
+  `docs/43` pode perder o PENDENTE; a fase 2 continua frente própria
+  posterior e o Portão P8 continua decisão humana separada.
+- **Decisões de entrada (tomar antes de qualquer escrita — nenhuma
+  implícita):** (1) reutilizar exclusivamente o contêiner persistente
+  nomeado já aprovado, sem nenhum pacote/init/flag adicional
+  (`--privileged`/`--pid=host` proibidos) e sem tocar `firmvs`,
+  `dialogix-vps`, qualquer host produtivo ou `/usr` do host local —
+  qualquer arranjo novo (init coletor de zumbis, VM nova) exige
+  aprovação exata separada com riscos registrados; (2) o mecanismo
+  de obtenção de cadeias de retry atrás do sandbox (p.ex. harness
+  fixture somente dentro do contêiner que produza sessão
+  `interrupted` real do programa instalado, sem fabricar registros
+  de sessão à mão para simular o adapter): se nenhum mecanismo sem
+  forjar estado for viável, registrar o bloqueio exato em vez de
+  encenar a demonstração; (3) write set e destino da PR confirmados
+  (padrão permanente: PR até o merge em `main` na mesma sessão, sem
+  PR aberta para a sessão seguinte).
+- **Escopo dentro:** (1) reconferir probe verde pelo código real no
+  contêiner limpo (import e doctor) como pré-condição registrada, ou
+  parar com o bloqueio exato; (2) tentativa inicial atrás do sandbox
+  com o programa instalado já demonstrada na Frente 22 repetida como
+  linha de base da cadeia, apenas se necessário aos retries;
+  (3) retries v4 atrás do sandbox cobrindo `completed`, `failed` e
+  `unknown` do journal do programa instalado, com contadores por
+  arquivo coerentes a cada passo (efeito único na mesma chave para
+  `completed`; exatamente uma reexecução para `failed`; zero efeito
+  novo e cadeia bloqueada para `unknown`) e `effect_attestation`
+  conferida no registro da sessão; (4) malformados atrás do sandbox
+  (frames/args inválidos) fail-closed sem efeito/journal novo;
+  (5) tabela dos 9 itens de `docs/42` §4 revalidada para a instalação
+  persistente inalterada e registro completo em `docs/43` (seção nova
+  da Frente 23, preservando §§1–14; §7 sem PENDENTE somente se tudo
+  verde) e ponteiros em `docs/42` §12, `docs/11`, `docs/25`, este
+  handoff e, somente se algum contrato mudar, a ADR/`docs/21`
+  correspondentes.
 - **Escopo fora:** nenhuma execução da matriz P1–P10 (fase 2, frente
-  própria); nenhuma escrita em host produtivo (incluindo o VPS do
-  FIRMVS) nem instalação fora do contêiner nomeado; nenhuma mudança
-  além do mínimo do probe aprovada na decisão (adapter, scheduler,
-  Task Envelope, perfis ou autoridade intocados sem gap demonstrado
-  e ADR própria); nenhuma elevação arbitrária de margem/teto nem
-  remoção de argumentos do sandbox para forçar verde; nenhum
-  provider/rede/credencial/egress (GUB-008/GUB-013),
-  reconnect/resume (GUB-016), portão P8, promoção do v2 a obrigatório
-  ou alegação de exactly-once fora do demonstrado.
-- **Write set proposto:** correção mínima em `src/sandbox-runner.ts`
-  + testes do probe/baseline + ADR própria (se contrato mudar) +
-  documentação (`docs/43` seção nova + campos da §7, `docs/42` §12,
-  `docs/11` (GUB-005), `docs/25` (GUB-005), este handoff e
-  `docs/21` somente se o caveat do limite de processos mudar),
-  conforme confirmado na decisão de entrada. Artefatos de execução
-  (perfil real, fixtures, contadores, build copiado) vivem apenas
-  no contêiner persistente/home do `gubernqual`, fora do
-  repositório. Se a Frente 22 concluir não qualificado, o mesmo
-  write set registra a evidência e o bloqueio exato, sem alegações.
-- **Critérios de aceite:** (1) B3 reproduzido limpo antes da
-  correção e correção mínima do probe com testes verdes (baseline
-  por tasks; fail-closed preservado); (2) probe verde executado
-  **pelo código real** no contêiner persistente (import e CLI
-  doctor, sem hacks de threads), **ou** bloqueio honesto com o
-  motivo técnico exato e nenhuma alegação de sandbox; (3) checklist
-  da §6 demonstrado item a item com o programa instalado atrás do
-  sandbox do contrato pelo adapter real, com contadores
-  independentes coerentes, e tabela dos 9 itens revalidada; (4) §7
-  de `docs/43` sem PENDENTE somente se (1)–(3) verdes, senão
-  PENDENTE com o bloqueio nomeado; (5) `npm run check`,
-  `bash ./scripts/validate-blueprint.sh` e `git diff --check`
-  verdes no worktree dedicado, sem `package-lock.json` versionado.
+  própria, **PENDENTE DE APROVAÇÃO HUMANA** mesmo se esta frente
+  qualificar); nenhuma habilitação de `automatic_retry` em perfil
+  real (Portão P8, **PENDENTE DE APROVAÇÃO HUMANA**); nenhuma escrita
+  em host produtivo nem instalação fora do contêiner nomeado;
+  nenhuma mudança de probe, adapter, scheduler, Task Envelope,
+  perfis ou autoridade sem gap demonstrado e ADR própria; nenhum
+  provider/rede/credencial/egress (GUB-008/GUB-013/GUB-012),
+  reconnect/resume (GUB-016), promoção do v2 a obrigatório ou
+  alegação de exactly-once fora do demonstrado. Se esta frente
+  estiver bloqueada por qualquer gate humano acima e restar frente
+  100% local independente segura no backlog (p.ex. fatia local de
+  GUB-004 ou GUB-017), preferir essa frente a ficar ocioso,
+  preservando os gates como pendentes, conforme as regras de sprint.
+- **Write set proposto:** predominantemente documental + harness/
+  fixtures somente dentro do contêiner (fora do repositório):
+  `docs/43` (seção nova + campos da §7), `docs/42` §12, `docs/11`
+  (GUB-005), `docs/25` (GUB-005) e este handoff; código em `src/` ou
+  `test/` somente se gap demonstrado no mecanismo de retry atrás do
+  sandbox o exigir e a decisão de entrada o aprovar, com ADR própria.
+  Se concluir não qualificado, o mesmo write set registra a
+  evidência e o bloqueio exato, sem alegações.
+- **Critérios de aceite:** (1) pré-condição de probe verde pelo código
+  real reconferida no contêiner limpo ou bloqueio honesto nomeado;
+  (2) reconciliação `completed`/`failed`/`unknown`, attestation e
+  malformados demonstrados atrás do sandbox com o programa instalado,
+  com contadores independentes coerentes a cada passo, ou bloqueio
+  exato sem alegações; (3) tabela dos 9 itens revalidada; (4) §7 de
+  `docs/43` sem PENDENTE somente se (1)–(3) verdes, senão PENDENTE
+  com o bloqueio nomeado; (5) `npm run check`,
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
+  no worktree dedicado, sem `package-lock.json` versionado.
 - **Branch/worktree:** branch
-  `docs/gub-005-front22-probe-taskcount-correction`; worktree
-  `.Codex/worktrees/docs-gub-005-front22-probe-taskcount-correction`,
+  `docs/gub-005-front23-behind-sandbox-checklist`; worktree
+  `.Codex/worktrees/docs-gub-005-front23-behind-sandbox-checklist`,
   a partir da `main` integrada então vigente; nunca o checkout
-  principal local nem `/tmp` como worktree, o contêiner persistente
-  `gubern-qual-front21` é reutilizado (restart limpo antes de
-  medir) e nenhuma escrita fora do host aprovado.
-- **Sequência:** Frente 22 (correção do probe + requalificação) →
-  se qualificado, fase 2 (frente própria de execução de P1–P10 com
-  os contadores de `docs/43` §6) → portão P8 (decisão própria do
-  operador, com a evidência da prova). Se a Frente 22 concluir não
+  principal local nem `/tmp` como worktree. O contêiner persistente
+  `gubern-qual-front21` é reutilizado (restart limpo antes de medir)
+  e nenhuma escrita fora do host aprovado.
+- **Sequência:** Frente 23 (checklist atrás do sandbox) → somente se
+  qualificado, fase 2 (frente própria de execução de P1–P10 com os
+  contadores de `docs/43` §6, **PENDENTE DE APROVAÇÃO HUMANA**) →
+  portão P8 (decisão própria do operador, **PENDENTE DE APROVAÇÃO
+  HUMANA**, com a evidência da prova). Se a Frente 23 concluir não
   qualificado, registra o bloqueio e a frente corretiva exata
-  (arranjo/init, runtime ou correção adicional do programa) em vez
-  de declarar a fase 2 liberada. Ao concluir a Frente 22, registrar
-  o resultado neste handoff **e deixar a frente seguinte exatamente
-  definida** (ou o bloqueio honesto), sem deixar PR aberta. Rode
+  (arranjo/init, runtime ou mecanismo de retry) em vez de declarar a
+  fase 2 liberada. Ao concluir a Frente 23, registrar o resultado
+  neste handoff **e deixar a frente seguinte exatamente definida**
+  (ou o bloqueio honesto), sem deixar PR aberta. Rode
   `npm run check`, `bash ./scripts/validate-blueprint.sh` e
   `git diff --check`, faça commit/PR até o merge em `main` na mesma
   sessão e pare ao concluir essa única frente definida.

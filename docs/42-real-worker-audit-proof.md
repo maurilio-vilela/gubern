@@ -379,6 +379,19 @@ Este desenho **não**:
   fechado nesse portão. Nenhuma alegação desta seção muda; os campos
   da Definition of Ready em `docs/43` §7 seguem PENDENTE até a
   correção do probe em frente própria de código (handoff).
+- **Frente 22 — correção do probe por tasks e requalificação parcial:**
+  a causa B3 foi corrigida em código (ADR-0034: baseline do probe por
+  *tasks* do UID real via `/proc/<pid>/task/*`, margem e fail-closed
+  preservados) e o probe pelo código real ficou **verde** no contêiner
+  persistente `gubern-qual-front21` (import e `runner doctor`), com a
+  tentativa inicial do bridge instalado atrás do sandbox pelo adapter
+  real concluída (sessão v4, 1 efeito, journal started→completed) e a
+  suíte B1–B11 verde sem skips dentro do contêiner (`docs/43` §14).
+  Conclusão: **ainda não qualificado** — reconciliação
+  `completed`/`failed`/`unknown`, `effect_attestation` e frames
+  inválidos fail-closed *atrás do sandbox* não foram demonstrados no
+  contêiner, e os campos da Definition of Ready em `docs/43` §7 seguem
+  PENDENTE. Nenhuma alegação desta seção muda.
 - **Fase 2 — execução da prova:** somente após desbloqueio e
   requalificação com probe verde e worker auditado (desvio exato em
   `docs/43` seção 9 e em `docs/34-agent-handoff.md`), com a matriz
