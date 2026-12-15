@@ -95,6 +95,13 @@
 > worker/host da §7 perderam o PENDENTE **somente neste arranjo**;
 > a fase 2 (P1–P10) e o Portão P8 seguem **PENDENTE DE APROVAÇÃO
 > HUMANA** — não executados nem promovidos nesta frente.
+>
+> **Atualização da fase 2 (§16):** a matriz P1–P10 foi **executada**
+> em 2026-12-15 com aprovação humana exata, neste mesmo contêiner
+> persistente: **P1–P7 e P10 PASS** com contadores independentes,
+> **P9 não demonstrável** (nenhum worker real v1 existe) e **P8
+> preservado** como portão humano, não executado nem habilitado.
+> Registro completo em `docs/45`; nenhuma alegação das §§1–15 muda.
 
 ## 1. Decisão de entrada, método e limites da auditoria
 
@@ -1564,3 +1571,28 @@ journal como cooperação e não prova isolada.
   probe falhou, sem converter isso em alegação de suporte além do
   arranjo executado. A frente seguinte exata está definida em
   `docs/34-agent-handoff.md` (“Próxima workstream exata”).
+
+## 16. Registro da fase 2 — matriz P1–P10 executada neste arranjo (Trilha B, 2026-12-15)
+
+Com **aprovação humana explícita e exata** do operador, a fase 2 foi
+executada somente neste contêiner persistente (restart limpo, UID 2000,
+build da `main` `fa3524f`), pelo adapter real com o bridge **instalado**
+atrás do sandbox do contrato e contadores independentes lidos por
+arquivo a cada passo. Resultado: **P1–P7 e P10 PASS** (reconciliação
+`completed`/`failed`/`unknown`, seis vetores de frames inválidos em
+`protocol_error`, replay/restart sem nova sessão/spawn/efeito,
+divergência em chave `runtime:v4:*` rejeitada, ciclo v4 completo
+metadata-only, probe verde reconferido no início e no fim, digest
+`fdb11cb6…c5b`/versão `0.1.0` idênticos antes e depois); **P9 não
+demonstrável** — nenhum worker real v1 existe (sem alegação; o wire v1
+permanece coberto no host sobre o fake); **P8 não executado** — o
+Portão P8 permanece **PENDENTE DE APROVAÇÃO HUMANA** com a evidência
+registrada, sem nenhum `automatic_retry` em perfil real. Ressalva: os
+vetores de frames inválidos *emitidos pelo worker* usaram uma fixture
+negativa rotulada atrás do sandbox real (o bridge auditado não os
+produz), removida ao final. A evidência completa, os contadores por
+cenário e os limites estão em **`docs/45-phase2-p1-p10-execution.md`**.
+Nenhuma alegação das §§1–15 muda: a qualificação e a prova valem
+**somente neste arranjo**, o journal é cooperação e não prova isolada,
+GUB-005 permanece parcial e a promoção do v2, GUB-008, GUB-012,
+GUB-013 e GUB-016 seguem frentes separadas com aprovações próprias.
