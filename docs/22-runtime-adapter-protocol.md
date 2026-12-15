@@ -96,10 +96,13 @@ worker, sessão v4) está desenhada na ADR-0029 e em
 permanecem sem garantia de efeitos. O retry automático local opt-in para perfis v2
 (orçamento/backoff derivados, portão fail-closed de `unknown`, sem daemon e sem
 mudança de wire) está implementado somente sobre o fake contratual local conforme
-ADR-0030 e [`docs/40`](40-runtime-automatic-retry.md) seção 12. O desenho de um
-supervisor local observador-disparador do vencimento do backoff — sem redesenhar
-orçamento nem portão e sem nenhuma implementação nesta fatia — está na ADR-0031 e
-em [`docs/41`](41-runtime-backoff-supervisor.md).
+ADR-0030 e [`docs/40`](40-runtime-automatic-retry.md) seção 12. O supervisor
+local observador-disparador do vencimento do backoff — sem redesenhar orçamento
+nem portão e sem nenhuma mudança de wire: os comandos
+`gubern runtime supervisor start|stop|status` apenas observam o vencimento e
+delegam sincronicamente ao mesmo núcleo de `runtime auto-retry` — está na
+ADR-0031 e em [`docs/41`](41-runtime-backoff-supervisor.md) seção 12,
+implementado sobre o fake contratual local.
 
 `gubern runtime list` mantém a tabela atual e, para cada registro com pelo menos uma métrica
 de uso, exibe uma linha indentada `Uso reportado pelo worker:` com os campos presentes dentre

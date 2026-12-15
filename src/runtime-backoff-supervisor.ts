@@ -1,0 +1,655 @@
+import { randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
+import { appendFile, lstat, open, realpath, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { syncDirectory } from './durable-fs.js';
+import { verifyEventLedger, type LedgerVerification } from './event-ledger.js';
+import { automaticRetryDelaySeconds, type RuntimeAutoRetryResult } from './runtime-adapter.js';
+import {
+  countAutomaticAttempts,
+  listRuntimeSessionRecords,
+  resolveRuntimeAttemptChain,
+  type DurableRuntimeSessionRecord,
+  type RuntimeSessionRecord,
+} from './runtime-session.js';
+import {
+  loadRunnerProfiles,
+  normalizedAutomaticRetryPolicy,
+  type AutomaticRetryPolicy,
+  type RunnerProfile,
+} from './sandbox-runner.js';
+
+/**
+ * Supervisor local de vencimento de backoff (docs/41 §4, ADR-0031).
+ *
+ * Observador-disparador: enumera pontas `interrupted` de cadeias v2 com
+ * política automática válida e, somente quando o backoff derivado da
+ * ADR-0030 vence, delega a criação sincronicamente ao núcleo existente de
+ * `runtime auto-retry`. O tick não inventa elegibilidade, orçamento,
+ * vencimento, término nem aceitação de efeitos `unknown`; a única escrita
+ * possível é a sessão criada pelo caminho delegado, e a auditoria própria
+ * do supervisor é um log local metadata-only fora do Event Ledger.
+ */
+
+export const SUPERVISOR_TICK_INTERVAL_MS = 30_000;
+/** Teto do log local do supervisor antes da rotação para um único arquivo .1 (docs/41 §4.5). */
+export const SUPERVISOR_LOG_MAX_BYTES = 1_048_576;
+
+const SUPERVISOR_LOCK_FILE = 'runtime-backoff-supervisor.lock';
+const SUPERVISOR_STATUS_FILE = 'runtime-backoff-supervisor.json';
+const SUPERVISOR_LOG_FILE = 'runtime-backoff-supervisor.log';
+const MAX_SUPERVISOR_LOCK_BYTES = 4 * 1024;
+const MAX_SUPERVISOR_STATUS_BYTES = 16 * 1024;
+const SUPERVISOR_STALE_LOCK_ATTEMPTS = 3;
+const SUPERVISOR_STOP_POLL_MS = 100;
+
+/** Desfechos observados pelo tick (docs/41 §4.5). */
+export type SupervisorOutcome = 'created' | 'replay' | 'not-due' | 'exhausted' | 'failed-closed';
+
+const SUPERVISOR_OUTCOMES: readonly SupervisorOutcome[] = ['created', 'replay', 'not-due', 'exhausted', 'failed-closed'];
+
+/** Ocorrência metadata-only do log do supervisor: nunca prompt, path de host, credencial ou conteúdo de journal. */
+export interface SupervisorLogEntry {
+  readonly tick_at: string;
+  readonly dispatch_id: string | null;
+  readonly session_id: string | null;
+  readonly outcome: SupervisorOutcome;
+  readonly created_session_id?: string;
+  readonly automatic_attempt_number?: number;
+}
+
+/** Estado do processo supervisor; fala apenas do próprio supervisor, nunca de workers/sessões/efeitos. */
+export interface RuntimeBackoffSupervisorStatus {
+  readonly running: boolean;
+  readonly pid: number | null;
+  readonly started_at: string | null;
+  readonly last_tick_at: string | null;
+  readonly tick_count: number;
+  readonly outcomes: Record<SupervisorOutcome, number>;
+}
+
+/** Resumo de um tick: entradas registradas no log e se o tick terminou por parada graciosa. */
+export interface SupervisorTickSummary {
+  readonly tick_at: string;
+  readonly entries: readonly SupervisorLogEntry[];
+  readonly stopped: boolean;
+  readonly failed_closed_global: boolean;
+}
+
+export interface RuntimeBackoffSupervisorDeps {
+  readonly stateDirectory: string;
+  /** Criação automática existente (`runtime auto-retry`): recebe a ponta candidata e revalida tudo sob lock. */
+  readonly delegate: (previous: DurableRuntimeSessionRecord) => Promise<RuntimeAutoRetryResult>;
+  /** Epoch ms; default Date.now. Nunca prova término: só decide devido/não devido. */
+  readonly now?: () => number;
+  readonly listRecords?: () => Promise<readonly RuntimeSessionRecord[]>;
+  readonly loadProfiles?: () => Promise<readonly RunnerProfile[]>;
+  readonly verifyLedger?: () => Promise<LedgerVerification>;
+  readonly shouldStop?: () => boolean;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly signal?: AbortSignal;
+  /** Gancho opcional pós-tick (usado pelo ciclo de vida para persistir status). */
+  readonly onTick?: (summary: SupervisorTickSummary) => void | Promise<void>;
+}
+
+interface Candidate {
+  readonly tip: DurableRuntimeSessionRecord;
+  readonly chain: readonly DurableRuntimeSessionRecord[];
+  readonly policy: AutomaticRetryPolicy;
+  readonly ordinal: number;
+  readonly automaticAttempts: number;
+  readonly dueMs: number;
+  readonly recoveredMs: number;
+  readonly exhausted: boolean;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function zeroOutcomes(): Record<SupervisorOutcome, number> {
+  return { created: 0, replay: 0, 'not-due': 0, exhausted: 0, 'failed-closed': 0 };
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+interface SupervisorLifeLock {
+  readonly pid: number;
+  readonly started_at: string;
+}
+
+function parseSupervisorLifeLock(value: unknown): SupervisorLifeLock {
+  if (!isRecord(value) || Object.keys(value).length !== 2
+    || !Object.hasOwn(value, 'pid') || !Object.hasOwn(value, 'started_at')
+    || !Number.isSafeInteger(value.pid) || (value.pid as number) < 1
+    || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))) {
+    throw new Error('Conteúdo do lock do supervisor é inválido.');
+  }
+  return { pid: value.pid as number, started_at: value.started_at as string };
+}
+
+/** Lê o lock de vida do supervisor do estado; lança quando ausente, ilegível, linkado ou com formato inválido. */
+async function readSupervisorLifeLock(stateRoot: string): Promise<SupervisorLifeLock> {
+  const lockPath = join(stateRoot, SUPERVISOR_LOCK_FILE);
+  const info = await lstat(lockPath);
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1
+    || info.size > MAX_SUPERVISOR_LOCK_BYTES || (info.mode & 0o077) !== 0) {
+    throw new Error('Lock do supervisor inválido ou com permissões amplas.');
+  }
+  const handle = await open(lockPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let content: string;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino || opened.nlink !== 1
+      || opened.size > MAX_SUPERVISOR_LOCK_BYTES || (opened.mode & 0o077) !== 0) {
+      throw new Error('Lock do supervisor mudou durante a leitura.');
+    }
+    content = await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(content); }
+  catch { throw new Error('Lock do supervisor contém JSON inválido.'); }
+  return parseSupervisorLifeLock(parsed);
+}
+
+function parseSupervisorStatus(value: unknown): RuntimeBackoffSupervisorStatus {
+  const keys = ['running', 'pid', 'started_at', 'last_tick_at', 'tick_count', 'outcomes'];
+  if (!isRecord(value) || Object.keys(value).length !== keys.length
+    || keys.some((key) => !Object.hasOwn(value, key))
+    || typeof value.running !== 'boolean'
+    || (value.pid !== null && (!Number.isSafeInteger(value.pid) || (value.pid as number) < 1))
+    || (value.started_at !== null && (typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))))
+    || (value.last_tick_at !== null && (typeof value.last_tick_at !== 'string' || !Number.isFinite(Date.parse(value.last_tick_at))))
+    || !Number.isSafeInteger(value.tick_count) || (value.tick_count as number) < 0
+    || !isRecord(value.outcomes)) {
+    throw new Error('Status do supervisor é inválido.');
+  }
+  const outcomes = zeroOutcomes();
+  for (const outcome of SUPERVISOR_OUTCOMES) {
+    const count: unknown = (value.outcomes as Record<string, unknown>)[outcome];
+    if (!Number.isSafeInteger(count) || (count as number) < 0) {
+      throw new Error('Contagem de desfechos do supervisor é inválida.');
+    }
+    outcomes[outcome] = count as number;
+  }
+  if (Object.keys(value.outcomes).length !== SUPERVISOR_OUTCOMES.length) {
+    throw new Error('Contagem de desfechos do supervisor é inválida.');
+  }
+  return {
+    running: value.running,
+    pid: value.pid as number | null,
+    started_at: value.started_at as string | null,
+    last_tick_at: value.last_tick_at as string | null,
+    tick_count: value.tick_count as number,
+    outcomes,
+  };
+}
+
+/**
+ * Classe do observador-disparador. O tick re-deriva tudo dos registros
+ * persistidos; nenhuma contagem, fila ou cursor próprio é autoridade.
+ */
+export class RuntimeBackoffSupervisor {
+  private readonly stateDirectory: string;
+  private readonly delegate: (previous: DurableRuntimeSessionRecord) => Promise<RuntimeAutoRetryResult>;
+  private readonly now: () => number;
+  private readonly listRecords: () => Promise<readonly RuntimeSessionRecord[]>;
+  private readonly loadProfiles: () => Promise<readonly RunnerProfile[]>;
+  private readonly verifyLedger: () => Promise<LedgerVerification>;
+  private readonly shouldStop: () => boolean;
+  private readonly signal: AbortSignal | undefined;
+  private readonly sleep: ((ms: number) => Promise<void>) | undefined;
+  private readonly onTick: ((summary: SupervisorTickSummary) => void | Promise<void>) | undefined;
+
+  private readonly stopPromise: Promise<void>;
+  private resolveStop: () => void = () => undefined;
+  private stopRequested = false;
+
+  private tickCount = 0;
+  private lastTickAt: string | null = null;
+  private readonly outcomes = zeroOutcomes();
+  private rootPromise?: Promise<string>;
+
+  constructor(deps: RuntimeBackoffSupervisorDeps) {
+    this.stateDirectory = deps.stateDirectory;
+    this.delegate = deps.delegate;
+    this.now = deps.now ?? Date.now;
+    this.listRecords = deps.listRecords ?? (() => listRuntimeSessionRecords(deps.stateDirectory));
+    this.loadProfiles = deps.loadProfiles ?? (() => loadRunnerProfiles(deps.stateDirectory));
+    this.verifyLedger = deps.verifyLedger ?? (() => verifyEventLedger(deps.stateDirectory));
+    this.shouldStop = deps.shouldStop ?? (() => false);
+    this.signal = deps.signal;
+    this.sleep = deps.sleep;
+    this.onTick = deps.onTick;
+    this.stopPromise = new Promise<void>((resolve) => { this.resolveStop = resolve; });
+    deps.signal?.addEventListener('abort', () => this.stop(), { once: true });
+  }
+
+  private async stateRoot(): Promise<string> {
+    this.rootPromise ??= realpath(this.stateDirectory);
+    return this.rootPromise;
+  }
+
+  private isStopRequested(): boolean {
+    return this.stopRequested || this.shouldStop() || (this.signal?.aborted ?? false);
+  }
+
+  /** Marca parada graciosa; o tick em curso termina e o loop sai entre ticks/criações. */
+  stop(): void {
+    this.stopRequested = true;
+    this.resolveStop();
+  }
+
+  /** Snapshot metadata-only do próprio supervisor (nunca de workers/sessões/efeitos). */
+  getSnapshot(overrides: { readonly running: boolean; readonly pid: number | null; readonly started_at: string | null }): RuntimeBackoffSupervisorStatus {
+    return {
+      running: overrides.running,
+      pid: overrides.pid,
+      started_at: overrides.started_at,
+      last_tick_at: this.lastTickAt,
+      tick_count: this.tickCount,
+      outcomes: { ...this.outcomes },
+    };
+  }
+
+  private async appendEntry(entry: SupervisorLogEntry): Promise<void> {
+    const root = await this.stateRoot();
+    const logPath = join(root, SUPERVISOR_LOG_FILE);
+    try {
+      const info = await lstat(logPath);
+      if (info.isFile() && info.size > SUPERVISOR_LOG_MAX_BYTES) {
+        await rename(logPath, logPath + '.1');
+        await syncDirectory(root);
+      }
+    } catch { /* log ainda não existe ou não pôde ser inspecionado; a escrita abaixo decide */ }
+    await appendFile(logPath, JSON.stringify(entry) + '\n', { encoding: 'utf8', mode: 0o600 });
+  }
+
+  private countOutcome(outcome: SupervisorOutcome): void {
+    this.outcomes[outcome] += 1;
+  }
+
+  private async logOutcome(
+    tickAt: string,
+    dispatchId: string | null,
+    sessionId: string | null,
+    outcome: SupervisorOutcome,
+    extras: { readonly createdSessionId?: string; readonly automaticAttemptNumber?: number } = {},
+  ): Promise<SupervisorLogEntry> {
+    const entry: SupervisorLogEntry = {
+      tick_at: tickAt,
+      dispatch_id: dispatchId,
+      session_id: sessionId,
+      outcome,
+      ...(extras.createdSessionId === undefined ? {} : { created_session_id: extras.createdSessionId }),
+      ...(extras.automaticAttemptNumber === undefined ? {} : { automatic_attempt_number: extras.automaticAttemptNumber }),
+    };
+    await this.appendEntry(entry);
+    this.countOutcome(outcome);
+    return entry;
+  }
+
+  /**
+   * Um tick: enumeração somente leitura, vencimento derivado e, se devido,
+   * delegação síncrona em sequência. Nunca appenda ao Event Ledger.
+   */
+  async tickOnce(): Promise<SupervisorTickSummary> {
+    const tickAt = new Date(this.now()).toISOString();
+    if (this.isStopRequested()) {
+      return { tick_at: tickAt, entries: [], stopped: true, failed_closed_global: false };
+    }
+    this.tickCount += 1;
+    this.lastTickAt = tickAt;
+
+    const entries: SupervisorLogEntry[] = [];
+
+    // (a) Fail-closed global: enumeração, ledger e registry precisam estar íntegros.
+    let records: readonly RuntimeSessionRecord[];
+    let profiles: readonly RunnerProfile[];
+    try {
+      records = await this.listRecords();
+      await this.verifyLedger();
+      profiles = await this.loadProfiles();
+    } catch {
+      const entry = await this.logOutcome(tickAt, null, null, 'failed-closed');
+      return { tick_at: tickAt, entries: [entry], stopped: false, failed_closed_global: true };
+    }
+
+    // (b) Agrupa registros duráveis por dispatch e resolve a cadeia por dispatch (falha isolada não bloqueia os demais).
+    const dispatchIds = new Set<string>();
+    for (const record of records) {
+      if (record.schema_version !== 1) dispatchIds.add(record.dispatch_id);
+    }
+    const chains = new Map<string, readonly DurableRuntimeSessionRecord[]>();
+    for (const dispatchId of [...dispatchIds].sort()) {
+      try {
+        const chain = resolveRuntimeAttemptChain(records, dispatchId);
+        if (chain) chains.set(dispatchId, chain);
+      } catch {
+        const latest = records
+          .filter((record) => record.schema_version !== 1 && record.dispatch_id === dispatchId)
+          .sort((left, right) => right.started_at.localeCompare(left.started_at))[0];
+        entries.push(await this.logOutcome(tickAt, dispatchId, latest?.session_id ?? null, 'failed-closed'));
+      }
+    }
+
+    // (c)-(e) Elegibilidade de ponta, perfil e política; candidatos recebem vencimento derivado.
+    const candidates: Candidate[] = [];
+    for (const [dispatchId, chain] of chains) {
+      const tip = chain.at(-1)!;
+      if (tip.schema_version !== 4 || tip.status !== 'interrupted') continue;
+      const recoveredMs = Date.parse(tip.recovered_at ?? '');
+      if (!Number.isFinite(recoveredMs) || tip.recovery_reason === undefined) {
+        entries.push(await this.logOutcome(tickAt, dispatchId, tip.session_id, 'failed-closed'));
+        continue;
+      }
+      const profile = profiles.find((item) => item.id === tip.profile_id);
+      if (!profile || profile.protocol_version !== 2) {
+        entries.push(await this.logOutcome(tickAt, dispatchId, tip.session_id, 'failed-closed'));
+        continue;
+      }
+      let policy: AutomaticRetryPolicy | undefined;
+      try {
+        policy = normalizedAutomaticRetryPolicy(profile.automatic_retry);
+      } catch {
+        entries.push(await this.logOutcome(tickAt, dispatchId, tip.session_id, 'failed-closed'));
+        continue;
+      }
+      if (!policy) continue;
+      const automaticAttempts = countAutomaticAttempts(chain);
+      const ordinal = automaticAttempts + 1;
+      candidates.push({
+        tip,
+        chain,
+        policy,
+        ordinal,
+        automaticAttempts,
+        dueMs: recoveredMs + automaticRetryDelaySeconds(ordinal) * 1000,
+        recoveredMs,
+        exhausted: automaticAttempts >= policy.max_automatic_attempts,
+      });
+    }
+
+    // (g) Ordem determinística: recovered_at asc, depois dispatch_id, depois session_id.
+    candidates.sort((left, right) => left.recoveredMs - right.recoveredMs
+      || left.tip.dispatch_id.localeCompare(right.tip.dispatch_id)
+      || left.tip.session_id.localeCompare(right.tip.session_id));
+
+    // (f)/(h) Processa em sequência; parada graciosa é observada antes de cada candidata (inclusive antes de delegar).
+    const nowMs = this.now();
+    let stopped = false;
+    for (const candidate of candidates) {
+      if (this.isStopRequested()) { stopped = true; break; }
+      const { tip } = candidate;
+      if (candidate.exhausted) {
+        entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id, 'exhausted'));
+        continue;
+      }
+      if (nowMs < candidate.dueMs) {
+        entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id, 'not-due'));
+        continue;
+      }
+      try {
+        const result = await this.delegate(tip);
+        if (result.outcome === 'attempt') {
+          entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id,
+            result.handle.replayed ? 'replay' : 'created',
+            {
+              createdSessionId: result.handle.session_id,
+              ...(result.handle.replayed ? {} : { automaticAttemptNumber: candidate.ordinal }),
+            }));
+        } else {
+          entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id, result.outcome));
+        }
+      } catch {
+        entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id, 'failed-closed'));
+      }
+    }
+    if (!stopped && this.isStopRequested()) stopped = true;
+    return { tick_at: tickAt, entries, stopped, failed_closed_global: false };
+  }
+
+  /** Loop de ticks; o intervalo é parâmetro do observador, nunca do contrato de backoff. */
+  async run(intervalMs: number = SUPERVISOR_TICK_INTERVAL_MS): Promise<void> {
+    for (;;) {
+      const summary = await this.tickOnce();
+      await this.onTick?.(summary);
+      if (this.isStopRequested()) return;
+      await this.waitInterval(intervalMs);
+      if (this.isStopRequested()) return;
+    }
+  }
+
+  private async waitInterval(intervalMs: number): Promise<void> {
+    if (this.sleep) {
+      await this.sleep(intervalMs);
+      return;
+    }
+    // O timer precisa ser cancelado quando a parada vence a corrida: um
+    // setTimeout referenciado pendente manteria o processo vivo até o fim
+    // do intervalo mesmo depois que o loop já terminou graciosamente.
+    let timer: NodeJS.Timeout | undefined;
+    const waited = new Promise<void>((resolve) => { timer = setTimeout(resolve, intervalMs); });
+    await Promise.race([waited, this.stopPromise]);
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Adquire o lock de vida do supervisor (instância única por estado). Lock de
+ * pid vivo falha fechado; lock obsoleto de pid morto comprovado (ESRCH) é
+ * substituído — e somente o lock do próprio supervisor, nunca lock de worker.
+ */
+export async function acquireSupervisorLifeLock(
+  stateDirectory: string,
+  pid: number = process.pid,
+): Promise<() => Promise<void>> {
+  if (!Number.isSafeInteger(pid) || pid < 1) {
+    throw new Error('PID inválido para o lock de vida do supervisor.');
+  }
+  const stateRoot = await realpath(stateDirectory);
+  const lockPath = join(stateRoot, SUPERVISOR_LOCK_FILE);
+  for (let attempt = 1; attempt <= SUPERVISOR_STALE_LOCK_ATTEMPTS; attempt += 1) {
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await open(lockPath, 'wx', 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      let owner: SupervisorLifeLock;
+      try {
+        owner = await readSupervisorLifeLock(stateRoot);
+      } catch {
+        throw new Error('Lock do supervisor ilegível ou inválido; falha fechada sem remover o lock.');
+      }
+      if (pidAlive(owner.pid)) {
+        throw new Error('Já existe um supervisor em execução para este estado (pid ' + owner.pid
+          + '); segunda instância falhou fechado.');
+      }
+      await rm(lockPath);
+      await syncDirectory(stateRoot);
+      continue;
+    }
+    const lock: SupervisorLifeLock = { pid, started_at: new Date().toISOString() };
+    try {
+      await handle.writeFile(JSON.stringify(lock) + '\n', 'utf8');
+      await handle.sync();
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await rm(lockPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    await handle.close();
+    await syncDirectory(stateRoot);
+    let released = false;
+    return async (): Promise<void> => {
+      if (released) return;
+      released = true;
+      try {
+        const owner = await readSupervisorLifeLock(stateRoot);
+        if (owner.pid !== pid) return;
+      } catch {
+        return;
+      }
+      await rm(lockPath).catch(() => undefined);
+      await syncDirectory(stateRoot).catch(() => undefined);
+    };
+  }
+  throw new Error('Não foi possível adquirir o lock de vida do supervisor; falha fechada após tentativas com lock obsoleto.');
+}
+
+/** Escrita atômica do status metadata-only do supervisor (temp + rename + sync). */
+export async function writeSupervisorStatus(
+  stateDirectory: string,
+  status: RuntimeBackoffSupervisorStatus,
+): Promise<void> {
+  const stateRoot = await realpath(stateDirectory);
+  const target = join(stateRoot, SUPERVISOR_STATUS_FILE);
+  const temporary = join(stateRoot, '.' + SUPERVISOR_STATUS_FILE + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(JSON.stringify(status, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temporary, target);
+    await syncDirectory(stateRoot);
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Leitura validada do status: `running` só é verdadeiro com pid não-nulo,
+ * igual ao pid do lock e vivo. Arquivo ausente/inválido devolve zeros
+ * (com o pid do lock vivo, se houver).
+ */
+export async function readSupervisorStatus(stateDirectory: string): Promise<RuntimeBackoffSupervisorStatus> {
+  const stateRoot = await realpath(stateDirectory);
+  let fileStatus: RuntimeBackoffSupervisorStatus | undefined;
+  try {
+    const info = await lstat(join(stateRoot, SUPERVISOR_STATUS_FILE));
+    if (info.isFile() && !info.isSymbolicLink() && info.size <= MAX_SUPERVISOR_STATUS_BYTES) {
+      const handle = await open(join(stateRoot, SUPERVISOR_STATUS_FILE), fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+      try {
+        fileStatus = parseSupervisorStatus(JSON.parse(await handle.readFile('utf8')));
+      } finally {
+        await handle.close();
+      }
+    }
+  } catch {
+    fileStatus = undefined;
+  }
+  let lock: SupervisorLifeLock | undefined;
+  try {
+    lock = await readSupervisorLifeLock(stateRoot);
+  } catch {
+    lock = undefined;
+  }
+  const lockAlive = lock !== undefined && pidAlive(lock.pid);
+  if (fileStatus === undefined) {
+    return lockAlive
+      ? { running: true, pid: lock!.pid, started_at: null, last_tick_at: null, tick_count: 0, outcomes: zeroOutcomes() }
+      : { running: false, pid: null, started_at: null, last_tick_at: null, tick_count: 0, outcomes: zeroOutcomes() };
+  }
+  const running = fileStatus.running && fileStatus.pid !== null
+    && lock !== undefined && lock.pid === fileStatus.pid && pidAlive(fileStatus.pid);
+  return {
+    running,
+    pid: running ? fileStatus.pid : null,
+    started_at: fileStatus.started_at,
+    last_tick_at: fileStatus.last_tick_at,
+    tick_count: fileStatus.tick_count,
+    outcomes: fileStatus.outcomes,
+  };
+}
+
+/**
+ * Pede parada graciosa sinalizando apenas o próprio supervisor registrado no
+ * lock de vida — nunca workers, nunca o processo que pede a parada.
+ */
+export async function requestSupervisorStop(stateDirectory: string): Promise<number> {
+  const stateRoot = await realpath(stateDirectory);
+  let lock: SupervisorLifeLock;
+  try {
+    lock = await readSupervisorLifeLock(stateRoot);
+  } catch {
+    throw new Error('Nenhum supervisor em execução para este estado (lock de vida ausente ou inválido).');
+  }
+  if (!pidAlive(lock.pid)) {
+    throw new Error('O supervisor registrado no lock (pid ' + lock.pid + ') já está morto; nada a sinalizar.');
+  }
+  if (lock.pid === process.pid) {
+    throw new Error('O processo atual é o próprio supervisor; use a parada interna do loop.');
+  }
+  process.kill(lock.pid, 'SIGTERM');
+  return lock.pid;
+}
+
+/** Aguarda o supervisor terminar (lock ausente ou pid do lock morto); false em timeout. */
+export async function waitForSupervisorStop(stateDirectory: string, timeoutMs: number = 10_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const stateRoot = await realpath(stateDirectory);
+    let stopped: boolean;
+    try {
+      const lock = await readSupervisorLifeLock(stateRoot);
+      stopped = !pidAlive(lock.pid);
+    } catch {
+      stopped = true;
+    }
+    if (stopped) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise<void>((resolve) => { setTimeout(resolve, SUPERVISOR_STOP_POLL_MS); });
+  }
+}
+
+export interface SupervisorLoopOptions extends RuntimeBackoffSupervisorDeps {
+  readonly intervalMs?: number;
+  readonly onReady?: (pid: number) => void | Promise<void>;
+}
+
+/**
+ * Ciclo de vida completo: lock de vida, status running, handlers de sinal
+ * (SIGTERM/SIGINT → parada graciosa, uma vez, nunca repassados a workers),
+ * loop de ticks com status persistido a cada tick e, ao final, status
+ * encerrado preservando contagens e liberação do lock. Erro de aquisição
+ * propaga sem registrar handlers.
+ */
+export async function runSupervisorLoop(options: SupervisorLoopOptions): Promise<void> {
+  const { intervalMs, onReady, ...deps } = options;
+  const pid = process.pid;
+  const releaseLock = await acquireSupervisorLifeLock(deps.stateDirectory, pid);
+  const startedAt = new Date().toISOString();
+  const supervisor = new RuntimeBackoffSupervisor({
+    ...deps,
+    onTick: async (summary) => {
+      await writeSupervisorStatus(deps.stateDirectory, supervisor.getSnapshot({ running: true, pid, started_at: startedAt }));
+      await deps.onTick?.(summary);
+    },
+  });
+  const signals: readonly NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
+  const handleSignal = (): void => { supervisor.stop(); };
+  try {
+    for (const signal of signals) process.on(signal, handleSignal);
+    await writeSupervisorStatus(deps.stateDirectory, supervisor.getSnapshot({ running: true, pid, started_at: startedAt }));
+    await onReady?.(pid);
+    await supervisor.run(intervalMs);
+  } finally {
+    for (const signal of signals) process.removeListener(signal, handleSignal);
+    await writeSupervisorStatus(deps.stateDirectory, supervisor.getSnapshot({ running: false, pid: null, started_at: startedAt }))
+      .catch(() => undefined);
+    await releaseLock().catch(() => undefined);
+  }
+}

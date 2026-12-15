@@ -441,7 +441,7 @@ const AUTOMATIC_RETRY_BASE_DELAY_SECONDS = 30;
 const AUTOMATIC_RETRY_MAX_DELAY_SECONDS = 900;
 
 /** Atraso determinístico da k-ésima tentativa automática (ADR-0030 §4.4), sem jitter. */
-function automaticRetryDelaySeconds(ordinal: number): number {
+export function automaticRetryDelaySeconds(ordinal: number): number {
   return Math.min(
     AUTOMATIC_RETRY_MAX_DELAY_SECONDS,
     AUTOMATIC_RETRY_BASE_DELAY_SECONDS * (2 ** (ordinal - 1)),
