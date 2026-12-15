@@ -4415,3 +4415,29 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   somente leitura da versão instalada e da documentação oficial, sem credencial; em paralelo,
   desenho do proxy local de egress (pinning de IP resolvido, injeção a partir do vault) e da
   persistência das auditorias de grants/egress no Event Ledger.
+
+## Trilha B — GUB-008: spike somente leitura de compatibilidade dos providers (2026-12-16)
+
+- **Entrega:** `docs/50-provider-compatibility-spike.md`, registrado no blueprint. O operador
+  definiu que o primeiro provider pode ser qualquer um dos três runtimes da orquestração
+  (Claude Code, Antigravity, OpenCode).
+- **Método:** só `command -v`, `--version` e `--help` locais (claude 2.1.348, agy 1.5.31,
+  opencode v2.5.1) e documentação oficial vigente. Sem login, chave, chamada de modelo, leitura
+  de configuração/keyring/sessão ou rede a partir dos CLIs.
+- **Resultado:** Claude Code em `--bare -p` com chave de serviço da Claude Console é o único que
+  atende hoje, com documentação explícita, autenticação de serviço, proxy/CA, desligamento de
+  tráfego não essencial, verificação independente de custo (Usage & Cost API da organização) e
+  negação por padrão sem humano. OpenCode vem em seguida (pendências: `models.dev`, campos de
+  custo do NDJSON, `ask` em `run`). Antigravity fica bloqueado para classe B até haver proxy/CA
+  documentados para o tráfego do agente; termos vedam pool de login de consumidor.
+- **Questão aberta principal:** injeção de credencial. Com `HTTPS_PROXY` (CONNECT) o proxy não
+  injeta cabeçalho; o caminho compatível com ADR-0038 é `ANTHROPIC_BASE_URL` para um gateway
+  local que injeta a chave do vault, o que exige ajustar o avaliador de egress para avaliar a
+  saída do gateway.
+- **Validações:** `npm run check` verde (316 testes, 313 aprovados, 0 falhas, 3 skips),
+  blueprint verde, `git diff --check` limpo.
+- **Impacto:** documental; nenhum código, credencial, rede, `.gubern/` ou CLI alterados. **A
+  classe B continua bloqueada.**
+- **Próxima frente (não autorizada):** com aprovação L4 do operador para o provider Claude Code
+  `anthropic-api-service`, desenho do gateway local de credencial (`ANTHROPIC_BASE_URL`) e do
+  ajuste do avaliador de egress, após leitura completa da página de LLM gateway da Anthropic.
