@@ -374,6 +374,101 @@ export async function transitionTask(
   }
 }
 
+export interface TaskPlanDagNode {
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly objective: string;
+  readonly status: TaskStatus;
+  readonly risk_level: string;
+  readonly dependencies: readonly string[];
+  readonly blocked_by: readonly string[];
+  readonly level: number;
+}
+
+export interface TaskPlanDagProjection {
+  readonly total_tasks: number;
+  readonly level_count: number;
+  readonly levels: readonly (readonly string[])[];
+  readonly nodes: readonly TaskPlanDagNode[];
+}
+
+// Projeção somente leitura do DAG de planos persistidos (primeira fatia
+// local do GUB-004): níveis topológicos determinísticos para revisão antes
+// de qualquer dispatch. Não decompõe objetivos, não propõe runtime e não
+// escreve estado. Falha fechada em duplicidade, referência ausente,
+// dependência entre workspaces, autorreferência ou ciclo.
+export function buildTaskPlanDag(plans: readonly TaskPlan[]): TaskPlanDagProjection {
+  const byId = new Map<string, TaskPlan>();
+  for (const plan of plans) {
+    validateTaskId(plan.task_id);
+    if (byId.has(plan.task_id)) {
+      throw new Error('DAG de tarefas inválido: tarefa duplicada ' + plan.task_id + '.');
+    }
+    byId.set(plan.task_id, plan);
+  }
+  for (const plan of plans) {
+    if (new Set(plan.dependencies).size !== plan.dependencies.length) {
+      throw new Error('DAG de tarefas inválido: dependências duplicadas na tarefa ' + plan.task_id + '.');
+    }
+    for (const dependencyId of plan.dependencies) {
+      validateTaskId(dependencyId);
+      if (dependencyId === plan.task_id) {
+        throw new Error('Ciclo detectado no DAG de tarefas: ' + plan.task_id + '.');
+      }
+      const dependency = byId.get(dependencyId);
+      if (!dependency) throw new Error('Dependência não encontrada: ' + dependencyId + ' (tarefa ' + plan.task_id + ').');
+      if (dependency.workspace_id !== plan.workspace_id) {
+        throw new Error('Dependências entre workspaces diferentes ainda não são permitidas.');
+      }
+    }
+  }
+
+  const levelById = new Map<string, number>();
+  let pending = [...plans];
+  while (pending.length > 0) {
+    const remaining: TaskPlan[] = [];
+    let progressed = false;
+    for (const plan of pending) {
+      if (!plan.dependencies.every((dependencyId) => levelById.has(dependencyId))) {
+        remaining.push(plan);
+        continue;
+      }
+      const level = plan.dependencies.length === 0
+        ? 0
+        : 1 + Math.max(...plan.dependencies.map((dependencyId) => levelById.get(dependencyId)!));
+      levelById.set(plan.task_id, level);
+      progressed = true;
+    }
+    if (!progressed) {
+      throw new Error('Ciclo detectado no DAG de tarefas: ' + remaining[0]!.task_id + '.');
+    }
+    pending = remaining;
+  }
+
+  const nodes: TaskPlanDagNode[] = plans.map((plan) => ({
+    task_id: plan.task_id,
+    workspace_id: plan.workspace_id,
+    objective: plan.objective,
+    status: plan.status,
+    risk_level: plan.risk_level,
+    dependencies: [...plan.dependencies],
+    blocked_by: plan.dependencies.filter((dependencyId) => byId.get(dependencyId)?.status !== 'completed'),
+    level: levelById.get(plan.task_id)!,
+  })).sort((left, right) => left.level - right.level
+    || byId.get(left.task_id)!.created_at.localeCompare(byId.get(right.task_id)!.created_at)
+    || left.task_id.localeCompare(right.task_id));
+
+  const levels: string[][] = Array.from({ length: (nodes.at(-1)?.level ?? -1) + 1 }, () => []);
+  for (const node of nodes) levels[node.level]!.push(node.task_id);
+
+  return {
+    total_tasks: nodes.length,
+    level_count: levels.length,
+    levels,
+    nodes,
+  };
+}
+
 export async function getSchedulerQueue(stateDirectory: string): Promise<readonly ScheduledTask[]> {
   const plans = await listTaskPlans(stateDirectory);
   const byId = new Map(plans.map((plan) => [plan.task_id, plan]));

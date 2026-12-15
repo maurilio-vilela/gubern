@@ -59,6 +59,7 @@ gubern ledger verify
 gubern plan <objective> [--output json]
 gubern plan show <task-id>
 gubern plan list
+gubern plan dag [--output json]
 gubern worktree create <task-id>
 gubern worktree list
 gubern worktree remove <task-id>

@@ -1329,9 +1329,68 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   grants, dados ou escopo multi-workspace; efeitos somente em
   fixtures dentro do contêiner.
 
+### Registro da Frente 24 (primeira fatia local do GUB-004 — projeção DAG somente leitura)
+
+- Branch: `feat/gub-004-plan-dag`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-dag`, a partir de `origin/main`
+  `443399b` (merge da PR #47, Frente 23).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila:
+  primeira fatia 100% local e independente do GUB-004 (planner), sem
+  decomposição automática, sem proposta de runtime, sem dispatch, sem
+  rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `buildTaskPlanDag` em `src/task-scheduler.ts` (projeção pura e
+  determinística: níveis topológicos, desempate por `created_at`/Task ID,
+  `blocked_by` com a mesma semântica do scheduler, falha fechada em
+  duplicidade, referência ausente, cross-workspace, autorreferência e
+  ciclo) e comando somente leitura `gubern plan dag` em `src/cli.ts`
+  (forma texto revisável por nível ou `--output json` com
+  `{total_tasks, level_count, levels, nodes}`; aceita apenas `--config` e
+  `--output json`; reutiliza a leitura validada de `listTaskPlans`, sem
+  criar `.gubern`, sem transicionar tarefas e sem despachar). Testes em
+  `test/task-envelope.test.ts` (projeção pura e fail-closed) e
+  `test/cli.test.ts` (integração: vazio read-only, texto/JSON, objetivo
+  iniciado por "dag" continua criando plano, opções inválidas e envelope
+  corrompido falham fechados). Ponteiros em `docs/20`, `docs/11`
+  (GUB-004), `docs/25` (GUB-004), `README.md` e ajuda da CLI. Nenhum
+  contrato em `contracts/`, perfil, scheduler de fila ou autoridade foi
+  alterado.
+- Validação: baseline sobre `443399b` com `npm run check` verde (185
+  testes: 183 pass, 2 skips registrados); pós-implementação com
+  `npm run check` verde em reexecução (188 testes: 186 pass, 2 skips —
+  registros de probe preexistentes, sem relação com esta frente),
+  typecheck e build incluídos; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O flake B11 sob carga
+  paralela do mesmo UID (Frentes 22/23, `docs/43` §14.3) foi reobservado
+  em suítes completas desta frente e confirmado verde isolado
+  (`runtime-real-bridge.test.ts` 11/11 com o sandbox real) e em suíte
+  completa reexecutada. O `package-lock.json` do `npm install` local
+  não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente os
+  arquivos-alvo (`src/task-scheduler.ts`, `src/cli.ts`,
+  `test/task-envelope.test.ts`, `test/cli.test.ts`, `docs/20`); agente
+  principal implementou sequencialmente e executou os gates. Nenhum
+  segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; a
+  projeção não autoriza dispatch nem transição. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum — leitura local do
+  próprio estado, grafo validado na mesma fronteira de workspace já
+  existente (cross-workspace falha fechado), nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
 ### Próxima workstream exata
 
-As Frentes 14/14–23 estão registradas acima. A Frente 23 demonstrou,
+As Frentes 14/14–24 estão registradas acima. A Frente 23 demonstrou,
 somente dentro do contêiner persistente `gubern-qual-front21` (restart
 limpo, probe pelo código real reconferido verde) e com o
 `gubern-agent-bridge` **instalado**, o restante do checklist atrás do
@@ -1351,10 +1410,12 @@ Portão P8, GUB-013, GUB-012, GUB-008 e GUB-016 também permanecem
 **PENDENTE DE APROVAÇÃO HUMANA**, intocados. Se a aprovação exata da
 fase 2 não estiver concedida, a iteração seguinte não fica ociosa:
 executa, conforme as regras de sprint, **uma** frente 100% local,
-independente e segura do backlog (p.ex. primeira fatia local de
-GUB-004 ou observabilidade/auditoria local de GUB-017, após ler
-somente os arquivos-alvo dessa fatia), preservando todos os gates
-acima como pendentes no handoff.
+independente e segura do backlog (a Frente 24 entregou a primeira fatia
+local de GUB-004; a seguinte deve ser outra fatia local independente —
+p.ex. filtro somente leitura sobre planos/ledger ou
+observabilidade/auditoria local de GUB-017 — após ler somente os
+arquivos-alvo dessa fatia), preservando todos os gates acima como
+pendentes no handoff.
 
 - **Objetivo (fase 2, gated):** executar a matriz P1–P10 de
   `docs/42` §9 somente dentro do contêiner persistente nomeado

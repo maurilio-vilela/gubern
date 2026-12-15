@@ -6,6 +6,7 @@ import {
   TASK_ENVELOPE_ALLOWED_KEYS,
   TASK_ENVELOPE_REQUIRED_KEYS,
   TASK_ENVELOPE_STATUSES,
+  buildTaskPlanDag,
   validateTaskEnvelope,
   type TaskPlan,
 } from '../src/task-scheduler.js';
@@ -127,6 +128,75 @@ test('validator enforces finite budget limits, currency and optional max_model_c
   delete noCalls.max_model_calls;
   const optional = validateTaskEnvelope({ ...base, budget: noCalls }) as TaskPlan;
   assert.equal(optional.budget.max_model_calls, undefined);
+});
+
+const dagPlan = (overrides: Partial<TaskPlan> & Pick<TaskPlan, 'task_id'>): TaskPlan => ({
+  workspace_id: 'firmvs',
+  objective: 'Objective for ' + overrides.task_id,
+  status: 'draft',
+  dependencies: [],
+  context_refs: [],
+  constraints: [],
+  acceptance_criteria: ['DAG is reviewable'],
+  risk_level: 'L1',
+  budget: { max_estimated_cost: 0, currency: 'BRL', max_runtime_seconds: 60 },
+  created_at: '2026-12-15T00:00:00.000Z',
+  ...overrides,
+});
+
+test('plan DAG projection assigns deterministic topological levels and blocked_by', () => {
+  const root = dagPlan({ task_id: 'task_11111111-1111-4111-8111-111111111111', status: 'completed', created_at: '2026-12-15T00:00:00.000Z' });
+  const independent = dagPlan({ task_id: 'task_22222222-2222-4222-8222-222222222222', created_at: '2026-12-15T01:00:00.000Z' });
+  const child = dagPlan({
+    task_id: 'task_33333333-3333-4333-8333-333333333333',
+    dependencies: [root.task_id],
+    created_at: '2026-12-15T02:00:00.000Z',
+  });
+  const grandchild = dagPlan({
+    task_id: 'task_44444444-4444-4444-8444-444444444444',
+    dependencies: [child.task_id, independent.task_id],
+    created_at: '2026-12-15T03:00:00.000Z',
+  });
+  // Ordem de entrada não altera a projeção.
+  const dag = buildTaskPlanDag([grandchild, child, independent, root]);
+  assert.equal(dag.total_tasks, 4);
+  assert.equal(dag.level_count, 3);
+  assert.deepEqual(dag.levels, [
+    [root.task_id, independent.task_id],
+    [child.task_id],
+    [grandchild.task_id],
+  ]);
+  assert.deepEqual(dag.nodes.map((node) => node.task_id), [...dag.levels.flat()]);
+  const byId = new Map(dag.nodes.map((node) => [node.task_id, node]));
+  assert.deepEqual(byId.get(child.task_id)?.blocked_by, []);
+  assert.deepEqual(byId.get(grandchild.task_id)?.blocked_by, [child.task_id, independent.task_id]);
+  assert.equal(byId.get(root.task_id)?.level, 0);
+  assert.equal(byId.get(grandchild.task_id)?.risk_level, 'L1');
+});
+
+test('plan DAG projection is empty on no plans and fails closed on invalid graphs', () => {
+  assert.deepEqual(buildTaskPlanDag([]), { total_tasks: 0, level_count: 0, levels: [], nodes: [] });
+  const a = dagPlan({ task_id: 'task_11111111-1111-4111-8111-111111111111' });
+  const b = dagPlan({
+    task_id: 'task_22222222-2222-4222-8222-222222222222',
+    dependencies: [a.task_id],
+  });
+  assert.throws(() => buildTaskPlanDag([a, a]), /tarefa duplicada/);
+  assert.throws(() => buildTaskPlanDag([dagPlan({
+    task_id: 'task_33333333-3333-4333-8333-333333333333',
+    dependencies: ['task_99999999-9999-4999-8999-999999999999'],
+  })]), /Dependência não encontrada/);
+  assert.throws(() => buildTaskPlanDag([
+    a,
+    dagPlan({ task_id: b.task_id, workspace_id: 'dialogix', dependencies: [a.task_id] }),
+  ]), /workspaces diferentes/);
+  assert.throws(() => buildTaskPlanDag([dagPlan({ task_id: a.task_id, dependencies: [a.task_id] })]), /Ciclo detectado/);
+  assert.throws(() => buildTaskPlanDag([
+    dagPlan({ task_id: a.task_id, dependencies: [b.task_id] }),
+    dagPlan({ task_id: b.task_id, dependencies: [a.task_id] }),
+  ]), /Ciclo detectado/);
+  assert.throws(() => buildTaskPlanDag([dagPlan({ task_id: a.task_id, dependencies: [b.task_id, b.task_id] }), b]), /dependências duplicadas/);
+  assert.throws(() => buildTaskPlanDag([dagPlan({ task_id: 'not-a-task-id' })]), /Task ID inválido/);
 });
 
 test('validator enforces timestamps and the strict ADR-0025 transition metadata', async () => {
