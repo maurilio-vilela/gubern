@@ -36,11 +36,14 @@ import { runCli } from '../src/cli.js';
 //     (`plan list`) seguem fechadas. Os escritores de grafo do item (2)
 //     são os que têm contrato de validação do grafo inteiro.
 // (5) exemplos YAML versionados de `config/` carregam nos leitores
-//     locais (Camada 2g): gates/reviewers/skills/runner-profiles/
-//     connectors listam exit 0; o exemplo de acesso ao bridge é
-//     parseado (a negação é de grant, não de forma); o exemplo do
-//     worker local só recusa por executável não instalado, como o
-//     próprio exemplo declara ("copie apenas depois de instalar").
+//     locais (Camada 2g): gates/reviewers/skills/connectors listam
+//     exit 0; runner-profiles é parseado sempre e só lista onde o
+//     /usr/bin/npm declarado existe no host (nem todo runner de CI o
+//     tem em /usr/bin — ausência do binário, não drift de forma); o
+//     exemplo de acesso ao bridge é parseado (a negação é de grant,
+//     não de forma); o exemplo do worker local só recusa por
+//     executável não instalado, como o próprio exemplo declara
+//     ("copie apenas depois de instalar").
 
 const execFileAsync = promisify(execFile);
 const FAKE_TASK = 'task_99999999-9999-4999-8999-999999999999';
@@ -353,7 +356,20 @@ test('Frente 97: exemplos YAML versionados carregam nos leitores locais (conform
     const content = await readFile(join(repoRoot, source), 'utf8');
     await writeFile(join(fixture.stateDir, destination), content, { mode: 0o600 });
     const r = await run(fixture, args);
-    assert.equal(r.code, 0, source + ' via ' + args.join(' ') + ': ' + r.stderr);
+    if (destination === 'runner-profiles.yaml') {
+      // O exemplo declara /usr/bin/npm: a forma é parseada sempre; a
+      // listagem só conclui onde esse executável existe no host (nos
+      // runners de CI ele não está em /usr/bin). Existência é do host,
+      // não drift do exemplo — mesmo tratamento do perfil do worker.
+      if (await exists('/usr/bin/npm')) {
+        assert.equal(r.code, 0, source + ' via ' + args.join(' ') + ': ' + r.stderr);
+      } else {
+        assert.equal(r.code, 1, source + ' concluiu sem /usr/bin/npm no host: ' + r.stdout);
+        assert.match(r.stderr, /Executável não encontrado para o perfil node-tests\./);
+      }
+    } else {
+      assert.equal(r.code, 0, source + ' via ' + args.join(' ') + ': ' + r.stderr);
+    }
   }
 
   // O exemplo de acesso ao bridge é parseado: a recusa é de grant

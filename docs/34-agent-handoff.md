@@ -8446,11 +8446,15 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   não há contrato de validação do grafo inteiro para este comando, ao
   contrário dos escritores de grafo do item (2) — pinado como controle,
   sem correção; (5) exemplos YAML versionados (`gates`, `reviewers`,
-  `skills`, `runner-profiles`, `connectors`) carregam exit 0 nos
-  leitores locais; `context-bridge-access.example.yaml` é parseado (a
-  recusa é de grant, não de forma); `runtime-worker-profile.example.yaml`
-  recusa só por executável não instalado, exatamente a pré-condição
-  que o próprio exemplo declara.
+  `skills`, `connectors`) carregam exit 0 nos leitores locais;
+  `runner-profiles.example.yaml` é parseado sempre e só lista onde o
+  `/usr/bin/npm` declarado existe no host (ausente em `/usr/bin` nos
+  runners de CI — recusa de existência, não drift de forma, pinada com
+  asserção ciente do host após a primeira rodada de CI da PR #136);
+  `context-bridge-access.example.yaml` é parseado (a recusa é de grant,
+  não de forma); `runtime-worker-profile.example.yaml` recusa só por
+  executável não instalado, exatamente a pré-condição que o próprio
+  exemplo declara.
 - Decisão: nenhuma correção de `src/` — nenhuma lacuna local foi
   demonstrada sob os contratos vigentes; a frente fecha com o
   inventário e os pinos acima provando o esgotamento dos elegíveis
