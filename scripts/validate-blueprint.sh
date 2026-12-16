@@ -50,6 +50,7 @@ required = [
     "config/owner-runtime-profiles.example.yaml",
     "src/owner-runtime-home.ts", "test/owner-runtime-home.test.ts", "src/owner-runtime-quota.ts", "test/owner-runtime-quota.test.ts",
     "config/owner-runtime-home/claude-code/settings.json", "docs/52-owner-runtime-vps-runbook.md",
+    "scripts/run-tests.mjs",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]
