@@ -183,3 +183,15 @@ O GUBERN não verifica os argumentos do CLI; a declaração é de quem configura
 **Todas as entradas do runtime:** a resolução do agente responsável, a conferência de tetos e o
 prompt do agente passaram para o preparo comum, então valem para `run`, `retry`, `auto-retry` e o
 supervisor. Antes, só `run` levava a persona.
+
+**Prova real (2026-12-17, VPS `firmvs`, aprovada pelo dono):** build da `main` (`e0c2f48`) instalado
+em `/opt/gubern/app` (anterior guardado em `app.20261216.bak`; proxy de egress e scripts idênticos,
+sem reinício). No projeto `/srv/gubern-owner`, como `gubern-claude`: `agent register` de um CEO
+(`gubern`, L1, teto 2 USD, 12 turnos), `ceo ask` com uma pergunta só de leitura sobre o README,
+`worktree create` e `scripts/owner-runtime-task.mjs run` com o perfil `claude-owner` (protocolo v2,
+worker 0.2.0, Claude Code da assinatura). A sessão `10f04bb1` terminou `succeeded` em 8,9 s com a
+persona do CEO; a resposta (três tópicos e uma decisão sugerida) foi gravada na conversa e aparece em
+`ceo thread`/`ceo list`. Conferido: worktree sem alteração além do journal do worker, arquivos da
+conversa em 0600, dois eventos `ceo.*` no ledger, nenhum padrão de credencial no estado,
+`gubern coherence` com 0 achados, serviços do Swarm e do egress inalterados. O perfil não declara
+`external_content`, então a memória ficou fora do prompt, como esperado.
