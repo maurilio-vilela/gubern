@@ -234,6 +234,61 @@ dois posicionais `revise <task-id>` é o subcomando; qualquer outra forma
 começando por "revise" (por exemplo, um objetivo de três palavras) continua
 criando um plano pelo fluxo de `gubern plan`.
 
+### Análise de risco estruturada de plano persistido (`plan risk`, Frente 64)
+
+`gubern plan risk <task-id> [--config] [--output json]` é um diagnóstico local
+somente leitura dos riscos estruturais de um plano já persistido, derivado
+somente dos campos do contrato do envelope e do grafo já validado. Não
+transiciona, não despacha, não reserva orçamento e não inventa score, peso,
+probabilidade nem limiar fora do contrato.
+
+Decisões de entrada fixadas antes da escrita: **(1) somente leitura
+fail-closed** — nunca cria `.gubern` em projeto vazio, nunca escreve
+plano/evento e nunca transiciona; o Task ID é validado (mesmo formato do
+envelope) antes de ler qualquer estado, e plano ausente falha fechado com
+`Plano não encontrado: <id>.` sem artefato, no precedente de `plan show`;
+as opções são fechadas (`--config` e `--output json`, cada uma no máximo uma
+vez) e validadas antes da leitura. **(2) Fonte e determinismo** — os achados
+saem somente de `risk_level` frente ao teto declarado
+`budget.max_estimated_cost`, de `deadline` frente ao instante de referência,
+de `dependencies` e dos estados das dependências no mesmo workspace
+(semântica `blocked_by` do DAG/scheduler) e da presença de `runtime_profile`,
+sobre os planos validados por `listTaskPlans`. O relógio é injetável no
+núcleo puro (`buildTaskPlanRisk(plans, taskId, reference)`); a CLI usa o
+instante atual e projeta esse instante como `reference_at`. Semântica do
+limiar fixada: `deadline_overdue` somente quando `deadline` é
+**estritamente anterior** ao instante de referência — um `deadline` igual à
+referência ainda não está vencido. **(3) Conjunto fechado de achados** com
+severidade local explícita, nesta ordem determinística: uma entrada
+`dependency_not_completed` (`blocking`) por dependência declarada cujo
+estado persistido não é `completed` (ordem declarada preservada, com
+`dependency_id`/`dependency_status`); `high_risk_zero_budget_ceiling`
+(`blocking`) quando `risk_level` é `L3`/`L4` e o teto declarado
+`budget.max_estimated_cost` é zero ou ausente (o valor declarado continua
+`unverified`, nunca quota oficial); `high_risk_without_runtime_profile`
+(`warning`) quando `risk_level` é `L3`/`L4` e `runtime_profile` está ausente
+ou vazio após `trim`; `deadline_overdue` (`warning`) no limiar acima. A
+projeção é `{task_id, workspace_id, status, risk_level, blocked_by,
+deadline, reference_at, findings, counts {total, blocking, warning,
+by_code}, cost_verification: "unverified", dispatch_authorized: false}` —
+contadores são contagem dos achados, nunca score, autorização ou alegação
+de custo/quota; nenhum achado altera `plan dag`, `task ready` ou qualquer
+transição, e a projeção é estrutural, sem supressão por estado do próprio
+plano. **(4) Grafo/envelope inválido falha fechado antes de qualquer
+saída** — além da validação da lista, a projeção pura revalida o grafo via
+`buildTaskPlanDag` (duplicidade, referência ausente, dependência fora do
+workspace, autorreferência e ciclo), inclusive para planos fora do alvo.
+**(5) Nenhuma inferência** — diagnosticar não transiciona para `ready`, não
+cria plano novo, não reserva orçamento (`route reserve` continua o verbo
+próprio, com resolução fresca) e não seleciona runtime/provider/modelo.
+
+Com `--output json`, a saída é exatamente a projeção acima; sem ele, o
+texto lista tarefa, workspace/estado/risco, referência, `blocked_by`, os
+achados por severidade e declara que o diagnóstico é somente leitura. A
+forma exata de dois posicionais `risk <task-id>` é o subcomando; qualquer
+outra forma começando por "risk" continua criando um plano pelo fluxo de
+`gubern plan`, como os demais subcomandos de plano.
+
 `gubern task scheduler --workspace <id>` (somente leitura; aceita apenas `--config` e
 `--workspace <id>` uma vez, validado no registry configurado) projeta somente a fila do
 workspace exato sobre a fila já derivada por `getSchedulerQueue`/`listTaskPlans` — a mesma
@@ -275,6 +330,7 @@ gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json] [--workspace <id>]
 gubern plan decompose --file <path-dentro-do-projeto> [--apply] [--output json]
 gubern plan revise <task-id> [--objective <texto>] [--risk <L0-L4>] [--accept <texto>] [--constraint <texto>] [--context-ref <ref>] [--depends-on <task-id>] [--max-cost <número>] [--currency <ISO>] [--timeout <segundos>] [--output json]
+gubern plan risk <task-id> [--output json]
 gubern task list [--status <status>] [--workspace <id>]
 gubern task show <task-id>
 gubern task ready <task-id>
@@ -334,6 +390,17 @@ gubern task scheduler [--workspace <id>]
   único evento metadata-only `task.plan.revised` sem objetivo nem
   critérios — sem transição, reserva de orçamento, seleção de
   provider/modelo nem dispatch, e sem transação ACID entre plano e ledger.
+- `plan risk` projeta somente leitura, de forma determinística e sem mutar
+  a entrada, os achados estruturais do conjunto fechado fixado (dependência
+  não concluída bloqueante pela semântica `blocked_by`, risco `L3`/`L4` com
+  teto declarado zero/ausente, risco `L3`/`L4` sem `runtime_profile`,
+  `deadline` estritamente anterior à referência — igual à referência não é
+  vencido), cada um demonstrado isolado e em combinação, com plano limpo
+  de achados vazios e exit `0`; Task ID inválido, plano ausente, opções
+  inválidas/repetidas, envelope ou grafo inválido (ausente, cross-workspace,
+  ciclo) falham fechados sem criar estado, e os persistidos permanecem
+  byte-idênticos após a leitura — sem transição, reserva, seleção de
+  runtime/provider/modelo nem dispatch.
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.

@@ -7,6 +7,7 @@ import {
   TASK_ENVELOPE_REQUIRED_KEYS,
   TASK_ENVELOPE_STATUSES,
   buildTaskPlanDag,
+  buildTaskPlanRisk,
   buildRevisedTaskPlan,
   filterSchedulerQueue,
   filterTaskPlans,
@@ -201,6 +202,182 @@ test('plan DAG projection is empty on no plans and fails closed on invalid graph
   ]), /Ciclo detectado/);
   assert.throws(() => buildTaskPlanDag([dagPlan({ task_id: a.task_id, dependencies: [b.task_id, b.task_id] }), b]), /dependências duplicadas/);
   assert.throws(() => buildTaskPlanDag([dagPlan({ task_id: 'not-a-task-id' })]), /Task ID inválido/);
+});
+
+const RISK_REFERENCE = new Date('2026-12-15T12:00:00.000Z');
+const riskCodes = (plans: TaskPlan[], taskId: string, reference: Date = RISK_REFERENCE): string[] =>
+  buildTaskPlanRisk(plans, taskId, reference).findings.map((finding) => finding.code);
+
+test('plan risk projection is empty and deterministic for a clean plan without mutating its input', () => {
+  const dependency = dagPlan({
+    task_id: 'task_11111111-1111-4111-8111-111111111111',
+    status: 'completed',
+  });
+  const target = dagPlan({
+    task_id: 'task_22222222-2222-4222-8222-222222222222',
+    risk_level: 'L1',
+    budget: { max_estimated_cost: 10, currency: 'BRL', max_runtime_seconds: 60 },
+    dependencies: [dependency.task_id],
+    deadline: '2026-12-16T12:00:00.000Z',
+  });
+  const plans = [target, dependency];
+  const snapshot = JSON.stringify(plans);
+  const projection = buildTaskPlanRisk(plans, target.task_id, RISK_REFERENCE);
+  assert.deepEqual(projection, {
+    task_id: target.task_id,
+    workspace_id: 'firmvs',
+    status: 'draft',
+    risk_level: 'L1',
+    blocked_by: [],
+    deadline: '2026-12-16T12:00:00.000Z',
+    reference_at: '2026-12-15T12:00:00.000Z',
+    findings: [],
+    counts: { total: 0, blocking: 0, warning: 0, by_code: {} },
+    cost_verification: 'unverified',
+    dispatch_authorized: false,
+  });
+  // Dependência concluída não bloqueia e a entrada não é mutada nem reordenada.
+  assert.deepEqual(buildTaskPlanRisk(plans, target.task_id, RISK_REFERENCE), projection);
+  assert.equal(JSON.stringify(plans), snapshot);
+});
+
+test('plan risk reports each closed finding in isolation with its fixed severity', () => {
+  const draftDependency = dagPlan({ task_id: 'task_11111111-1111-4111-8111-111111111111', status: 'draft' });
+  const failedDependency = dagPlan({ task_id: 'task_22222222-2222-4222-8222-222222222222', status: 'failed' });
+  const dependent = dagPlan({
+    task_id: 'task_33333333-3333-4333-8333-333333333333',
+    dependencies: [draftDependency.task_id, failedDependency.task_id],
+    budget: { max_estimated_cost: 10, currency: 'BRL', max_runtime_seconds: 60 },
+  });
+  const dependencyProjection = buildTaskPlanRisk(
+    [dependent, failedDependency, draftDependency], dependent.task_id, RISK_REFERENCE);
+  assert.deepEqual(dependencyProjection.findings.map((finding) => finding.code),
+    ['dependency_not_completed', 'dependency_not_completed']);
+  assert.deepEqual(dependencyProjection.findings.map((finding) => finding.severity), ['blocking', 'blocking']);
+  assert.deepEqual(dependencyProjection.findings.map((finding) => finding.dependency_id),
+    [draftDependency.task_id, failedDependency.task_id]);
+  assert.deepEqual(dependencyProjection.findings.map((finding) => finding.dependency_status), ['draft', 'failed']);
+  assert.deepEqual(dependencyProjection.blocked_by, [draftDependency.task_id, failedDependency.task_id]);
+
+  const zeroCeiling = dagPlan({
+    task_id: 'task_44444444-4444-4444-8444-444444444444',
+    risk_level: 'L4',
+    budget: { max_estimated_cost: 0, currency: 'BRL', max_runtime_seconds: 60 },
+    runtime_profile: 'local-profile',
+  });
+  const ceilingProjection = buildTaskPlanRisk([zeroCeiling], zeroCeiling.task_id, RISK_REFERENCE);
+  assert.deepEqual(ceilingProjection.findings.map((finding) => finding.code), ['high_risk_zero_budget_ceiling']);
+  assert.equal(ceilingProjection.findings[0]?.severity, 'blocking');
+  assert.equal(ceilingProjection.findings[0]?.risk_level, 'L4');
+  assert.equal(ceilingProjection.findings[0]?.currency, 'BRL');
+  assert.equal(ceilingProjection.findings[0]?.max_estimated_cost, 0);
+  // Teto positivo em L3 e teto zero em L2 não geram o achado de teto.
+  const positiveCeiling = dagPlan({
+    task_id: 'task_55555555-5555-4555-8555-555555555555',
+    risk_level: 'L3',
+    budget: { max_estimated_cost: 5, currency: 'BRL', max_runtime_seconds: 60 },
+    runtime_profile: 'local-profile',
+  });
+  assert.deepEqual(riskCodes([positiveCeiling], positiveCeiling.task_id), []);
+  const lowRiskZero = dagPlan({
+    task_id: 'task_66666666-6666-4666-8666-666666666666',
+    risk_level: 'L2',
+    budget: { max_estimated_cost: 0, currency: 'BRL', max_runtime_seconds: 60 },
+  });
+  assert.deepEqual(riskCodes([lowRiskZero], lowRiskZero.task_id), []);
+
+  const missingProfile = dagPlan({
+    task_id: 'task_77777777-7777-4777-8777-777777777777',
+    risk_level: 'L3',
+    budget: { max_estimated_cost: 10, currency: 'BRL', max_runtime_seconds: 60 },
+  });
+  const profileProjection = buildTaskPlanRisk([missingProfile], missingProfile.task_id, RISK_REFERENCE);
+  assert.deepEqual(profileProjection.findings.map((finding) => finding.code), ['high_risk_without_runtime_profile']);
+  assert.equal(profileProjection.findings[0]?.severity, 'warning');
+  assert.equal(profileProjection.findings[0]?.risk_level, 'L3');
+  const blankProfile = { ...missingProfile, runtime_profile: '   ' };
+  assert.deepEqual(riskCodes([blankProfile], blankProfile.task_id), ['high_risk_without_runtime_profile']);
+  const withProfile = { ...missingProfile, runtime_profile: 'local-profile' };
+  assert.deepEqual(riskCodes([withProfile], withProfile.task_id), []);
+
+  const overdue = dagPlan({
+    task_id: 'task_88888888-8888-4888-8888-888888888888',
+    deadline: '2026-12-15T11:59:59.999Z',
+  });
+  const deadlineProjection = buildTaskPlanRisk([overdue], overdue.task_id, RISK_REFERENCE);
+  assert.deepEqual(deadlineProjection.findings.map((finding) => finding.code), ['deadline_overdue']);
+  assert.equal(deadlineProjection.findings[0]?.severity, 'warning');
+  assert.equal(deadlineProjection.findings[0]?.deadline, '2026-12-15T11:59:59.999Z');
+  // Limiar fixado: deadline igual ao instante de referência ainda não venceu.
+  const atReference = { ...overdue, deadline: '2026-12-15T12:00:00.000Z' };
+  assert.deepEqual(riskCodes([atReference], atReference.task_id), []);
+  const afterReference = { ...overdue, deadline: '2026-12-15T12:00:00.001Z' };
+  assert.deepEqual(riskCodes([afterReference], afterReference.task_id), []);
+  const noDeadline = { ...overdue, deadline: null };
+  assert.deepEqual(riskCodes([noDeadline], noDeadline.task_id), []);
+});
+
+test('plan risk combines findings in the fixed order with by-code counts', () => {
+  const draftDependency = dagPlan({ task_id: 'task_11111111-1111-4111-8111-111111111111', status: 'ready' });
+  const target = dagPlan({
+    task_id: 'task_22222222-2222-4222-8222-222222222222',
+    risk_level: 'L4',
+    budget: { max_estimated_cost: 0, currency: 'BRL', max_runtime_seconds: 60 },
+    dependencies: [draftDependency.task_id],
+    deadline: '2026-12-15T00:00:00.000Z',
+  });
+  const projection = buildTaskPlanRisk([target, draftDependency], target.task_id, RISK_REFERENCE);
+  assert.deepEqual(projection.findings.map((finding) => finding.code), [
+    'dependency_not_completed',
+    'high_risk_zero_budget_ceiling',
+    'high_risk_without_runtime_profile',
+    'deadline_overdue',
+  ]);
+  assert.deepEqual(projection.counts, {
+    total: 4,
+    blocking: 2,
+    warning: 2,
+    by_code: {
+      dependency_not_completed: 1,
+      high_risk_zero_budget_ceiling: 1,
+      high_risk_without_runtime_profile: 1,
+      deadline_overdue: 1,
+    },
+  });
+  assert.deepEqual(projection.blocked_by, [draftDependency.task_id]);
+});
+
+test('plan risk fails closed on invalid identity, instant, target and graphs', () => {
+  const target = dagPlan({ task_id: 'task_11111111-1111-4111-8111-111111111111' });
+  assert.throws(() => buildTaskPlanRisk([target], 'not-a-task-id', RISK_REFERENCE), /Task ID inválido/);
+  assert.throws(
+    () => buildTaskPlanRisk([target], 'task_99999999-9999-4999-8999-999999999999', RISK_REFERENCE),
+    /Plano não encontrado/);
+  assert.throws(() => buildTaskPlanRisk([target], target.task_id, new Date('not-a-date')),
+    /Instante de referência inválido/);
+  assert.throws(() => buildTaskPlanRisk([target, target], target.task_id, RISK_REFERENCE), /tarefa duplicada/);
+  const missingDependency = dagPlan({
+    task_id: target.task_id,
+    dependencies: ['task_22222222-2222-4222-8222-222222222222'],
+  });
+  assert.throws(() => buildTaskPlanRisk([missingDependency], target.task_id, RISK_REFERENCE),
+    /Dependência não encontrada/);
+  const otherWorkspace = dagPlan({
+    task_id: 'task_22222222-2222-4222-8222-222222222222',
+    workspace_id: 'dialogix',
+  });
+  const crossWorkspace = { ...missingDependency, dependencies: [otherWorkspace.task_id] };
+  assert.throws(() => buildTaskPlanRisk([crossWorkspace, otherWorkspace], target.task_id, RISK_REFERENCE),
+    /workspaces diferentes/);
+  const cyclic = dagPlan({
+    task_id: 'task_33333333-3333-4333-8333-333333333333',
+    dependencies: [target.task_id],
+  });
+  const cycleTarget = { ...target, dependencies: [cyclic.task_id] };
+  assert.throws(() => buildTaskPlanRisk([cycleTarget, cyclic], target.task_id, RISK_REFERENCE), /Ciclo detectado/);
+  const invalidDeadline = { ...target, deadline: 'not-a-date' };
+  assert.throws(() => buildTaskPlanRisk([invalidDeadline], target.task_id, RISK_REFERENCE),
+    /deadline deve ser um timestamp válido/);
 });
 
 test('plan list filter selects by exact status and workspace preserving order, failing closed on invalid values', () => {

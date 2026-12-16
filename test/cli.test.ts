@@ -5425,6 +5425,141 @@ test('plan dag filters by workspace read-only and fails closed on invalid graphs
   assert.match(cyclic.output().stderr, /Ciclo detectado/);
 });
 
+test('plan risk diagnoses one persisted plan read-only and fails closed without creating state', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const ghostId = 'task_99999999-9999-4999-8999-999999999999';
+
+  // Projeto vazio: plano ausente e Task ID inválido falham sem criar estado.
+  const emptyAbsent = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', ghostId], emptyAbsent.io), 1);
+  assert.equal(emptyAbsent.output().stdout, '');
+  assert.match(emptyAbsent.output().stderr, /Plano não encontrado/);
+  await assert.rejects(stat(join(root, '.gubern')));
+  const emptyInvalid = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', 'not-a-task-id'], emptyInvalid.io), 1);
+  assert.match(emptyInvalid.output().stderr, /Task ID inválido/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const create = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    const id = run.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+    assert.ok(id);
+    return id;
+  };
+  const parentId = await create([
+    'plan', 'Risk parent task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Parent ready',
+  ]);
+  const childId = await create([
+    'plan', 'Risk child task', '--workspace', 'firmvs', '--risk', 'L4',
+    '--accept', 'Child ready', '--depends-on', parentId,
+  ]);
+
+  const parentFile = join(root, '.gubern', 'plans', parentId + '.json');
+  const childFile = join(root, '.gubern', 'plans', childId + '.json');
+  const persistedBefore = new Map([
+    [parentId, await readFile(parentFile, 'utf8')],
+    [childId, await readFile(childFile, 'utf8')],
+  ]);
+
+  // Plano limpo (L1, sem dependências, sem deadline): zero honesto.
+  const cleanJson = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', parentId, '--output', 'json'], cleanJson.io), 0, cleanJson.output().stderr);
+  const clean = JSON.parse(cleanJson.output().stdout) as Record<string, any>;
+  assert.equal(clean.task_id, parentId);
+  assert.equal(clean.workspace_id, 'firmvs');
+  assert.equal(clean.status, 'draft');
+  assert.equal(clean.risk_level, 'L1');
+  assert.deepEqual(clean.blocked_by, []);
+  assert.equal(clean.deadline, null);
+  assert.ok(Number.isFinite(Date.parse(clean.reference_at)));
+  assert.deepEqual(clean.findings, []);
+  assert.deepEqual(clean.counts, { total: 0, blocking: 0, warning: 0, by_code: {} });
+  assert.equal(clean.cost_verification, 'unverified');
+  assert.equal(clean.dispatch_authorized, false);
+
+  // Filho L4 com teto declarado zero (padrão da criação), sem runtime_profile
+  // e dependência ainda draft: três achados do conjunto fechado.
+  const childJson = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId, '--output', 'json'], childJson.io), 0, childJson.output().stderr);
+  const child = JSON.parse(childJson.output().stdout) as Record<string, any>;
+  assert.deepEqual(child.findings.map((finding: any) => finding.code), [
+    'dependency_not_completed',
+    'high_risk_zero_budget_ceiling',
+    'high_risk_without_runtime_profile',
+  ]);
+  assert.deepEqual(child.findings.map((finding: any) => finding.severity), ['blocking', 'blocking', 'warning']);
+  assert.equal(child.findings[0].dependency_id, parentId);
+  assert.equal(child.findings[0].dependency_status, 'draft');
+  assert.equal(child.findings[1].max_estimated_cost, 0);
+  assert.deepEqual(child.blocked_by, [parentId]);
+  assert.deepEqual(child.counts, {
+    total: 3,
+    blocking: 2,
+    warning: 1,
+    by_code: {
+      dependency_not_completed: 1,
+      high_risk_zero_budget_ceiling: 1,
+      high_risk_without_runtime_profile: 1,
+    },
+  });
+
+  const childText = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId], childText.io), 0, childText.output().stderr);
+  assert.equal(childText.output().stderr, '');
+  assert.match(childText.output().stdout, /Análise de risco do plano \(somente leitura/);
+  assert.match(childText.output().stdout, new RegExp('Tarefa: ' + childId.replace(/[-]/g, '\\-')));
+  assert.match(childText.output().stdout, /Achados: 3 \(bloqueantes: 2, avisos: 1\)/);
+  assert.match(childText.output().stdout, /\[blocking\] dependency_not_completed:/);
+  assert.match(childText.output().stdout, /\[blocking\] high_risk_zero_budget_ceiling:/);
+  assert.match(childText.output().stdout, /\[warning\] high_risk_without_runtime_profile:/);
+  assert.match(childText.output().stdout, /não autorizam execução/);
+
+  // Deadline vencido aparece como aviso; deadline futuro remove o achado.
+  const childPlan = JSON.parse(await readFile(childFile, 'utf8')) as Record<string, unknown>;
+  await writeFile(childFile, JSON.stringify({ ...childPlan, deadline: '2000-01-01T00:00:00.000Z' }, null, 2) + '\n', { mode: 0o600 });
+  const overdueJson = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId, '--output', 'json'], overdueJson.io), 0, overdueJson.output().stderr);
+  const overdue = JSON.parse(overdueJson.output().stdout) as Record<string, any>;
+  assert.deepEqual(overdue.findings.map((finding: any) => finding.code).at(-1), 'deadline_overdue');
+  assert.equal(overdue.counts.total, 4);
+  assert.equal(overdue.counts.warning, 2);
+  await writeFile(childFile, JSON.stringify({ ...childPlan, deadline: '2999-01-01T00:00:00.000Z' }, null, 2) + '\n', { mode: 0o600 });
+  const futureJson = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId, '--output', 'json'], futureJson.io), 0, futureJson.output().stderr);
+  const future = JSON.parse(futureJson.output().stdout) as Record<string, any>;
+  assert.equal(future.counts.total, 3);
+  assert.ok(!future.findings.some((finding: any) => finding.code === 'deadline_overdue'));
+  // Restaura os persistidos byte-idênticos ao estado anterior aos diagnósticos.
+  await writeFile(childFile, persistedBefore.get(childId)!, { mode: 0o600 });
+
+  const badOption = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId, '--workspace', 'firmvs'], badOption.io), 1);
+  assert.match(badOption.output().stderr, /plan risk aceita somente --config e --output json/);
+  const badOutput = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId, '--output', 'yaml'], badOutput.io), 1);
+  assert.match(badOutput.output().stderr, /plan risk aceita somente --output json/);
+  const repeatedOutput = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId, '--output', 'json', '--output', 'json'], repeatedOutput.io), 1);
+  assert.match(repeatedOutput.output().stderr, /só pode ser informada uma vez/);
+  const absentWithState = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', ghostId], absentWithState.io), 1);
+  assert.match(absentWithState.output().stderr, /Plano não encontrado/);
+
+  // Nenhuma leitura de risco alterou os envelopes persistidos nem transicionou.
+  for (const [id, content] of persistedBefore) {
+    assert.equal(await readFile(join(root, '.gubern', 'plans', id + '.json'), 'utf8'), content);
+  }
+
+  // Envelope corrompido continua falhando fechado pela leitura validada completa.
+  const parsedParent = JSON.parse(await readFile(parentFile, 'utf8')) as Record<string, unknown>;
+  await writeFile(parentFile, JSON.stringify({ ...parsedParent, agent_hint: 'bypass' }, null, 2) + '\n', { mode: 0o600 });
+  const corrupt = capture(root, env);
+  assert.equal(await runCli(['plan', 'risk', childId], corrupt.io), 1);
+  assert.match(corrupt.output().stderr, /campo desconhecido/);
+});
+
 test('task scheduler filters by workspace read-only and fails closed on invalid graphs outside the filter', async (t) => {
   const root = await setup(t);
   await mkdir(join(root, 'dialogix'));

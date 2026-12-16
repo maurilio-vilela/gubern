@@ -714,6 +714,146 @@ export function buildTaskPlanDag(plans: readonly TaskPlan[]): TaskPlanDagProject
   };
 }
 
+export type TaskPlanRiskFindingCode =
+  | 'dependency_not_completed'
+  | 'high_risk_zero_budget_ceiling'
+  | 'high_risk_without_runtime_profile'
+  | 'deadline_overdue';
+
+export type TaskPlanRiskSeverity = 'blocking' | 'warning';
+
+export interface TaskPlanRiskFinding {
+  readonly code: TaskPlanRiskFindingCode;
+  readonly severity: TaskPlanRiskSeverity;
+  readonly message: string;
+  readonly dependency_id?: string;
+  readonly dependency_status?: TaskStatus;
+  readonly risk_level?: string;
+  readonly currency?: string;
+  readonly max_estimated_cost?: number;
+  readonly deadline?: string;
+}
+
+export interface TaskPlanRiskCounts {
+  readonly total: number;
+  readonly blocking: number;
+  readonly warning: number;
+  readonly by_code: Readonly<Partial<Record<TaskPlanRiskFindingCode, number>>>;
+}
+
+export interface TaskPlanRiskProjection {
+  readonly task_id: string;
+  readonly workspace_id: string;
+  readonly status: TaskStatus;
+  readonly risk_level: string;
+  readonly blocked_by: readonly string[];
+  readonly deadline: string | null;
+  readonly reference_at: string;
+  readonly findings: readonly TaskPlanRiskFinding[];
+  readonly counts: TaskPlanRiskCounts;
+  readonly cost_verification: 'unverified';
+  readonly dispatch_authorized: false;
+}
+
+// Análise de risco estruturada de um plano persistido (Frente 64, GUB-004;
+// ver docs/20): diagnóstico somente leitura derivado somente dos campos do
+// envelope validado e do grafo validado — `risk_level` frente ao teto
+// declarado `budget.max_estimated_cost`, `deadline` frente ao instante de
+// referência injetado (vencido apenas se estritamente anterior; igual à
+// referência ainda não venceu), `dependencies`/estados pela semântica
+// `blocked_by` do DAG e presença de `runtime_profile`. Nenhum peso, limiar,
+// probabilidade ou score é inventado; nenhum achado autoriza execução,
+// reserva ou dispatch, e o teto declarado permanece `unverified`. Grafo
+// inválido (duplicidade, referência ausente, cross-workspace, ciclo) falha
+// fechado via `buildTaskPlanDag`, inclusive fora do plano alvo.
+export function buildTaskPlanRisk(
+  plans: readonly TaskPlan[],
+  taskId: string,
+  reference: Date,
+): TaskPlanRiskProjection {
+  validateTaskId(taskId);
+  if (!(reference instanceof Date) || !Number.isFinite(reference.getTime())) {
+    throw new Error('Instante de referência inválido para análise de risco.');
+  }
+  const dag = buildTaskPlanDag(plans);
+  const byId = new Map(plans.map((plan) => [plan.task_id, plan]));
+  const plan = byId.get(taskId);
+  if (!plan) throw new Error('Plano não encontrado: ' + taskId + '.');
+  const blockedBy = dag.nodes.find((node) => node.task_id === taskId)!.blocked_by;
+  const findings: TaskPlanRiskFinding[] = [];
+  for (const dependencyId of plan.dependencies) {
+    const dependency = byId.get(dependencyId)!;
+    if (dependency.status !== 'completed') {
+      findings.push({
+        code: 'dependency_not_completed',
+        severity: 'blocking',
+        message: 'Dependência ' + dependencyId + ' em estado ' + dependency.status + ' (não concluída).',
+        dependency_id: dependencyId,
+        dependency_status: dependency.status,
+      });
+    }
+  }
+  const highRisk = plan.risk_level === 'L3' || plan.risk_level === 'L4';
+  const maxCost = plan.budget?.max_estimated_cost;
+  if (highRisk && !(typeof maxCost === 'number' && Number.isFinite(maxCost) && maxCost > 0)) {
+    const currency = plan.budget?.currency;
+    findings.push({
+      code: 'high_risk_zero_budget_ceiling',
+      severity: 'blocking',
+      message: 'Risco ' + plan.risk_level
+        + ' com teto de custo declarado zero ou ausente (budget.max_estimated_cost); o teto declarado permanece unverified.',
+      risk_level: plan.risk_level,
+      ...(typeof currency === 'string' ? { currency } : {}),
+      ...(typeof maxCost === 'number' && Number.isFinite(maxCost) ? { max_estimated_cost: maxCost } : {}),
+    });
+  }
+  if (highRisk && (typeof plan.runtime_profile !== 'string' || !plan.runtime_profile.trim())) {
+    findings.push({
+      code: 'high_risk_without_runtime_profile',
+      severity: 'warning',
+      message: 'Risco ' + plan.risk_level + ' sem runtime_profile declarado.',
+      risk_level: plan.risk_level,
+    });
+  }
+  const deadline = plan.deadline ?? null;
+  const referenceAt = reference.toISOString();
+  if (deadline !== null) {
+    const deadlineMs = Date.parse(deadline);
+    if (!Number.isFinite(deadlineMs)) {
+      throw new Error('Plano inválido: deadline deve ser um timestamp válido ou null.');
+    }
+    if (deadlineMs < reference.getTime()) {
+      findings.push({
+        code: 'deadline_overdue',
+        severity: 'warning',
+        message: 'Deadline ' + deadline + ' anterior ao instante de referência ' + referenceAt + '.',
+        deadline,
+      });
+    }
+  }
+  const byCode: Partial<Record<TaskPlanRiskFindingCode, number>> = {};
+  let blocking = 0;
+  let warning = 0;
+  for (const finding of findings) {
+    byCode[finding.code] = (byCode[finding.code] ?? 0) + 1;
+    if (finding.severity === 'blocking') blocking += 1;
+    else warning += 1;
+  }
+  return {
+    task_id: plan.task_id,
+    workspace_id: plan.workspace_id,
+    status: plan.status,
+    risk_level: plan.risk_level,
+    blocked_by: [...blockedBy],
+    deadline,
+    reference_at: referenceAt,
+    findings,
+    counts: { total: findings.length, blocking, warning, by_code: byCode },
+    cost_verification: 'unverified',
+    dispatch_authorized: false,
+  };
+}
+
 export async function getSchedulerQueue(stateDirectory: string): Promise<readonly ScheduledTask[]> {
   const plans = await listTaskPlans(stateDirectory);
   const byId = new Map(plans.map((plan) => [plan.task_id, plan]));
