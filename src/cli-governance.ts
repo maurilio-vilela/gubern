@@ -1,0 +1,209 @@
+import { lstat, readFile } from 'node:fs/promises';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { parse } from 'yaml';
+import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
+import { DurableRoutineRegistry, type RoutineDefinition } from './routine-registry.js';
+import { RoutineEngine } from './routine-engine.js';
+
+/**
+ * Comandos de governança da CLI local (docs/57 §11, docs/58 §9): `gubern agent ...` e
+ * `gubern routine ...` sobre o quadro de agentes e o registro de rotinas.
+ *
+ * Identidade: a CLI local é o console do dono. Ações de dono exigem `--as <owner-id>`, gravado no
+ * ledger como ator `owner`; as bibliotecas conferem que esse dono é o patrocinador do agente (ou um
+ * dono diferente do agente criador, na aprovação de rotina). Agentes não têm acesso a esta CLI: o
+ * runtime roda no sandbox, só com o worktree da tarefa montado.
+ */
+
+export interface GovernanceArgs {
+  readonly positionals: readonly string[];
+  readonly options: ReadonlyMap<string, readonly string[]>;
+}
+
+export interface GovernanceContext {
+  readonly projectRoot: string;
+  readonly stateDirectory: string;
+  readonly cwd: string;
+  /** Workspaces habilitados no registro do projeto. */
+  readonly enabledWorkspaces: ReadonlySet<string>;
+  readonly stdout: (value: string) => void;
+  readonly now?: () => Date;
+}
+
+const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_FILE_BYTES = 64 * 1024;
+
+function single(args: GovernanceArgs, name: string): string | undefined {
+  const values = args.options.get(name);
+  if (!values?.length) return undefined;
+  if (values.length > 1) throw new Error('A opção --' + name + ' só pode ser informada uma vez.');
+  return values[0];
+}
+
+function onlyOptions(args: GovernanceArgs, allowed: readonly string[], usage: string): void {
+  for (const key of args.options.keys()) {
+    if (!allowed.includes(key)) throw new Error(usage + ' não aceita --' + key + '.');
+  }
+}
+
+function owner(args: GovernanceArgs): string {
+  const id = single(args, 'as');
+  if (!id || !ID.test(id)) throw new Error('Informe o dono que executa a ação com --as <owner-id>.');
+  return id;
+}
+
+function jsonOutput(args: GovernanceArgs): boolean {
+  const output = single(args, 'output');
+  if (output !== undefined && output !== 'json') throw new Error('--output aceita somente json.');
+  return output === 'json';
+}
+
+/** Lê um arquivo YAML/JSON de definição, dentro da raiz do projeto, sem seguir link simbólico. */
+async function readDefinitionFile(ctx: GovernanceContext, path: string | undefined): Promise<Record<string, unknown>> {
+  if (!path) throw new Error('Informe o arquivo de definição com --file <caminho>.');
+  const absolute = resolve(ctx.cwd, path);
+  const rel = relative(ctx.projectRoot, absolute);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) throw new Error('O arquivo de definição deve ficar dentro do projeto.');
+  const info = await lstat(absolute);
+  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_FILE_BYTES) throw new Error('Arquivo de definição inválido.');
+  const value = parse(await readFile(absolute, 'utf8')) as unknown;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('A definição deve ser um objeto.');
+  return value as Record<string, unknown>;
+}
+
+function assertWorkspace(ctx: GovernanceContext, workspaceId: unknown): void {
+  if (typeof workspaceId !== 'string' || !ctx.enabledWorkspaces.has(workspaceId)) {
+    throw new Error('Workspace inexistente ou desabilitado no registro do projeto: ' + String(workspaceId) + '.');
+  }
+}
+
+function pick<T>(value: Record<string, unknown>, keys: readonly string[], label: string): T {
+  const extra = Object.keys(value).filter((key) => !keys.includes(key));
+  if (extra.length) throw new Error(label + ' com campo desconhecido: ' + extra.join(', ') + '.');
+  return value as T;
+}
+
+const AGENT_KEYS = ['agent_id', 'role', 'sponsor_id', 'domain', 'workspace_id', 'department_id', 'reports_to',
+  'max_risk_level', 'max_task_cost', 'currency', 'max_turns', 'persona'];
+
+export async function agentCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
+  const [operation, target, ...rest] = args.positionals;
+  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+  if (operation === 'list' && target === undefined) {
+    onlyOptions(args, ['config', 'output'], 'agent list');
+    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
+    const agents = roster.all();
+    if (jsonOutput(args)) {
+      ctx.stdout(JSON.stringify({ agents: agents.map((a) => ({ ...a.profile, status: a.status })), rejections: roster.rejections, read_only: true }, null, 2) + '\n');
+      return;
+    }
+    if (!agents.length) { ctx.stdout('Nenhum agente registrado.\n'); return; }
+    ctx.stdout('AGENT               ROLE        WORKSPACE       DEPARTMENT      REPORTS_TO          RISK  STATUS\n');
+    for (const { profile: p, status } of agents) {
+      ctx.stdout(p.agent_id.padEnd(19) + ' ' + p.role.padEnd(11) + ' ' + p.workspace_id.padEnd(15) + ' ' + p.department_id.padEnd(15) + ' '
+        + (p.reports_to ?? '-').padEnd(19) + ' ' + p.max_risk_level.padEnd(5) + ' ' + status + '\n');
+    }
+    if (roster.rejections.length) ctx.stdout(roster.rejections.length + ' evento(s) de agente recusado(s) no replay (auditoria).\n');
+    return;
+  }
+  if (operation === 'register' && target === undefined) {
+    onlyOptions(args, ['config', 'file', 'as'], 'agent register');
+    const actor = owner(args);
+    const raw = await readDefinitionFile(ctx, single(args, 'file'));
+    const profile = pick<AgentProfile>({ reports_to: null, persona: '', ...raw }, AGENT_KEYS, 'Agente');
+    assertWorkspace(ctx, profile.workspace_id);
+    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
+    await roster.register(profile, { type: 'owner', id: actor });
+    ctx.stdout('Agente registrado: ' + profile.agent_id + ' (' + profile.role + ', patrocinado por ' + actor + '). Cadastro imutável.\n');
+    return;
+  }
+  if (operation === 'retire' && target !== undefined) {
+    onlyOptions(args, ['config', 'as'], 'agent retire');
+    const actor = owner(args);
+    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
+    await roster.retire(target, { type: 'owner', id: actor });
+    ctx.stdout('Agente aposentado: ' + target + '. O id não pode ser reutilizado.\n');
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern agent list|register --file <f> --as <dono>|retire <id> --as <dono>.');
+}
+
+const ROUTINE_KEYS = ['routine_id', 'workspace_id', 'schedule', 'time_zone', 'webhook_secret_ref', 'template'];
+const TEMPLATE_KEYS = ['objective', 'acceptance_criteria', 'constraints', 'context_refs', 'risk_level', 'budget', 'runtime_profile'];
+
+export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
+  const [operation, target, ...rest] = args.positionals;
+  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+  const now = ctx.now ?? (() => new Date());
+  if (operation === 'list' && target === undefined) {
+    onlyOptions(args, ['config', 'output'], 'routine list');
+    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
+    const routines = registry.routines();
+    if (jsonOutput(args)) {
+      ctx.stdout(JSON.stringify({
+        routines: routines.map((r) => ({
+          routine_id: r.definition.routine_id, workspace_id: r.definition.workspace_id, status: r.status,
+          pause_reason: r.pause_reason, schedule: r.definition.schedule, time_zone: r.definition.time_zone,
+          webhook: Boolean(r.definition.webhook_secret_ref), created_by: r.definition.created_by,
+          runs: r.runs.length, open_runs: r.runs.filter((run) => run.outcome === null).length,
+        })),
+        rejections: registry.rejections,
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
+    if (!routines.length) { ctx.stdout('Nenhuma rotina registrada.\n'); return; }
+    ctx.stdout('ROUTINE             WORKSPACE       STATUS            SCHEDULE          TIME_ZONE            RUNS\n');
+    for (const r of routines) {
+      ctx.stdout(r.definition.routine_id.padEnd(19) + ' ' + r.definition.workspace_id.padEnd(15) + ' '
+        + (r.status + (r.pause_reason ? '/' + r.pause_reason : '')).padEnd(17) + ' ' + (r.definition.schedule ?? 'webhook').padEnd(17) + ' '
+        + r.definition.time_zone.padEnd(20) + ' ' + r.runs.length + '\n');
+    }
+    return;
+  }
+  if (operation === 'create' && target === undefined) {
+    onlyOptions(args, ['config', 'file', 'as'], 'routine create');
+    const actor = owner(args);
+    const raw = pick<Record<string, unknown>>(await readDefinitionFile(ctx, single(args, 'file')), ROUTINE_KEYS, 'Rotina');
+    assertWorkspace(ctx, raw.workspace_id);
+    if (typeof raw.template !== 'object' || raw.template === null || Array.isArray(raw.template)) throw new Error('Rotina sem template.');
+    const template = pick<RoutineDefinition['template']>({ constraints: [], context_refs: [], ...(raw.template as Record<string, unknown>) }, TEMPLATE_KEYS, 'Template');
+    const definition: RoutineDefinition = {
+      routine_id: raw.routine_id as string,
+      workspace_id: raw.workspace_id as string,
+      schedule: (raw.schedule ?? null) as string | null,
+      time_zone: raw.time_zone as string,
+      webhook_secret_ref: (raw.webhook_secret_ref ?? null) as string | null,
+      // Pela CLI, quem cria é o dono; rotinas de agente nascem pelo runtime e ficam pendentes.
+      created_by_type: 'owner',
+      created_by: actor,
+      template,
+    };
+    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
+    await registry.create(definition);
+    ctx.stdout('Rotina criada e ativa: ' + definition.routine_id + '. Disparos só a partir de agora; nenhum retroativo.\n');
+    return;
+  }
+  if (['approve', 'pause', 'resume'].includes(operation ?? '') && target !== undefined) {
+    onlyOptions(args, ['config', 'as'], 'routine ' + operation);
+    const actor = owner(args);
+    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
+    if (operation === 'approve') await registry.approve(target, actor);
+    if (operation === 'pause') await registry.pause(target, actor);
+    if (operation === 'resume') await registry.resume(target, actor);
+    ctx.stdout('Rotina ' + target + ': ' + ({ approve: 'aprovada e ativa', pause: 'pausada', resume: 'retomada' } as Record<string, string>)[operation!] + '.\n');
+    return;
+  }
+  if (operation === 'tick' && target === undefined) {
+    onlyOptions(args, ['config', 'output'], 'routine tick');
+    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
+    const report = await new RoutineEngine(registry).tick(now());
+    if (jsonOutput(args)) { ctx.stdout(JSON.stringify(report, null, 2) + '\n'); return; }
+    ctx.stdout('Tick: ' + report.fired.length + ' disparo(s), ' + report.skipped.length + ' pulado(s), '
+      + report.finished.length + ' desfecho(s) registrado(s), ' + report.paused.length + ' rotina(s) pausada(s).\n');
+    for (const f of report.fired) ctx.stdout('  disparada ' + f.routine_id + ' → ' + f.task_id + ' (agendada ' + f.scheduled_at + ', queued)\n');
+    for (const p of report.paused) ctx.stdout('  pausada ' + p + ' após falhas seguidas; retome com gubern routine resume ' + p + ' --as <dono>\n');
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern routine list|create --file <f> --as <dono>|approve|pause|resume <id> --as <dono>|tick.');
+}

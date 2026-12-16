@@ -63,7 +63,7 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 1. ~~Montador único de prompt por tipo de execução~~ — entregue (§7).
 2. ~~Memória particionada por workspace e departamento~~ — entregue (§8).
 3. Agente persistente dono de rotinas (docs/57) e conversa do CEO (GUB-018).
-4. CLI `gubern agent ...` e `gubern delegate ...` (Trilha A).
+4. ~~CLI `gubern agent ...`~~ — entregue (§9); `gubern delegate` e `gubern memory` seguem pendentes.
 
 ## 7. Montador único de prompt (Fatia 2, entregue)
 
@@ -103,3 +103,14 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
   (agente gravando fora da própria partição) vira rejeição de auditoria.
 - Pendente: injetar notas no montador de prompt (com o mesmo critério de conteúdo externo) e a CLI
   `gubern memory ...` (Trilha A).
+
+## 9. CLI `gubern agent` (entregue)
+
+- `agent list [--output json]` é somente leitura (`read_only: true`), com o status de cada agente.
+- `agent register --file <agente.yaml> --as <dono>` lê o cadastro com as mesmas regras de arquivo
+  das rotinas (docs/57 §11) e recusa campos fora do perfil: não há como declarar permissões extras.
+  O quadro confere que `--as` é o patrocinador declarado, a hierarquia e os tetos.
+- `agent retire <id> --as <dono>` aposenta; o id nunca é reutilizado.
+
+`gubern delegate` fica de fora de propósito: delegar é ato de agente em execução, não do dono no
+console, e entra junto com o agente persistente (§6 item 3).

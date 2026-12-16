@@ -80,7 +80,7 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
 
 1. ~~Registro durável de rotinas no ledger e motor de disparo (tick)~~ — entregue (§9).
 2. ~~Gatilho por webhook assinado~~ — entregue (§10).
-3. CLI `gubern routine ...` (Trilha A, depende de `src/cli.ts`).
+3. ~~CLI `gubern routine ...`~~ — entregue (§11).
 4. Agentes persistentes CEO/gestor (GUB-018/019) sobre as rotinas.
 
 ## 9. Registro durável e motor de disparo (Fatia 2, entregue)
@@ -126,3 +126,21 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
   a resposta pública não distingue rotina inexistente de assinatura inválida.
 - Pendente: o endpoint HTTP que recebe as entregas (Control Plane/CLI, Trilha A) e o cofre cifrado
   real; até lá o padrão é `UnavailableSecretVault`, que recusa tudo.
+
+## 11. CLI `gubern routine` (Fatia 4, entregue)
+
+`src/cli-governance.ts`, ligado ao `src/cli.ts` só pelo despacho e pelo HELP:
+
+- `routine list [--output json]` é somente leitura: não cria `.gubern/` num projeto novo e devolve
+  `read_only: true`, com as rejeições do replay para auditoria.
+- `routine create --file <rotina.yaml> --as <dono>` lê YAML/JSON de até 64 KiB, dentro da raiz do
+  projeto, sem seguir link simbólico. Campos desconhecidos (inclusive `created_by_type` ou `status`
+  no template) são recusados, e o workspace precisa existir e estar habilitado no registro. Pela CLI
+  o criador é sempre o dono informado em `--as`; rotinas de agente nascem pelo runtime, pendentes.
+- `routine approve|pause|resume <id> --as <dono>` delegam ao registro, que já aplica as regras de
+  quem aprova e de retomada.
+- `routine tick [--output json]` roda um tick do motor agora: o mesmo caminho que o laço do
+  supervisor vai usar. As tarefas criadas ficam `queued`; nenhuma execução é iniciada.
+
+`--as` identifica o dono no console local; não é autenticação. A CLI local é o console do dono e
+os agentes não têm acesso a ela, porque o runtime roda no sandbox só com o worktree da tarefa.

@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runCli } from '../src/cli.js';
+import { getTaskPlan } from '../src/task-scheduler.js';
+import { readEventLedger } from '../src/event-ledger.js';
+
+const CONFIG = ['version: 1', 'workspace_registry: config/workspaces.yaml', 'state_dir: .gubern', 'default_workspace: null', ''].join('\n');
+const REGISTRY = JSON.stringify({
+  version: 1,
+  platform: 'gubern',
+  workspaces: [
+    { id: 'gubern', display_name: 'GUBERN', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_GUBERN', default_branch: 'main',
+      context_sources: ['AGENTS.md'], policy: 'gubern-engineering', authority_domain: 'gubern_owner', enabled: true },
+    { id: 'off', display_name: 'Off', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_OFF', default_branch: 'main',
+      context_sources: ['AGENTS.md'], policy: 'off-engineering', authority_domain: 'gubern_owner', enabled: false },
+  ],
+});
+
+const CEO = ['agent_id: ceo', 'role: ceo', 'sponsor_id: owner-user', 'domain: gubern_owner', 'workspace_id: gubern',
+  'department_id: board', 'max_risk_level: L3', 'max_task_cost: 10', 'currency: USD', 'max_turns: 60', 'persona: Direto.', ''].join('\n');
+const ROUTINE = ['routine_id: daily-brief', 'workspace_id: gubern', "schedule: '0 9 * * *'", 'time_zone: America/Sao_Paulo', 'template:',
+  '  objective: Resumo diário das tarefas', '  acceptance_criteria: [resumo publicado]', '  constraints: [somente leitura]',
+  '  risk_level: L1', '  budget: { max_estimated_cost: 1, currency: USD, max_runtime_seconds: 600 }', ''].join('\n');
+
+async function project(t: test.TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-cli-governance-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'config'));
+  await writeFile(join(root, 'gubern.yaml'), CONFIG);
+  await writeFile(join(root, 'config', 'workspaces.yaml'), REGISTRY);
+  await writeFile(join(root, 'ceo.yaml'), CEO);
+  await writeFile(join(root, 'routine.yaml'), ROUTINE);
+  return root;
+}
+
+async function cli(root: string, argv: string[]) {
+  let stdout = '';
+  let stderr = '';
+  const code = await runCli(argv, { cwd: root, env: {}, stdout: (v) => { stdout += v; }, stderr: (v) => { stderr += v; } });
+  return { code, stdout, stderr };
+}
+
+test('agent list on a fresh project is read-only and empty', async (t) => {
+  const root = await project(t);
+  const result = await cli(root, ['agent', 'list']);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Nenhum agente registrado/);
+  assert.equal(existsSync(join(root, '.gubern')), false, 'no state created');
+});
+
+test('the owner registers and retires an agent; list shows it in text and JSON', async (t) => {
+  const root = await project(t);
+  const reg = await cli(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'owner-user']);
+  assert.equal(reg.code, 0, reg.stderr);
+  assert.match(reg.stdout, /Agente registrado: ceo/);
+  const json = JSON.parse((await cli(root, ['agent', 'list', '--output', 'json'])).stdout);
+  assert.equal(json.agents[0].agent_id, 'ceo');
+  assert.equal(json.agents[0].status, 'active');
+  assert.equal(json.read_only, true);
+  assert.match((await cli(root, ['agent', 'list'])).stdout, /ceo\s+ceo\s+gubern/);
+  assert.equal((await cli(root, ['agent', 'retire', 'ceo', '--as', 'owner-user'])).code, 0);
+  assert.equal(JSON.parse((await cli(root, ['agent', 'list', '--output', 'json'])).stdout).agents[0].status, 'retired');
+});
+
+test('agent commands fail closed: missing --as, wrong sponsor, unknown fields, disabled workspace, files outside the project', async (t) => {
+  const root = await project(t);
+  assert.match((await cli(root, ['agent', 'register', '--file', 'ceo.yaml'])).stderr, /--as/);
+  assert.match((await cli(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'someone-else'])).stderr, /not_sponsor/);
+  await writeFile(join(root, 'bad.yaml'), CEO + 'can_modify_policy: true\n');
+  assert.match((await cli(root, ['agent', 'register', '--file', 'bad.yaml', '--as', 'owner-user'])).stderr, /campo desconhecido/);
+  await writeFile(join(root, 'off.yaml'), CEO.replace('workspace_id: gubern', 'workspace_id: off'));
+  assert.match((await cli(root, ['agent', 'register', '--file', 'off.yaml', '--as', 'owner-user'])).stderr, /desabilitado/);
+  const outside = await mkdtemp(join(tmpdir(), 'gubern-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, 'ceo.yaml'), CEO);
+  assert.match((await cli(root, ['agent', 'register', '--file', join(outside, 'ceo.yaml'), '--as', 'owner-user'])).stderr, /dentro do projeto/);
+  await symlink(join(outside, 'ceo.yaml'), join(root, 'link.yaml'));
+  assert.match((await cli(root, ['agent', 'register', '--file', 'link.yaml', '--as', 'owner-user'])).stderr, /inválido/);
+  assert.match((await cli(root, ['agent', 'list', '--as', 'owner-user'])).stderr, /não aceita --as/);
+  assert.equal((await readEventLedger(join(root, '.gubern'))).length, 0, 'nothing reached the ledger');
+});
+
+test('routine create, list, pause, resume and tick drive real queued tasks', async (t) => {
+  const root = await project(t);
+  const created = await cli(root, ['routine', 'create', '--file', 'routine.yaml', '--as', 'owner-user']);
+  assert.equal(created.code, 0, created.stderr);
+  const listed = JSON.parse((await cli(root, ['routine', 'list', '--output', 'json'])).stdout);
+  assert.equal(listed.routines[0].status, 'active');
+  assert.equal(listed.routines[0].created_by, 'owner-user');
+  assert.equal((await cli(root, ['routine', 'pause', 'daily-brief', '--as', 'owner-user'])).code, 0);
+  assert.match((await cli(root, ['routine', 'list'])).stdout, /paused\/operator/);
+  assert.equal((await cli(root, ['routine', 'resume', 'daily-brief', '--as', 'owner-user'])).code, 0);
+  const tick = await cli(root, ['routine', 'tick', '--output', 'json']);
+  assert.equal(tick.code, 0, tick.stderr);
+  const report = JSON.parse(tick.stdout);
+  // O disparo depende do relógio real: ou nada vence agora, ou o horário vencido vira tarefa queued.
+  for (const fired of report.fired) {
+    const task = await getTaskPlan(join(root, '.gubern'), fired.task_id);
+    assert.equal(task.status, 'queued');
+    assert.equal(task.requested_by, 'routine:daily-brief');
+  }
+  assert.match((await cli(root, ['routine', 'tick'])).stdout, /^Tick: /);
+});
+
+test('routine commands fail closed on bad input', async (t) => {
+  const root = await project(t);
+  assert.match((await cli(root, ['routine', 'create', '--file', 'routine.yaml'])).stderr, /--as/);
+  await writeFile(join(root, 'r2.yaml'), ROUTINE.replace("schedule: '0 9 * * *'", "schedule: '@daily'"));
+  assert.match((await cli(root, ['routine', 'create', '--file', 'r2.yaml', '--as', 'owner-user'])).stderr, /Cron/);
+  await writeFile(join(root, 'r3.yaml'), ROUTINE + 'created_by_type: agent\n');
+  assert.match((await cli(root, ['routine', 'create', '--file', 'r3.yaml', '--as', 'owner-user'])).stderr, /campo desconhecido/);
+  await writeFile(join(root, 'r4.yaml'), ROUTINE.replace('  risk_level: L1', '  risk_level: L1\n  status: running'));
+  assert.match((await cli(root, ['routine', 'create', '--file', 'r4.yaml', '--as', 'owner-user'])).stderr, /campo desconhecido/);
+  assert.match((await cli(root, ['routine', 'approve', 'missing', '--as', 'owner-user'])).stderr, /desconhecida/);
+  assert.match((await cli(root, ['routine', 'list', '--output', 'yaml'])).stderr, /json/);
+  assert.match((await cli(root, ['routine', 'frobnicate'])).stderr, /Uso inválido/);
+});
