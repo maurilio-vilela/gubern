@@ -132,6 +132,7 @@ const HELP = [
   '  routine pause <id>      Pause a routine',
   '  routine resume <id>     Resume a paused routine',
   '  routine tick            Run one firing tick now; due slots become queued tasks',
+  '  routine serve           Serve signed routine webhooks on 127.0.0.1 (foreground; needs GUBERN_VAULT_KEY_FILE)',
   '  route list              List logical model routes without candidate IDs',
   '  route validate          Validate routing policy metadata; does not dispatch',
   '  route resolve <profile> Resolve a logical profile against the local catalog (read-only; never dispatches or reserves)',
@@ -283,6 +284,9 @@ interface CliIO {
   env: NodeJS.ProcessEnv;
   stdout: (value: string) => void;
   stderr: (value: string) => void;
+  /** Para comandos de longa duração em testes; na CLI real, SIGTERM/SIGINT. */
+  signal?: AbortSignal;
+  onListening?: (port: number) => void;
 }
 interface Workspace {
   id: string;
@@ -313,7 +317,7 @@ const ALLOWED_OPTIONS = new Set([
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
   'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds', 'as',
-  'domain', 'kind', 'agent',
+  'domain', 'kind', 'agent', 'port',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -2475,11 +2479,26 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vaul
     enabledWorkspaces: new Set(workspaces.filter((item) => item.enabled).map((item) => item.id)),
     stdout: io.stdout,
     vaultKeyPath: io.env.GUBERN_VAULT_KEY_FILE,
+    ...(io.signal ? { signal: io.signal } : {}),
+    ...(io.onListening ? { onListening: io.onListening } : {}),
   };
+  // `routine serve` roda em primeiro plano: SIGTERM/SIGINT encerram com o servidor fechado.
+  const stop = new AbortController();
+  const onSignal = (): void => { stop.abort(); };
+  if (command === 'routine' && args.positionals[0] === 'serve' && !io.signal) {
+    process.once('SIGTERM', onSignal);
+    process.once('SIGINT', onSignal);
+    Object.assign(ctx, { signal: stop.signal });
+  }
+  try {
   if (command === 'agent') await agentCommand(args, ctx);
   else if (command === 'vault') await vaultCommand(args, ctx);
   else if (command === 'memory') await memoryCommand(args, ctx);
   else await routineCommand(args, ctx);
+  } finally {
+    process.removeListener('SIGTERM', onSignal);
+    process.removeListener('SIGINT', onSignal);
+  }
 }
 
 async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
@@ -5808,6 +5827,8 @@ export async function runCli(
     env: overrides.env ?? process.env,
     stdout: overrides.stdout ?? ((value) => process.stdout.write(value)),
     stderr: overrides.stderr ?? ((value) => process.stderr.write(value)),
+    ...(overrides.signal ? { signal: overrides.signal } : {}),
+    ...(overrides.onListening ? { onListening: overrides.onListening } : {}),
   };
   try {
     if (argv.length === 0 || argv.includes('--help') || argv[0] === 'help') { io.stdout(HELP); return 0; }
