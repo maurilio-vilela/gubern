@@ -51,10 +51,12 @@ business systems under explicit permissions and audit.
 
 ```bash
 gubern init
-gubern doctor
+gubern doctor [--output json]
 gubern workspace list
 gubern workspace validate <workspace-id>
-gubern ledger list --limit 20 [--workspace <id>] [--event-type <type>]
+gubern ledger list --limit 20 [--workspace <id>] [--event-type <type>] [--output json]
+gubern ledger summary [--workspace <id>] [--output json]
+gubern ledger freshness --stale-after <seconds> [--output json]
 gubern ledger verify
 gubern ledger gaps [--workspace <id>] [--output json]
 gubern ledger trace --correlation <id> [--output json]

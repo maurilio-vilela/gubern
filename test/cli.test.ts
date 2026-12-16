@@ -120,6 +120,45 @@ test('doctor inspects absent local state without creating it', async (t) => {
   await assert.rejects(stat(join(root, '.gubern')));
 });
 
+test('doctor --output json projects the same diagnosis read-only and fails closed on invalid output', async (t) => {
+  const root = await setup(t);
+  const result = capture(root);
+  assert.equal(await runCli(['doctor', '--output', 'json'], result.io), 0);
+  assert.equal(result.output().stderr, '');
+  const report = JSON.parse(result.output().stdout) as {
+    read_only: boolean; configuration_valid: boolean; registry_workspaces: number; node_version: string;
+    workspaces: Array<{ id: string; status: string }>;
+    recovery: {
+      inspected: boolean; state_present: boolean;
+      pending_counts: Record<string, number>; pending_total: number; pending: unknown[];
+      locks_total: number; locks: unknown[]; near_capacity: unknown[];
+    };
+  };
+  assert.equal(report.read_only, true);
+  assert.equal(report.configuration_valid, true);
+  assert.equal(report.registry_workspaces, 1);
+  assert.match(report.node_version, /^\d+\.\d+\.\d+$/);
+  assert.deepEqual(report.workspaces, [{ id: 'firmvs', status: 'not-configured' }]);
+  assert.deepEqual(report.recovery, {
+    inspected: true, state_present: false,
+    pending_counts: { runtime: 0, runner: 0, gates: 0, reviews: 0 },
+    pending_total: 0, pending: [], locks_total: 0, locks: [], near_capacity: [],
+  });
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  for (const [args, pattern] of [
+    [['--output', 'yaml'], /doctor aceita somente --output json/],
+    [['--output'], /A opção --output precisa de um valor/],
+    [['extra', '--output', 'json'], /doctor aceita somente --config e --output json/],
+  ] as const) {
+    const rejected = capture(root);
+    assert.equal(await runCli(['doctor', ...args], rejected.io), 1);
+    assert.equal(rejected.output().stdout, '');
+    assert.match(rejected.output().stderr, pattern);
+  }
+  await assert.rejects(stat(join(root, '.gubern')));
+});
+
 test('doctor refuses to inspect local state through an escaping symlink', async (t) => {
   const root = await setup(t);
   const outside = await mkdtemp(join(tmpdir(), 'gubern-doctor-outside-'));
@@ -241,6 +280,36 @@ test('doctor and recovery plan inspect local execution state without modifying i
   assert.match(doctor.output().stdout, /Locks encontrados: 3/);
   assert.match(doctor.output().stdout, /runtime-session/);
   assert.match(doctor.output().stdout, /podem estar ativos ou ter sido interrompidos/);
+  const doctorJson = capture(root);
+  assert.equal(await runCli(['doctor', '--output', 'json'], doctorJson.io), 0);
+  assert.equal(doctorJson.output().stderr, '');
+  const doctorReport = JSON.parse(doctorJson.output().stdout) as {
+    read_only: boolean; registry_workspaces: number;
+    workspaces: Array<{ id: string; status: string }>;
+    recovery: {
+      inspected: boolean; state_present: boolean;
+      pending_counts: Record<string, number>; pending_total: number;
+      pending: Array<{ kind: string; id: string; task_id: string; status: string }>;
+      locks_total: number;
+      locks: Array<{ kind: string; name: string; task_id?: string; workspace_id?: string; pid?: number; metadata: string }>;
+      near_capacity: unknown[];
+    };
+  };
+  assert.equal(doctorReport.read_only, true);
+  assert.equal(doctorReport.registry_workspaces, 1);
+  assert.deepEqual(doctorReport.workspaces, [{ id: 'firmvs', status: 'not-configured' }]);
+  assert.equal(doctorReport.recovery.inspected, true);
+  assert.equal(doctorReport.recovery.state_present, true);
+  assert.deepEqual(doctorReport.recovery.pending_counts, { runtime: 1, runner: 1, gates: 1, reviews: 1 });
+  assert.equal(doctorReport.recovery.pending_total, 4);
+  assert.equal(doctorReport.recovery.pending.length, 4);
+  assert.ok(doctorReport.recovery.pending.some(
+    (entry) => entry.kind === 'runtime' && entry.id === runtimeA && entry.status === 'running' && entry.task_id === taskA));
+  assert.equal(doctorReport.recovery.locks_total, 3);
+  assert.equal(doctorReport.recovery.locks.length, 3);
+  assert.ok(doctorReport.recovery.locks.some((lock) => lock.kind === 'runtime-session' && lock.task_id === taskB));
+  assert.ok(doctorReport.recovery.locks.some((lock) => lock.kind === 'execution' && lock.pid === 12345));
+  assert.deepEqual(doctorReport.recovery.near_capacity, []);
   const plan = capture(root);
   assert.equal(await runCli(['recovery', 'plan'], plan.io), 0);
   assert.match(plan.output().stdout, /PID isolado não é prova/);
@@ -1242,13 +1311,19 @@ test('ledger summary is read-only without creating state and fails closed on inv
     total_events: 0, workspace_id: 'firmvs', first_recorded_at: null, last_recorded_at: null,
     by_event_type: {}, by_workspace: {},
   });
+  // `--output json` explícito não muda nenhuma chave: a saída padrão já é o
+  // mesmo JSON (mesma projeção dos registros verificados).
+  const explicitJson = capture(root);
+  assert.equal(await runCli(['ledger', 'summary', '--output', 'json'], explicitJson.io), 0);
+  assert.equal(explicitJson.output().stdout, empty.output().stdout);
   await assert.rejects(stat(join(root, '.gubern')));
 
   // Opção estranha, workspace inválido/fora do registry e opções repetidas
   // falham fechados, sem criar estado.
   for (const [args, pattern] of [
-    [['--event-type', 'task.plan.created'], /ledger summary aceita somente --config e --workspace/],
-    [['--limit', '1'], /ledger summary aceita somente --config e --workspace/],
+    [['--event-type', 'task.plan.created'], /ledger summary aceita somente --config, --workspace e --output json/],
+    [['--limit', '1'], /ledger summary aceita somente --config, --workspace e --output json/],
+    [['--output', 'yaml'], /ledger summary aceita somente --output json/],
     [['--workspace', 'Firmvs!'], /--workspace inválido para ledger summary/],
     [['--workspace', 'unknown'], /não consta no registry/],
     [['--workspace', 'firmvs', '--workspace', 'firmvs'], /só pode ser informada uma vez/],
@@ -1652,6 +1727,9 @@ test('ledger freshness is read-only without creating state and fails closed on i
   const emptyWorkspace = capture(root);
   assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600', '--workspace', 'firmvs'], emptyWorkspace.io), 0);
   assert.deepEqual(parseFreshness(emptyWorkspace.output().stdout), { stale_after_seconds: 3600, sources: [] });
+  const explicitJson = capture(root);
+  assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600', '--output', 'json'], explicitJson.io), 0);
+  assert.equal(explicitJson.output().stdout, empty.output().stdout);
   await assert.rejects(stat(join(root, '.gubern')));
 
   // Opção estranha, limiar inválido, workspace inválido/fora do registry e
@@ -1660,8 +1738,9 @@ test('ledger freshness is read-only without creating state and fails closed on i
     [[], /--stale-after precisa ser um inteiro/],
     [['--stale-after', '0'], /--stale-after precisa ser um inteiro/],
     [['--stale-after', '31536001'], /--stale-after precisa ser um inteiro/],
-    [['--stale-after', '3600', '--event-type', 'task.plan.created'], /ledger freshness aceita somente --config, --stale-after e --workspace/],
-    [['--stale-after', '3600', '--limit', '1'], /ledger freshness aceita somente --config, --stale-after e --workspace/],
+    [['--stale-after', '3600', '--event-type', 'task.plan.created'], /ledger freshness aceita somente --config, --stale-after, --workspace e --output json/],
+    [['--stale-after', '3600', '--limit', '1'], /ledger freshness aceita somente --config, --stale-after, --workspace e --output json/],
+    [['--stale-after', '3600', '--output', 'yaml'], /ledger freshness aceita somente --output json/],
     [['--stale-after', '3600', '--workspace', 'Firmvs!'], /--workspace inválido para ledger freshness/],
     [['--stale-after', '3600', '--workspace', 'unknown'], /não consta no registry/],
     [['--stale-after', '3600', '--stale-after', '3600'], /só pode ser informada uma vez/],
@@ -1717,11 +1796,17 @@ test('ledger list is read-only without creating state in an empty project', asyn
     ['--workspace', 'firmvs'],
     ['--event-type', 'task.plan.created'],
     ['--workspace', 'firmvs', '--event-type', 'task.plan.created', '--limit', '1'],
+    ['--output', 'json'],
   ]) {
     const listedRun = capture(root);
     assert.equal(await runCli(['ledger', 'list', ...args], listedRun.io), 0);
     assert.deepEqual(parseListed(listedRun.output().stdout), emptyListing);
   }
+  const explicitJson = capture(root);
+  assert.equal(await runCli(['ledger', 'list', '--output', 'json'], explicitJson.io), 0);
+  const defaultJson = capture(root);
+  assert.equal(await runCli(['ledger', 'list'], defaultJson.io), 0);
+  assert.equal(explicitJson.output().stdout, defaultJson.output().stdout);
   await assert.rejects(stat(join(root, '.gubern')));
 
   // Opção estranha, limite inválido, workspace inválido/fora do registry,
@@ -1729,7 +1814,8 @@ test('ledger list is read-only without creating state in an empty project', asyn
   for (const [args, pattern] of [
     [['--limit', '0'], /--limit precisa ser um inteiro entre 1 e 200/],
     [['--limit', '201'], /--limit precisa ser um inteiro entre 1 e 200/],
-    [['--status', 'draft'], /ledger list aceita somente --config, --limit, --workspace e --event-type/],
+    [['--status', 'draft'], /ledger list aceita somente --config, --limit, --workspace, --event-type e --output json/],
+    [['--output', 'yaml'], /ledger list aceita somente --output json/],
     [['--workspace', 'Firmvs!'], /--workspace inválido para ledger list/],
     [['--workspace', 'unknown'], /não consta no registry/],
     [['--event-type', 'task'], /--event-type inválido para ledger list/],

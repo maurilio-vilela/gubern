@@ -20,7 +20,7 @@ import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecomp
 import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestComment, authorizeContextBridgeWorkRequestCommentRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestPlanRead, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, authorizeContextBridgeWorkRequestReviewRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
 import { assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRequest, buildContextBridgeWorkRequestPlan, commentContextBridgeWorkRequest, CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE, contextBridgeWorkRequestFingerprint, createContextBridgeWorkRequest, createContextBridgeWorkRequestPlan, listContextBridgeWorkRequestComments, listContextBridgeWorkRequestPlans, listContextBridgeWorkRequestReviews, listContextBridgeWorkRequests, reviewContextBridgeWorkRequest, selectAcceptedContextBridgeWorkRequest, selectContextBridgeWorkRequestCommentsForPair, selectContextBridgeWorkRequestDecisionForPair, selectContextBridgeWorkRequestPlanLinkForPair, selectContextBridgeWorkRequestsForPair, validateContextBridgeWorkRequestComment, validateContextBridgeWorkRequestDecision, validateContextBridgeWorkRequestTitle } from './context-bridge-work-request.js';
-import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
+import { inspectRecoveryState, type LocalLockDiagnostic, type RecoveryInspection } from './recovery-inspection.js';
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext } from './workspace-context.js';
@@ -185,9 +185,10 @@ const HELP = [
   '',
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
-  '  gubern ledger list --limit 20 [--workspace firmvs] [--event-type task.plan.created]',
-  '  gubern ledger summary --workspace firmvs',
-  '  gubern ledger freshness --stale-after 3600',
+  '  gubern doctor [--output json]',
+  '  gubern ledger list --limit 20 [--workspace firmvs] [--event-type task.plan.created] [--output json]',
+  '  gubern ledger summary --workspace firmvs [--output json]',
+  '  gubern ledger freshness --stale-after 3600 [--output json]',
   '  gubern bridge capabilities dialogix --workspace mundo-das-dunas',
   '  gubern bridge metrics dialogix --workspace mundo-das-dunas',
   '  gubern bridge brief dialogix --workspace mundo-das-dunas [--output json]',
@@ -594,7 +595,23 @@ async function initialize(directory: string, io: CliIO): Promise<void> {
   io.stdout('Configuração: gubern.yaml\nEstado local: .gubern/\n');
   io.stdout('Configure os caminhos GUBERN_WORKSPACE_* e execute gubern doctor.\n');
 }
-async function doctor(configArg: string | undefined, io: CliIO): Promise<void> {
+// `doctor --output json` (GUB-017, Frente 74) é projeção somente leitura dos
+// mesmos valores impressos no texto padrão — sem segunda inspeção de estado,
+// sem campos derivados novos além dos totais já exibidos/truncados no texto e
+// com o marcador `read_only` dos comandos irmãos. O dispatch valida a opção
+// antes de qualquer leitura/impressão; a saída texto permanece byte-idêntica.
+interface DoctorRecoveryReport {
+  readonly inspected: boolean;
+  readonly state_present: boolean;
+  readonly pending_counts: {
+    readonly runtime: number; readonly runner: number; readonly gates: number; readonly reviews: number;
+  };
+  readonly pending: readonly RecoveryEntry[];
+  readonly locks: readonly LocalLockDiagnostic[];
+  readonly near_capacity: readonly { readonly directory: string; readonly records: number }[];
+}
+
+async function doctor(configArg: string | undefined, io: CliIO, output?: string): Promise<void> {
   const version = process.versions.node.split('.').map(Number);
   if ((version[0] ?? 0) < 22 || ((version[0] ?? 0) === 22 && (version[1] ?? 0) < 16)) {
     throw new GubernError('Node.js ' + process.versions.node + ' não é suportado; use Node.js 22.16 ou superior.');
@@ -602,13 +619,45 @@ async function doctor(configArg: string | undefined, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, configArg);
   const workspaces = await loadWorkspaces(project);
   await assertStateInsideProjectReadOnly(project);
+  const enabled = workspaces.filter((item) => item.enabled);
+  const statuses: Array<{ id: string; status: string }> = [];
+  for (const workspace of enabled) {
+    statuses.push({ id: workspace.id, status: await workspaceStatus(workspace, io.env) });
+  }
+  const recovery = await collectDoctorRecovery(project);
+  if (output === 'json') {
+    io.stdout(JSON.stringify({
+      node_version: process.versions.node,
+      configuration_valid: true,
+      registry_workspaces: workspaces.length,
+      workspaces: statuses,
+      recovery: {
+        inspected: recovery.inspected,
+        state_present: recovery.state_present,
+        pending_counts: recovery.pending_counts,
+        pending_total: recovery.pending.length,
+        pending: recovery.pending.slice(0, 30),
+        locks_total: recovery.locks.length,
+        locks: recovery.locks.slice(0, 20).map((lock) => ({
+          kind: lock.kind,
+          name: lock.name,
+          ...(lock.task_id !== undefined ? { task_id: lock.task_id } : {}),
+          ...(lock.workspace_id !== undefined ? { workspace_id: lock.workspace_id } : {}),
+          ...(lock.pid !== undefined ? { pid: lock.pid } : {}),
+          metadata: lock.metadata,
+        })),
+        near_capacity: recovery.near_capacity,
+      },
+      read_only: true,
+    }, null, 2) + '\n');
+    return;
+  }
   io.stdout('Node.js: ' + process.versions.node + ' OK\n');
   io.stdout('Configuração: válida\nRegistry: ' + workspaces.length + ' workspace(s)\n');
-  for (const workspace of workspaces.filter((item) => item.enabled)) {
-    const status = await workspaceStatus(workspace, io.env);
-    io.stdout((status === 'ready' ? 'OK ' : 'WARN ') + workspace.id + ': ' + status + '\n');
+  for (const entry of statuses) {
+    io.stdout((entry.status === 'ready' ? 'OK ' : 'WARN ') + entry.id + ': ' + entry.status + '\n');
   }
-  await printRecoveryDiagnosis(project, io);
+  printRecoveryDiagnosis(recovery, io);
   io.stdout('Doctor concluído. Nenhum agente ou comando externo foi executado.\n');
 }
 
@@ -635,20 +684,47 @@ async function loadRecoveryDiagnosis(stateDirectory: string): Promise<RecoveryIn
   }
 }
 
-async function printRecoveryDiagnosis(project: ProjectConfig, io: CliIO): Promise<void> {
+async function collectDoctorRecovery(project: ProjectConfig): Promise<DoctorRecoveryReport> {
+  const zeroCounts = { runtime: 0, runner: 0, gates: 0, reviews: 0 };
   let state: RecoveryInspection | undefined;
   try { state = await loadRecoveryDiagnosis(project.stateDirectory); }
   catch {
+    return { inspected: false, state_present: false, pending_counts: zeroCounts, pending: [], locks: [], near_capacity: [] };
+  }
+  if (!state) {
+    return { inspected: true, state_present: false, pending_counts: zeroCounts, pending: [], locks: [], near_capacity: [] };
+  }
+  return {
+    inspected: true,
+    state_present: true,
+    pending_counts: {
+      runtime: state.runtime.filter((item) => ['starting', 'running', 'waiting'].includes(item.status)).length,
+      runner: state.runner.filter((item) => item.status === 'running').length,
+      gates: state.gates.filter((item) => item.status === 'running').length,
+      reviews: state.reviews.filter((item) => item.status === 'running').length,
+    },
+    pending: pendingRecoveryEntries(state),
+    locks: state.locks,
+    near_capacity: [
+      ['runtime-sessions', state.runtime.length], ['runs', state.runner.length],
+      ['gate-checks', state.gates.length], ['reviews', state.reviews.length],
+    ].filter(([, count]) => Number(count) >= 8_000)
+      .map(([directory, records]) => ({ directory: String(directory), records: Number(records) })),
+  };
+}
+
+function printRecoveryDiagnosis(report: DoctorRecoveryReport, io: CliIO): void {
+  if (!report.inspected) {
     io.stdout('WARN recuperação local: não foi possível inspecionar registros/locks; verifique permissões e integridade local.\n');
     return;
   }
   io.stdout('\nRecuperação local (somente leitura):\n');
-  if (!state) { io.stdout('  Sem estado local inicializado.\n'); return; }
-  const pending = pendingRecoveryEntries(state);
-  io.stdout('  Registros não finais: runtime ' + state.runtime.filter((item) => ['starting', 'running', 'waiting'].includes(item.status)).length
-    + ', runner ' + state.runner.filter((item) => item.status === 'running').length
-    + ', gates ' + state.gates.filter((item) => item.status === 'running').length
-    + ', revisões ' + state.reviews.filter((item) => item.status === 'running').length + '.\n');
+  if (!report.state_present) { io.stdout('  Sem estado local inicializado.\n'); return; }
+  const { pending } = report;
+  io.stdout('  Registros não finais: runtime ' + report.pending_counts.runtime
+    + ', runner ' + report.pending_counts.runner
+    + ', gates ' + report.pending_counts.gates
+    + ', revisões ' + report.pending_counts.reviews + '.\n');
   if (pending.length > 0) {
     io.stdout('  Os estados abaixo podem estar ativos ou ter sido interrompidos; confirme antes de agir:\n');
     for (const entry of pending.slice(0, 30)) {
@@ -656,19 +732,15 @@ async function printRecoveryDiagnosis(project: ProjectConfig, io: CliIO): Promis
     }
     if (pending.length > 30) io.stdout('  Exibindo 30 de ' + pending.length + ' registros não finais.\n');
   }
-  const nearCapacity = [
-    ['runtime-sessions', state.runtime.length], ['runs', state.runner.length],
-    ['gate-checks', state.gates.length], ['reviews', state.reviews.length],
-  ].filter(([, count]) => Number(count) >= 8_000);
-  for (const [directory, count] of nearCapacity) {
-    io.stdout('  WARN ' + directory + ' contém ' + count + ' registros; aproxime-se do limite de inspeção (10.000).\n');
+  for (const entry of report.near_capacity) {
+    io.stdout('  WARN ' + entry.directory + ' contém ' + entry.records + ' registros; aproxime-se do limite de inspeção (10.000).\n');
   }
-  io.stdout('  Locks encontrados: ' + state.locks.length + ' (podem ser ativos ou residuais).\n');
-  for (const lock of state.locks.slice(0, 20)) io.stdout('  lock ' + lock.kind + ' ' + (lock.task_id ?? lock.name)
+  io.stdout('  Locks encontrados: ' + report.locks.length + ' (podem ser ativos ou residuais).\n');
+  for (const lock of report.locks.slice(0, 20)) io.stdout('  lock ' + lock.kind + ' ' + (lock.task_id ?? lock.name)
     + (lock.workspace_id ? ' | ' + lock.workspace_id : '')
     + (lock.pid ? ' | pid ' + lock.pid : '') + ' | metadados ' + lock.metadata + '\n');
-  if (state.locks.length > 20) io.stdout('  Exibindo 20 de ' + state.locks.length + ' locks encontrados.\n');
-  if (pending.length === 0 && state.locks.length === 0) io.stdout('  Nenhum registro não final ou lock encontrado.\n');
+  if (report.locks.length > 20) io.stdout('  Exibindo 20 de ' + report.locks.length + ' locks encontrados.\n');
+  if (pending.length === 0 && report.locks.length === 0) io.stdout('  Nenhum registro não final ou lock encontrado.\n');
   io.stdout('  Doctor não verifica se um PID está vivo nem altera/remove registros ou locks.\n');
 }
 
@@ -788,8 +860,12 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
   if (operation === 'summary' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
-      throw new GubernError('ledger summary aceita somente --config e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('ledger summary aceita somente --config, --workspace e --output json.');
+    }
+    const output = option(args, 'output');
+    if (output !== undefined && output !== 'json') {
+      throw new GubernError('ledger summary aceita somente --output json.');
     }
     const workspaceId = option(args, 'workspace');
     if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
@@ -807,8 +883,12 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
   if (operation === 'freshness' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'stale-after', 'workspace'].includes(key))) {
-      throw new GubernError('ledger freshness aceita somente --config, --stale-after e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'stale-after', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('ledger freshness aceita somente --config, --stale-after, --workspace e --output json.');
+    }
+    const output = option(args, 'output');
+    if (output !== undefined && output !== 'json') {
+      throw new GubernError('ledger freshness aceita somente --output json.');
     }
     const threshold = parseNumber(option(args, 'stale-after'), Number.NaN, 'stale-after');
     if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
@@ -832,8 +912,12 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
 
   if (operation === 'list' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'limit', 'workspace', 'event-type'].includes(key))) {
-      throw new GubernError('ledger list aceita somente --config, --limit, --workspace e --event-type.');
+    if ([...args.options.keys()].some((key) => !['config', 'limit', 'workspace', 'event-type', 'output'].includes(key))) {
+      throw new GubernError('ledger list aceita somente --config, --limit, --workspace, --event-type e --output json.');
+    }
+    const output = option(args, 'output');
+    if (output !== undefined && output !== 'json') {
+      throw new GubernError('ledger list aceita somente --output json.');
     }
     const limit = parseNumber(option(args, 'limit'), 20, 'limit');
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
@@ -4878,10 +4962,14 @@ export async function runCli(
     const args = parseArgs(argv.slice(1));
     if (command === 'init') { await initialize(option(args, 'directory') ?? io.cwd, io); return 0; }
     if (command === 'doctor') {
-      if (args.positionals.length || [...args.options.keys()].some((key) => key !== 'config')) {
-        throw new GubernError('doctor aceita somente --config.');
+      if (args.positionals.length || [...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+        throw new GubernError('doctor aceita somente --config e --output json.');
       }
-      await doctor(option(args, 'config'), io);
+      const output = option(args, 'output');
+      if (output !== undefined && output !== 'json') {
+        throw new GubernError('doctor aceita somente --output json.');
+      }
+      await doctor(option(args, 'config'), io, output);
       return 0;
     }
     if (command === 'workspace' && args.positionals.join(' ') === 'list') { await listWorkspaces(option(args, 'config'), io); return 0; }
