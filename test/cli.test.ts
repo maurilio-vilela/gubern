@@ -2308,7 +2308,7 @@ test('Context Bridge request opens a local work request only with the exact crea
   assert.match(badOutput.run.output().stderr, /bridge request aceita somente --output json/);
   const unknownOption = await request(['--limit', '1']);
   assert.equal(unknownOption.code, 1);
-  assert.match(unknownOption.run.output().stderr, /bridge request aceita somente --config, --workspace, --title e --output json/);
+  assert.match(unknownOption.run.output().stderr, /bridge request aceita somente --config, --workspace, --title, --ttl-seconds e --output json/);
   const repeatedTitle = capture(root, env);
   assert.equal(await runCli(['bridge', 'request', 'dialogix', '--workspace', 'firmvs', '--title', title, '--title', title], repeatedTitle.io), 1);
   assert.match(repeatedTitle.output().stderr, /só pode ser informada uma vez/);
@@ -2438,8 +2438,10 @@ test('Context Bridge requests lists addressed work requests read-only only with 
   // Grant aprovado mas nenhum pedido do par: zero honesto, exit 0, sem criar o diretório.
   const zero = await requests(['--output', 'json']);
   assert.equal(zero.code, 0, zero.run.output().stderr);
-  assert.deepEqual(JSON.parse(zero.run.output().stdout), {
-    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix', request_count: 0, requests: [],
+  const zeroParsed = JSON.parse(zero.run.output().stdout) as Record<string, unknown>;
+  assert.match(String(zeroParsed.evaluated_at), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
+  assert.deepEqual({ ...zeroParsed, evaluated_at: 'fixed' }, {
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix', evaluated_at: 'fixed', request_count: 0, requests: [],
   });
   await assert.rejects(stat(recordsDirectory), { code: 'ENOENT' });
 
@@ -2490,6 +2492,9 @@ test('Context Bridge requests lists addressed work requests read-only only with 
     assert.equal(record.status, 'pending_local_review');
     assert.equal(record.dispatch_authorized, false);
     assert.equal(record.plan_created, false);
+    assert.equal(record.expired, false);
+    assert.equal('ttl_seconds' in record, false);
+    assert.equal('expires_at' in record, false);
   }
 
   // Leitura pura: nenhum persistido mudou (nem ledger, nem registros, nem policy).

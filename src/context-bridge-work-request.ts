@@ -12,6 +12,13 @@ import { readPrivateJsonRecords } from './local-records.js';
 // `project.work_request.create` grant (see context-bridge-access); the record
 // itself carries only the bounded title plus routing/status metadata, and the
 // ledger event stores no title text. See docs/33.
+//
+// Optional deterministic TTL (Frente 101, C3-4, same design as the route
+// budget reservation of Frente 99): `--ttl-seconds` persists the additive
+// `ttl_seconds` + `expires_at` pair; an expired request fails closed for a
+// new `accepted` review and for conversion into a plan, while remaining
+// auditable read-only. Expiry never rewrites the request, creates state or
+// dispatches anything.
 
 export const CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE = 'contextbridge.work_request.created';
 export const CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE = 'contextbridge.work_request.reviewed';
@@ -28,6 +35,7 @@ const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0
 const MAX_RECORD_BYTES = 16 * 1024;
 export const MAX_WORK_REQUEST_TITLE_LENGTH = 160;
 export const MAX_WORK_REQUEST_COMMENT_LENGTH = 500;
+export const CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS = 31_536_000;
 const ID_PATTERN = /^[a-f0-9]{64}$/;
 const WORKSPACE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -42,6 +50,8 @@ export interface ContextBridgeWorkRequestRecord {
   readonly dispatch_authorized: false;
   readonly plan_created: false;
   readonly created_at: string;
+  readonly ttl_seconds?: number;
+  readonly expires_at?: string;
   readonly fingerprint_sha256: string;
 }
 
@@ -131,10 +141,16 @@ export function buildContextBridgeWorkRequest(input: {
   readonly producer_workspace_id: string;
   readonly title: string;
   readonly created_at: string;
+  readonly ttl_seconds?: number;
 }): ContextBridgeWorkRequestRecord {
   assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
   const title = validateContextBridgeWorkRequestTitle(input.title);
   if (!isTimestamp(input.created_at)) throw new Error('Timestamp do work request inválido.');
+  if (input.ttl_seconds !== undefined
+    && (!Number.isInteger(input.ttl_seconds) || input.ttl_seconds < 1
+      || input.ttl_seconds > CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS)) {
+    throw new Error('TTL do work request inválido: use um inteiro de segundos entre 1 e ' + CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS + '.');
+  }
   const fields: WorkRequestFingerprintFields = {
     consumer_workspace_id: input.consumer_workspace_id,
     producer_workspace_id: input.producer_workspace_id,
@@ -151,20 +167,56 @@ export function buildContextBridgeWorkRequest(input: {
     dispatch_authorized: false,
     plan_created: false,
     created_at: input.created_at,
+    ...(input.ttl_seconds !== undefined ? {
+      ttl_seconds: input.ttl_seconds,
+      expires_at: new Date(Date.parse(input.created_at) + input.ttl_seconds * 1000).toISOString(),
+    } : {}),
     fingerprint_sha256: contextBridgeWorkRequestFingerprint(fields),
   };
+}
+
+// Pure deterministic expiry classification (Frente 101): a request without
+// `expires_at` never expires; otherwise it is expired at or after that
+// instant (inclusive boundary, same convention as the route budget TTL of
+// Frente 99). Classification never writes anything.
+export function contextBridgeWorkRequestExpiredAt(
+  record: ContextBridgeWorkRequestRecord,
+  at: string,
+): boolean {
+  if (!isTimestamp(at)) throw new Error('Instante de avaliação do work request inválido.');
+  if (record.expires_at === undefined) return false;
+  return Date.parse(record.expires_at) <= Date.parse(at);
+}
+
+export function assertContextBridgeWorkRequestNotExpiredAt(
+  record: ContextBridgeWorkRequestRecord,
+  at: string,
+): void {
+  if (contextBridgeWorkRequestExpiredAt(record, at)) {
+    throw new Error('Work request expirado: o pedido expirou em ' + record.expires_at
+      + ' e não aceita aceite nem conversão em plano em ' + at + ' (' + record.request_id + ').');
+  }
 }
 
 const RECORD_KEYS = new Set([
   'schema_version', 'request_id', 'consumer_workspace_id', 'producer_workspace_id', 'title',
   'title_length', 'status', 'dispatch_authorized', 'plan_created', 'created_at', 'fingerprint_sha256',
+  'ttl_seconds', 'expires_at',
 ]);
+// Legacy records (Frente 62) carry exactly the 11 base keys; Frente 101 adds
+// the optional TTL pair, present together or absent together.
+const RECORD_BASE_KEYS = [...RECORD_KEYS].filter((key) => key !== 'ttl_seconds' && key !== 'expires_at');
 
 function parseStoredRecord(id: string, value: unknown): ContextBridgeWorkRequestRecord {
   const fail = (): never => { throw new Error('Registro de work request do Context Bridge inválido: ' + id + '.'); };
-  if (!ID_PATTERN.test(id) || !isRecord(value) || Object.keys(value).some((key) => !RECORD_KEYS.has(key))
-    || RECORD_KEYS.size !== Object.keys(value).length) fail();
+  if (!ID_PATTERN.test(id) || !isRecord(value)) fail();
   const stored = value as Record<string, unknown>;
+  if (Object.keys(stored).some((key) => !RECORD_KEYS.has(key))
+    || !RECORD_BASE_KEYS.every((key) => Object.hasOwn(stored, key))) fail();
+  const hasTtl = Object.hasOwn(stored, 'ttl_seconds');
+  const hasExpires = Object.hasOwn(stored, 'expires_at');
+  if (hasTtl !== hasExpires) fail();
+  if (Object.keys(stored).length !== RECORD_BASE_KEYS.length + (hasTtl ? 2 : 0)) fail();
   if (stored.schema_version !== 1 || stored.request_id !== id) fail();
   try {
     assertWorkspacePair(stored.consumer_workspace_id, stored.producer_workspace_id);
@@ -177,6 +229,12 @@ function parseStoredRecord(id: string, value: unknown): ContextBridgeWorkRequest
   ) !== id) fail();
   if (stored.status !== 'pending_local_review' || stored.dispatch_authorized !== false || stored.plan_created !== false) fail();
   if (!isTimestamp(stored.created_at)) fail();
+  if (hasTtl) {
+    if (typeof stored.ttl_seconds !== 'number' || !Number.isInteger(stored.ttl_seconds)
+      || stored.ttl_seconds < 1 || stored.ttl_seconds > CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS) fail();
+    if (!isTimestamp(stored.expires_at)) fail();
+    if (stored.expires_at !== new Date(Date.parse(stored.created_at as string) + (stored.ttl_seconds as number) * 1000).toISOString()) fail();
+  }
   if (typeof stored.fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.fingerprint_sha256)) fail();
   const record = value as unknown as ContextBridgeWorkRequestRecord;
   if (contextBridgeWorkRequestFingerprint(record) !== record.fingerprint_sha256) fail();
@@ -252,6 +310,13 @@ export async function createContextBridgeWorkRequest(
     if (existing.fingerprint_sha256 !== validated.fingerprint_sha256) {
       throw new Error('Work request divergente para o mesmo título: fingerprint difere do registro já persistido (' + validated.request_id + ').');
     }
+    // The v1 fingerprint never covers TTL (legacy records stay valid and
+    // byte-identical), so a TTL divergence on replay is checked explicitly:
+    // same TTL (or both absent) replays the stored record; a different TTL,
+    // or TTL present on only one side, fails closed before any writing.
+    if (existing.ttl_seconds !== validated.ttl_seconds) {
+      throw new Error('Work request divergente para o mesmo título: TTL difere do registro já persistido (' + validated.request_id + ').');
+    }
     return { record: existing, created: false };
   }
   const directory = await workRequestsDirectory(stateDirectory);
@@ -273,6 +338,9 @@ export async function createContextBridgeWorkRequest(
       if (!raced) throw new Error('Work request já existe mas não pôde ser lido: ' + validated.request_id + '.');
       if (raced.fingerprint_sha256 !== validated.fingerprint_sha256) {
         throw new Error('Work request divergente para o mesmo título: fingerprint difere do registro já persistido (' + validated.request_id + ').');
+      }
+      if (raced.ttl_seconds !== validated.ttl_seconds) {
+        throw new Error('Work request divergente para o mesmo título: TTL difere do registro já persistido (' + validated.request_id + ').');
       }
       await rm(temporary, { force: true });
       return { record: raced, created: false };
@@ -447,6 +515,22 @@ export async function createContextBridgeWorkRequestReview(
   if (existing) {
     assertCompatibleReview(existing, validated);
     return { record: existing, created: false };
+  }
+  // Deterministic expiry (Frente 101): a NEW `accepted` decision over a
+  // persisted request of the exact pair, bound by the recomputed fingerprint,
+  // fails closed at or after `expires_at`. A `rejected` decision stays
+  // recordable after expiry (declining is not a positive acceptance), and a
+  // replay of an already-persisted decision returned above even after the
+  // window. When no matching persisted request is found this low-level store
+  // keeps its standalone behaviour; the orchestrated path
+  // (`reviewContextBridgeWorkRequest`) always resolves the target first.
+  if (validated.decision === 'accepted') {
+    const requests = await listContextBridgeWorkRequests(stateDirectory);
+    const target = requests.find((candidate) => candidate.request_id === validated.request_id
+      && candidate.consumer_workspace_id === validated.consumer_workspace_id
+      && candidate.producer_workspace_id === validated.producer_workspace_id
+      && contextBridgeWorkRequestFingerprint(candidate) === validated.request_fingerprint_sha256);
+    if (target) assertContextBridgeWorkRequestNotExpiredAt(target, validated.decided_at);
   }
   const directory = await workRequestReviewsDirectory(stateDirectory);
   const target = join(directory, validated.request_id + '.json');
@@ -679,6 +763,20 @@ export async function createContextBridgeWorkRequestPlan(
     assertCompatiblePlanLink(existing, validated);
     return { record: existing, created: false };
   }
+  // Deterministic expiry (Frente 101): a NEW plan link over a persisted
+  // request of the exact pair, bound by the recomputed fingerprint, fails
+  // closed at or after `expires_at`. A replay of an already-persisted link
+  // returned above even after the window. When no matching persisted request
+  // is found this low-level store keeps its standalone behaviour; the CLI
+  // revalidates the accepted precondition (with expiry) before writing.
+  {
+    const requests = await listContextBridgeWorkRequests(stateDirectory);
+    const target = requests.find((candidate) => candidate.request_id === validated.request_id
+      && candidate.consumer_workspace_id === validated.consumer_workspace_id
+      && candidate.producer_workspace_id === validated.producer_workspace_id
+      && contextBridgeWorkRequestFingerprint(candidate) === validated.request_fingerprint_sha256);
+    if (target) assertContextBridgeWorkRequestNotExpiredAt(target, validated.created_at);
+  }
   const directory = await workRequestPlansDirectory(stateDirectory);
   const target = join(directory, validated.request_id + '.json');
   const temporary = join(directory, '.' + validated.request_id + '.' + randomUUID() + '.tmp');
@@ -726,6 +824,7 @@ export function selectAcceptedContextBridgeWorkRequest(
   consumerWorkspaceId: string,
   producerWorkspaceId: string,
   requestId: string,
+  evaluatedAt?: string,
 ): { readonly request: ContextBridgeWorkRequestRecord; readonly review: ContextBridgeWorkRequestReviewRecord } {
   assertWorkspacePair(consumerWorkspaceId, producerWorkspaceId);
   if (!ID_PATTERN.test(requestId)) throw new Error('Request ID do work request inválido.');
@@ -750,6 +849,12 @@ export function selectAcceptedContextBridgeWorkRequest(
   if (!review || review.decision !== 'accepted') {
     throw new Error('Work request sem decisão aceita para o par informado: ' + requestId + '.');
   }
+  // Optional deterministic evaluation instant (Frente 101): when supplied,
+  // an accepted request already expired at that instant fails closed instead
+  // of converting into a plan. Callers without an instant keep the historical
+  // precondition exactly; the CLI passes the invocation instant only on the
+  // first-conversion path (an existing link replays without re-evaluation).
+  if (evaluatedAt !== undefined) assertContextBridgeWorkRequestNotExpiredAt(request, evaluatedAt);
   return { request, review };
 }
 

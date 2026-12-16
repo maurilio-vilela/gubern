@@ -101,7 +101,7 @@ gubern route release routine-engineering --task <task-id> [--output json]
 gubern bridge capabilities <producer> --workspace <consumer>
 gubern bridge metrics <producer> --workspace <consumer>
 gubern bridge brief <producer> --workspace <consumer> [--output json]
-gubern bridge request <producer> --workspace <consumer> --title <text> [--output json]
+gubern bridge request <producer> --workspace <consumer> --title <text> [--ttl-seconds <s>] [--output json]
 gubern bridge requests <producer> --workspace <consumer> [--output json]
 gubern bridge request-review <producer> --workspace <consumer> --request <id> --decision accepted|rejected [--output json]
 gubern bridge request-plan <producer> --workspace <consumer> --request <id> --risk <L0-L4> --accept <text> [--constraint <text>] [--max-cost <n>] [--currency <ISO>] [--timeout <s>] [--output json]

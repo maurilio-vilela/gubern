@@ -9158,3 +9158,74 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde; blueprint verde; links conferidos.
 - **Próximo:** Fatia 2 (núcleo sem rede, módulos novos, sem `src/cli.ts`). Fatia 3 precisa de
   `src/cli.ts` para comandos de operador; fatia 4 precisa de aprovação de rede do dono.
+
+## Frente 101 — C3-4: TTL e expiração determinística de work requests no Context Bridge (GUB-015, Camada 3 Bloco A) — 2026-12-16
+
+- **Entrega:** `gubern bridge request <producer> --workspace <consumer> --title <texto>
+  [--ttl-seconds <s>] [--output json]` em `src/context-bridge-work-request.ts` e
+  `src/cli.ts`, com contrato em `docs/33` (seção própria da Frente 101 e emendas às seções
+  de create/requests/review/plan/limites), cláusulas GUB-015 em `docs/11`/`docs/25` e usage
+  em `README.md`, schema aditivo em `contracts/context-bridge-work-request.schema.json` e
+  suítes novas `test/bridge-work-request-ttl.test.ts` (9 testes) e
+  `test/bridge-work-request-ttl-chaos.test.ts` (7 testes). Nenhum teste removido ou
+  afrouxado — só expectativas do contrato antigo atualizadas (mensagem de opções do
+  `bridge request` em `test/cli.test.ts`/`test/writer-option-conformance.test.ts` e JSON
+  aditivo de `bridge requests`); `scripts/validate-blueprint.sh` apenas executado, nunca
+  editado.
+- **Semântica:** `--ttl-seconds` aceita somente inteiro de 1 a 31536000 (validado na CLI
+  antes de carregar o projeto/criar estado, com a mesma regularidade textual da Frente 99,
+  e no construtor puro). O registro persiste aditivamente `ttl_seconds` + `expires_at`
+  canônico (`created_at + ttl`, igualdade exata exigida na releitura), juntos ou ausentes;
+  registros legados sem os campos seguem validando e replaying byte-idênticos (o exemplo
+  versionado não muda) e `request_id`/fingerprint v1 permanecem somente sobre
+  par/título/status (a divergência de TTL no replay é verificada explicitamente: mesmo TTL
+  devolve o `expires_at` original, TTL diferente ou presente/ausente falha fechado).
+  Classificação pura e inclusiva na fronteira (`contextBridgeWorkRequestExpiredAt`:
+  expirada quando `expires_at <=` instante avaliado); a passagem da janela nunca escreve
+  baixa, evento ou transição. O evento `contextbridge.work_request.created` registra
+  `ttl_seconds`/`expires_at` somente quando informados.
+- **Fail-closed nos escritores positivos, leitura intacta:** aceite (`accepted`) novo no
+  instante ou após `expires_at` é recusado na revisão orquestrada e na loja de decisões
+  (quando o pedido persistido do par exato é encontrado pelo fingerprint recalculado);
+  `rejected` continua registrável após a janela e replay de decisão já persistida devolve
+  o original mesmo após a janela. A primeira conversão em plano de pedido expirado falha
+  fechado antes de qualquer escrita ou criação de estado (`selectAccepted...` aceita o
+  instante avaliado opcional, a CLI o impõe após o replay e a loja do vínculo reafirma com
+  o `created_at` do link); replay de vínculo já persistido devolve `plan_replayed` sem
+  reavaliar a janela. Comentários não são bloqueados (comentar não aceita nem converte).
+  `bridge requests` permanece somente leitura (zero criação de `.gubern/`, zero escrita,
+  zero evento), expõe `evaluated_at` e `expired` por registro, e expirados seguem
+  auditáveis em `bridge requests`/`request-decision`/`request-plan-link`/`brief`.
+  Campos de TTL adulterados (só um dos campos, faixa/fração/tipo, `expires_at` divergente,
+  forma não canônica) fecham todas as listagens, sem afrouxar invariantes anteriores.
+- **Validações:** suítes novas verdes (16/16 após correção de duas asserções dos próprios
+  testes subagente — ordenação de chaves e igualdade de arrays — sem divergência de `src/`);
+  irmãs verdes (`context-bridge-work-request` + `context-bridge-chaos` + `cli` +
+  `writer-option-conformance` no conjunto focado de 179/179); `npm run check` verde
+  (1574 + 40 testes, 0 falhas, 0 skips na corrida final — a primeira corrida expôs apenas a
+  expectativa antiga da mensagem de opções em `writer-option-conformance`, corrigida);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Segurança, autorização e multi-workspace:** nenhum impacto novo — TTL é metadado local
+  ao diretório de estado de cada workspace, sem rede, sem credencial, sem preço oficial,
+  sem seleção de provider/modelo e sem dispatch; expiração nunca autoriza nem executa nada,
+  apenas recusa aceite/conversão novos e classifica em leitura. Isolamento entre pares é
+  pinado em suíte (par invertido não herda expiração nem vínculo). Gates humanos preservados
+  como PENDENTE DE APROVAÇÃO HUMANA (GUB-012, GUB-008 fora do arranjo provado do perfil
+  Claude Code por assinatura, GUB-016, integração CLI/vault do GUB-013, promoção do v2);
+  nenhum deles aprovado, executado ou removido por esta frente.
+- **Resíduo honesto:** a relação exata `expires_at = created_at + ttl_seconds` é exigida na
+  releitura, mas o fingerprint é público e sem chave (como o v1 sempre foi): quem edita o
+  estado local pode recomputar campos coerentes — a proteção é contra corrupção/divergência
+  acidental, não contra editor deliberado do próprio estado, mesmo modelo das Frentes
+  57/59/61/99. As lojas standalone de decisão/vínculo impõem a expiração quando o pedido
+  persistido correspondente é encontrado; o caminho orquestrado/CLI sempre resolve o alvo
+  antes. Sem avaliações retroativas: o instante avaliado é sempre o da invocação.
+- **Próxima frente exata:** Frente 102 — C3-5 (`GUB-004`/`GUB-015`/`GUB-017` local:
+  diagnóstico somente leitura de coerência cruzada planos ↔ vínculos do Context Bridge ↔
+  reservas de orçamento ↔ Event Ledger — avaliador e comando/seção somente leitura com
+  `--output json`, `read_only: true`, zero criação de `.gubern/` e zero escrita, detectando
+  referências órfãs e vínculos divergentes sem auto-reparo), conforme a fila da Camada 3
+  definida pelo operador. O Bloco B (C3-6/C3-7) segue condicional à Trilha B em `idle` sem
+  reivindicar `scripts/validate-blueprint.sh` nem a Fatia 8 do GUB-008, e os pedidos da
+  Trilha B (`gubern grant …` e opção em `runtime run|retry`) permanecem registrados para
+  depois do Bloco A.

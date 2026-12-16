@@ -77,7 +77,7 @@ carregar o projeto.
 ## Work request local (`bridge request`, Frente 62)
 
 ```bash
-gubern bridge request <producer-workspace> --workspace <consumer-workspace> --title <texto> [--output json]
+gubern bridge request <producer-workspace> --workspace <consumer-workspace> --title <texto> [--ttl-seconds <segundos>] [--output json]
 ```
 
 O `bridge request` abre, como registro explícito e auditável, um work request de um
@@ -124,9 +124,10 @@ local"). As decisões de entrada desta fatia, fixadas antes do código:
    capabilities/metrics novas, não cria tarefa/plano, não reserva orçamento e não
    despacha. Schema: [`contracts/context-bridge-work-request.schema.json`](../contracts/context-bridge-work-request.schema.json);
    exemplo seguro: [`config/bridge-work-request.example.json`](../config/bridge-work-request.example.json).
-   As opções são fechadas (`--config`, `--workspace`, `--title`, `--output json`, cada uma
+   As opções são fechadas (`--config`, `--workspace`, `--title`, `--ttl-seconds`, `--output json`, cada uma
    no máximo uma vez) e validadas antes de ler/escrever; workspace/título inválidos falham
-   fechados antes da leitura da policy.
+   fechados antes da leitura da policy. A janela opcional `--ttl-seconds` é a Frente 101
+   (seção própria abaixo).
 
 ## Leitura local pelo produtor endereçado (`bridge requests`, Frente 63)
 
@@ -175,7 +176,9 @@ consultado. Decisões de entrada fixadas antes do código:
    `pending_local_review`. O título continua metadado delimitado exibido somente ao
    operador local. As opções são fechadas (`--config`, `--workspace`, `--output json`,
    cada uma no máximo uma vez) e validadas antes de ler; `--output json` emite
-   `{consumer_workspace_id, producer_workspace_id, request_count, requests}`.
+   `{consumer_workspace_id, producer_workspace_id, evaluated_at, request_count, requests}`
+   (Frente 101), com `expired` somente leitura por registro classificado no instante da
+   invocação.
 
 ## Decisão local do produtor sobre o pedido (`bridge request-review`, Frente 65)
 
@@ -222,7 +225,10 @@ Frente 63) → decidir. Decisões de entrada fixadas antes do código:
    metadata-only (`consumer_workspace_id` no envelope, `producer_workspace_id`,
    `request_id`, `decision`, fingerprints; **sem** o título). Não há transação ACID
    entre registro e ledger — falha relatada deixa o estado inspecionável pelas
-   consultas locais, nunca uma alegação falsa.
+   consultas locais, nunca uma alegação falsa. Com a Frente 101, um aceite (`accepted`)
+   novo sobre pedido expirado falha fechado, enquanto replay da decisão já persistida
+   segue devolvendo o original após a janela e `rejected` continua registrável (seção
+   própria abaixo).
 5. **Nenhuma inferência:** aceitar não cria plano/tarefa (a transformação em plano
    local do líder é frente posterior exatamente definida), não reserva orçamento, não
    despacha nem concede grant; rejeitar também não cria
@@ -265,7 +271,9 @@ auditável pedido↔plano. Decisões de entrada fixadas antes do código:
    adulterado de qualquer par falham fechados antes de qualquer escrita. Pedido e decisão
    permanecem byte-idênticos (`pending_local_review` e `accepted` persistidos); nenhum
    arquivo é escrito na raiz do produtor — plano e vínculo moram no estado local do operador,
-   com o `workspace_id` do produtor somente no envelope.
+   com o `workspace_id` do produtor somente no envelope. Com a Frente 101, a primeira
+   conversão de pedido já expirado no instante da invocação falha fechado antes de qualquer
+   escrita (seção própria abaixo); o replay de vínculo já persistido não reavalia a janela.
 4. **Singularidade, vínculo e replay:** um pedido aceito gera no máximo um plano. O vínculo é
    um registro append-only privado e singular em
    `bridge-work-request-plans/<request_id>.json` (`0700`/`0600`, temporário + hard link +
@@ -480,6 +488,71 @@ capacidade novos. Decisões de entrada fixadas antes dos testes:
    `request_id`; a correção fecha o contrato do seletor puro para qualquer entrada. Nenhum outro
    vetor falhou aberto.
 
+## TTL e expiração determinística de work requests (`bridge request --ttl-seconds`, Frente 101)
+
+```bash
+gubern bridge request <producer-workspace> --workspace <consumer-workspace> --title <texto> [--ttl-seconds <segundos>] [--output json]
+```
+
+Janela opcional e aditiva sobre o pedido da Frente 62 (Camada 3, C3-4), no mesmo desenho do
+TTL de reservas de orçamento da Frente 99 (`docs/29`), sem preço oficial, sem rede e sem
+dispatch. Decisões de entrada fixadas antes do código:
+
+1. **Janela opcional aditiva, fingerprint v1 preservado:** `--ttl-seconds` aceita somente
+   inteiro de 1 a 31536000, validado na CLI (texto `^[0-9]+$`, antes de carregar o projeto) e
+   no construtor puro `buildContextBridgeWorkRequest`. O registro persiste aditivamente
+   `ttl_seconds` + `expires_at` canônico (`created_at + ttl`, ida-e-volta de `toISOString()` na
+   releitura), juntos ou ausentes; registros legados sem os campos (inclusive o exemplo
+   versionado) seguem validando e replaying byte-idênticos. `request_id` e o fingerprint v1
+   continuam somente sobre par/título/status — nunca cobrem TTL — e a divergência de TTL no
+   replay é verificada explicitamente na loja: mesmo TTL devolve o `expires_at` original,
+   TTL diferente ou presente/ausente em relação ao persistido falha fechado. O evento
+   `contextbridge.work_request.created` registra `ttl_seconds`/`expires_at` somente quando
+   informados. O schema declara os dois campos como opcionais (a parser impõe a presença
+   conjunta e a igualdade exata `expires_at = created_at + ttl_seconds`).
+2. **Classificação pura e inclusiva na fronteira:** `contextBridgeWorkRequestExpiredAt`
+   (`expires_at <=` instante avaliado; sem `expires_at`, nunca expira) e
+   `assertContextBridgeWorkRequestNotExpiredAt` são projeções puras: classificar nunca
+   escreve baixa, evento ou transição, e não há avaliações retroativas — o instante avaliado
+   é sempre o da invocação (`decided_at` da revisão, instante da conversão ou `created_at`
+   do vínculo em construção).
+3. **Escritores positivos fail-closed, resto intacto:** um `accepted` novo no instante ou
+   após `expires_at` é recusado na revisão orquestrada e na loja de decisões (quando o
+   pedido persistido do par exato é encontrado pelo fingerprint recalculado); `rejected`
+   continua registrável após a janela (recusar não é aceite) e o replay de uma decisão já
+   persistida devolve o original mesmo após a janela. A primeira conversão em plano de
+   pedido expirado falha fechado antes de qualquer escrita ou criação de estado
+   (`selectAcceptedContextBridgeWorkRequest` aceita o instante avaliado opcional; a CLI o
+   impõe após o replay e antes de persistir plano ou vínculo; a loja do vínculo reafirma com
+   o `created_at` do link), enquanto o replay de vínculo já persistido compara o plano e
+   devolve `plan_replayed: true` sem reavaliar a janela. Comentários não são bloqueados:
+   comentar não aceita nem converte o pedido.
+4. **Leitura somente leitura intacta e auditável:** pedidos expirados permanecem visíveis
+   em `bridge requests` (que expõe `evaluated_at` e `expired` por registro somente leitura,
+   sem criar `.gubern/`, sem evento e sem escrita), `bridge request-decision`,
+   `bridge request-plan-link`, `bridge brief` e nas demais listagens. Campos de TTL
+   adulterados (somente um dos campos, `ttl_seconds` fora da faixa/não inteiro,
+   `expires_at` divergente de `created_at + ttl`, forma não canônica) fecham todas as
+   listagens na releitura, sem afrouxar nenhuma invariante anterior.
+5. **Suítes:** `test/bridge-work-request-ttl.test.ts` (9 testes: builder legível/legado,
+   limites, classificador inclusivo, asserção, loja/replay/divergência, parser com nove
+   vetores, revisão orquestrada e de loja, plano com instante avaliado e replay, isolamento
+   entre pares e caminho legado) e `test/bridge-work-request-ttl-chaos.test.ts` (7 testes:
+   CLI pedido/evento/replay/divergência, `--ttl-seconds` inválido sem criar estado,
+   aceite bloqueado sem escrita com `rejected` persistente, conversão bloqueada com todas
+   as leituras saudáveis, caminho feliz dentro da janela, adulteração com recuperação e
+   replay de vínculo pós-expiração). Nenhum teste removido ou afrouxado; a única expectativa
+   atualizada é a mensagem de opções do `bridge request` e o JSON aditivo de
+   `bridge requests`.
+6. **Resíduo honesto:** a relação exata `expires_at = created_at + ttl_seconds` é exigida na
+   releitura, mas o fingerprint é público e sem chave (como o v1 sempre foi): quem edita o
+   estado local pode recomputar campos coerentes — a proteção é contra corrupção/divergência
+   acidental, não contra editor deliberado do próprio estado, mesmo modelo das Frentes
+   57/59/61/99. As lojas standalone de decisão e de vínculo impõem a expiração quando o
+   pedido persistido correspondente é encontrado; o caminho orquestrado e a CLI sempre
+   resolvem o alvo antes de escrever. A expiração nunca autoriza nem executa nada: apenas
+   recusa os escritores positivos e classifica em leitura.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -511,4 +584,7 @@ capacidade novos. Decisões de entrada fixadas antes dos testes:
   resolver a raiz do produtor; o `bridge request-plan-link` lê somente leitura, sob o grant
   exato e separado de leitura do vínculo, o vínculo de plano já persistido do pedido do par
   exato (ou a ausência honesta dele), emitindo só o registro do vínculo e nunca o envelope do
-  plano, sem escrever nada nem resolver a raiz do produtor. Qualquer gateway autenticado segue pendente.
+  plano, sem escrever nada nem resolver a raiz do produtor. Um work request com TTL expirado
+  (Frente 101) não aceita aceite novo nem primeira conversão em plano, mas permanece
+  auditável por todas as leituras somente leitura; pedidos sem TTL não mudam de comportamento.
+  Qualquer gateway autenticado segue pendente.
