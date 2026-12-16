@@ -53,6 +53,7 @@ required = [
     "scripts/run-tests.mjs",
     "test/owner-runtime-runner.test.ts",
     "scripts/owner-runtime-proof.mjs",
+    "src/egress-proxy.ts", "test/egress-proxy.test.ts", "scripts/egress-proxy.mjs",
     "contracts/context-bridge-work-request.schema.json", "config/bridge-work-request.example.json", "src/context-bridge-work-request.ts", "test/context-bridge-work-request.test.ts",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]

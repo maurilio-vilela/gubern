@@ -206,3 +206,19 @@ código decorrentes: o manifesto aceita o executável em `/home/<unix_user>/.loc
 
 Continua pendente: ligar quota e plano ao scheduler e à CLI; filtro por nome de host (proxy
 CONNECT), porque o firewall atual libera qualquer endereço público na porta 443; Antigravity.
+
+## 14. Fatia 6: proxy CONNECT por nome de host
+
+- `src/egress-proxy.ts` (`createEgressProxy`): servidor HTTP que só aceita `CONNECT`. Cada túnel é
+  decidido pelo `EgressPolicyEvaluator.evaluateConnect` com a política de
+  `ownerProfileConnectPolicy` (host exato do perfil, porta 443, default deny). Depois da decisão o
+  nome é resolvido uma vez; se **qualquer** endereço não for público (loopback, privado, CGNAT,
+  link-local/metadata, multicast, faixas de documentação, NAT64, 6to4) o túnel é recusado; senão a
+  conexão vai para o endereço já verificado, sem segunda resolução (fecha o DNS rebinding apontado
+  como risco residual na Fatia 1). Sem TLS terminado, sem leitura ou injeção de credencial.
+- Auditoria congelada e só de metadados por túnel: `tunnel_opened`, `policy_denied`,
+  `resolve_failed`, `non_public_address`, `upstream_failed`, `method_not_allowed`.
+- `scripts/egress-proxy.mjs`: daemon que escuta só em `127.0.0.1`, imprime uma linha JSON por
+  evento (para o journald) e encerra limpo em `SIGTERM`.
+- Com o proxy, o firewall do usuário do runtime passa a liberar só a porta do proxy em loopback;
+  o egress público fica com o usuário do proxy (`docs/52` §5).
