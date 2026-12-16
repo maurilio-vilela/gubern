@@ -16,13 +16,18 @@ import { readPrivateJsonRecords } from './local-records.js';
 export const CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE = 'contextbridge.work_request.created';
 export const CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE = 'contextbridge.work_request.reviewed';
 export const CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE = 'contextbridge.work_request.plan_created';
+export const CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE = 'contextbridge.work_request.commented';
 
 const DIRECTORY = 'bridge-work-requests';
 const REVIEW_DIRECTORY = 'bridge-work-request-reviews';
 const PLAN_DIRECTORY = 'bridge-work-request-plans';
+const COMMENT_DIRECTORY = 'bridge-work-request-comments';
+const COMMENT_FILE_PREFIX = 'comment-';
+const COMMENT_ID_PATTERN = /^comment-[a-f0-9]{64}$/;
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_RECORD_BYTES = 16 * 1024;
 export const MAX_WORK_REQUEST_TITLE_LENGTH = 160;
+export const MAX_WORK_REQUEST_COMMENT_LENGTH = 500;
 const ID_PATTERN = /^[a-f0-9]{64}$/;
 const WORKSPACE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -752,4 +757,322 @@ export function assertContextBridgeWorkRequestPlanLinkMatches(
     || link.review_fingerprint_sha256 !== review.fingerprint_sha256) {
     throw new Error('Vínculo de plano divergente do pedido e da decisão persistidos: ' + request.request_id + '.');
   }
+}
+
+// Local producer comment over a work request (GUB-015, Frente 68): the
+// addressed producer appends a bounded text comment to a request of the exact
+// pair, under the exact `project.work_request.comment` grant (see
+// context-bridge-access). Each invocation is a NEW append-only record chained
+// by sequence from 1 per request — repeating the same text is another
+// comment, never a replay. The comment is persisted only in its own record
+// field, is bound to the request by id + fingerprint recomputed from the
+// persisted request, and never changes the request or decision state, creates
+// no plan and dispatches nothing. See docs/33.
+
+export interface ContextBridgeWorkRequestCommentRecord {
+  readonly schema_version: 1;
+  readonly comment_id: string;
+  readonly request_id: string;
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly sequence: number;
+  readonly comment: string;
+  readonly comment_length: number;
+  readonly request_fingerprint_sha256: string;
+  readonly dispatch_authorized: false;
+  readonly plan_created: false;
+  readonly commented_at: string;
+  readonly fingerprint_sha256: string;
+}
+
+export interface ContextBridgeWorkRequestCommentResult {
+  readonly record: ContextBridgeWorkRequestCommentRecord;
+  readonly created: true;
+}
+
+// Bounded free text: present, at most 500 characters, no edge whitespace and
+// no control characters (which excludes line breaks and tabs). The comment is
+// operator-supplied metadata persisted only in the record field, never in the
+// ledger event and never executed as an instruction by this layer.
+export function validateContextBridgeWorkRequestComment(comment: unknown): string {
+  if (typeof comment !== 'string' || comment !== comment.trim()
+    || [...comment].length < 1 || [...comment].length > MAX_WORK_REQUEST_COMMENT_LENGTH
+    || /[\u0000-\u001f\u007f]/.test(comment)) {
+    throw new Error('Comentário do work request inválido: use de 1 a 500 caracteres, sem espaços nas bordas nem caracteres de controle.');
+  }
+  return comment;
+}
+
+interface WorkRequestCommentIdFields {
+  readonly request_id: string;
+  readonly request_fingerprint_sha256: string;
+  readonly sequence: number;
+  readonly comment: string;
+}
+
+// Deterministic key of a comment: request id + recomputed request
+// fingerprint, its position in the per-request chain and the exact comment
+// text, so a hand-edited sequence, text or binding is detectable on reread.
+export function contextBridgeWorkRequestCommentId(fields: WorkRequestCommentIdFields): string {
+  if (!ID_PATTERN.test(fields.request_id)) throw new Error('Request ID do work request inválido.');
+  if (!ID_PATTERN.test(fields.request_fingerprint_sha256)) throw new Error('Fingerprint do work request inválido.');
+  if (!Number.isInteger(fields.sequence) || fields.sequence < 1) throw new Error('Sequência de comentário do work request inválida.');
+  const comment = validateContextBridgeWorkRequestComment(fields.comment);
+  return sha256('gubern.context-bridge-work-request-comment.v1|' + fields.request_id
+    + '|' + fields.request_fingerprint_sha256 + '|' + String(fields.sequence) + '|' + comment);
+}
+
+interface WorkRequestCommentFingerprintFields {
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly request_id: string;
+  readonly sequence: number;
+  readonly comment: string;
+  readonly request_fingerprint_sha256: string;
+}
+
+// Canonical fingerprint over exactly the persisted routing/binding/text
+// fields (never commented_at): any hand edit to pair, sequence, text or
+// binding is detected on reread.
+export function contextBridgeWorkRequestCommentFingerprint(fields: WorkRequestCommentFingerprintFields): string {
+  return sha256(JSON.stringify({
+    consumer_workspace_id: fields.consumer_workspace_id,
+    producer_workspace_id: fields.producer_workspace_id,
+    request_id: fields.request_id,
+    sequence: fields.sequence,
+    comment: fields.comment,
+    request_fingerprint_sha256: fields.request_fingerprint_sha256,
+    dispatch_authorized: false,
+    plan_created: false,
+  }));
+}
+
+// Pure projection of one explicit producer comment. Fail-closed on invalid
+// pair, request id, request fingerprint, sequence, comment text or timestamp;
+// nothing is persisted, transitioned or dispatched here.
+export function buildContextBridgeWorkRequestComment(input: {
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly request_id: string;
+  readonly sequence: number;
+  readonly comment: string;
+  readonly request_fingerprint_sha256: string;
+  readonly commented_at: string;
+}): ContextBridgeWorkRequestCommentRecord {
+  assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
+  if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
+  if (!ID_PATTERN.test(input.request_fingerprint_sha256)) throw new Error('Fingerprint do work request inválido.');
+  if (!Number.isInteger(input.sequence) || input.sequence < 1) throw new Error('Sequência de comentário do work request inválida.');
+  const comment = validateContextBridgeWorkRequestComment(input.comment);
+  if (!isTimestamp(input.commented_at)) throw new Error('Timestamp do comentário do work request inválido.');
+  const fields: WorkRequestCommentFingerprintFields = {
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: input.request_id,
+    sequence: input.sequence,
+    comment,
+    request_fingerprint_sha256: input.request_fingerprint_sha256,
+  };
+  return {
+    schema_version: 1,
+    comment_id: contextBridgeWorkRequestCommentId({
+      request_id: input.request_id,
+      request_fingerprint_sha256: input.request_fingerprint_sha256,
+      sequence: input.sequence,
+      comment,
+    }),
+    request_id: input.request_id,
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    sequence: input.sequence,
+    comment,
+    comment_length: [...comment].length,
+    request_fingerprint_sha256: input.request_fingerprint_sha256,
+    dispatch_authorized: false,
+    plan_created: false,
+    commented_at: input.commented_at,
+    fingerprint_sha256: contextBridgeWorkRequestCommentFingerprint(fields),
+  };
+}
+
+const COMMENT_RECORD_KEYS = new Set([
+  'schema_version', 'comment_id', 'request_id', 'consumer_workspace_id', 'producer_workspace_id',
+  'sequence', 'comment', 'comment_length', 'request_fingerprint_sha256', 'dispatch_authorized',
+  'plan_created', 'commented_at', 'fingerprint_sha256',
+]);
+
+function parseStoredCommentRecord(fileId: string, value: unknown): ContextBridgeWorkRequestCommentRecord {
+  const fail = (): never => { throw new Error('Registro de comentário de work request do Context Bridge inválido: ' + fileId + '.'); };
+  if (!COMMENT_ID_PATTERN.test(fileId)) fail();
+  if (!isRecord(value) || Object.keys(value).some((key) => !COMMENT_RECORD_KEYS.has(key))
+    || COMMENT_RECORD_KEYS.size !== Object.keys(value).length) fail();
+  const stored = value as Record<string, unknown>;
+  if (stored.schema_version !== 1) fail();
+  if (typeof stored.comment_id !== 'string' || COMMENT_FILE_PREFIX + stored.comment_id !== fileId) fail();
+  if (typeof stored.request_id !== 'string' || !ID_PATTERN.test(stored.request_id)) fail();
+  try {
+    assertWorkspacePair(stored.consumer_workspace_id, stored.producer_workspace_id);
+    validateContextBridgeWorkRequestComment(stored.comment);
+  } catch { fail(); }
+  const comment = stored.comment as string;
+  if (typeof stored.sequence !== 'number' || !Number.isInteger(stored.sequence) || stored.sequence < 1) fail();
+  if (stored.comment_length !== [...comment].length) fail();
+  if (typeof stored.request_fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.request_fingerprint_sha256)) fail();
+  if (stored.dispatch_authorized !== false || stored.plan_created !== false) fail();
+  if (!isTimestamp(stored.commented_at)) fail();
+  if (typeof stored.fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.fingerprint_sha256)) fail();
+  if (contextBridgeWorkRequestCommentId({
+    request_id: stored.request_id as string,
+    request_fingerprint_sha256: stored.request_fingerprint_sha256 as string,
+    sequence: stored.sequence as number,
+    comment,
+  }) !== stored.comment_id) fail();
+  const record = value as unknown as ContextBridgeWorkRequestCommentRecord;
+  if (contextBridgeWorkRequestCommentFingerprint(record) !== record.fingerprint_sha256) fail();
+  return record;
+}
+
+// Revalidates the comment chain of one request from already-parsed records:
+// contiguous sequences from 1 and one exact pair + request fingerprint for
+// the whole chain. Returns the next sequence for a new comment.
+function validateCommentChain(
+  comments: readonly ContextBridgeWorkRequestCommentRecord[],
+): number {
+  const fail = (): never => { throw new Error('Registro de comentário de work request do Context Bridge inválido: cadeia de comentários do pedido.'); };
+  const ordered = [...comments].sort((a, b) => a.sequence - b.sequence);
+  for (let index = 0; index < ordered.length; index += 1) {
+    const record = ordered[index]!;
+    if (record.sequence !== index + 1) fail();
+    if (index > 0) {
+      const first = ordered[0]!;
+      if (record.request_id !== first.request_id
+        || record.consumer_workspace_id !== first.consumer_workspace_id
+        || record.producer_workspace_id !== first.producer_workspace_id
+        || record.request_fingerprint_sha256 !== first.request_fingerprint_sha256) fail();
+    }
+  }
+  return ordered.length + 1;
+}
+
+async function workRequestCommentsDirectory(stateDirectory: string): Promise<string> {
+  return privateRecordsDirectory(stateDirectory, COMMENT_DIRECTORY, 'comentários de work requests');
+}
+
+export async function listContextBridgeWorkRequestComments(
+  stateDirectory: string,
+): Promise<readonly ContextBridgeWorkRequestCommentRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries = await readPrivateJsonRecords(stateDirectory, COMMENT_DIRECTORY, COMMENT_ID_PATTERN, MAX_RECORD_BYTES);
+  const records = entries
+    .map(({ id, value }) => parseStoredCommentRecord(id, value))
+    .sort((a, b) => a.request_id.localeCompare(b.request_id) || a.sequence - b.sequence);
+  // Chain arithmetic per request, without trusting any single record: a
+  // missing link surfaces as a sequence gap and mixed bindings fail closed.
+  let currentRequestId: string | undefined;
+  let chain: ContextBridgeWorkRequestCommentRecord[] = [];
+  const flush = (): void => { if (chain.length > 0) validateCommentChain(chain); };
+  for (const record of records) {
+    if (record.request_id !== currentRequestId) {
+      flush();
+      currentRequestId = record.request_id;
+      chain = [];
+    }
+    chain.push(record);
+  }
+  flush();
+  return records;
+}
+
+// Persists one comment without ever overwriting anything and without
+// idempotent replay: every invocation is a new record that must continue the
+// persisted per-request chain exactly (next sequence, same pair and request
+// fingerprint). Publication is the same private temporary-file + hard-link
+// pattern as requests, reviews and plans; a concurrent collision on the same
+// comment id fails closed with no partial write and no automatic retry.
+export async function createContextBridgeWorkRequestComment(
+  stateDirectory: string,
+  record: ContextBridgeWorkRequestCommentRecord,
+): Promise<ContextBridgeWorkRequestCommentResult> {
+  const validated = parseStoredCommentRecord(COMMENT_FILE_PREFIX + record.comment_id, record);
+  const existing = (await listContextBridgeWorkRequestComments(stateDirectory))
+    .filter((candidate) => candidate.request_id === validated.request_id);
+  const nextSequence = validateCommentChain(existing);
+  const first = existing[0];
+  if (validated.sequence !== nextSequence
+    || (first !== undefined && (validated.consumer_workspace_id !== first.consumer_workspace_id
+      || validated.producer_workspace_id !== first.producer_workspace_id
+      || validated.request_fingerprint_sha256 !== first.request_fingerprint_sha256))) {
+    throw new Error('Comentário divergente da cadeia já persistida do work request: sequência ou vínculo não continuam os comentários existentes (' + validated.request_id + ').');
+  }
+  const directory = await workRequestCommentsDirectory(stateDirectory);
+  const target = join(directory, COMMENT_FILE_PREFIX + validated.comment_id + '.json');
+  const temporary = join(directory, '.' + COMMENT_FILE_PREFIX + validated.comment_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+    await handle.writeFile(JSON.stringify(validated, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await link(temporary, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      throw new Error('Comentário de work request já existe para esta sequência: ' + validated.comment_id + '.');
+    }
+    await syncDirectory(directory);
+    await rm(temporary, { force: true });
+    await syncDirectory(directory);
+    return { record: validated, created: true };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+// Comments one request of the exact pair, pending or already decided: the
+// request listing validates every persisted request before the selection,
+// the target must exist in that exact pair (an id of another pair, of the
+// inverted pair or unknown fails closed before any writing), and the comment
+// is bound to the fingerprint recomputed from the persisted target. The
+// original request (and any decision) is never rewritten and its state never
+// changes; no plan, task, reservation or dispatch is created here.
+export async function commentContextBridgeWorkRequest(
+  stateDirectory: string,
+  input: {
+    readonly consumer_workspace_id: string;
+    readonly producer_workspace_id: string;
+    readonly request_id: string;
+    readonly comment: string;
+    readonly commented_at: string;
+  },
+): Promise<ContextBridgeWorkRequestCommentResult> {
+  assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
+  if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
+  const comment = validateContextBridgeWorkRequestComment(input.comment);
+  const records = await listContextBridgeWorkRequests(stateDirectory);
+  const selected = selectContextBridgeWorkRequestsForPair(records, input.consumer_workspace_id, input.producer_workspace_id);
+  const target = selected.find((record) => record.request_id === input.request_id);
+  if (!target) {
+    throw new Error('Work request não encontrado para o par informado: ' + input.request_id + '.');
+  }
+  const existing = (await listContextBridgeWorkRequestComments(stateDirectory))
+    .filter((candidate) => candidate.request_id === target.request_id);
+  const sequence = validateCommentChain(existing);
+  const candidate = buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: target.consumer_workspace_id,
+    producer_workspace_id: target.producer_workspace_id,
+    request_id: target.request_id,
+    sequence,
+    comment,
+    request_fingerprint_sha256: contextBridgeWorkRequestFingerprint(target),
+    commented_at: input.commented_at,
+  });
+  return createContextBridgeWorkRequestComment(stateDirectory, candidate);
 }
