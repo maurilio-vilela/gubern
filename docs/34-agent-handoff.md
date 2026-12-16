@@ -9020,3 +9020,58 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Sem** `src/cli.ts`, rede, OAuth, cofre real ou edição de `src/event-ledger.ts` (só import).
 - **Pendente:** cofre cifrado (ADR-0004), comandos `gubern grant ...`, assinatura no
   `HumanApproval` das ações do gateway, índice incremental do `sync()`.
+
+## Frente 99 — C3-2: TTL e expiração determinística de reservas de orçamento (GUB-014, Camada 3 Bloco A) — 2026-12-16
+
+- **Entrega:** suporte opcional/aditivo de expiração local às reservas de orçamento em
+  `src/route-budget-reservation.ts` e `src/cli.ts`, com contrato em `docs/29` (seção própria
+  da Frente 99), cláusulas GUB-014 em `docs/11`/`docs/25` e suíte nova de caos offline
+  `test/route-budget-ttl-chaos.test.ts` (8 testes). Nenhum teste removido ou afrouxado;
+  `scripts/validate-blueprint.sh` apenas executado, nunca editado.
+- **Semântica:** `gubern route reserve --ttl-seconds <s>` aceita somente inteiro de 1 a
+  31536000 (validado na CLI antes de carregar o projeto/criar estado e no construtor puro).
+  O registro persiste aditivamente `ttl_seconds` + `expires_at` canônico
+  (`created_at + ttl`, ida-e-volta de `toISOString()` na releitura), juntos ou ausentes;
+  registros legados sem os campos seguem validando e replaying byte-idênticos e o fingerprint
+  v1 permanece somente sobre os campos do teto (a divergência de TTL no replay é verificada
+  explicitamente: mesmo TTL devolve o `expires_at` original, TTL diferente ou
+  presente/ausente em relação ao persistido falha fechado). Classificação pura e inclusiva na
+  fronteira: expirada quando `expires_at <=` instante avaliado; a passagem da janela nunca
+  escreve baixa, evento ou débito.
+- **Fail-closed nos escritores e na projeção:** consumo no instante ou após `expires_at` é
+  recusado no construtor e na loja (mesmo montado à mão — o ID do consumo não cobre
+  `consumed_at`); baixa nova no instante ou após é recusada na loja (autoridade de expiração,
+  pois o construtor puro não enxerga baixas persistidas), enquanto baixa persistida antes da
+  expiração segue replay idempotente após a janela. `route budget` permanece somente leitura
+  (zero criação de `.gubern/`, zero escrita), expõe `ttl_seconds`/`expires_at`/`expired`/
+  `evaluated_at`, mantém precedência `released > expired > fully_consumed >
+  partially_consumed > reserved`, conserva `remaining_amount` como restante aritmético do
+  teto e declara quando expirada que esse restante está liberado e não consumível; consumo ou
+  baixa timestampados no instante ou após `expires_at` fecham a projeção. Evento `route.budget_reserved`
+  registra `ttl_seconds`/`expires_at` somente quando informados.
+- **Validações:** suítes focadas verdes (`route-budget-reservation` + `route-budget-chaos` +
+  `route-resolution` 66/66; `cli` 97/97; `writer-option-conformance` +
+  `local-layers-reverification` + `remaining-catalogs-chaos` + `model-routing` 138/138;
+  suíte nova de TTL 8/8); `npm run check` verde (1514 + 40 testes sobre a base da Frente 98,
+  0 falhas, 0 skips; contagem final pós-rebase registrada no corpo da PR);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Segurança, autorização e multi-workspace:** nenhum impacto novo — TTL é metadado local
+  ao diretório de estado de cada workspace, sem rede, sem credencial, sem preço oficial, sem
+  seleção de provider/modelo e sem dispatch; expiração nunca autoriza nem executa nada,
+  apenas recusa escritores e classifica em leitura. Gates humanos preservados como
+  PENDENTE DE APROVAÇÃO HUMANA (GUB-012, GUB-008 fora do arranjo provado do perfil Claude
+  Code por assinatura, GUB-016, integração CLI/vault do GUB-013, promoção do v2); nenhum
+  deles aprovado, executado ou removido por esta frente.
+- **Resíduo honesto:** a relação exata `expires_at = created_at + ttl_seconds` é exigida na
+  releitura, mas o fingerprint é público e sem chave (como o v1 sempre foi): quem edita o
+  estado local pode recomputar campos coerentes — a proteção é contra corrupção/divergência
+  acidental, não contra editor deliberado do próprio estado, mesmo modelo das Frentes
+  57/59/61. Sem avaliações retroativas: `evaluated_at` é sempre o instante da invocação.
+- **Próxima frente exata:** Frente 100 — C3-3 (`GUB-014` local: estorno auditável de consumo
+  de reserva de orçamento em `gubern route refund`, append-only encadeado, parcial/total sem
+  exceder o efetivamente consumido, fail-closed sob reserva liberada/expirada/corrompida,
+  idempotência/sequência coerente com `route consume`, reflexão em `route budget` e
+  `--output json`, com testes unitários, CLI e caos offline), conforme a fila da Camada 3
+  definida pelo operador. O Bloco B (C3-6/C3-7) segue condicional à Trilha B em `idle` sem
+  reivindicar `scripts/validate-blueprint.sh` nem a Fatia 8 do GUB-008, e o pedido da Trilha
+  B de opção de CLI em `runtime run|retry` permanece registrado para depois do Bloco A.

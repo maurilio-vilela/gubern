@@ -6,7 +6,7 @@
 gubern route list
 gubern route validate
 gubern route resolve <perfil-logico> [--task <task-id>] [--config <path>] [--output json]
-gubern route reserve <perfil-logico> --task <task-id> [--config <path>] [--output json]
+gubern route reserve <perfil-logico> --task <task-id> [--ttl-seconds <segundos>] [--config <path>] [--output json]
 gubern route release <perfil-logico> --task <task-id> [--config <path>] [--output json]
 gubern route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO> [--config <path>] [--output json]
 gubern route budget <perfil-logico> --task <task-id> [--config <path>] [--output json]
@@ -81,7 +81,9 @@ uma flag sobre ele, é a confirmação. Nenhuma chamada externa é feita, nenhum
 Decisões fixadas nesta fatia:
 
 1. **Validação completa antes de qualquer escrita.** Opções fechadas
-   (`--config`/`--task`/`--output json`, cada uma no máximo uma vez), perfil sintático e
+   (`--config`/`--task`/`--ttl-seconds`/`--output json`, cada uma no máximo uma vez; o TTL
+   opcional, quando informado, é inteiro de 1 a 31536000 segundos validado antes de carregar
+   o projeto — seção de expiração da Frente 99 adiante), perfil sintático e
    catalogado, Task ID válido, envelope lido pelo caminho validado em modo somente leitura
    e resolução pura `resolved_unverified` são pré-condições. Sem `--task` não há orçamento
    e nada se reserva (nunca inferir); resolução `blocked`/`unresolved` — incluindo L3/L4 por
@@ -107,11 +109,12 @@ Decisões fixadas nesta fatia:
    contagem de candidates alterados) falha fechada sem registro novo. A leitura de
    registros recalcula o fingerprint a partir dos campos persistidos, de modo que um
    registro editado à mão é detectado e falha fechado em vez de ser confiado.
-4. **Sem consumo nesta fatia.** Sem expiração, baixa por uso, teto efetivo, fallback
-   executado ou dispatch: `status: "reserved_unverified"` e `dispatch_authorized: false`
-   são constantes do registro. Reservar não autoriza executar. A liberação explícita
-   local é o verbo separado `route release` e o consumo parcial local explícito é o verbo
-   separado `route consume` (seções seguintes).
+4. **Sem consumo nesta fatia.** Sem baixa por uso, teto efetivo, fallback executado ou
+   dispatch: `status: "reserved_unverified"` e `dispatch_authorized: false` são constantes
+   do registro. Reservar não autoriza executar. A liberação explícita local é o verbo
+   separado `route release` e o consumo parcial local explícito é o verbo separado
+   `route consume` (seções seguintes). A expiração determinística opcional por TTL é
+   aditiva posterior (Frente 99, seção própria adiante) e nunca automática por escrita.
 
 Saída: texto revisável ou `--output json` com o registro persistido
 (`reserved_unverified`, teto declarado, `cost_verification`/`quota_state` `unverified`)
@@ -219,8 +222,9 @@ Decisões fixadas nesta fatia:
    o restante (a liberação continua o verbo `route release`, permitido após consumos parciais
    com o acumulado permanecendo visível), **não importa** o relatório `runtime cost` nem
    nenhum dado reportado por worker — somente o valor explícito da invocação entra na cadeia
-   — e não alega quota oficial, teto efetivo ou preço verificado. Sem TTL/expiração, sem
-   estorno (nunca reescrever um registro) e sem dispatch. Como na reserva e na baixa, não há
+   — e não alega quota oficial, teto efetivo ou preço verificado. Sem estorno (nunca
+   reescrever um registro) e sem dispatch; com TTL persistido, consumo no instante ou após
+   `expires_at` é recusado (Frente 99, seção própria adiante). Como na reserva e na baixa, não há
    transação ACID entre o arquivo do consumo e o Event Ledger: uma falha de I/O entre os dois
    pode deixar o registro sem o evento correspondente (ou o aviso de `recordLocalEvent`),
    inspecionável por `ledger gaps`/`alerts`.
@@ -265,7 +269,8 @@ Decisões de entrada fixadas antes do código (definição da Frente 67 no hando
    `declared_ceiling_is_not_official_quota: true`; o estado derivado é um de `reserved` (sem
    consumos), `partially_consumed`, `fully_consumed` (acumulado igual ao teto) ou `released`
    (baixa persistida vinculada; o restante relatado é o do momento da baixa, pois consumo
-   posterior à baixa é recusado).
+   posterior à baixa é recusado). Com TTL persistido soma-se o estado `expired` entre
+   `released` e os demais (seção própria adiante, Frente 99).
 5. **Nenhuma autoridade nova.** Sem permissão nova, sem seleção de provider/modelo/candidate,
    sem reserva/baixa/consumo novo, sem importar `runtime cost`/uso de worker e sem dispatch;
    o perfil lógico é validado como referência opaca contra o par informado, nunca resolvido
@@ -278,6 +283,59 @@ restante, moeda, `consumption_count`, `release_id`/`released_at` quando houver, 
 perfil inválido, Task ID inválido, `--output` diferente de `json`, opção estranha/repetida e
 reserva ausente falham antes de qualquer saída, com exit não-zero e stdout vazio.
 
+## Expiração determinística local da reserva — TTL opcional (`route reserve --ttl-seconds`, GUB-014, Frente 99)
+
+`--ttl-seconds` é o suporte **opcional e aditivo** de validade à reserva local: sem ele, nada
+muda no registro, no replay nem nas projeções anteriores. Com ele, a reserva persiste a janela
+local de forma canônica e o restante do ciclo a trata deterministicamente, sempre
+`unverified`, sem preço oficial, sem rede e sem dispatch
+(`src/route-budget-reservation.ts`; suíte de caos offline `test/route-budget-ttl-chaos.test.ts`).
+
+Decisões fixadas nesta fatia:
+
+1. **Persistência canônica aditiva, compatível com o legado.** `--ttl-seconds` exige inteiro
+   de 1 a 31536000 segundos (um ano), validado na CLI antes de carregar o projeto/criar estado
+   e no construtor puro; zero, fracionário, não numérico ou acima do teto falha fechado sem
+   escrita. O registro ganha `ttl_seconds` e `expires_at` **juntos ou nenhum dos dois**, com
+   `expires_at` sendo o instante canônico de `toISOString()` exatamente
+   `created_at + ttl_seconds`. Registros legados sem os dois campos continuam validando e
+   replaying byte-idênticos — por isso o fingerprint `v1` permanece calculado somente sobre os
+   campos do teto declarado, e a releitura exige a relação exata
+   `expires_at = created_at + ttl_seconds` (forma canônica, inteiro na faixa): campo editado à
+   mão, campo solitário ou janela incoerente é detectado e falha fechado em vez de confiado.
+2. **Replay e divergência de TTL.** Repetir a reserva com o mesmo TTL em instante posterior é
+   replay idempotente: devolve o registro persistido com o seu `expires_at` original, sem
+   duplicar arquivo ou evento. TTL diferente do já persistido — incluindo informar TTL sobre
+   reserva legada, ou omiti-lo sobre reserva com TTL — é divergência para a mesma chave e falha
+   fechado antes de qualquer escrita.
+3. **Classificação determinística, nunca escrita automática.** A reserva está expirada no
+   instante avaliado quando `expires_at <= avaliado` (fronteira inclusiva: no instante exato
+   de `expires_at` já está expirada); sem TTL, nunca expira. A passagem da janela **não**
+   cria baixa, evento, débito nem nenhuma outra escrita: é apenas uma classificação pura
+   sobre os registros persistidos (`routeBudgetReservationExpiredAt`).
+4. **Escritores fail-closed após a expiração.** Consumo com `consumed_at` no instante ou após
+   `expires_at` é recusado no construtor puro **e** na loja (`consumeRouteBudget`), mesmo que
+   o registro seja montado à mão; baixa **nova** com `released_at` no instante ou após
+   `expires_at` é recusada na loja (`releaseRouteBudget`), que é a autoridade de expiração
+   desse verbo porque o construtor puro não enxerga as baixas persistidas. Baixa já persistida
+   enquanto a reserva era válida segue replay idempotente após a expiração — expiração nunca
+   reescreve o passado auditável.
+5. **Projeção honesta sem mutar disco.** `route budget` (somente leitura, `evaluated_at`
+   explícito na projeção) classifica reservas expiradas sem criar `.gubern`, sem escrever
+   registro ou evento e sem criar estado, expondo `ttl_seconds`/`expires_at` (ou `null` no
+   legado), `expired` (fato temporal) e `evaluated_at`. Na precedência do estado derivado,
+   `released` permanece sobre `expired` (fato persistido), seguido por `expired` sobre
+   `fully_consumed`/`partially_consumed`/`reserved`. `remaining_amount` continua sendo o
+   restante aritmético do teto declarado em todos os estados; quando `expired`, o relatório
+   declara esse restante **liberado e não consumível** em vez de apresentá-lo como disponível.
+   Consumo ou baixa com timestamp no instante ou após `expires_at` não podem ser produzidos
+   pelos escritores, portanto sua presença fecha a projeção.
+
+Saída: `route reserve --output json` acresce `ttl_seconds`/`expires_at` ao registro somente
+quando informados (o evento `route.budget_reserved` registra os dois campos apenas nesse
+caso); o texto de `route reserve`/`route budget` declara a janela e, quando expirada, que o
+restante está liberado e que consumo e baixa nova são recusados.
+
 ## Limites
 
 - Validação local não confirma que provider/runtime está instalado, habilitado, autenticado ou
@@ -286,8 +344,9 @@ reserva ausente falham antes de qualquer saída, com exit não-zero e stdout vaz
   referências opacas do catálogo e declara motivos, `route reserve` persiste somente o
   registro local do teto **declarado** (`unverified`), `route release` persiste somente a
   baixa explícita desse registro e `route consume` persiste somente consumos parciais
-  locais explícitos contra o mesmo teto declarado — sem expiração/TTL, sem baixa por uso
-  automática, sem importar uso reportado por worker e sem seleção de provider/modelo;
+  locais explícitos contra o mesmo teto declarado — o TTL opcional é somente classificação
+  local determinística da janela declarada (sem baixa automática, débito ou escrita ao
+  expirar), sem importar uso reportado por worker e sem seleção de provider/modelo;
   `route budget` apenas projeta esses registros persistidos em leitura, sem escrever nada;
   nenhum dos cinco contata provider algum.
 - Não adicionar IDs de modelo sem verificar a interface e documentação oficial do provider no
