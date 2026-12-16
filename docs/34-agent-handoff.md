@@ -7889,82 +7889,158 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   e artefato coerentemente re-forjado seguem os resíduos das Frentes
   72–90; frentes gated seguem pendentes de aprovação própria.
 
+### Registro da Frente 92 (matriz de conformidade de opções/`--output` e códigos de saída dos comandos escritores locais)
+
+- Branch: `feat/gub-017-writer-option-conformance`; worktree:
+  `.Codex/worktrees/feat-gub-017-writer-option-conformance`, a partir da
+  `main` integrada então vigente (`f605d68`, Frente 91). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
+  e este handoff somente no fechamento sob rebase + merge lock;
+  `src/cli.ts` reivindicado no claim da Trilha A.
+- Inventário handler a handler e sondas sobre a CLI compilada antes de
+  qualquer escrita: hipóteses registradas nas Frentes 90/91 confirmadas
+  ou refutadas com evidência — (i) `makePlan` NÃO tinha whitelist fechada:
+  `plan ... --status draft --limit 5 --output json` criava plano+evento
+  sob exit 0 ignorando as opções; (ii) `runtime retry|auto-retry`
+  validavam `--profile`/confirmações ANTES de ler a sessão (ordem
+  fail-closed confirmada), mas DEPOIS de `ensureStateInsideProject`;
+  (iii) bridge/route writers já recusavam `--output` inválido/opção
+  estranha antes de projeto/autorização (controles pinados).
+- Fail-opens demonstrados e corrigidos no ponto mínimo (`src/cli.ts`):
+  (a) `task ready|queue|cancel`, `worktree create|remove` e `init` não
+  tinham validação alguma de opções — `--output yaml` (ou qualquer opção
+  global alheia) era ignorado enquanto transição/worktree/scaffold+
+  evento eram gravados sob exit 0; agora conjunto fechado (`--config`
+  em task/worktree; `--directory` e zero posicionais em `init`),
+  validado antes de preparar o estado. (b) `plan` create ganhou a
+  whitelist fechada dos seus 11 campos e as validações puras
+  (risco/critérios/orçamento/currency) moveram para antes de
+  `ensureStateInsideProject` (`validateNewDependencies` segue depois
+  da preparação, pois lista o estado). (c) `gate check`, `runner run`,
+  `runtime run|recover|retry|auto-retry` e `runtime supervisor
+  start|stop|run` preparavam o estado (mkdir de `.gubern/`) antes de
+  validar opções/confirmações/`--profile`/`--interval-ms` — a
+  preparação desceu para dentro de cada ramo escritor, após as
+  validações; `runtime supervisor status` segue somente leitura sem
+  preparar. (d) `review run`: a checagem por contagem foi substituída
+  pela whitelist `--config|--reviewer|--report` e
+  `--reviewer`/`--report`/formato do Report ID passaram a ser
+  validados antes da preparação do estado.
+- Suíte nova `test/writer-option-conformance.test.ts` (4 testes):
+  projeto fresco sem `.gubern/` (29 vetores: nenhum cria estado),
+  `init` sem escrita sob vetor inválido (+ controle válido),
+  fixture íntegra com plano semeado e repositório Git (20 vetores com
+  snapshot byte-idêntico, entidade ainda `draft`, precedências
+  opção/confirmação antes de sessão inexistente e `--output` antes do
+  par negado do bridge) e controles válidos (envelope JSON do `plan`
+  com as mesmas 12 chaves, textos de `task ready`/`worktree create`/
+  `remove` inalterados sob exit 0). Nenhum teste novo sobe sandbox
+  real; dispatch segue somente pelos fakes/hosts das suítes existentes.
+- Validações: suíte nova isolada 4/4; `npm run check` verde com 1461
+  testes na fase paralela + 40 na serial (1501 no total, 0 falhas,
+  0 skips; baseline pré-frente 1497); `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes no worktree dedicado;
+  `package-lock.json` do `npm install` local removido sem commit.
+- Impacto de segurança/autorização e multi-workspace: correções
+  fail-closed de ordem de validação e conjuntos fechados de opções —
+  nenhum grant, credencial, rede, provider, `.gubern/` real ou host
+  externo foi lido ou gravado; nenhuma autorização nova foi concedida
+  ou consultada antes das recusas (bridge/route seguem com a ordem
+  anterior pinada como controle); nenhum acesso cross-workspace novo.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do handoff
+  (Frente 92 já exatamente definida), estado git/PRs e coord; inventário
+  handler a handler delegado ao `explore` free
+  (`deepseek-v4.1-flash-free`) em sessão nova; sondas executadas pelo
+  agente principal sobre a CLI compilada (fixtures temporárias) antes
+  de qualquer escrita; implementação sequencial no worktree dedicado
+  (correções somente em `src/cli.ts`, suíte nova, ponteiros
+  `docs/11`/`25` e este registro), auditoria do diff e gates pelo
+  agente principal. Nenhum segredo foi lido ou delegado.
+- Riscos residuais: vetor de entidade inexistente após a preparação do
+  estado segue criando `.gubern/` em escritores cujo corpo prepara o
+  estado antes de ler a entidade (ex.: `report <task>` inexistente) —
+  fora da definição de vetor inválido desta frente (opções/`--output`/
+  campo obrigatório), pinado como comportamento existente;
+  `validateNewDependencies` do `plan` create segue após a preparação;
+  auditoria best-effort de `recordLocalEvent` compartilhada por todo o
+  CLI (registrada desde a Frente 91); leitores `plan decompose --file`
+  e fontes de `workspace inspect|context` seguem sem caos dedicado
+  (sem fail-open demonstrado); probe de sandbox do `runner doctor`
+  segue flaky sob carga paralela (classe documentada); condições de
+  corrida e artefato coerentemente re-forjado seguem os resíduos das
+  Frentes 72–91; frentes gated seguem pendentes de aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 92 — Camada 2 item g
-(restante): matriz de conformidade de opções/`--output` e códigos de
-saída dos comandos escritores locais, GUB-017**:
-(1) inventário handler a handler dos escritores locais — `gate check`,
-`runner run`, `runtime run|recover|retry|auto-retry` e
-`runtime supervisor start|stop`, `plan` criação/`revise`/
-`decompose --apply`, escritores `bridge
-request|request-review|request-plan|request-comment`,
-`route reserve|release|consume`, `task ready|queue|cancel`,
-`review run`, `worktree create|remove` e `report` — registrando para
-cada um o conjunto fechado de opções aceitas, os valores de `--output`
-admitidos e a ordem de validação em relação a preparação de estado,
-leitura de entidade/perfil e qualquer spawn/escrita. Hipóteses a sondar
-antes de afirmar (registradas nas Frentes 90/91, não presumidas):
-`makePlan` não tem whitelist fechada de opções (opção global estranha
-pode ser ignorada enquanto plano+evento são gravados?);
-`runtime retry|auto-retry` validam `--profile`/confirmações antes ou
-depois de carregar a sessão; escritores de rota e do bridge sob
-`--output` inválido/opção estranha após a autorização.
-(2) matriz determinística sobre fixtures temporárias (íntegra e fresca
-sem `.gubern/`): vetor inválido (valor de `--output` não suportado,
-opção global não prevista, opção obrigatória ausente/malformada) prova
-exit não-zero, `stdout` vazio (ou a semântica honesta existente,
-pinada como controle quando houver saída antes do erro por desenho),
-diagnóstico exato em `stderr` e árvore byte-idêntica — em projeto
-fresco, nenhum `.gubern/` criado; caminho válido permanece
-byte-idêntico, com dispatch exercitado somente pelo fake/host injetado
-das suítes existentes, nunca por provider/sandbox real novo.
+A próxima workstream exata da Trilha A é a **Frente 93 — Camada 2 item h:
+ergonomia e observabilidade da CLI local, GUB-017**:
+(1) inventário dos comandos somente leitura restantes sem `--output json`
+e das inconsistências de formato entre comandos irmãos (históricos,
+diagnósticos e listas), registrando para cada um o formato atual, as
+chaves emitidas e os casos de borda já cobertos pelas suítes das
+Frentes 72–92; hipóteses a sondar antes de afirmar (não presumidas):
+comandos de diagnóstico/status compostos existentes (`doctor`,
+`alerts`, `recovery plan`, `ledger freshness|gaps|trace`) podem não
+compor uma visão única de estado local; escritores validados na
+Frente 92 seguem sem formato JSON (texto é o contrato atual — qualquer
+`--output json` novo é mudança de contrato a decidir explicitamente,
+não correção de drift).
+(2) implementar somente o que o inventário demonstrar como lacuna de
+observabilidade local retrocompatível: projeção `--output json`
+aditiva nos comandos somente leitura que ainda não a aceitam (mesmos
+valores do texto, `read_only: true`, sem segunda leitura de estado),
+e/ou comando composto de diagnóstico/status somente leitura que
+reúna contadores já existentes sem novas fontes de verdade — cada
+peça com matriz própria de vetor inválido (padrão das Frentes
+90/91/92: exit não-zero, `stdout` vazio, sem escrita nem criação de
+estado em projeto fresco) e controle válido byte-idêntico no formato
+texto existente.
 Decisões de entrada obrigatórias (registrar antes de escrever código):
-(1) inventário e sondas primeiro — mapa comando→opções→ordem de
-validação, sem presumir a cobertura das Frentes 73/90/91; (2) tudo
-sobre cópias temporárias, nunca estado real; (3) nenhuma saída válida
-muda (texto byte-idêntico, JSON com as mesmas chaves) — correção
-somente de drift/fail-open demonstrado, no ponto mínimo (padrão das
-Frentes 90/91: validar opções antes de preparar estado, ler entidade
-ou despachar); (4) divergência apenas de ergonomia sem efeito
-fail-closed possível é resíduo pinado, não correção por padrão.
+(1) inventário e sondas primeiro — mapa comando→formato atual→chaves→
+lacuna demonstrada, sem presumir a cobertura das Frentes 72–92;
+(2) tudo sobre cópias temporárias, nunca estado real; (3) formato
+texto existente byte-idêntico e JSON aditivo somente onde a lacuna
+estiver demonstrada — divergência apenas de ergonomia sem efeito
+fail-closed ou de observabilidade demonstrável é resíduo pinado, não
+correção por padrão; (4) nenhum comando composto novo lê fontes que
+os comandos existentes não leiam, nem escreve estado/evento.
 Escopo dentro: inventário registrado neste handoff, suíte(s) nova(s)
 offline(s) e determinística(s) (registrar na lista serial de
 `scripts/run-tests.mjs` somente se subir sandbox real novo e o arquivo
-estiver livre dos claims da Trilha B), correções mínimas somente se
-demonstradas em `src/cli.ts` (e no módulo dono apenas se o handler
-delegar a validação), ponteiros em `docs/11` (GUB-017 e os donos
-afetados), `docs/25` e este handoff com o registro da frente e a
-seguinte exatamente definida.
-Escopo fora: novos comandos/formatos; dispatch real, provider, rede ou
-credencial; matriz de ergonomia/observabilidade da Camada 2 item h;
+estiver livre dos claims da Trilha B), projeções JSON aditivas nos
+handlers somente leitura afetados e o módulo dono apenas quando o
+handler delegar a projeção, ponteiros em `docs/11` (GUB-017 e os
+donos afetados), `docs/25` e este handoff com o registro da frente e
+a seguinte exatamente definida.
+Escopo fora: novos comandos escritores; dispatch real, provider, rede
+ou credencial; mudanças de formato texto ou de chaves JSON existentes;
 caos dedicado dos leitores `plan decompose --file` e fontes de
 `workspace inspect|context` salvo fail-open demonstrado; os
 `claimed_paths` vigentes da Trilha B (em particular
 `scripts/validate-blueprint.sh`, somente executar) e as frentes gated.
-Critérios de aceite: cada escritor da matriz provando vetor inválido
-fail-closed sem escrita nem criação de estado (ou controle honesto
-pinado com a justificativa); caminhos válidos inalterados, inclusive
-em JSON; correções mínimas somente sobre desvio demonstrado, fixadas
-em teste; `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check` verdes no worktree dedicado, sem
-`package-lock.json` versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-writer-option-conformance`;
+Critérios de aceite: cada novo formato/comando provado por matriz de
+vetor inválido fail-closed sem escrita nem criação de estado e por
+controle válido com os mesmos valores do formato existente; texto
+padrão byte-idêntico nos comandos tocados; `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff
+atualizado.
+Branch/worktree sugeridos: `feat/gub-017-cli-ergonomics-observability`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 92 (a detalhar na definição dela): Camada 2
-item h — ergonomia e observabilidade da CLI local (comandos compostos
-de diagnóstico/status, formatos `--output json` consistentes nos
-comandos restantes e cobertura de casos de borda agrupada por comando),
-cada frente substancial e definida uma a uma neste handoff; esgotadas
-as camadas 1 e 2 locais elegíveis, as frentes gated (GUB-012, GUB-008,
-GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma com
-definição e aprovação próprias.
+Sequência após a Frente 93 (a detalhar na definição dela): restam na
+fila local do sprint os itens substanciais ainda não entregues das
+Camadas 1/2 locais elegíveis nomeados no sprint (núcleo funcional
+pendente verificado em `docs/11`/`25` e neste handoff, um a um);
+esgotadas as camadas 1 e 2 locais elegíveis, as frentes gated
+(GUB-012, GUB-008, GUB-016, promoção do v2, integração CLI/vault do
+GUB-013), cada uma com definição e aprovação próprias.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
@@ -8012,7 +8088,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 92 (matriz de conformidade de opções/`--output` dos comandos escritores locais, Camada 2g restante) → Camada 2h → demais
+  para a Trilha A, Frente 93 (Camada 2h — ergonomia e observabilidade da CLI local) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
