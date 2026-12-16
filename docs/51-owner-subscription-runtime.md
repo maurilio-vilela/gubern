@@ -189,6 +189,14 @@ detecção do sinal de quota esgotada de cada CLI, que exige verificação em ex
 - Falha fechada se o processo não roda como o `unix_user` do plano, se o plano não declara o
   firewall por UID, se o argv do plano difere do perfil do runner, se o plano foi gerado para outro
   worktree ou se o `HOME` não é `/home/<unix_user>`.
+- Como o `HOME` dedicado é montado inteiro, o `OwnerRuntimeExecutionHost` o audita antes de
+  reservar quota (`src/credential-paths.ts`): a presença de `.ssh`, `.gnupg`, `.aws`,
+  `.config/gcloud`, `.azure`, `.kube`, `.docker/config.json`, `.netrc`, `.pypirc`, `.npmrc`,
+  `.git-credentials`, `.config/gh`, `.env`, perfis de navegador, keyrings ou `.password-store` (inclusive
+  como link simbólico) recusa a execução; só o login do próprio runtime (`~/.claude/`) é esperado.
+  Erro ao auditar também recusa. Os argumentos do `bwrap` são conferidos para nunca montarem um
+  caminho de credencial, seu ancestral ou outro `HOME`. Lista adaptada do abacusai-bot (MIT, aviso em
+  `THIRD_PARTY_NOTICES.md`).
 - Verificado com `bwrap` real neste host: comando de teste dentro do sandbox enxergou o `HOME`
   dedicado, a variável do manifesto e o DNS. Nenhum CLI de fornecedor foi executado.
 - Limite honesto: `firewall_verified` é uma declaração de quem monta o plano; o GUBERN não

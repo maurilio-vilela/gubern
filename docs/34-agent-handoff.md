@@ -9251,3 +9251,18 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próximas frentes (ordem acordada com o operador):** regressão de caminhos de credencial no
   sandbox (#9 do dossiê); GUB-012/013 aprovação interativa vinculada; quota durável e classificador
   de falhas (GUB-008/014); GUB-018/022. Recomendação à Trilha A: `check-lost-work` (reuso MIT).
+
+## Trilha B — regressão de caminhos de credencial no runtime do dono (2026-12-16)
+
+- **Entrega:** branch `feat/human-credential-paths`. `src/credential-paths.ts` (lista de caminhos de
+  credencial adaptada do abacusai-bot, MIT, aviso em `THIRD_PARTY_NOTICES.md`), auditoria do `HOME`
+  dedicado no `OwnerRuntimeExecutionHost` antes de reservar quota e verificação de que os argumentos do
+  `bwrap` nunca montam caminho de credencial, ancestral dele ou outro `HOME`. `docs/51` atualizado.
+- **Segurança:** `.ssh`, `.gnupg`, `.aws`, tokens de CLI, `.env`, perfis de navegador e keyrings no
+  `HOME` dedicado (inclusive link simbólico) recusam a execução; erro ao auditar também recusa. Só o
+  login do próprio runtime (`~/.claude/`) é esperado. Sandbox padrão comprovadamente sem `HOME` montado.
+- **Validações:** `npm run check` verde (1602 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** nenhum estado real, host ou credencial tocado; `src/cli.ts` e `src/sandbox-runner.ts` intactos.
+  No `firmvs`, o `HOME` do usuário dedicado precisa estar limpo para a próxima execução de dono (antes de
+  ligar, conferir com o dono; nada foi verificado ou alterado no VPS).
+- **Próxima frente:** GUB-012/013 aprovação interativa vinculada (P2 do dossiê).
