@@ -5567,80 +5567,123 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o comando somente lê o estado local já existente
   sob o grant exato e nunca resolve nem escreve na raiz do produtor.
 
+### Registro da Frente 72 (caos/recuperação offline das listagens do Context Bridge — GUB-015/GUB-017, Camada 2 item f)
+
+- Branch: `feat/gub-015-bridge-chaos-recovery`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-chaos-recovery`, a partir de `origin/main`
+  (`2adbb3f`, Frente 71/PR #107). Nenhum `claimed_path` da Trilha B (`claim-human` em
+  `idle`, sem `[ABERTA]` pendente) foi tocado; `scripts/validate-blueprint.sh` intacto.
+- Entrega: suíte nova `test/context-bridge-chaos.test.ts` (32 testes) sobre os quatro
+  diretórios privados persistidos (pedidos, decisões, vínculos de plano e comentários) e os
+  seletores puros, sem comando, permissão ou capacidade novos. Cada vetor corrompido prova o
+  fechamento honesto das leituras existentes (`bridge requests`/`request-comments`/
+  `request-decision`/`request-plan-link`): exit não-zero, `stdout` vazio, estado local
+  (ledger, registros e policy) byte-idêntico ao anterior à leitura, nenhum registro de outro
+  par/pedido na saída; restaurados os bytes, o caminho íntegro volta a responder com exit 0.
+  Matriz: JSON truncado/vazio/não-objeto, fingerprint adulterado, campo obrigatório removido,
+  campo extra, título adulterado sem recalcular o vínculo, nomes de arquivo trocados entre
+  pedidos, symlink no lugar do registro, permissões amplas de arquivo/diretório, hardlink para
+  o mesmo inode, lacuna na cadeia de comentários, adulteração de registro de outro pedido/par
+  (a listagem inteira fecha antes da saída), comentário cruzado pedido↔fingerprint, decisão
+  divergente ou sob o par invertido, vínculo de pedido rejeitado e vínculo com fingerprint de
+  outra decisão; arquivo temporário residual (`.tmp`) e arquivo fora do esquema `<id>.json`
+  nunca são expostos como registro válido. Nos seletores puros: decisão/vínculo/comentário
+  singular duplicado e vínculo cruzado pedido↔decisão↔plano↔comentário falham fechados.
+- Único fail-open encontrado e corrigido: `selectAcceptedContextBridgeWorkRequest` escolhia a
+  primeira decisão do par exato (`find`), ignorando silenciosamente segunda decisão divergente
+  ou duplicada do mesmo pedido e decisão do mesmo pedido sob outro par. Correção mínima no
+  mesmo módulo espelhando o seletor da Frente 70: qualquer decisão com o `request_id` sob outro
+  par, com fingerprint divergente ou duplicada falha fechado como divergente antes da seleção;
+  ausência/rejeição seguem com a mensagem `sem decisão aceita` existente. Nenhum outro vetor
+  falhou aberto; `src/cli.ts` não foi alterado.
+- Validação: testes focados verdes (caos + `context-bridge-work-request` +
+  `context-bridge`, 77/77); `npm run check` verde com **471 testes (431 paralelos + 40 seriais
+  de sandbox real pelo `scripts/run-tests.mjs`, 471 pass, 0 fail, 0 skips)** na rodada final
+  sobre a árvore rebasada (a Frente 72 partiu de `2adbb3f` e o rebase final incorporou a
+  PR #108 da Trilha B sem conflitos; antes do rebase, 470/470 na mesma árvore-predecessora) —
+  uma rodada intermediária falhou 1 teste da fase serial de sandbox real
+  sob carga e a rerun imediata passou completa (flake pré-existente de `docs/43` §14.3; nenhum
+  caminho de sandbox foi tocado nesta frente); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint — leitura direta
+  do handoff (Frente 72 já exatamente definida), estado git/PRs e claims de `.Codex/coord/`
+  e somente os arquivos-alvo; executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot files somente neste
+  fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como capabilities/métricas/brief/
+  request/requests/review/decision-read/plan/comment/comments-read/plan-link-read locais —
+  expiração/TTL, edição/remoção de comentário, notificações e gateway autenticado/multiusuário
+  seguem fora. O leitor reconhece somente registros privados `<id>.json` e ignora outros nomes
+  no diretório (fronteira registrada em `docs/33`): renomear um registro para nome válido do
+  esquema falha na conferência nome↔id, mas um nome fora do esquema apenas deixa de ser lido,
+  sem diagnóstico — endurecer esse ponto exigiria redesenhar o leitor compartilhado de registros
+  locais, fora do escopo mínimo desta frente. Caos de journals/sandbox de runtime segue coberto
+  pelas suítes S/E/B existentes.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace
+  novo, nenhuma permissão nova (grants vazios por padrão), nenhuma credencial/rede/provider; a
+  única mudança de código endurece um seletor puro já existente sem ampliar autoridade.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 72 — Camada 2:
-caos/recuperação offline das listagens persistidas do Context Bridge
-(GUB-015/GUB-017, item f da fila do sprint)**: suíte determinística
-somente-local que injeta corrupção, truncamento e adulteração cruzada nos
-quatro diretórios privados persistidos (pedidos, decisões, vínculos de
-plano e comentários) e prova que cada leitura existente
-(`bridge requests`/`request-comments`/`request-decision`/
-`request-plan-link`) falha fechado sem saída, sem escrita e sem exposição
-de registros de outro par — corrigindo com mudança mínima qualquer
-vetor que demonstre fail-open. As fatias elegíveis da Camada 1 estão
-concluídas ou dependem de fonte determinística local inexistente
-(decomposição automática de texto livre da GUB-004), de execução com
-provider (fallback executado da GUB-014) ou dos gates humanos abaixo;
-por isso a fila avança para o endurecimento estrutural, sem micro-PR de
-flag trivial.
-Decisões de entrada obrigatórias da Frente 72 (registrar antes de escrever
-código): (1) nenhuma capacidade, comando ou permissão novos — somente
-testes de caos sobre listagens/seletores/comandos já existentes e
-correções mínimas fail-closed quando um vetor demonstrar leitura indevida,
-parcial ou silenciosa; (2) matriz mínima a cobrir: JSON truncado,
-fingerprint adulterado, campo obrigatório removido, campo extra, registro
-duplicado em seletor puro, par invertido/outro par, vínculo cruzado
-pedido↔decisão↔plano↔comentário divergente e adulteração de um registro
-de outro pedido/par (a listagem inteira deve fechar antes de qualquer
-saída); arquivo temporário residual de escrita interrompida não pode ser
-exposto como registro válido quando o leitor existente já o rejeita;
-(3) para cada vetor, o fechamento honesto é exit não-zero, `stdout` vazio,
-estado (ledger, registros e policy) byte-idêntico ao anterior e nenhum
-registro de outro par/pedido na saída; o caminho são continua legível e
-inalterado; (4) nenhum segredo, rede, provider, escrita fora dos
-diretórios temporários de teste nem toque em `.gubern/` real.
-Escopo dentro (proposta a detalhar na frente): suíte nova dedicada de
-caos/recuperação offline (ex.: `test/context-bridge-chaos.test.ts`) sobre
-os quatro diretórios e os seletores puros, com composição pelas listagens
-persistidas e pelos comandos somente leitura existentes; correções mínimas
-em `src/context-bridge-work-request.ts`/`src/cli.ts` somente se um vetor
-falhar aberto (sem redesenho de formato, permissões ou comandos);
-registro em `docs/33` (seção nova de caos/recuperação e limites) e
+A próxima workstream exata da Trilha A é a **Frente 73 — Camada 2:
+conformidade estrita entre `contracts/`, `docs/` e `src/` (GUB-017, item g da
+fila do sprint)**: auditoria determinística somente-local que cruza cada
+schema versionado com o parser/validador runtime correspondente, cada código
+de saída e diagnóstico documentado com o comportamento real da CLI/leitor, e
+cada alegação contratual de `docs/` com o código que a implementa — provando
+a ausência de drift em testes ou corrigindo com mudança mínima qualquer
+divergência demonstrada (schema permissivo demais, enum documentado sem
+validação, caminho fail-open, saída divergente da documentada). As fatias
+elegíveis da Camada 1 e o item f (Frente 72) estão entregues; a fila segue no
+endurecimento estrutural, sem micro-PR de flag trivial.
+Decisões de entrada obrigatórias da Frente 73 (registrar antes de escrever
+código): (1) inventário primeiro — levantar a lista completa de pares
+schema↔parser e de códigos/diagnósticos documentados a partir de `contracts/`,
+`src/` e `docs/`, sem presumir cobertura; (2) nenhuma mudança de contrato,
+comando ou permissão novos sem demonstração de drift — correções mínimas
+somente quando um cruzamento mostrar divergência real entre o declarado e o
+executado, sem redesenho de formato; (3) para cada divergência, o fechamento
+honesto é teste vermelho→verde sobre o comportamento corrigido ou registro
+explícito do drift como limitação conhecida com o vetor que o demonstra;
+(4) nenhum segredo, rede, provider, escrita fora dos diretórios temporários
+de teste nem toque em `.gubern/` real ou em host externo.
+Escopo dentro (proposta a detalhar na frente): suíte(s) de conformidade nova(s)
+sobre o inventário levantado (ex.: cruzamento schema↔parser por conjunto de
+chaves/enums, códigos de saída CLI por comando documentado, diagnósticos
+fail-closed sem saída parcial), com composição somente pelas APIs e comandos
+existentes; correções mínimas em `src/` somente onde o drift for demonstrado;
+registro no documento de contrato afetado (seção ou nota de conformidade) e
 ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md` somente se algum
-comando/documento observável mudar, ajuda da CLI somente nesses casos e
-este handoff; `scripts/validate-blueprint.sh` somente se arquivo
-obrigatório novo for introduzido, sob merge lock e respeitando os
-`claimed_paths` vigentes.
-Escopo fora: caos de journals/sandbox de runtime (já cobertos pelas
-suítes S/E/B), novas permissões/comandos/leituras, expiração/TTL,
-notificações, gateway autenticado, reparo/retroescrita de registros
-corrompidos e as frentes gated abaixo.
-Critérios de aceite: matriz de caos verde e determinística (cada vetor
-corrompido falha fechado com exit não-zero e `stdout` vazio, sem escrever
-nem criar estado, sem expor outro par/pedido; o caminho íntegro continua
-legível; nenhum fail-open conhecido permanece sem correção registrada),
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
-versionado, e este handoff atualizado com o registro da frente e a
-seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-015-bridge-chaos-recovery`;
+comando/documento observável mudar, ajuda da CLI somente nesses casos e este
+handoff; `scripts/validate-blueprint.sh` somente se arquivo obrigatório novo
+for introduzido, sob merge lock e respeitando os `claimed_paths` vigentes.
+Escopo fora: novas capacidades/comandos/permissões, mudanças de contrato sem
+drift demonstrado, provider/rede/egress, gateway autenticado, as frentes
+gated abaixo e qualquer harmonização cosmética sem vetor demonstrável.
+Critérios de aceite: inventário e cruzamentos verdes e determinísticos
+(cada par schema↔parser e código/diagnóstico documentado conferido; nenhuma
+divergência conhecida sem correção mínima ou registro explícito do limite),
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+verdes no worktree dedicado, sem `package-lock.json` versionado, e este
+handoff atualizado com o registro da frente e a seguinte exatamente definida.
+Branch/worktree sugeridos: `feat/gub-017-contract-conformance`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 72 (a detalhar na definição dela): Camada 2 item
-g — conformidade estrita entre `contracts/`, `docs/` e `src/` (validação
-de schemas, códigos de saída CLI, diagnósticos fail-closed e detecção de
-drift contratual) → Camada 2 item h — ergonomia e observabilidade da CLI
-local (comandos compostos de diagnóstico/status somente leitura,
-`--output json` consistente) → frentes gated (GUB-012, GUB-008, GUB-016,
-promoção do v2, integração CLI/vault do GUB-013), cada uma com definição
-e aprovação próprias. Os arquivos quentes compartilhados
-(`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+Sequência após a Frente 73 (a detalhar na definição dela): Camada 2 item
+h — ergonomia e observabilidade da CLI local (comandos compostos de
+diagnóstico/status somente leitura, `--output json` consistente) → frentes
+gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração CLI/vault do
+GUB-013), cada uma com definição e aprovação próprias. Os arquivos quentes
+compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
 do v2 permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente
@@ -5686,8 +5729,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 72 (Camada 2: caos/recuperação offline das
-  listagens persistidas do Context Bridge) → demais
+  para a Trilha A, Frente 73 (Camada 2: conformidade estrita entre
+  `contracts/`, `docs/` e `src/`) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

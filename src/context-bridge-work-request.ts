@@ -715,7 +715,11 @@ export async function createContextBridgeWorkRequestPlan(
 // must exist in the exact pair and its persisted decision of that same pair
 // must be `accepted` bound to the fingerprint recomputed from the persisted
 // request. Unknown/other-pair requests, rejects, missing decisions and
-// divergent bindings fail closed; the inputs are never mutated.
+// divergent bindings fail closed; the inputs are never mutated. A review
+// carrying this request id under another pair, with a divergent binding, or
+// more than one review for the id also fails closed instead of being silently
+// hidden behind the first same-pair match (GUB-015/GUB-017, Frente 72 chaos
+// suite; the persisted listing already guarantees one file per request id).
 export function selectAcceptedContextBridgeWorkRequest(
   requests: readonly ContextBridgeWorkRequestRecord[],
   reviews: readonly ContextBridgeWorkRequestReviewRecord[],
@@ -730,14 +734,21 @@ export function selectAcceptedContextBridgeWorkRequest(
   if (!request) {
     throw new Error('Work request não encontrado para o par informado: ' + requestId + '.');
   }
-  const review = reviews.find((record) => record.request_id === requestId
-    && record.consumer_workspace_id === consumerWorkspaceId
-    && record.producer_workspace_id === producerWorkspaceId);
+  const expectedFingerprint = contextBridgeWorkRequestFingerprint(request);
+  const candidates = reviews.filter((record) => record.request_id === requestId);
+  for (const record of candidates) {
+    if (record.consumer_workspace_id !== consumerWorkspaceId
+      || record.producer_workspace_id !== producerWorkspaceId
+      || record.request_fingerprint_sha256 !== expectedFingerprint) {
+      throw new Error('Decisão de work request divergente do pedido persistido: ' + requestId + '.');
+    }
+  }
+  if (candidates.length > 1) {
+    throw new Error('Decisão de work request divergente do pedido persistido: ' + requestId + '.');
+  }
+  const review = candidates[0] ?? null;
   if (!review || review.decision !== 'accepted') {
     throw new Error('Work request sem decisão aceita para o par informado: ' + requestId + '.');
-  }
-  if (review.request_fingerprint_sha256 !== contextBridgeWorkRequestFingerprint(request)) {
-    throw new Error('Decisão de work request divergente do pedido persistido: ' + requestId + '.');
   }
   return { request, review };
 }
