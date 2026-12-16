@@ -5270,6 +5270,99 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o comando escreve somente no estado local já
   existente sob o grant exato e nunca na raiz do produtor.
 
+### Registro da Frente 69 (leitura local dos comentários do pedido pelo par exato — GUB-015)
+
+- Branch: `feat/gub-015-bridge-request-comments`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-request-comments`, a partir de
+  `origin/main` `45d42db` (merge da PR #104, Frente 68).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição deixada pela Frente 68): (1) permissão nova e exata
+  `project.work_request.comment.read` como candidata fixada, separada de
+  create/read/review/plan/comment — ler comentários não implica comentar nem
+  ser autorizado por nenhuma delas; enum de
+  `contracts/context-bridge-access.schema.json` estendido, grants vazios por
+  padrão e autorização exigida **antes** de ler qualquer registro, com a mesma
+  mensagem genérica para grant ausente/`revoked`, par invertido, outro par ou
+  workspace fora do registry/desabilitado; (2) pré-condição verificável:
+  pedido das listagens persistidas (todos os registros validados antes da
+  seleção) endereçado exatamente ao par informado — pedido de outro par,
+  invertido, desconhecido ou adulterado falha fechado antes de qualquer
+  saída, e nenhum comentário de outro pedido/par é exposto (seleção pura por
+  `request_id`+par sobre os registros já validados, no padrão de
+  `bridge requests`); a cadeia de comentários do pedido é revalidada como um
+  todo (sequências contíguas desde 1, par e fingerprint únicos, adulteração
+  de qualquer comentário — do pedido ou de outro pedido já validado na
+  listagem — falha fechado antes da saída); (3) somente leitura real: nunca
+  cria `.gubern` em projeto vazio, nunca escreve registro/evento/transição,
+  nunca resolve a raiz do produtor e não comenta, decide, planeja nem
+  despacha; pedido existente sem comentários relata zero com exit 0;
+  (4) nenhuma inferência — sem transição do pedido/decisão/comentários, sem
+  plano (isso é `request-plan`, Frente 66), sem gateway autenticado.
+  Forma fixada: `gubern bridge request-comments <producer> --workspace
+  <consumer> --request <id> [--config] [--output json]` (opções fechadas
+  validadas antes de ler; `--request` já registrado no conjunto global de
+  opções da CLI).
+- Entrega: permissão e autorizador exato em `src/context-bridge-access.ts` +
+  enum em `contracts/context-bridge-access.schema.json`; seletor puro
+  `selectContextBridgeWorkRequestCommentsForPair` em
+  `src/context-bridge-work-request.ts` (pedido do par exato nas listagens já
+  validadas como pré-condição; qualquer comentário com o mesmo `request_id`
+  sob outro par ou com `request_fingerprint_sha256` divergente do recalculado
+  do pedido persistido falha fechado em vez de ser ocultado; cadeia
+  revalidada inteira via `validateCommentChain` e retornada em cópia ordenada
+  por sequência, sem mutar as entradas); comando `bridge request-comments`
+  em `src/cli.ts` (autorização antes de ler; as duas listagens — pedidos e
+  comentários — validam todos os registros antes da seleção; somente leitura
+  via `assertStateInsideProjectReadOnly`, sem resolver a raiz do produtor;
+  JSON com par/`request_id`/`comment_count`/comentários ou texto revisável;
+  ajuda e erro de uso atualizados). Testes novos: exatidão da permissão em
+  `test/context-bridge.test.ts` (create/read/review/plan/comment nunca
+  implicam ler comentários e vice-versa), puros/de store em
+  `test/context-bridge-work-request.test.ts` (somente a cadeia do pedido do
+  par exato em ordem sem mutar a entrada, outro pedido/par invisível, pedido
+  sem comentários vazio honesto, vínculo divergente e lacuna/duplicidade
+  fail-closed, composição pelas listagens persistidas com adulteração de
+  outro pedido fechando a listagem) e CLI em `test/cli.test.ts` (sem
+  grant/sem estado, create/read/review/plan/comment/revogado/invertido/
+  fantasma negados, inválidos sem saída, pedido desconhecido fail-closed,
+  leitura em texto e JSON sem escrever nada — ledger, pedido e policy
+  byte-idênticos, raiz do produtor vazia —, pedido sem comentários zero com
+  exit 0, adulteração de outro pedido fechando a leitura). Registro em
+  `docs/33` (seção nova e limites), ponteiro em `docs/36` e ponteiros em
+  `docs/11` (GUB-015), `docs/25`, `README.md` e ajuda da CLI. Nenhum arquivo
+  novo obrigatório foi criado (`scripts/validate-blueprint.sh` intacto).
+- Validação: testes focados verdes (permissão, seletor puro/store e CLI
+  `request-comments`); `npm run check` verde com **428 testes (388 paralelos
+  + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 428 pass, 0
+  fail, 0 skips)**; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+  versionado (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 69 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, sem
+  `[ABERTA]` pendente e sem `claimed_paths`) e somente os arquivos-alvo;
+  nenhum subagente pago ou fallback `opencode-go/*` e nenhum segredo lido
+  ou delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como
+  capabilities/métricas/brief/request/requests/review/plan/comment/
+  comments-read locais — leitura da decisão/plano pelo consumidor,
+  expiração/TTL, edição/remoção de comentário, notificações e gateway
+  autenticado/multiusuário seguem fora. O texto dos comentários é dado do
+  operador somente exibido ao par exato autorizado nesta leitura local:
+  quem tem acesso ao filesystem lê os arquivos diretamente, como nas demais
+  fatias locais; esta leitura nunca grava evento. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhuma permissão além da exata
+  `project.work_request.comment.read` (vazia por padrão), nenhuma
+  credencial/rede/provider; o comando somente lê o estado local já
+  existente sob o grant exato e nunca resolve nem escreve na raiz do
+  produtor.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -5277,78 +5370,84 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 69 — leitura local dos
-comentários do pedido pelo par exato (GUB-015, Camada 1e)**: listagem
-somente leitura dos registros de comentário (Frente 68) de um work request
-do par exato, com a cadeia por sequência revalidada, sem escrever nada, sem
-criar estado, sem evento novo e sem resolver a raiz do produtor.
-Forma proposta a fixar na frente: `gubern bridge request-comments
+A próxima workstream exata da Trilha A é a **Frente 70 — leitura local da
+decisão do pedido pelo par exato (GUB-015, Camada 1e)**: leitura somente
+leitura da decisão já persistida (`bridge request-review`, Frente 65) sobre
+um work request do par exato, com pedido e decisão revalidados das
+listagens, sem escrever nada, sem criar estado, sem evento novo e sem
+resolver a raiz do produtor — hoje o consumidor só alcança a própria
+decisão pelo filesystem, sem verbo de leitura.
+Forma proposta a fixar na frente: `gubern bridge request-decision
 <producer> --workspace <consumer> --request <id> [--config] [--output json]`
 (nome/flags exatos a confirmar contra a CLI vigente e o precedente
-`bridge requests`/`request-comment`).
+`bridge requests`/`request-comments`; o nome deve ser distinguível do verbo
+de escrita `request-review`).
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob
 merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 69 (registrar antes de escrever
-código): (1) permissão nova e exata para a leitura dos comentários
-(`project.work_request.comment.read` como candidata a fixar), separada de
-create/read/review/plan/comment — ler comentários não implica comentar nem
-ser autorizado por nenhuma delas; enum de
+Decisões de entrada obrigatórias da Frente 70 (registrar antes de escrever
+código): (1) permissão nova e exata para a leitura da decisão
+(`project.work_request.review.read` como candidata a fixar), separada de
+create/read/review/plan/comment/comment.read — ler a decisão não implica
+decidir, comentar nem ser autorizado por nenhuma delas; enum de
 `contracts/context-bridge-access.schema.json` estendido, grants vazios por
 padrão e autorização exigida **antes** de ler qualquer registro, com a mesma
-mensagem genérica para grant ausente/`revoked`,
-par invertido, outro par ou workspace fora do registry/desabilitado;
+mensagem genérica para grant ausente/`revoked`, par invertido, outro par ou
+workspace fora do registry/desabilitado;
 (2) pré-condição verificável: pedido das listagens persistidas (todos os
 registros validados antes da seleção) endereçado exatamente ao par
-produtor/consumidor informado — pedido de outro par, invertido,
-desconhecido ou adulterado falha fechado antes de qualquer saída, e nenhum
-comentário de outro pedido/par é exposto (seleção pura por
-`request_id`+par sobre os registros já validados, no padrão de
-`bridge requests`); a cadeia de comentários do pedido é revalidada como um
-todo (sequências contíguas desde 1, par e fingerprint únicos, adulteração
-de qualquer comentário — do pedido ou de outro pedido já validado na
-listagem — falha fechado antes da saída);
+produtor/consumidor informado e decisão desse mesmo par vinculada por
+`request_id`+fingerprint recalculado do pedido persistido — pedido/decisão
+de outro par, invertido, desconhecido, divergente ou adulterado falha
+fechado antes de qualquer saída, com seleção pura sobre os registros já
+validados no padrão de `bridge requests`/`request-comments`
+(`selectAcceptedContextBridgeWorkRequest` é o precedente de vínculo, sem
+exigir `accepted` nesta leitura: `rejected` também é uma decisão legível);
 (3) somente leitura real: nunca cria `.gubern` em projeto vazio, nunca
 escreve registro/evento/transição, nunca resolve a raiz do produtor e não
-comenta, decide, planeja nem despacha; listagem vazia do par/pedido relata
-zero com exit 0 no padrão das leituras somente leitura já existentes;
-(4) nenhuma inferência — sem transição do pedido/decisão/comentários, sem
-plano (isso é `request-plan`, Frente 66), sem gateway autenticado.
+decide, comenta, planeja nem despacha; pedido existente do par exato ainda
+sem decisão relata honestamente a ausência com exit 0 no padrão das
+leituras somente leitura já existentes (sem inferir estado a partir do
+pedido `pending_local_review`, que nunca é reescrito);
+(4) nenhuma inferência — sem transição do pedido/decisão, sem plano (isso é
+`request-plan`, Frente 66), sem gateway autenticado.
 Escopo dentro (proposta a detalhar na frente): permissão, enum e autorizador
 exato em `src/context-bridge-access.ts` + contrato de acesso; seletor puro
-por pedido+par e revalidação da cadeia em
-`src/context-bridge-work-request.ts` (reuso da listagem validada da Frente
-68); comando `bridge request-comments` em `src/cli.ts` (opções fechadas
-validadas antes de ler, autorização antes de ler, somente leitura via
-`assertStateInsideProjectReadOnly`, JSON com pedido/par/contagem/comentários
-ou texto revisável, roteamento exato e ajuda); testes de exatidão da
-permissão, puros/de listagem (somente o pedido do par exato, outro
-pedido/par invisível, adulteração e lacuna fail-closed, vazio honesto) e de
-CLI (pares/grants negados sem criar estado, leitura sem escrever nada —
-diretório, ledger e policy byte-idênticos —, pedido desconhecido/outro par
+por pedido+par com vínculo recalculado em
+`src/context-bridge-work-request.ts` (reuso das listagens validadas de
+pedidos e decisões das Frentes 62/65); comando somente leitura em
+`src/cli.ts` (opções fechadas validadas antes de ler, autorização antes de
+ler, somente leitura via `assertStateInsideProjectReadOnly`, JSON com
+pedido/par/decisão ou ausência honesta, texto revisável, roteamento exato e
+ajuda); testes de exatidão da permissão, puros/de listagem (somente o par
+exato, `accepted` e `rejected` legíveis, outro par/pedido invisível,
+vínculo divergente e adulteração fail-closed, ausência honesta) e de CLI
+(grants negados sem criar estado, leitura sem escrever nada — diretório,
+ledger e policy byte-idênticos —, pedido desconhecido/outro par
 fail-closed); seção em `docs/33`, ponteiro em `docs/36` e ponteiros em
 `docs/11` (GUB-015), `docs/25`, `README.md`, ajuda da CLI e este handoff;
 `scripts/validate-blueprint.sh` somente se arquivo obrigatório novo for
 introduzido, sob merge lock e respeitando os `claimed_paths` vigentes.
-Escopo fora: comentar/editar/remover comentários, notificações, gateway
-autenticado/multiusuário, produtores externos, criação de plano
-e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (somente o par exato com
-a permissão exata lista os comentários do pedido informado; pedido
-divergente/desconhecido, cadeia adulterada ou com lacuna falham fechados
-sem saída; leitura nunca escreve nem cria estado; nenhum
+Escopo fora: decidir/editar a decisão, comentar, criar plano, notificações,
+gateway autenticado/multiusuário, produtores externos e as frentes gated
+acima.
+Critérios de aceite: matriz determinística verde (somente o par exato com a
+permissão exata lê a decisão do pedido informado, accepted ou rejected;
+pedido divergente/desconhecido, vínculo divergente ou adulteração falham
+fechados sem saída; ausência de decisão sobre pedido existente é relatada
+sem inferência; leitura nunca escreve nem cria estado; nenhum
 candidate/provider/dispatch), `npm run check`,
 `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
 worktree dedicado, sem `package-lock.json` versionado, e este handoff
 atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-015-bridge-request-comments`;
+Branch/worktree sugeridos: `feat/gub-015-bridge-request-decision`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 69 (a detalhar na definição dela): demais fatias
+Sequência após a Frente 70 (a detalhar na definição dela): demais fatias
 locais da fila do sprint, somente com fonte local verificável (GUB-017
 alertas/tracing sobre produtores já persistidos; GUB-004 somente com
 fonte determinística local; Camada 2 de endurecimento: caos/recuperação
@@ -5397,8 +5496,8 @@ CLI/vault do GUB-013), cada uma com definição e aprovação próprias.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 69 (GUB-015 leitura somente leitura dos
-  comentários do pedido do par exato) → demais
+  para a Trilha A, Frente 70 (GUB-015 leitura somente leitura da decisão
+  do pedido do par exato) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

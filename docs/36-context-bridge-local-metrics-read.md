@@ -104,7 +104,13 @@ endereçado (`bridge request-comment`, Frente 68) usa o grant separado
 e persiste um registro append-only encadeado por sequência por pedido, sem mudar
 o estado do pedido ou da decisão e sem criar plano ou despachar. Contrato completo:
 [`docs/33`](33-context-bridge-local-capabilities-read.md) seção “Comentário local
-do produtor endereçado”.
+do produtor endereçado”. A leitura somente leitura dos comentários do pedido pelo par
+exato (`bridge request-comments`, Frente 69) usa o grant separado
+`project.work_request.comment.read` — o de create/read/review/plan/comment nunca a
+autoriza — e revalida a cadeia inteira sobre as listagens já validadas, sem escrever
+nada, sem evento e sem resolver a raiz do produtor. Contrato completo:
+[`docs/33`](33-context-bridge-local-capabilities-read.md) seção “Leitura dos comentários
+do pedido pelo par exato”.
 
 ## Limites de autoridade
 
@@ -120,5 +126,7 @@ do produtor endereçado”.
   leitura somente leitura pelo produtor endereçado (`bridge requests`, Frente 63) e sua
   decisão local pelo produtor endereçado (`bridge request-review`, Frente 65) e sua
   transformação em plano `draft` do líder (`bridge request-plan`, Frente 66) e o
-  comentário local do produtor endereçado (`bridge request-comment`, Frente 68)
+  comentário local do produtor endereçado (`bridge request-comment`, Frente 68) e sua
+  leitura somente leitura dos comentários pelo par exato (`bridge request-comments`,
+  Frente 69)
   estão implementados, e o gateway remoto segue pendente.
