@@ -64,6 +64,10 @@ explícita do cache de decisões do gateway. Teste: allow → cache hit → revo
 
 ## 5. Próximas fatias (não autorizadas)
 
+Os itens 1 e 2 e a prova criptográfica da identidade aprovadora foram entregues na Fatia 2
+([docs/54](54-durable-grants-and-vault.md), ADR-0040); o cofre cifrado real segue pendente.
+
+
 1. Persistência append-only do registro e da auditoria em `.gubern/`, com recuperação após
    reinício e invalidação entre processos.
 2. Interface de vault: resolução de `secret_ref` só no ponto de execução, sem devolver o valor

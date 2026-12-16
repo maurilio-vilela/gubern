@@ -373,3 +373,26 @@ test('contract enumerates exactly the engine reasons and revocation reasons', as
   assert.equal(schema.$defs.issuance.additionalProperties, false);
   assert.deepEqual([...schema.$defs.issuance.required].sort(), Object.keys(issuance()).sort());
 });
+
+test('checkIssue evaluates without storing; restore applies persisted state and notifies only on revocation', () => {
+  const store = new ConnectorGrantStore({ now: () => NOW });
+  const target = issuance();
+  const checked = store.checkIssue(target, connector(), approve(target));
+  assert.equal(checked.reason, 'issued');
+  assert.equal(store.get('grant-operational'), null);
+  assert.equal(store.auditLog.at(-1)?.operation, 'check');
+
+  const notified: string[] = [];
+  store.onInvalidate((id) => notified.push(id));
+  assert.equal(store.restoreIssued(checked.grant!), true);
+  assert.equal(store.restoreIssued(checked.grant!), false);
+  assert.equal(store.statusOf('grant-operational'), 'active');
+  assert.deepEqual(notified, []);
+
+  assert.throws(() => store.restoreRevoked('grant-operational', 'not-a-time', 'owner-user', 'rotation'));
+  assert.equal(store.restoreRevoked('grant-operational', NOW.toISOString(), 'owner-user', 'rotation'), 0);
+  assert.equal(store.restoreRevoked('grant-operational', NOW.toISOString(), 'owner-user', 'rotation'), null);
+  assert.equal(store.restoreRevoked('grant-missing', NOW.toISOString(), 'owner-user', 'rotation'), null);
+  assert.deepEqual(notified, ['grant-operational']);
+  assert.equal(store.statusOf('grant-operational'), 'revoked');
+});
