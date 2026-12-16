@@ -7650,79 +7650,213 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   produção que o exerça sobre estado; frentes gated seguem pendentes de
   aprovação própria.
 
+### Registro da Frente 90 (inventário de encerramento da Camada 2f + abertura da Camada 2g: conformidade de opções/códigos de saída dos comandos somente leitura)
+
+- Branch: `feat/gub-017-command-output-conformance`; worktree:
+  `.Codex/worktrees/feat-gub-017-command-output-conformance`, a partir da
+  `main` integrada então vigente (`2b6bdcd`, Frente 89). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
+  e este handoff somente no fechamento sob rebase + merge lock.
+- (1) Inventário de encerramento da Camada 2 item f — mapa completo
+  arquivo persistido → leitor → suíte de caos dedicada, confirmado por
+  leitura de `src/` (explore free) e sondas sobre a CLI compilada:
+  `gubern.yaml` (`loadProject`/`readYaml`, `src/cli.ts`) e
+  `config/workspaces.yaml` (`loadWorkspaces`) →
+  `test/workspace-config-chaos.test.ts` (Frente 87);
+  `.gubern/events/ledger.ndjson` (`readEventLedger`, `src/event-ledger.ts`)
+  → `test/event-ledger-chaos.test.ts` (83);
+  `.gubern/plans/<task>.json` (`src/task-scheduler.ts`) →
+  `test/task-plan-chaos.test.ts` (77);
+  locks de plano/runner/runtime (`.gubern/plans/.<task>.lock`,
+  `runner-locks/`, `runtime-locks/`; varredura de
+  `src/recovery-inspection.ts`) → `test/recovery-locks-chaos.test.ts` (84);
+  `.gubern/runner-profiles.yaml` (`loadRunnerProfiles`), `gates.yaml`,
+  `reviewers.yaml`, `skills.yaml` → `test/catalogs-chaos.test.ts` (86);
+  `.gubern/connectors.yaml`, `.gubern/bridge-access.yaml`,
+  `config/model-routing.yaml` → `test/remaining-catalogs-chaos.test.ts` (88);
+  `.gubern/runs/*.json` → `test/runner-runs-chaos.test.ts` (81);
+  `.gubern/gate-checks/*.json` + `reviews/*.json` →
+  `test/gate-review-chaos.test.ts` (79);
+  `.gubern/reports/*.json` → `test/execution-report-chaos.test.ts` (80);
+  `.gubern/runtime-sessions/*.json` → `test/runtime-session-chaos.test.ts`
+  (78); `.gubern/worktree-metadata/*.json` →
+  `test/worktree-metadata-chaos.test.ts` (82);
+  `.gubern/route-reservations/*` → `test/route-budget-chaos.test.ts` (76);
+  quatro diretórios de work requests do Context Bridge (`src/local-records.ts`)
+  → `test/context-bridge-chaos.test.ts` (72);
+  status+lock do supervisor → `test/supervisor-state-chaos.test.ts` (85);
+  artefatos publicados do produtor → `test/published-artifacts-chaos.test.ts`
+  (89). Nenhuma lacuna nesse escopo (artefatos persistidos de estado e
+  configuração do plano de controle). Exclusões reconfirmadas com evidência
+  de grep em `src/`: snapshots `discovery/` write-only (somente
+  mkdir/open/write/rename + evento em `inspectWorkspace`; nenhum leitor),
+  log do supervisor write-only (`SUPERVISOR_LOG_FILE` só em append; o
+  leitor de status lê apenas status+lock, pinado na Frente 85),
+  `config/autonomy-policy.yaml` e `config/skills-registry.yaml` sem loader
+  (zero matches em `src/`; só blueprint/docs) e `events/ledger.ndjson.lock`
+  write-only (criado `'wx'`, sem caminho de leitura).
+  Leitores fora da enumeração (não são artefato persistido do control
+  plane: lêem conteúdo de workspace ou arquivo de entrada do operador, sem
+  suíte de caos dedicada): árvore de skill instalada
+  (`computeSkillDigest`, `skill verify`), arquivo-proposta de
+  `plan decompose --file` e fontes varridas por `workspace inspect|context`.
+  Registrados como fronteira/resíduo abaixo, não como lacuna silenciosa.
+- (2) Abertura da Camada 2 item g — matriz determinística
+  (`test/command-output-conformance.test.ts`, 8 testes) sobre fixture rica
+  semeada e fixture fresca sem `.gubern/`, cobrindo comando a comando todos
+  os somente leitura com `--output` (28 comandos com `--output json`,
+  `workspace validate`, trio bridge + leitores de work request, comandos
+  que rejeitam `--output` em qualquer forma e os de mensagem genérica).
+  Hipótese do handoff CONFIRMADA por sonda e corrigida: `bridge
+  capabilities|metrics` nunca liam `--output` — `--output yaml` retornava
+  exit 0, emitia stdout e acrescentava o evento de auditoria da leitura.
+  Os demais desvios demonstrados nas sondas, corrigidos no ponto mínimo em
+  `src/cli.ts`: (b) `workspace inspect|context` sem whitelist de opções —
+  `--output` (e qualquer opção do vocabulário global) era ignorado enquanto
+  o comando gravava snapshot/evento; agora `inspect` aceita somente
+  `--config` e `context` somente `--config`/`--file`, antes de qualquer
+  escrita. (c) `connector list|validate` e `skill verify` chamavam
+  `ensureStateInsideProject` (`mkdir`) antes de validar operação/opções —
+  vetor inválido criava `.gubern/` e só então falhava; a validação foi
+  movida para antes da preparação de estado, preservando o caminho válido.
+  (a) `bridge capabilities|metrics` ganharam o mesmo padrão de `bridge
+  brief`: whitelist `--config`/`--workspace`/`--output` e `--output`
+  somente `json`, antes de carregar estado/autorizar/registrar. Cada vetor
+  inválido prova exit não-zero, `stdout` vazio, diagnóstico exato em
+  `stderr` e árvore byte-idêntica (hash/modo/`nlink`/tamanho); caminhos
+  íntegros provam exit 0 e, para `bridge capabilities|metrics`, saída
+  padrão byte-idêntica à de `--output json`. Nenhuma saída válida mudou.
+- Controles pinados como resíduos honestos (não corrigidos, por não haver
+  efeito fail-closed demonstrável): comandos que rejeitam `--output` em
+  qualquer forma inclusive `json` (`plan list|show`, `task show`,
+  `review show`, `report show`, `runtime status`, `connector
+  list|validate`, `skill verify`) — sempre JSON/texto próprio sem a flag,
+  recusam fechado; `ledger summary|freshness|list` aceitam `--output json`
+  como no-op válido (saída já era JSON) com valores inválidos recusados.
+  `runner doctor` íntegro depende do probe real bwrap/prlimit (classe de
+  flake S12/E12/B11, `docs/43` §14.3): a suíte exige o vetor inválido
+  sempre e aceita, no caminho íntegro, exit 0 com JSON ou o skip honesto
+  do probe com `stdout` vazio — primeira rodada completa falhou só nesse
+  probe sob carga paralela (diagnóstico `Sandbox indisponível…`), sem
+  relação com a correção; a rodada seguinte foi verde integral.
+- Validações: suíte nova isolada 8/8; `npm run check` verde com 1444 testes
+  na fase paralela + 40 na serial (1484 no total, 0 falhas, 0 skips;
+  baseline pré-frente 1476); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado; `package-lock.json` do
+  `npm install` local removido sem commit. Nenhum teste novo sobe
+  sandbox/git reais além do probe já existente do `runner doctor` (fase
+  paralela de `scripts/run-tests.mjs` por descoberta automática, sem
+  registro).
+- Impacto de segurança/autorização e multi-workspace: somente
+  endurecimento fail-closed de validação de opções — nenhum grant,
+  credencial, rede, provider, `.gubern/` real ou host externo foi lido ou
+  gravado; os leitores do Context Bridge seguem exigindo grants exatos por
+  workspace/permissão, agora sem registrar evento sob `--output` inválido;
+  `workspace inspect|context` não gravam snapshot/evento sob opção não
+  prevista. Nenhum acesso cross-workspace novo.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do handoff
+  (Frente 90 já exatamente definida), estado git/PRs e coord; inventário
+  arquivo→leitor→suíte e comando→opções→validação delegado ao `explore`
+  free (`deepseek-v4.1-flash-free`) em sessão nova; sondas executadas pelo
+  agente principal sobre a CLI compilada (fixtures temporárias) antes de
+  qualquer escrita; implementação sequencial no worktree dedicado
+  (correções em `src/cli.ts`, suíte nova, ponteiros `docs/11`/`25` e este
+  registro), auditoria do diff e gates pelo agente principal. Nenhum
+  segredo foi lido ou delegado.
+- Riscos residuais: divergência de ergonomia dos comandos que rejeitam
+  `--output` em qualquer forma (fail-closed, registrada acima); leitores
+  fora da enumeração 2f sem suíte de caos dedicada (árvore de skill,
+  arquivo-proposta de `plan decompose`, fontes de `workspace inspect|context`
+  — candidatos nomeados na Frente 91); matriz de `--output`/opções dos
+  comandos escritores não coberta nesta frente (validação existe por
+  handler, matriz própria posterior); probe de sandbox do `runner doctor`
+  segue flaky sob carga paralela (classe documentada); condições de
+  corrida e artefato coerentemente re-forjado seguem os resíduos das
+  Frentes 72–89; frentes gated seguem pendentes de aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 90 — Camada 2 item f
-encerramento (inventário final dos arquivos persistidos com leitor
-somente leitura) + Camada 2 item g abertura (conformidade de opções e
-códigos de saída dos comandos somente leitura), GUB-017**:
-(1) inventário de encerramento da Camada 2 item f — enumerar
-sistematicamente, a partir de `src/`, todo arquivo local persistido com
-leitor somente leitura (loaders/readers de estado e de configuração) e
-mapear cada um à sua suíte de caos dedicada (Frentes 72 e 76–89);
-qualquer lacuna encontrada é exercitada com suíte determinística offline
-no mesmo padrão (exit não-zero, `stdout` vazio e estado byte-idêntico
-sob corrupção/truncamento/adulteração, caminho íntegro lendo antes e
-depois), com correção mínima somente se um vetor demonstrar fail-open.
-Exclusões a reconfirmar com evidência no inventário, sem presumir:
-snapshots de `discovery/` e o log do supervisor (write-only, nenhum
-leitor os consome) e `config/autonomy-policy.yaml`/
-`config/skills-registry.yaml` (sem loader em `src/`, registrado na
-Frente 88 — reconfirmar que continuam sem leitor).
-(2) abertura da Camada 2 item g sobre os comandos somente leitura que
-aceitam `--output` e opções próprias: matriz determinística provando,
-comando a comando, que valor inválido de `--output` e opção não prevista
-para aquele comando falham fechados (exit não-zero, `stdout` vazio, sem
-escrita nem criação de estado) e que as saídas válidas (texto padrão e
-JSON) permanecem byte-idênticas. Hipótese a confirmar ou refutar por
-sonda sobre a CLI compilada antes de qualquer correção, sem presumir:
-`bridge capabilities|metrics` não validam o valor de `--output` (a saída
-é sempre JSON e um valor inválido como `text` pode ser ignorado
-silenciosamente, ao contrário de `bridge brief` e dos demais leitores
-que já recusam valor diferente de `json`); o inventário deve cobrir
-todos os comandos somente leitura com `--output`, não só o bridge.
+A próxima workstream exata da Trilha A é a **Frente 91 — Camada 2 item g
+(2/2): conformidade HELP/docs↔CLI e códigos de saída remanescentes dos
+comandos somente leitura + caos offline da árvore de skill instalada,
+GUB-017 (com GUB-011 no último item)**:
+(1) conformidade HELP↔handlers — executar deterministicamente cada linha
+de exemplo de uso do bloco de exemplos do HELP (`src/cli.ts`) contra
+fixture íntegra temporária e provar exit 0 com as opções anunciadas
+aceitas; qualquer drift demonstrado é corrigido no ponto mínimo (texto do
+HELP ou handler), com o vetor fixado em teste, sem mudar nenhuma saída
+válida. Cruzar também as afirmações de opções/saída dos exemplos com os
+conjuntos fechados já pinados nas Frentes 73/90, sem duplicá-las.
+(2) códigos de saída e diagnósticos remanescentes — matriz dos caminhos
+de erro dos comandos somente leitura ainda não cobertos pelas suítes de
+caos (Frentes 72, 76–89), pela Frente 73 (códigos básicos) nem pela
+Frente 90 (opções/`--output`): entidade bem-formada mas inexistente nos
+comandos `show`/`status`/`risk`/`evaluate`, pré-condições ausentes
+divulgadas pelo diagnóstico (sem duplicar os vetores já pinados), e
+probe indisponível onde aplicável — cada vetor provando exit não-zero,
+`stdout` vazio, diagnóstico em `stderr` e estado byte-idêntico (ou a
+semântica honesta existente, pinada como controle quando for degradação
+explícita sem valores forjados).
+(3) caos offline da árvore de skill instalada lida por `skill verify`
+(`computeSkillDigest`, `src/skill-integrity.ts`) — leitor fora da
+enumeração de artefatos persistidos da Frente 90, agora exercitado no
+mesmo padrão sobre cópias temporárias: symlink de diretório/arquivo,
+digest divergente do pin, árvore ausente/incompleta e arquivo trocado
+provando o comportamento fail-closed real (sondar antes de afirmar,
+inclusive quanto ao evento metadata-only `skill.integrity.checked`,
+cuja semântica existente — registrar antes do erro de divergência — deve
+ser pinada como controle ou corrigida somente se um vetor demonstrar
+fail-open).
 Decisões de entrada obrigatórias (registrar antes de escrever código):
-(1) inventário primeiro — mapa arquivo→leitor→suíte da Camada 2f e mapa
-comando→opções aceitas→validação de `--output` da Camada 2g, com probes
-executados; (2) caos e matriz somente sobre cópias em diretório
-temporário de teste, nunca sobre `.gubern/` real nem sobre os exemplos
-do repositório; (3) nenhuma saída válida muda (texto padrão byte-
-idêntico, JSON com as mesmas chaves) — correção somente de desvios
-demonstrados, no ponto mínimo do handler responsável, com o vetor fixado
-em teste; (4) divergência apenas de ergonomia sem efeito fail-closed
-possível é registrada como resíduo, não corrigida por padrão.
+(1) inventário primeiro — mapa exemplo-do-HELP→comando→opções aceitas e
+sondas dos caminhos de erro, sem presumir cobertura das frentes
+anteriores; (2) tudo somente sobre cópias em diretório temporário de
+teste, nunca sobre `.gubern/` real, exemplos do repositório ou árvore de
+skill real; (3) nenhuma saída válida muda (texto padrão byte-idêntico,
+JSON com as mesmas chaves) — correção somente de drift/fail-open
+demonstrado, no ponto mínimo; (4) divergência apenas de texto de
+diagnóstico/ergonomia sem efeito fail-closed possível é registrada como
+resíduo, não corrigida por padrão.
 Escopo dentro: inventário registrado neste handoff, suíte(s) nova(s)
 offline(s) e determinística(s) (se subir `git`/sandbox reais — não
-esperado — registrar na lista serial de `scripts/run-tests.mjs` quando
-esse arquivo estiver livre dos claims da Trilha B), correções mínimas
-de fail-open somente se demonstradas, ponteiros em `docs/11`
-(GUB-015/GUB-017), `docs/25` e este handoff com o registro da frente e a
-seguinte exatamente definida.
-Escopo fora: novo comando ou formato de saída, mudança de texto padrão
-ou de chaves JSON existentes, edição dos exemplos versionados de
-`config/` salvo drift demonstrado pela conformidade estrita, os
-`claimed_paths` vigentes da Trilha B (em particular
-`scripts/validate-blueprint.sh`, somente executar) e as frentes gated.
-Critérios de aceite: inventário completo com o mapa
-arquivo→leitor→suíte e comando→opções→validação; cada vetor inválido
-provando exit não-zero com `stdout` vazio e estado byte-idêntico (ou
-degradação explícita sem valores forjados, onde essa for a semântica
-confirmada); caminhos íntegros inalterados, inclusive em JSON;
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
-versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-command-output-conformance`;
+esperado além do probe já tratado — registrar na lista serial de
+`scripts/run-tests.mjs` quando esse arquivo estiver livre dos claims da
+Trilha B), correções mínimas somente se demonstradas, ponteiros em
+`docs/11` (GUB-011/GUB-017), `docs/25` e este handoff com o registro da
+frente e a seguinte exatamente definida.
+Escopo fora: matriz de `--output`/opções dos comandos escritores
+(`gate check`, `runner run`, `runtime run|retry|auto-retry`,
+`plan` criação/`revise`/`decompose --apply`, escritores `bridge
+request*`, `route reserve|release|consume`) — a validação existe por
+handler, mas a matriz comando a comando é frente posterior nomeada na
+definição da Frente 92 ao concluir a 91; caos dos demais leitores fora
+da enumeração 2f (`plan decompose --file`, fontes de `workspace
+inspect|context`) salvo se o inventário da 91 demonstrar fail-open
+local; novo comando/formato; edição dos exemplos versionados de
+`config/` salvo drift demonstrado; os `claimed_paths` vigentes da
+Trilha B (em particular `scripts/validate-blueprint.sh`, somente
+executar) e as frentes gated.
+Critérios de aceite: cada exemplo do HELP executado com exit 0 na
+fixture íntegra (ou drift corrigido e pinado); cada vetor de erro
+remanescente provando exit não-zero com `stdout` vazio e estado
+byte-idêntico (ou controle honesto pinado); caos da árvore de skill
+pinando o comportamento real de `skill verify` sob adulteração;
+caminhos íntegros inalterados, inclusive em JSON; `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff
+atualizado.
+Branch/worktree sugeridos: `feat/gub-017-help-exit-conformance`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 90 (a detalhar na definição dela): demais itens
-da Camada 2 item g (conformidade estrita remanescente entre
-`contracts/`, `docs/` e `src/` — schemas, códigos de saída, diagnósticos
-e drift contratual ainda não cobertos) e da Camada 2 item h (ergonomia e
+Sequência após a Frente 91 (a detalhar na definição dela): matriz de
+conformidade de opções/`--output` dos comandos escritores locais
+(Camada 2 item g restante) e Camada 2 item h (ergonomia e
 observabilidade da CLI local: comandos compostos de diagnóstico/status
 e cobertura de casos de borda agrupada por comando), cada frente
 substancial e definida uma a uma neste handoff; esgotadas as camadas 1
@@ -7776,7 +7910,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 90 (inventário de encerramento da Camada 2f + conformidade de opções/códigos de saída dos comandos somente leitura, Camada 2g) → demais
+  para a Trilha A, Frente 91 (conformidade HELP/docs↔CLI e códigos de saída remanescentes dos somente leitura + caos da árvore de skill, Camada 2g) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
