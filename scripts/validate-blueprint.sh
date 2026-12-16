@@ -48,6 +48,8 @@ required = [
     "docs/51-owner-subscription-runtime.md", "docs/adr/ADR-0039-owner-subscription-runtime.md",
     "src/owner-runtime-profile.ts", "test/owner-runtime-profile.test.ts", "contracts/owner-runtime-profile.schema.json",
     "config/owner-runtime-profiles.example.yaml",
+    "src/owner-runtime-home.ts", "test/owner-runtime-home.test.ts", "src/owner-runtime-quota.ts", "test/owner-runtime-quota.test.ts",
+    "config/owner-runtime-home/claude-code/settings.json", "docs/52-owner-runtime-vps-runbook.md",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]

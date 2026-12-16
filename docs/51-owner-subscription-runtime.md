@@ -1,7 +1,8 @@
 # 51 — Runtime por assinatura do dono no VPS (GUB-008, redesenho)
 
-- **Estado:** desenho aprovado pelo operador em 2026-12-16. Fatia 2 implementada (seção 10):
-  modo CONNECT do avaliador e manifesto validado de perfil de dono; sem VPS, login ou execução. Substitui a
+- **Estado:** desenho aprovado pelo operador em 2026-12-16. Fatias 2 e 3 implementadas (seções
+  10–11): modo CONNECT, manifesto de perfil, HOME mínimo, plano de execução e controle de quota;
+  sem VPS, login ou execução. Substitui a
   recomendação de `docs/50` §4 (chave de API da Console como primeiro provider). A classe B
   continua bloqueada até as condições da seção 8.
 - **ADR:** [ADR-0039](adr/ADR-0039-owner-subscription-runtime.md)
@@ -153,3 +154,25 @@ quota de cada runtime como recurso escasso e pausa ao esgotá-la.
 Próximas fatias: proxy/firewall por UID efetivo, `HOME` mínimo versionado e montagem pelo bwrap,
 pausa por quota no scheduler, integração com a CLI (quando `src/cli.ts` estiver livre) e o
 runbook do VPS.
+
+## 11. Fatia 3 implementada (código local)
+
+- `config/owner-runtime-home/claude-code/settings.json` + `validateClaudeOwnerSettings`
+  (`src/owner-runtime-home.ts`): conjunto fechado de chaves conferidas na documentação oficial —
+  `permissions.defaultMode: dontAsk`, `disableBypassPermissionsMode: disable`,
+  `denyInsteadOfPrompting: true`, `disableAllHooks: true`, `enableAllProjectMcpServers: false`,
+  `skipWebFetchPreflight: true`, `cleanupPeriodDays` 1–30 e `env` sem credencial, sem
+  `CLAUDE_CONFIG_DIR`/`ANTHROPIC_BASE_URL` e com `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+  Hooks, plugins, marketplaces, `apiKeyHelper`, status line, `Bash` irrestrito e MCP são recusados.
+- `ownerRuntimeExecutionPlan`: falha fechada sem firewall por UID verificado; monta só
+  `/home/<unix_user>` (leitura/escrita, para a renovação do login) e o worktree em `/workspace`,
+  sem sobreposição; acrescenta `--setting-sources user --strict-mcp-config
+  --disable-slash-commands` (Claude Code) ou `--sandbox` (Antigravity).
+- `OwnerQuotaGate` (`src/owner-runtime-quota.ts`): tetos por janela declarados pelo operador,
+  concorrência e turnos automáticos do perfil, zerados por intervenção humana; quota esgotada
+  pausa até o reset informado (nunca encurtado) ou até `resume` do operador; nenhum fallback.
+- Runbook do VPS: [docs/52](52-owner-runtime-vps-runbook.md) (não executado).
+
+Pendente: integração com `sandbox-runner` (rede por UID em vez de `--unshare-net`, usuário
+dedicado) e com o scheduler/CLI quando a Trilha A liberar `src/task-scheduler.ts`/`src/cli.ts`;
+detecção do sinal de quota esgotada de cada CLI, que exige verificação em execução real.
