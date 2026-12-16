@@ -122,7 +122,9 @@ Estado por trilha em 2026-12-16 (detalhes nos registros citados):
   coerência cruzada (PR #159, sem ligação de CLI). O Bloco B só inicia com a Trilha B ociosa:
   C3-6 (rotação deste handoff) foi entregue na Frente 103 e C3-7 (re-sonda de caos offline)
   na Frente 104. **A Camada 3 está esgotada**; a Trilha A para em checkpoint estável até o
-  operador definir nova fila ou aprovar uma frente gated específica.
+  operador definir nova fila ou aprovar uma frente gated específica. A **Camada 4** foi aprovada
+  pelo operador em 2026-12-17 (C4-1 entregue na Frente 105; C4-2 e C4-3 aprovadas e sequenciadas,
+  uma frente por sessão).
 - **Trilha B (sessão supervisionada, com aprovações do dono):** os registros desde 2026-12-15
   estão no final deste arquivo — GUB-013 Fatia 1; GUB-012 (grants duráveis, aprovação
   interativa e o cofre cifrado em arquivo da ADR-0046 com `gubern vault`); GUB-008 até o
@@ -153,18 +155,20 @@ Trilha B com aprovação do dono não autorizam a Trilha A nem ampliam o arranjo
 | Promoção do v2 | Promover o protocolo de sessão v2 a padrão | PENDENTE DE APROVAÇÃO HUMANA | Seção "Próxima workstream exata" e registros das frentes |
 | Migrações destrutivas, efeitos externos e mudanças de acesso | Deploy, migração destrutiva, ação financeira, mudança de acesso e escrita em host produtivo ou em `/usr` local | PENDENTE DE APROVAÇÃO HUMANA | `AGENTS.md` e seção "Entrega e retomada" |
 ### Próxima workstream exata
-**Estado corrente (Frente 104 — C3-7, 2026-12-16).** A Camada 3 definida pelo operador é a fila
-vigente da Trilha A. O Bloco A está concluído (C3-1 PR #138, C3-2 PR #140, C3-3 PR #141, C3-4
-PR #143, C3-5 PR #159). O Bloco B é condicional: só inicia com a Trilha B ociosa (claim dela em
-`status: idle`, sem reivindicação de `scripts/validate-blueprint.sh` nem da Fatia 8 do GUB-008).
-C3-6 — a rotação deste handoff — foi entregue na Frente 103 e C3-7 — a re-sonda de caos
-offline — na Frente 104, somente depois de a Trilha B liberar os paths proibitivos.
+**Estado corrente (Frente 105 — C4-1, 2026-12-17).** A Camada 3 está esgotada (Bloco A: C3-1
+PR #138, C3-2 PR #140, C3-3 PR #141, C3-4 PR #143, C3-5 PR #159; Bloco B: C3-6 Frente 103, C3-7
+Frente 104). A pendência de integração da Trilha A (`.Codex/coord/c3-5-cli-wiring.patch`, comando
+`gubern coherence`) foi aplicada e mergeada pela Trilha B (PR #165, 2026-12-17); não resta
+pendência entre as trilhas. O operador aprovou a **Camada 4** em 2026-12-17, uma frente por
+sessão: C4-1 (Frente 105, conformidade dos comandos de governança), C4-2 (caos offline do estado
+persistido de conversas/memória de agentes) e C4-3 (caos offline do cofre e do endpoint de
+webhook, sob o gate GUB-012, somente testes sobre o código local já mergeado).
 
-**Próxima frente exata — nenhuma na Camada 3 (esgotada):** todos os itens elegíveis dos Blocos A
-e B foram entregues. A sessão seguinte para em checkpoint estável, sem PR aberta, até o operador
-definir nova fila local ou aprovar uma frente gated específica. A pendência de integração da
-Trilha A (`.Codex/coord/c3-5-cli-wiring.patch`, comando `gubern coherence`) foi aplicada pela
-Trilha B em 2026-12-17; não resta pendência entre as trilhas.
+**Próxima frente exata — Frente 106/C4-2:** suíte nova `test/agent-state-chaos.test.ts` (somente
+testes, sem rede/provider) sobre o estado persistido de `CeoConversations` e `AgentMemory` —
+adulteração/ausência de arquivo 0600, replay e forja de ledger em diretórios temporários; se um
+vetor demonstrar fail-open exigindo correção em `src/`, parar e reportar antes de expandir o
+escopo. Antes de editar, reler `.Codex/coord/claim-human.md`; o `vault` segue fora até a C4-3.
 
 **Texto preservado desde a Frente 97 (gates e proposta do GUB-013; nenhuma aprovação
 registrada):**
@@ -2340,3 +2344,35 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
 - **Coordenação:** `src/cli.ts` e `src/cli-governance.ts` liberados para a Trilha A pelo dono.
 - **Próxima frente:** execução automática das filhas aprovadas (exige desenho).
+
+## Frente 105 — C4-1: conformidade de opções/saída/HELP dos comandos `agent|routine|memory|ceo|delegation` (GUB-017, Camada 4) — 2026-12-17
+
+- **Entrega:** suíte nova `test/governance-cli-conformance.test.ts` (5 testes) sobre os comandos de
+  governança e `coherence`, nas matrizes das Frentes 90–96: leitores em projeto fresco rejeitam
+  `--output`/opções estranhas sem criar estado; escritores rejeitam opção estranha, `--as` ausente/
+  duplicado, `--domain`/`--workspace`/`--port` inválidos e subcomando/shape inválido sem criar
+  `.gubern/`; vetores semeados (agente, rotina, nota, conversa) provam árvore idêntica sob
+  `--output yaml` — inclusive `routine tick`, que executava o tick antes de validar a saída — e o
+  HELP lista todos os subcomandos. Antes da correção, a suíte demonstrava 3 falhas: `.gubern/`
+  criada antes da validação nos escritores e em subcomando desconhecido, e `--output` tardio em
+  `memory show`/`ceo thread` mascaredo pelo erro de entidade.
+- **Correção mínima (escopo expandido em relação à proposta somente-testes porque `src/cli.ts` foi
+  liberado pela Trilha B no merge do #165):** `assertGovernanceInvocation` em `src/cli-governance.ts`
+  espelha as checagens sintáticas que os handlers já faziam primeiro e `governanceCommand` em
+  `src/cli.ts` a executa (após carregar o registro de workspaces, sem escrita) antes de
+  `ensureStateInsideProject`/`assertStateInsideProjectReadOnly`; `routine tick` valida `--output`
+  antes de disparar. Nenhuma mensagem muda; precedência nova apenas para combinação de opção
+  inválida com entidade/arquivo inválido (erro de opção vence, fail-closed na fronteira). `vault`
+  fica fora da validação prévia (gate GUB-012; C4-3).
+- **Resíduo honesto:** arquivo inexistente/fora do projeto e entidade inexistente em escritor de
+  governança seguem conferidos nos handlers, depois da preparação de estado (`.gubern/` pode ser
+  criada nesses vetores, sem evento, plano ou nota); o HELP não ganhou exemplos novos para
+  `agent register`/`memory`/`ceo` além das linhas de comando já existentes.
+- **Validações:** `npm run check` verde sobre a base pós-#168 (1741 testes na fase
+  paralela + 40 na fase serial, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde,
+  `git diff --check` limpo. Suítes vizinhas focadas verdes antes do gate completo. O comando
+  `delegation` do #167 entrou no validador prévio e nos vetores na mesma frente.
+- **Impacto de autorização/multi-workspace:** nenhum novo poder, grant ou efeito; somente ordenação
+  de validação local antes da preparação de estado. Partições e patrocínio seguem conferidos nas
+  bibliotecas como antes.
+- **Próxima frente exata:** Frente 106/C4-2 (ver "Próxima workstream exata").

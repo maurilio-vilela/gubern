@@ -14,7 +14,7 @@ import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.
 import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
-import { agentCommand, ceoCommand, delegationCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
+import { agentCommand, assertGovernanceInvocation, ceoCommand, delegationCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
 import { RoutineTicker } from './routine-ticker.js';
 import { responsibleAgent } from './agent-assignment.js';
 import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
@@ -2573,9 +2573,6 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // `cli-governance.ts`; aqui só o projeto, o estado e o registro de workspaces.
 async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vault' | 'ceo' | 'delegation', args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  const readOnly = ['list', 'show', 'init-key', 'thread'].includes(args.positionals[0] ?? '');
-  if (readOnly) await assertStateInsideProjectReadOnly(project);
-  else await ensureStateInsideProject(project);
   const workspaces = await loadWorkspaces(project);
   const ctx: GovernanceContext = {
     projectRoot: await realpath(project.projectRoot),
@@ -2587,6 +2584,12 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vaul
     ...(io.signal ? { signal: io.signal } : {}),
     ...(io.onListening ? { onListening: io.onListening } : {}),
   };
+  // C4-1 (GUB-017): invocação sintaticamente inválida falha antes de criar `.gubern/`;
+  // `vault` fica fora desta validação prévia (gate GUB-012, vira frente própria).
+  if (command !== 'vault') assertGovernanceInvocation(command, args, ctx.enabledWorkspaces);
+  const readOnly = ['list', 'show', 'init-key', 'thread'].includes(args.positionals[0] ?? '');
+  if (readOnly) await assertStateInsideProjectReadOnly(project);
+  else await ensureStateInsideProject(project);
   // `routine serve` roda em primeiro plano: SIGTERM/SIGINT encerram com o servidor fechado.
   const stop = new AbortController();
   const onSignal = (): void => { stop.abort(); };
