@@ -15,6 +15,7 @@ import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
+import { ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetReservation, reserveRouteBudget } from './route-budget-reservation.js';
 import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
@@ -111,6 +112,7 @@ const HELP = [
   '  route list              List logical model routes without candidate IDs',
   '  route validate          Validate routing policy metadata; does not dispatch',
   '  route resolve <profile> Resolve a logical profile against the local catalog (read-only; never dispatches or reserves)',
+  '  route reserve <profile> Persist a local metadata-only budget reservation for a task (declared ceiling; unverified quota/cost; never dispatches)',
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  bridge brief <producer>        Read published capabilities and metrics for a workspace (both exact grants required)',
@@ -2063,13 +2065,103 @@ async function routeResolveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
 }
 
+// `route reserve` (GUB-014, Frente 57) é o verbo explícito que persiste a
+// reserva local do teto *declarado* de uma tarefa para um perfil lógico já
+// resolvido deterministicamente: valida catálogo, envelope e resolução pura
+// antes de qualquer escrita, grava um único registro metadata-only privado
+// (sem candidate refs, sem provider/modelo concreto) e um evento no ledger.
+// Repetir a mesma reserva devolve o registro existente sem duplicar arquivo
+// nem evento; divergência para a mesma chave falha fechada. Reservar não
+// autoriza dispatch, release, expiração nem baixa por uso; ver docs/29.
+async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern route reserve <perfil-logico> --task <task-id> [--output json].');
+  }
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'task')) {
+    throw new GubernError('route reserve aceita somente --config, --task e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
+  const profile = args.positionals[1]!;
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) throw new GubernError('Perfil lógico inválido.');
+  const taskId = option(args, 'task');
+  if (taskId === undefined) {
+    throw new GubernError('route reserve exige --task <task-id>: sem tarefa não há teto declarado e nada se reserva.');
+  }
+  if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  const routes = await loadModelRoutingConfig(project.projectRoot);
+  const route = routes.find((candidate) => candidate.profile === profile);
+  if (!route) throw new GubernError('Perfil lógico não catalogado: ' + profile + '.');
+  await assertStateInsideProjectReadOnly(project);
+  const task = await getTaskPlan(project.stateDirectory, taskId);
+  const resolution = resolveLogicalRoute({ route, task });
+  if (resolution.status !== 'resolved_unverified') {
+    throw new GubernError('Reserva de orçamento recusada: resolução ' + resolution.status + ': ' + resolution.reasons.join(', ') + '.');
+  }
+  let record;
+  try {
+    record = buildRouteBudgetReservation({ resolution, reserved_at: new Date().toISOString() });
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : String(error));
+  }
+  await ensureStateInsideProject(project);
+  let result;
+  try {
+    result = await reserveRouteBudget(project.stateDirectory, record);
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : String(error));
+  }
+  if (result.created) {
+    await recordLocalEvent(project, {
+      event_type: ROUTE_RESERVATION_EVENT_TYPE,
+      workspace_id: result.record.workspace_id,
+      correlation_id: result.record.task_id,
+      idempotency_key: 'route-reservation:' + result.record.reservation_id,
+      payload: {
+        logical_profile: result.record.logical_profile,
+        capability: result.record.capability,
+        risk_level: result.record.risk_level,
+        budget_max: result.record.budget.max_estimated_cost,
+        budget_currency: result.record.budget.currency,
+        timeout_seconds: result.record.budget.max_runtime_seconds,
+        max_model_calls: result.record.budget.max_model_calls,
+        candidate_count: result.record.candidate_count,
+        cost_verification: 'unverified',
+        quota_state: 'unverified',
+        fingerprint_sha256: result.record.fingerprint_sha256,
+      },
+    }, io);
+  }
+  if (output === 'json') {
+    io.stdout(JSON.stringify({
+      ...result.record,
+      reservation_created: result.created,
+      reservation_replayed: !result.created,
+    }, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Reserva de orçamento local | perfil ' + result.record.logical_profile
+    + ' | capability ' + result.record.capability
+    + ' | estado ' + result.record.status
+    + (result.created ? ' | criada' : ' | já existente (replay idempotente)') + '\n');
+  io.stdout('Tarefa: ' + result.record.task_id + ' | workspace ' + result.record.workspace_id
+    + ' | risco ' + result.record.risk_level + ' | registro ' + result.record.reservation_id + '\n');
+  io.stdout('Teto declarado: ' + result.record.budget.max_estimated_cost + ' ' + result.record.budget.currency
+    + ' | tempo máx. ' + result.record.budget.max_runtime_seconds + 's'
+    + ' | chamadas máx. ' + (result.record.budget.max_model_calls ?? 'não declarado')
+    + ' | custo: unverified | quota: unverified\n');
+  io.stdout('Teto declarado não é quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há release, expiração nem baixa nesta fatia.\n');
+}
+
 async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (args.positionals[0] === 'resolve') { await routeResolveCommand(args, io); return; }
+  if (args.positionals[0] === 'reserve') { await routeReserveCommand(args, io); return; }
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
   if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
-    throw new GubernError('Uso inválido. Execute gubern route list, route validate ou route resolve <perfil-logico>.');
+    throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico> ou route reserve <perfil-logico> --task <task-id>.');
   }
   const routes = await loadModelRoutingConfig(project.projectRoot);
   if (operation === 'validate') {
