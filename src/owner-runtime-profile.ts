@@ -130,10 +130,14 @@ function parseProfile(value: unknown, index: number): OwnerRuntimeProfile {
   if (typeof value.unix_user !== 'string' || !UNIX_USER.test(value.unix_user) || RESERVED_USERS.has(value.unix_user)) {
     fail(index, 'unix_user inválido ou reservado.');
   }
-  if (typeof value.executable !== 'string' || !EXECUTABLE_ROOTS.some((root) => (value.executable as string).startsWith(root))
+  // O instalador oficial nativo coloca o binário em ~/.local/bin do usuário dedicado; esse HOME já
+  // é montado no sandbox do perfil de dono (docs/51 §13). Qualquer outro caminho fora do sistema é recusado.
+  const homeBinary = typeof value.unix_user === 'string' ? `/home/${value.unix_user}/.local/bin/${facts.binary}` : null;
+  if (typeof value.executable !== 'string'
+    || (value.executable !== homeBinary && !EXECUTABLE_ROOTS.some((root) => (value.executable as string).startsWith(root)))
     || value.executable.split('/').some((segment) => segment === '..' || segment === '.')
     || value.executable.split('/').pop() !== facts.binary) {
-    fail(index, `executable precisa ser ${facts.binary} sob /usr, /bin ou /sbin.`);
+    fail(index, `executable precisa ser ${facts.binary} sob /usr, /bin, /sbin ou /home/<unix_user>/.local/bin.`);
   }
   if (typeof value.verified_version !== 'string' || !VERSION.test(value.verified_version)) fail(index, 'verified_version inválida.');
   if (value.credential_custody !== 'cli_managed') fail(index, 'credential_custody deve ser cli_managed.');
@@ -161,6 +165,10 @@ function parseProfile(value: unknown, index: number): OwnerRuntimeProfile {
   const format = args.indexOf('--output-format');
   if (format < 0 || !['json', 'stream-json'].includes(args[format + 1] ?? '')) {
     fail(index, 'invocation_args precisa de --output-format json ou stream-json.');
+  }
+  // Verificado em execução real (2.1.348, docs/52 §8): `-p` com stream-json falha sem `--verbose`.
+  if (value.runtime === 'claude-code' && args[format + 1] === 'stream-json' && !args.includes('--verbose')) {
+    fail(index, 'Claude Code com --output-format stream-json exige --verbose.');
   }
 
   if (!isRecord(value.environment) || Object.keys(value.environment).length > 32) fail(index, 'environment inválido.');

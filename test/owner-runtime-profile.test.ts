@@ -26,7 +26,7 @@ function claude(overrides: Record<string, unknown> = {}): Record<string, unknown
     login_command: ['auth', 'login', '--claudeai'],
     status_command: ['auth', 'status', '--json'],
     quota_command: null,
-    invocation_args: ['-p', '--output-format', 'stream-json', '--permission-mode', 'dontAsk'],
+    invocation_args: ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk'],
     environment: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
     egress_hosts: ['api.anthropic.com'],
     limits: { max_concurrency: 1, max_auto_turns: 6, on_quota_exhausted: 'pause' },
@@ -95,8 +95,17 @@ test('one Unix user per profile, never root, single owner', () => {
   rejects(doc(claude(), agy({ owner_id: 'someone-else' })), /único owner_id/);
 });
 
+test('Claude Code stream-json output requires --verbose (verified in a real run)', () => {
+  rejects(doc(claude({ invocation_args: ['-p', '--output-format', 'stream-json'] })), /--verbose/);
+  assert.equal(parseOwnerRuntimeProfiles(doc(claude({ invocation_args: ['-p', '--output-format', 'stream-json', '--verbose'] }))).length, 1);
+});
+
 test('executable must be the runtime binary under a sandbox-allowed root', () => {
   rejects(doc(claude({ executable: '/home/owner/.local/bin/claude' })), /executable/);
+  rejects(doc(claude({ executable: '/home/gubern-claude/bin/claude' })), /executable/);
+  rejects(doc(claude({ executable: '/home/gubern-claude/.local/bin/agy' })), /executable/);
+  assert.equal(parseOwnerRuntimeProfiles(doc(claude({ executable: '/home/gubern-claude/.local/bin/claude' })))[0]!.executable,
+    '/home/gubern-claude/.local/bin/claude');
   rejects(doc(claude({ executable: '/usr/local/bin/agy' })), /executable/);
   rejects(doc(claude({ executable: '/usr/local/../bin/claude' })), /executable/);
   rejects(doc(claude({ verified_version: 'latest' })), /verified_version/);

@@ -1,7 +1,8 @@
 # 52 — Runbook do VPS para perfis de assinatura do dono (GUB-008)
 
-- **Estado:** runbook de preparação, **não executado**. Cada passo com efeito no VPS exige
-  aprovação L4 do operador para o host exato. Nenhum comando aqui foi rodado por agente.
+- **Estado:** **executado uma vez** no VPS `firmvs` em 2026-12-16 (só o perfil Claude Code),
+  com aprovação L4 do dono para as ações exatas da §8. Antigravity não foi preparado. Cada novo
+  host ou mudança continua exigindo aprovação própria.
 - **Depende de:** [docs/51](51-owner-subscription-runtime.md), [ADR-0039](adr/ADR-0039-owner-subscription-runtime.md),
   `config/owner-runtime-profiles.example.yaml`, `config/owner-runtime-home/`.
 
@@ -19,9 +20,12 @@
 
 1. Criar os usuários de sistema dedicados, sem shell interativo além do necessário para o login
    inicial, e `HOME` `0700`.
-2. Instalar os binários oficiais sob `/usr/local/bin` na versão fixada no manifesto
-   (`verified_version`) e desligar a atualização automática; atualizar é uma mudança aprovada que
-   repete a verificação de `--help` (`docs/50`).
+2. Instalar o binário oficial como o usuário dedicado (o instalador nativo do Claude Code usa
+   `~/.local/bin/claude`, aceito pelo manifesto) e conferir a versão contra `verified_version`; a
+   atualização automática fica desligada por `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+   Atualizar é uma mudança aprovada que repete a verificação de `--help` (`docs/50`).
+   Em Ubuntu 24.04, instalar `bubblewrap` e um perfil AppArmor próprio que libere `userns` só para
+   `/usr/bin/bwrap` (`kernel.apparmor_restrict_unprivileged_userns=1` bloqueia o sandbox sem isso).
 3. Copiar os arquivos versionados de `config/owner-runtime-home/<runtime>/` para o `HOME` do
    usuário (ver §4). Esses arquivos não contêm segredo.
 4. Disco cifrado, SSH só por chave, sem `AllowAgentForwarding`, sem chaves do dono no VPS.
@@ -78,3 +82,44 @@ gravar a saída.
 3. Na conta do fornecedor, revogar sessões e dispositivos.
 4. Investigar com a auditoria do GUBERN (metadados apenas) e os logs do sistema.
 5. Só religar após novo login do dono e revisão do incidente.
+
+## 8. Registro da execução no `firmvs` (2026-12-16)
+
+Levantamento só de leitura antes de qualquer mudança: Ubuntu 24.04.5, acesso root, Docker Swarm
+em produção (CRM, MCP e outros serviços), ufw e fail2ban ativos, Node do sistema v18, sem `bwrap`
+e com `apparmor_restrict_unprivileged_userns=1`. Regra do dono: nada existente seria alterado,
+reiniciado ou removido.
+
+Ações aplicadas (todas aditivas, aprovadas pelo dono para estes itens exatos):
+
+1. `apt-get install --no-upgrade bubblewrap` com needrestart só listando: 1 pacote novo, 0
+   atualizados.
+2. Usuário de sistema `gubern-claude` (UID 997), senha bloqueada, sem grupos extras, `HOME` `0700`.
+3. Perfil AppArmor novo `/etc/apparmor.d/gubern-bwrap` (`userns` só para `/usr/bin/bwrap`).
+4. Tabela nftables nova `inet gubern_egress` (`/etc/gubern/egress.nft`), carregada pelo serviço
+   novo `gubern-egress.service`: para o UID 997 libera DNS em `127.0.0.53` e TCP 443 para
+   endereços públicos e descarta o resto (loopback, redes privadas, link-local, multicast,
+   CGNAT). `/etc/nftables.conf`, ufw e Docker não foram tocados.
+5. Claude Code 2.1.348 pelo instalador oficial, como o usuário dedicado; Node 22.24.0 oficial em
+   `~/.local/opt` (checksum `SHASUMS256` conferido); `settings.json` versionado em
+   `~/.claude/settings.json` (`0600`); build do GUBERN em `~/gubern`.
+
+Verificações:
+
+- Firewall, como o usuário dedicado e também dentro do sandbox no modo dono: `api.anthropic.com`
+  (443) alcançável; HTTP 80, Ollama (`127.0.0.1:11434`), glances e o próprio VPS bloqueados. Root
+  sem restrição; serviços do Swarm em 1/1 depois das mudanças.
+- Login feito pelo dono (`claude auth login --claudeai`); `auth status --json` lido só nos campos
+  `loggedIn: true`, `authMethod: claude.ai`, `subscriptionType: max`.
+- `node scripts/owner-runtime-proof.mjs config/owner-runtime-profiles.example.yaml
+  claude-owner-subscription gubern`, como `gubern-claude`: manifesto validado, firewall detectado
+  pelo próprio script (conexão a loopback expira), `ownerRuntimeExecutionPlan` e
+  `runSandboxedCommand` com `owner_plan`. Resultado: `status: completed`, `exit_code: 0`, cerca de
+  2,2 s, 2 turnos, resposta igual à primeira linha do arquivo. `total_cost_usd` informado pelo CLI
+  é estimativa; o uso foi contra a assinatura.
+- Achado da execução real: `-p` com `--output-format stream-json` exige `--verbose`; o manifesto
+  de exemplo foi corrigido e o validador passou a recusar a combinação.
+
+Para desfazer: `systemctl disable --now gubern-egress`, remover a unit e `/etc/gubern`,
+`apparmor_parser -R /etc/apparmor.d/gubern-bwrap` e remover o arquivo, `userdel -r gubern-claude`
+(apaga também o login), `apt-get remove bubblewrap`.
