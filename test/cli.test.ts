@@ -366,6 +366,130 @@ test('runtime list filters by workspace read-only and fails closed on invalid fi
   assert.match(badStatus.output().stderr, /--status inválido para runtime list/);
 });
 
+test('runtime cost aggregates worker-reported usage read-only with unverified labelling and fails closed', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };
+
+  // Projeto sem estado: relatório de zeros honestos (texto e JSON) sem criar
+  // `.gubern`, inclusive com filtro de workspace válido no registry.
+  const emptyText = capture(root, env);
+  assert.equal(await runCli(['runtime', 'cost'], emptyText.io), 0, emptyText.output().stderr);
+  assert.match(emptyText.output().stdout, /cost_verification: unverified/);
+  assert.match(emptyText.output().stdout, /official_billing: false/);
+  assert.match(emptyText.output().stdout, /Nenhuma Runtime Session no escopo/);
+  const emptyJsonRun = capture(root, env);
+  assert.equal(await runCli(['runtime', 'cost', '--workspace', 'firmvs', '--output', 'json'], emptyJsonRun.io), 0, emptyJsonRun.output().stderr);
+  const emptyReport = JSON.parse(emptyJsonRun.output().stdout) as Record<string, unknown>;
+  assert.equal(emptyReport.sessions_checked, 0);
+  assert.equal(emptyReport.sessions_in_scope, 0);
+  assert.equal(emptyReport.usage_unknown, 0);
+  assert.equal(emptyReport.complete, true);
+  assert.equal(emptyReport.cost_verification, 'unverified');
+  assert.equal(emptyReport.cost_source, 'worker_reported');
+  assert.equal(emptyReport.official_billing, false);
+  assert.deepEqual(emptyReport.workspaces, []);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  // Registry com dialogix/mundo além do firmvs do setup padrão.
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({
+    version: 1, platform: 'gubern', workspaces: [
+      {
+        id: 'firmvs', display_name: 'FIRMVS ERP', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_FIRMVS',
+        default_branch: 'main', context_sources: ['AGENTS.md'], policy: 'firmvs-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'dialogix', display_name: 'Dialogix', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+        default_branch: 'main', context_sources: [], policy: 'dialogix-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+      {
+        id: 'mundo', display_name: 'Mundo', kind: 'software', root_path_env: 'GUBERN_WORKSPACE_MUNDO',
+        default_branch: 'main', context_sources: [], policy: 'mundo-engineering',
+        authority_domain: 'product_workspace', enabled: true,
+      },
+    ],
+  }));
+
+  const state = join(root, '.gubern');
+  const runtimeDir = join(state, 'runtime-sessions');
+  await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
+  const started = '2026-12-12T12:00:00.000Z';
+  const put = async (id: string, workspace: string, usage: Record<string, unknown>) =>
+    writeFile(join(runtimeDir, id + '.json'), JSON.stringify({
+      schema_version: 1, protocol: 'gubern.runtime.v1', session_id: id,
+      task_id: 'task_11111111-1111-4111-8111-111111111111',
+      workspace_id: workspace, profile_id: 'worker', command_sha256: 'a'.repeat(64),
+      status: 'succeeded', started_at: started, ...usage,
+    }), { mode: 0o600 });
+  const full = (cost: number, currency: string) => ({
+    input_tokens: 10, output_tokens: 20, estimated_cost: cost, currency, runtime_seconds: 3,
+  });
+  await put('31111111-1111-4111-8111-111111111111', 'firmvs', full(0.25, 'USD'));
+  await put('32222222-2222-4222-8222-222222222222', 'firmvs', { ...full(2, 'BRL'), input_tokens: 1, output_tokens: 2, runtime_seconds: 1 });
+  await put('33333333-3333-4333-8333-333333333333', 'dialogix', full(0.5, 'USD'));
+  await put('34444444-4444-4444-8444-444444444444', 'firmvs', {});
+  await put('35555555-5555-4555-8555-555555555555', 'firmvs', { estimated_cost: 9 });
+
+  const text = capture(root, env);
+  assert.equal(await runCli(['runtime', 'cost'], text.io), 0, text.output().stderr);
+  assert.match(text.output().stdout, /cost_verification: unverified; fonte: worker_reported; official_billing: false/);
+  assert.match(text.output().stdout, /complete: false/);
+  assert.match(text.output().stdout, /workspace=firmvs sessions=4 with_usage=3 usage_unknown=1 input_tokens=11 \(reported: 2\) output_tokens=22 \(reported: 2\) runtime_seconds=4 \(reported: 2\) estimated_cost_without_currency=1 currency_without_estimated_cost=0/);
+  assert.match(text.output().stdout, /USD: estimated_cost_total=0\.25 reported_sessions=1 cost_verification=unverified/);
+  assert.match(text.output().stdout, /BRL: estimated_cost_total=2 reported_sessions=1 cost_verification=unverified/);
+  assert.match(text.output().stdout, /workspace=dialogix sessions=1 with_usage=1 usage_unknown=0/);
+  assert.match(text.output().stdout, /ausente nunca é tratado como zero/);
+
+  const before = await readFile(join(runtimeDir, '31111111-1111-4111-8111-111111111111.json'), 'utf8');
+  const filtered = capture(root, env);
+  assert.equal(await runCli(['runtime', 'cost', '--workspace', 'firmvs', '--output', 'json'], filtered.io), 0, filtered.output().stderr);
+  const report = JSON.parse(filtered.output().stdout) as {
+    sessions_checked: number; sessions_in_scope: number; usage_unknown: number; complete: boolean;
+    workspaces: Array<Record<string, unknown>>;
+  };
+  assert.equal(report.sessions_checked, 5);
+  assert.equal(report.sessions_in_scope, 4);
+  assert.equal(report.usage_unknown, 1);
+  assert.equal(report.complete, false);
+  assert.equal(report.workspaces.length, 1);
+  assert.deepEqual(report.workspaces[0]!.costs_by_currency, [
+    { currency: 'BRL', estimated_cost_total: 2, sessions_reported: 1 },
+    { currency: 'USD', estimated_cost_total: 0.25, sessions_reported: 1 },
+  ]);
+  // Somente leitura: nenhum arquivo alterado/criado, nenhum evento gravado.
+  assert.equal(await readFile(join(runtimeDir, '31111111-1111-4111-8111-111111111111.json'), 'utf8'), before);
+  assert.deepEqual(await readdir(state), ['runtime-sessions']);
+
+  const emptyWorkspace = capture(root, env);
+  assert.equal(await runCli(['runtime', 'cost', '--workspace', 'mundo', '--output', 'json'], emptyWorkspace.io), 0, emptyWorkspace.output().stderr);
+  const emptyFiltered = JSON.parse(emptyWorkspace.output().stdout) as Record<string, unknown>;
+  assert.equal(emptyFiltered.sessions_in_scope, 0);
+  assert.equal(emptyFiltered.complete, true);
+  assert.deepEqual(emptyFiltered.workspaces, []);
+
+  const invalidCases: Array<[string[], RegExp]> = [
+    [['runtime', 'cost', '--workspace', 'Firmvs'], /--workspace inválido para runtime cost/],
+    [['runtime', 'cost', '--workspace', 'unconfigured'], /Workspace não consta no registry configurado/],
+    [['runtime', 'cost', '--workspace', 'firmvs', '--workspace', 'firmvs'], /só pode ser informada uma vez/],
+    [['runtime', 'cost', '--output', 'yaml'], /runtime cost aceita somente --output json/],
+    [['runtime', 'cost', '--risk', 'low'], /runtime cost aceita somente --config, --workspace e --output json/],
+    [['runtime', 'cost', '--limit', '1'], /runtime cost aceita somente --config, --workspace e --output json/],
+  ];
+  for (const [args, expected] of invalidCases) {
+    const invalid = capture(root, env);
+    assert.equal(await runCli(args, invalid.io), 1, args.join(' '));
+    assert.match(invalid.output().stderr, expected);
+    assert.equal(invalid.output().stdout, '');
+  }
+
+  // Sessão inválida persistida falha fechado antes de qualquer relatório.
+  await put('36666666-6666-4666-8666-666666666666', 'firmvs', { estimated_cost: 1, currency: 'usd' });
+  const corrupt = capture(root, env);
+  assert.equal(await runCli(['runtime', 'cost'], corrupt.io), 1);
+  assert.equal(corrupt.output().stdout, '');
+});
+
 test('runner runs filters by workspace read-only and fails closed on invalid filters', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: join(root, 'dialogix') };

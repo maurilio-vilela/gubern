@@ -102,6 +102,7 @@ gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
 gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes
 gubern runtime list [--workspace firmvs]
+gubern runtime cost [--workspace firmvs] [--output json]
 gubern recovery plan
 gubern report show <report-id>
 gubern review show <review-id>

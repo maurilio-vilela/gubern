@@ -4441,6 +4441,91 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   grant, credencial, rede ou provider foi criada e nenhum acesso
   cross-workspace foi aberto.
 
+### Registro da Frente 60 (relatório local agregado de custo reportado — GUB-017)
+
+- Branch: `feat/gub-017-runtime-cost-report`; worktree:
+  `.Codex/worktrees/sprint-gub017-runtime-cost-report`, a partir de
+  `origin/main` `9e183af` (merge da PR #93, Frente 59).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição da Frente 59): (1) nome exato fixado `gubern runtime cost
+  [--workspace <id>] [--output json]`, irmão somente leitura do `runtime
+  list`; proveniência honesta única — a única fonte é o uso **reportado pelo
+  worker** já persistido nas sessões validadas pelo mesmo carregador
+  (`listRuntimeSessionRecords`), sem consultar preço, reexecutar sessão ou
+  estimar valor; (2) rotulagem rigorosa — todo agregado monetário carrega
+  `cost_verification: "unverified"`, `cost_source: "worker_reported"` e
+  `official_billing: false`; totais monetários só existem dentro do mesmo
+  workspace **e** da mesma moeda, `estimated_cost` sem `currency` é somente
+  contado (`estimated_cost_without_currency`) e nunca somado, `currency` sem
+  custo é contada à parte, e moeda sozinha não é uso (sessão só com moeda
+  conta como `usage_unknown`); (3) sinais honestos por campo — tokens e
+  `runtime_seconds` só somam sessões que reportaram cada campo, sempre com o
+  contador de reportantes ao lado, e sessão sem nenhum campo de uso é
+  `usage_unknown`, nunca custo zero; `complete` só é verdadeiro quando toda
+  sessão no escopo reportou o conjunto completo de uso (tokens, custo com
+  moeda e `runtime_seconds`) — qualquer ausência, total ou parcial, declara
+  `complete: false` (escopo vazio é vacuamente completo); (4) somente leitura
+  fail-closed — opções fechadas e workspace exato no registry validados antes
+  de ler, sessão inválida falha fechado antes de qualquer saída parcial, sem
+  escrita, evento, transição nem criação de estado; projeto sem estado ou
+  workspace sem sessões relatam zeros com exit `0`.
+- Entrega: módulo puro novo `src/runtime-cost-report.ts`
+  (`buildRuntimeCostReport` sobre `RuntimeSessionRecord[]`: validação
+  fail-closed de workspace/uso/moeda de todas as sessões carregadas antes da
+  agregação, grupos por workspace e por moeda em ordem determinística,
+  somas somente intra-moeda/intra-campo com denominadores, sem mutar a
+  entrada) e comando somente leitura `gubern runtime cost` em `src/cli.ts`
+  (opções fechadas `--config`/`--workspace`/`--output json`, cada uma no
+  máximo uma vez; assertiva somente leitura de `state_dir` antes de ler;
+  texto ou JSON com o relatório; ajuda da CLI). Testes novos em
+  `test/runtime-cost-report.test.ts` (5 puros: agregação workspace/moeda com
+  rotulagem, desconhecido/parcial nunca como zero, filtro exato com
+  completude relativa ao escopo, vazio honesto/não-mutação/determinismo,
+  inválidos fail-closed) e integração em `test/cli.test.ts` (vazio sem criar
+  `.gubern` em texto e JSON, texto/JSON com duas moedas e workspace
+  dialogix, filtro exato e workspace sem sessões, persistidos inalterados
+  sem evento novo, inválidos/opção estranha/repetida/workspace fora do
+  registry e sessão inválida persistida falham fechados sem saída parcial).
+  Registro em `docs/22` e ponteiros em `docs/11` (GUB-017), `docs/25`,
+  `README.md` e ajuda da CLI. Nenhum contrato em `contracts/` ou registro
+  persistido novo foi criado (o relatório é projeção, não registro);
+  `scripts/validate-blueprint.sh` ficou intacto (nenhum documento obrigatório
+  novo e arquivo reivindicado pela Trilha B).
+- Validação: baseline sobre `9e183af` com `npm run check` verde (368 testes:
+  367 pass, 1 skip de probe); após a implementação, `npm run check` verde
+  com **374 testes (373 pass, 0 fail, 1 skip registrado de probe)**,
+  typecheck e build incluídos; testes focados do módulo + CLI verdes
+  (88/88); `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes no worktree dedicado, sem `package-lock.json` versionado.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff, estado git/PRs, claims de
+  `.Codex/coord/` (Trilha B ativa estabilizando os probes de sandbox em
+  `human-sandbox-probe-serial`; mensagem `[ABERTA]` de 03:00 marcada
+  `[LIDA]` e respondida no inbox) e somente os arquivos-alvo
+  (`src/runtime-cost-report.ts` novo, `src/cli.ts`, testes correspondentes,
+  `docs/22`, `docs/11`, `docs/25`, `README.md`); nenhum subagente pago e
+  nenhum segredo lido ou delegado. Nenhum `claimed_path` da Trilha B foi
+  tocado (`package.json`, `scripts/run-tests.mjs`, `CONTRIBUTING.md`,
+  `docs/43`, `scripts/validate-blueprint.sh` intactos); hot files somente
+  neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído, produtores externos autenticados e verificação de
+  preço/fatura seguem pendentes/gated, e nenhum valor deste relatório é
+  billing oficial. As somas monetárias são aritmética crua dos valores
+  reportados, na ordem de entrada dentro de cada grupo (sem arredondamento
+  inventado por moeda). Importar automaticamente este relatório como
+  consumo de uma reserva (`route consume`) **não** foi feito: é decisão de
+  frente própria (Frente 61 definida abaixo). **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum — projeção somente
+  leitura sobre o próprio estado local já legível por `runtime list`, com
+  workspace exigido no registry configurado quando filtrado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do worktree
+  da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -4448,79 +4533,87 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 60 — relatório local
-agregado de custo reportado com rotulagem rigorosa (GUB-017, Camada 1b)**:
-compor somente leitura, a partir das sessões de runtime já carregáveis, um
-relatório agregado por workspace (e por moeda) do uso **reportado pelo
-worker** — tokens, `estimated_cost` e tempo de execução quando presentes —
-com a rotulagem explícita e inegociável de que todo valor monetário é dado
-reportado não verificado (`cost_verification: unverified`, nunca billing
-oficial), de que moedas distintas nunca são somadas num total único e de
-que sessões sem uso reportado são contadas como desconhecidas, nunca como
-custo zero. Forma proposta a fixar na frente: comando somente leitura no
-ramo `runtime` (p. ex. `gubern runtime cost [--workspace <id>] [--output
-json]`, nome exato a fixar na frente), irmão do `runtime list` somente
-leitura existente, sem escrita, sem evento novo, sem transição e sem criar
-estado (projeto sem estado relata zeros honestos com exit `0`, no padrão de
-`alerts`/`ledger gaps`). Os arquivos quentes compartilhados
+A próxima workstream exata da Trilha A é a **Frente 61 — consumo parcial
+local auditável da reserva do teto declarado (GUB-014, Camada 1c)**: registrar
+localmente, como verbo explícito e separado, o consumo parcial do teto
+declarado contra uma reserva já persistida por `route reserve`, sem nenhuma
+chamada externa, seleção de provider/modelo ou dispatch. Forma proposta a
+fixar na frente: `gubern route consume <perfil> --task <task-id> --amount
+<n> --currency <ISO> [--output json]`, fechando o ciclo local
+reserva→consumo→baixa que as Frentes 57/59 deixaram aberto ("consumo/baixa
+parcial" fora de escopo até aqui). Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 60 (registrar antes de escrever
-código): (1) proveniência honesta única — a única fonte de custo é o uso
-**reportado pelo worker** já persistido nas sessões de runtime (mesmo
-carregador/validação de `runtime list`); nenhum preço é consultado, nenhuma
-sessão é reexecutada e nenhum valor é estimado pelo relatório: campo de
-uso ausente é desconhecido, nunca zero, e campo presente é somado somente
-como reportado; (2) rotulagem rigorosa — todo agregado monetário carrega
-`cost_verification: "unverified"` (e a fonte `worker_reported`) com
-`official_billing` falso explícito, totais monetários existem **só dentro
-da mesma moeda** (grupos por moeda, nunca um total entre moedas) e
-tokens/tempo só somam sessões que os reportaram, com contadores separados
-de sessões com uso, sem uso (`usage_unknown`) e por workspace; nenhuma
-fonte local verifica preço ou fatura, logo nada é rotulado verificado;
-(3) somente leitura fail-closed — composição sobre as sessões já
-carregáveis validadas (sessão/estado inválido falha fechado como em
-`runtime list`, sem relatório parcial), filtro `--workspace` exato validado
-no registry quando presente, opções fechadas validadas antes de ler, sem
-escrita, sem evento, sem transição e sem criar estado: projeto sem estado
-ou workspace sem sessões relatam zeros com contadores honestos e exit `0`;
-(4) nenhuma inferência de completude — o relatório declara
-`complete: false` quando existe qualquer sessão sem uso reportado no
-escopo (e, em texto, que ausentes não são zero), preserva ordem
-determinística de grupos/chaves e não altera `runtime list` nem qualquer
-registro persistido.
-Escopo dentro (proposta a detalhar na frente): agregação pura nova (módulo
-irmão sobre os tipos/carregador de sessões de runtime existentes, p. ex.
-`src/runtime-cost-report.ts`, com testes puros de agrupamento por
-workspace/moeda, campos parciais, desconhecido≠zero e determinismo);
-fiação somente leitura em `src/cli.ts` no ramo `runtime` (comando a fixar,
-opções fechadas `--config`/`--workspace`/`--output json`, cada uma no máximo
-uma vez, workspace no registry, saída texto/JSON consistente, ajuda da
-CLI); registro no documento de observabilidade vigente e ponteiros em
-`docs/11` (GUB-017), `docs/25`, `README.md` e este handoff; nenhum contrato
-persistido novo (relatório é projeção, não registro) e
-`scripts/validate-blueprint.sh` somente se arquivo obrigatório novo for
-introduzido, sob merge lock e respeitando os `claimed_paths` vigentes.
-Escopo fora: billing oficial e qualquer verificação de preço/fatura, tabela
-de preços e teto efetivo, consumo/baixa de reservas (`route reserve`), quota
-de provider, produtores externos autenticados, tracing distribuído, envio de
-alertas/notificações, dispatch/runtime e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (puros: agregação por
-workspace/moeda com somas somente intra-moeda e somente de campos presentes,
-desconhecido contado à parte e nunca somado como zero, `complete` falso com
-qualquer ausência no escopo, entrada nunca mutada, ordem determinística;
-CLI: relatório válido em texto e JSON sem criar/alterar estado nem evento,
-filtro de workspace exato, projeto vazio/workspace sem sessões com zeros e
-exit `0`, inválidos/opção estranha/repetida/workspace fora do registry e
-sessões inválidas falham fechados), `npm run check`, `bash
-./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
-dedicado, sem `package-lock.json` versionado, e este handoff atualizado com
-o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-017-runtime-cost-report`, worktree sob
+Decisões de entrada obrigatórias da Frente 61 (registrar antes de escrever
+código): (1) registro separado e replay inviolável — cada consumo explícito
+é um registro próprio no mesmo diretório privado `route-reservations/`
+(`consumption-<consumption_id>.json`, `0600`), vinculado por
+`reservation_id`+fingerprint `gubern.route-reservation.v1`; reserva e baixa
+persistidas nunca são reescritas, e as três listagens se ignoram
+mutuamente pelos prefixos/padrões de arquivo (nenhum registro de consumo
+casa o padrão de ID da reserva nem o `release-` da baixa); (2) teto
+declarado como limite local fail-closed — o vínculo é a reserva persistida
+do mesmo par tarefa+perfil (sem resolução fresca, catálogo ou envelope
+atual, como na baixa), mas `--amount` exige moeda igual à declarada na
+reserva (comparação normalizada como na criação de plano), valor finito
+maior que zero, e a soma acumulada dos consumos já persistidos validados
+mais o novo valor **não pode exceder** `max_estimated_cost` declarado —
+exceder falha fechado antes de qualquer escrita (o valor exatamente no
+teto é permitido); consumo contra reserva já liberada por `route release`
+é recusado; sem reserva persistida, nada é criado, nem estado; (3) escrita
+append-only auditável por invocação — cada invocação explícita é um
+consumo distinto (repetir o mesmo valor é um novo consumo, não replay),
+com ID determinístico derivado de reserva+fingerprint+sequência de
+consumos já persistidos+acumulado+valor/moeda (preimagem exata a fixar na
+frente), publicação exclusiva no padrão existente (temporário `0600` +
+hard link + fsync; colisão concorrente pelo mesmo ID falha fechado sem
+escrita parcial, sem retry automático) e um único evento metadata-only
+`route.budget_consumed` (chave `route-consumption:<consumption_id>`,
+`cost_verification`/`quota_state` `unverified`, sem candidate refs);
+registros adulterados são detectados pela releitura integral (vínculos e
+acumulado recalculados) antes de qualquer novo consumo; (4) nenhuma
+inferência — consumir não altera reserva, teto, envelope ou baixa, não
+libera o restante (a liberação continua o verbo `route release`, permitido
+após consumos parciais com o acumulado permanecendo visível), não importa
+o relatório `runtime cost` da Frente 60 (nenhum dado de worker é somado
+automaticamente ao consumo) e não alega quota oficial, teto efetivo ou
+preço verificado.
+Escopo dentro (proposta a detalhar na frente): funções puras/store de
+consumo em `src/route-budget-reservation.ts` reutilizando a validação e o
+store existentes (construção fail-closed do registro, leitura integral
+com recomputação de vínculos/acumulado, listagem de consumos por reserva),
+comando `gubern route consume` em `src/cli.ts` (opções fechadas
+`--config`/`--task`/`--amount`/`--currency`/`--output json`, cada uma no
+máximo uma vez, validadas antes de ler; texto ou JSON com o consumo novo,
+o acumulado e o restante local do teto declarado, sempre `unverified`);
+testes puros/store e de CLI da matriz abaixo; seção nova em `docs/29` e
+ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md`, ajuda da CLI e
+este handoff; `scripts/validate-blueprint.sh` somente se arquivo
+obrigatório novo for introduzido, sob merge lock e respeitando os
+`claimed_paths` vigentes.
+Escopo fora: quota oficial e teto efetivo com preços, seleção de
+provider/modelo concreto, fallback executado, dispatch, expiração/TTL,
+consumo derivado/importado de sessões de runtime ou do `runtime cost`,
+estorno de consumo (correção é novo registro apenas se a frente desenhar
+explicitamente — nunca reescrever registro) e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (puros/store: consumo
+parcial válido acumulado em sequência com vínculos recomputados, valor no
+teto exato permitido, excedente recusado sem escrita, moeda divergente e
+valor não positivo/não numérico recusados, reserva liberada e reserva
+ausente recusadas sem criar estado, reserva/baixa/consumo adulterados
+detectados sem afetar as demais listagens, reserva e baixa byte-idênticas
+após consumos; CLI: inválidos/opção estranha/repetida falham fechados sem
+escrita, consumo válido persiste um único registro `0600` com o evento
+conferido, segundo consumo parcial soma sobre o acumulado persistido),
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+versionado, e este handoff atualizado com o registro da frente e a
+seguinte exatamente definida.
+Branch/worktree sugeridos: `feat/gub-014-route-consume`, worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
@@ -4566,8 +4659,8 @@ respeitando os `claimed_paths` vigentes da Trilha B em
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 60 (GUB-017 relatório agregado de custo reportado
-  com rotulagem rigorosa, somente leitura) → demais
+  para a Trilha A, Frente 61 (GUB-014 consumo parcial local auditável da
+  reserva do teto declarado, somente local) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

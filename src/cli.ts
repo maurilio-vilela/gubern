@@ -27,6 +27,7 @@ import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceReposito
 import { evaluateAuditGaps } from './audit-gaps.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
 import { evaluateOperationalAlerts } from './operational-alerts.js';
+import { buildRuntimeCostReport } from './runtime-cost-report.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, reviseDraftTaskPlan, saveNewTaskPlan, transitionTask, validateNewDependencies, type TaskPlanRevision, type TaskStatus } from './task-scheduler.js';
 import {
@@ -126,6 +127,7 @@ const HELP = [
   '  runtime supervisor stop  Request graceful stop of that supervisor (never signals workers)',
   '  runtime supervisor status Show metadata-only status of that supervisor',
   '  runtime list             List recent Runtime Session metadata, optionally filtered by --workspace (read-only)',
+  '  runtime cost             Aggregate worker-reported usage/cost by workspace and currency (read-only; unverified, never official billing)',
   '  recovery plan            Show a read-only manual reconciliation plan',
   '  plan <objective>        Create a reviewable plan (does not execute it)',
   '  plan show <task-id>      Print one persisted task envelope as JSON (read-only)',
@@ -196,6 +198,7 @@ const HELP = [
   '  gubern runtime supervisor status',
   '  gubern runtime list [--workspace firmvs]',
   '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
+  '  gubern runtime cost [--workspace firmvs] [--output json]',
   '  gubern recovery plan',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
   '  gubern plan show task_11111111-1111-4111-8111-111111111111',
@@ -2672,6 +2675,71 @@ async function runtimeCommand(
     }
     if (matching > records.length) io.stdout('Exibindo ' + records.length + ' de ' + matching + ' sessões correspondentes.\n');
     io.stdout('Sessões não finais podem ter sido interrompidas; nenhuma recuperação automática é executada.\n');
+    return;
+  }
+
+  // `runtime cost` (GUB-017, Frente 60) é somente leitura: valida as opções
+  // fechadas e o workspace antes de ler, usa a assertiva somente leitura sem
+  // criar estado e compõe o relatório agregado somente do uso reportado pelo
+  // worker já persistido nas sessões validadas por
+  // `listRuntimeSessionRecords`. Todo valor monetário sai rotulado
+  // `unverified`/`worker_reported` (nunca billing oficial), moedas distintas
+  // nunca são somadas e sessão sem uso é contada como desconhecida, nunca
+  // como custo zero. Sessão inválida falha fechado antes do relatório, sem
+  // saída parcial; nenhum evento é gravado e nenhuma tarefa transiciona.
+  if (operation === 'cost' && args.positionals.length === 1) {
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('runtime cost aceita somente --config, --workspace e --output json.');
+    }
+    const output = option(args, 'output');
+    if (output !== undefined && output !== 'json') {
+      throw new GubernError('runtime cost aceita somente --output json.');
+    }
+    const workspaceId = option(args, 'workspace');
+    if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+      throw new GubernError('--workspace inválido para runtime cost.');
+    }
+    await assertStateInsideProjectReadOnly(project);
+    if (workspaceId !== undefined) {
+      const workspaces = await loadWorkspaces(project);
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new GubernError('Workspace não consta no registry configurado.');
+      }
+    }
+    const sessions = await listRuntimeSessionRecords(project.stateDirectory);
+    const report = buildRuntimeCostReport(sessions, {
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+    });
+    if (output === 'json') {
+      io.stdout(JSON.stringify(report, null, 2) + '\n');
+      return;
+    }
+    io.stdout('Relatório de custo reportado pelo worker: ' + report.sessions_in_scope
+      + ' sessão(ões) no escopo de ' + report.sessions_checked + ' verificada(s) '
+      + '(cost_verification: unverified; fonte: worker_reported; official_billing: false; '
+      + 'complete: ' + String(report.complete)
+      + '; somente leitura, sem billing oficial).\n');
+    for (const workspace of report.workspaces) {
+      io.stdout('  workspace=' + workspace.workspace_id
+        + ' sessions=' + String(workspace.sessions_total)
+        + ' with_usage=' + String(workspace.sessions_with_usage)
+        + ' usage_unknown=' + String(workspace.usage_unknown)
+        + ' input_tokens=' + String(workspace.input_tokens_total) + ' (reported: ' + String(workspace.input_tokens_reported) + ')'
+        + ' output_tokens=' + String(workspace.output_tokens_total) + ' (reported: ' + String(workspace.output_tokens_reported) + ')'
+        + ' runtime_seconds=' + String(workspace.runtime_seconds_total) + ' (reported: ' + String(workspace.runtime_seconds_reported) + ')'
+        + ' estimated_cost_without_currency=' + String(workspace.estimated_cost_without_currency)
+        + ' currency_without_estimated_cost=' + String(workspace.currency_without_estimated_cost) + '\n');
+      for (const currency of workspace.costs_by_currency) {
+        io.stdout('    ' + currency.currency + ': estimated_cost_total=' + String(currency.estimated_cost_total)
+          + ' reported_sessions=' + String(currency.sessions_reported)
+          + ' cost_verification=unverified\n');
+      }
+    }
+    if (report.workspaces.length === 0) io.stdout('  Nenhuma Runtime Session no escopo.\n');
+    if (!report.complete) {
+      io.stdout('  complete=false: há sessão(ões) sem uso reportado completo no escopo; '
+        + 'ausente nunca é tratado como zero.\n');
+    }
     return;
   }
 
