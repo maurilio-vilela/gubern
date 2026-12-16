@@ -177,6 +177,60 @@ consultado. Decisões de entrada fixadas antes do código:
    cada uma no máximo uma vez) e validadas antes de ler; `--output json` emite
    `{consumer_workspace_id, producer_workspace_id, request_count, requests}`.
 
+## Decisão local do produtor sobre o pedido (`bridge request-review`, Frente 65)
+
+```bash
+gubern bridge request-review <producer-workspace> --workspace <consumer-workspace> --request <request-id> --decision accepted|rejected [--output json]
+```
+
+O produtor endereçado aceita ou rejeita um work request pendente por `request_id`,
+fechando o ciclo local abrir (`bridge request`, Frente 62) → listar (`bridge requests`,
+Frente 63) → decidir. Decisões de entrada fixadas antes do código:
+
+1. **Permissão nova e exata `project.work_request.review`:** separada de
+   `project.work_request.create`, de `project.work_request.read` e das permissões de
+   leitura de capabilities/métricas — decidir não é a mesma autoridade que abrir,
+   listar nem ler artefatos publicados. O enum de
+   [`contracts/context-bridge-access.schema.json`](../contracts/context-bridge-access.schema.json)
+   é estendido e `authorizeContextBridgeWorkRequestReview` exige o grant exato
+   consumer→producer `approved` **antes** de ler ou decidir; grant ausente/`revoked`,
+   par invertido, outro par ou workspace fora do registry/desabilitado negam com a
+   mesma mensagem genérica, sem saída e sem escrita, e sem criar estado em projeto
+   vazio. Os grants continuam vazios por padrão e nenhum é inferido.
+2. **Registro append-only separado, original intacto:** a decisão **nunca** reescreve
+   `bridge-work-requests/<request_id>.json`, que permanece `pending_local_review`
+   byte-idêntico. O registro de decisão mora no diretório privado irmão
+   `bridge-work-request-reviews/<request_id>.json` (`0700`/`0600`, publicação exclusiva
+   por temporário + hard link + fsync, no mesmo padrão das reservas e dos pedidos),
+   com `consumer_workspace_id`, `producer_workspace_id`, `decision: accepted|rejected`,
+   `request_fingerprint_sha256` recalculado do pedido persistido do par exato,
+   `dispatch_authorized: false`, `plan_created: false`, `decided_at` e fingerprint
+   próprio recalculado na releitura. Nenhum arquivo é escrito na raiz do produtor e a
+   raiz do produtor nem é resolvida: registros moram no estado local do consumidor e o
+   produtor é validado somente no registry.
+3. **Alvo validado na listagem do par exato:** o pedido precisa existir em
+   `listContextBridgeWorkRequests` (que valida **todos** os registros persistidos antes
+   da seleção por par): `request_id` desconhecido, de outro par ou do par invertido, e
+   qualquer registro adulterado de qualquer par, falham fechados antes de qualquer
+   escrita. Um pedido legitimamente distinto é uma nova decisão; registro de decisão
+   adulterado também falha fechado na releitura, sem sobrescrita.
+4. **Singularidade, replay e auditoria sem o título:** somente a primeira decisão
+   persiste. Repetir a mesma decisão devolve o registro existente
+   (`review_replayed: true`), sem novo arquivo nem evento; uma decisão divergente sobre
+   o mesmo pedido falha fechado, preservando arquivo e evento originais. Somente a
+   primeira decisão grava um único evento `contextbridge.work_request.reviewed`
+   metadata-only (`consumer_workspace_id` no envelope, `producer_workspace_id`,
+   `request_id`, `decision`, fingerprints; **sem** o título). Não há transação ACID
+   entre registro e ledger — falha relatada deixa o estado inspecionável pelas
+   consultas locais, nunca uma alegação falsa.
+5. **Nenhuma inferência:** aceitar não cria plano/tarefa (a transformação em plano
+   local do líder é frente posterior exatamente definida), não reserva orçamento, não
+   despacha, não concede grant e não comenta em texto livre; rejeitar também não cria
+   nada além do próprio registro. As opções são fechadas (`--config`, `--workspace`,
+   `--request`, `--decision`, `--output json`, cada uma no máximo uma vez) e validadas
+   antes de ler/escrever; `--output json` emite o registro de decisão acrescido de
+   `review_created`/`review_replayed`.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -192,5 +246,7 @@ consultado. Decisões de entrada fixadas antes do código:
   grants devem iniciar vazios.
 - O `bridge request` grava somente no estado local do consumidor e não toca o produtor;
   o `bridge requests` lê somente esse estado local sob o grant exato de leitura e
-  também não toca o produtor. Transformar o pedido em plano local do líder, aceitar/
-  comentar o pedido e qualquer gateway autenticado seguem pendentes.
+  também não toca o produtor; o `bridge request-review` decide sob o grant exato e
+  separado de revisão, gravando somente o registro de decisão no mesmo estado local.
+  Transformar o pedido aceito em plano local do líder, comentar o pedido com texto
+  livre e qualquer gateway autenticado seguem pendentes.

@@ -14,8 +14,10 @@ import { readPrivateJsonRecords } from './local-records.js';
 // ledger event stores no title text. See docs/33.
 
 export const CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE = 'contextbridge.work_request.created';
+export const CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE = 'contextbridge.work_request.reviewed';
 
 const DIRECTORY = 'bridge-work-requests';
+const REVIEW_DIRECTORY = 'bridge-work-request-reviews';
 const MAX_RECORD_BYTES = 16 * 1024;
 export const MAX_WORK_REQUEST_TITLE_LENGTH = 160;
 const ID_PATTERN = /^[a-f0-9]{64}$/;
@@ -203,19 +205,27 @@ export async function listContextBridgeWorkRequests(
     .sort((a, b) => a.request_id.localeCompare(b.request_id));
 }
 
-async function workRequestsDirectory(stateDirectory: string): Promise<string> {
+async function privateRecordsDirectory(stateDirectory: string, directoryName: string, label: string): Promise<string> {
   const stateRoot = await realpath(stateDirectory);
-  const directory = join(stateRoot, DIRECTORY);
+  const directory = join(stateRoot, directoryName);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    throw new Error('Diretório de work requests do Context Bridge inválido ou com permissões amplas.');
+    throw new Error('Diretório de ' + label + ' do Context Bridge inválido ou com permissões amplas.');
   }
   const canonical = await realpath(directory);
   if (!isWithinRoot(stateRoot, canonical)) {
-    throw new Error('Diretório de work requests do Context Bridge resolve para fora do estado local.');
+    throw new Error('Diretório de ' + label + ' do Context Bridge resolve para fora do estado local.');
   }
   return canonical;
+}
+
+async function workRequestsDirectory(stateDirectory: string): Promise<string> {
+  return privateRecordsDirectory(stateDirectory, DIRECTORY, 'work requests');
+}
+
+async function workRequestReviewsDirectory(stateDirectory: string): Promise<string> {
+  return privateRecordsDirectory(stateDirectory, REVIEW_DIRECTORY, 'revisões de work requests');
 }
 
 // Persists a work request without ever overwriting anything: written to a
@@ -268,4 +278,232 @@ export async function createContextBridgeWorkRequest(
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
+}
+
+// Local producer decision over a work request (GUB-015, Frente 65): the
+// addressed producer accepts or rejects a pending request under the exact
+// `project.work_request.review` grant (see context-bridge-access). The
+// decision is a separate append-only record in a sibling private directory,
+// bound to the request by `request_id` plus the fingerprint recomputed from
+// the persisted request of the exact pair. The original request file is
+// never rewritten and stays `pending_local_review`; accepting creates no
+// plan/task, reserves no budget and dispatches nothing. See docs/33.
+
+export type ContextBridgeWorkRequestDecision = 'accepted' | 'rejected';
+
+export interface ContextBridgeWorkRequestReviewRecord {
+  readonly schema_version: 1;
+  readonly request_id: string;
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly decision: ContextBridgeWorkRequestDecision;
+  readonly request_fingerprint_sha256: string;
+  readonly dispatch_authorized: false;
+  readonly plan_created: false;
+  readonly decided_at: string;
+  readonly fingerprint_sha256: string;
+}
+
+export interface ContextBridgeWorkRequestReviewResult {
+  readonly record: ContextBridgeWorkRequestReviewRecord;
+  readonly created: boolean;
+}
+
+export function validateContextBridgeWorkRequestDecision(value: unknown): ContextBridgeWorkRequestDecision {
+  if (value !== 'accepted' && value !== 'rejected') {
+    throw new Error('Decisão do work request inválida: use accepted ou rejected.');
+  }
+  return value;
+}
+
+interface WorkRequestReviewFingerprintFields {
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly request_id: string;
+  readonly decision: ContextBridgeWorkRequestDecision;
+  readonly request_fingerprint_sha256: string;
+}
+
+// Canonical fingerprint over exactly the persisted routing/decision/binding
+// fields (never decided_at, so an idempotent replay recomputes the same
+// fingerprint): any hand edit to pair, decision or binding is detected on reread.
+export function contextBridgeWorkRequestReviewFingerprint(fields: WorkRequestReviewFingerprintFields): string {
+  return sha256(JSON.stringify({
+    consumer_workspace_id: fields.consumer_workspace_id,
+    producer_workspace_id: fields.producer_workspace_id,
+    request_id: fields.request_id,
+    decision: fields.decision,
+    request_fingerprint_sha256: fields.request_fingerprint_sha256,
+    dispatch_authorized: false,
+    plan_created: false,
+  }));
+}
+
+// Pure projection of one explicit producer decision. Fail-closed on invalid
+// pair, request id, request fingerprint, decision or timestamp; nothing is
+// transformed into a plan, task, reservation or dispatch here.
+export function buildContextBridgeWorkRequestReview(input: {
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly request_id: string;
+  readonly decision: ContextBridgeWorkRequestDecision;
+  readonly request_fingerprint_sha256: string;
+  readonly decided_at: string;
+}): ContextBridgeWorkRequestReviewRecord {
+  assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
+  if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
+  if (!ID_PATTERN.test(input.request_fingerprint_sha256)) throw new Error('Fingerprint do work request inválido.');
+  const decision = validateContextBridgeWorkRequestDecision(input.decision);
+  if (!isTimestamp(input.decided_at)) throw new Error('Timestamp da decisão do work request inválido.');
+  const fields: WorkRequestReviewFingerprintFields = {
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: input.request_id,
+    decision,
+    request_fingerprint_sha256: input.request_fingerprint_sha256,
+  };
+  return {
+    schema_version: 1,
+    request_id: input.request_id,
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    decision,
+    request_fingerprint_sha256: input.request_fingerprint_sha256,
+    dispatch_authorized: false,
+    plan_created: false,
+    decided_at: input.decided_at,
+    fingerprint_sha256: contextBridgeWorkRequestReviewFingerprint(fields),
+  };
+}
+
+const REVIEW_RECORD_KEYS = new Set([
+  'schema_version', 'request_id', 'consumer_workspace_id', 'producer_workspace_id', 'decision',
+  'request_fingerprint_sha256', 'dispatch_authorized', 'plan_created', 'decided_at', 'fingerprint_sha256',
+]);
+
+function parseStoredReviewRecord(id: string, value: unknown): ContextBridgeWorkRequestReviewRecord {
+  const fail = (): never => { throw new Error('Registro de decisão de work request do Context Bridge inválido: ' + id + '.'); };
+  if (!ID_PATTERN.test(id) || !isRecord(value) || Object.keys(value).some((key) => !REVIEW_RECORD_KEYS.has(key))
+    || REVIEW_RECORD_KEYS.size !== Object.keys(value).length) fail();
+  const stored = value as Record<string, unknown>;
+  if (stored.schema_version !== 1 || stored.request_id !== id) fail();
+  try {
+    assertWorkspacePair(stored.consumer_workspace_id, stored.producer_workspace_id);
+    validateContextBridgeWorkRequestDecision(stored.decision);
+  } catch { fail(); }
+  if (stored.dispatch_authorized !== false || stored.plan_created !== false) fail();
+  if (!isTimestamp(stored.decided_at)) fail();
+  if (typeof stored.request_fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.request_fingerprint_sha256)) fail();
+  if (typeof stored.fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.fingerprint_sha256)) fail();
+  const record = value as unknown as ContextBridgeWorkRequestReviewRecord;
+  if (contextBridgeWorkRequestReviewFingerprint(record) !== record.fingerprint_sha256) fail();
+  return record;
+}
+
+export async function listContextBridgeWorkRequestReviews(
+  stateDirectory: string,
+): Promise<readonly ContextBridgeWorkRequestReviewRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries = await readPrivateJsonRecords(stateDirectory, REVIEW_DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  return entries
+    .map(({ id, value }) => parseStoredReviewRecord(id, value))
+    .sort((a, b) => a.request_id.localeCompare(b.request_id));
+}
+
+function assertCompatibleReview(existing: ContextBridgeWorkRequestReviewRecord, candidate: ContextBridgeWorkRequestReviewRecord): void {
+  if (existing.decision !== candidate.decision
+    || existing.consumer_workspace_id !== candidate.consumer_workspace_id
+    || existing.producer_workspace_id !== candidate.producer_workspace_id
+    || existing.request_fingerprint_sha256 !== candidate.request_fingerprint_sha256
+    || existing.fingerprint_sha256 !== candidate.fingerprint_sha256) {
+    throw new Error('Decisão divergente para o mesmo work request: o registro já persistido difere do solicitado (' + candidate.request_id + ').');
+  }
+}
+
+// Persists a decision without ever overwriting anything: written to a private
+// temporary file, synced and published by hard link in the sibling private
+// directory. Repeating the same decision for the same request returns the
+// stored record (`created: false`); a divergent decision fails closed.
+export async function createContextBridgeWorkRequestReview(
+  stateDirectory: string,
+  record: ContextBridgeWorkRequestReviewRecord,
+): Promise<ContextBridgeWorkRequestReviewResult> {
+  const validated = parseStoredReviewRecord(record.request_id, record);
+  const existing = (await listContextBridgeWorkRequestReviews(stateDirectory))
+    .find((candidate) => candidate.request_id === validated.request_id);
+  if (existing) {
+    assertCompatibleReview(existing, validated);
+    return { record: existing, created: false };
+  }
+  const directory = await workRequestReviewsDirectory(stateDirectory);
+  const target = join(directory, validated.request_id + '.json');
+  const temporary = join(directory, '.' + validated.request_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+    await handle.writeFile(JSON.stringify(validated, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await link(temporary, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const raced = (await listContextBridgeWorkRequestReviews(stateDirectory))
+        .find((candidate) => candidate.request_id === validated.request_id);
+      if (!raced) throw new Error('Decisão de work request já existe mas não pôde ser lida: ' + validated.request_id + '.');
+      assertCompatibleReview(raced, validated);
+      await rm(temporary, { force: true });
+      return { record: raced, created: false };
+    }
+    await syncDirectory(directory);
+    await rm(temporary, { force: true });
+    await syncDirectory(directory);
+    return { record: validated, created: true };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+// Reviews one pending request of the exact pair: the listing validates every
+// persisted request before the selection, the target must exist in that exact
+// pair (an id of another pair, of the inverted pair or unknown fails closed
+// before any writing), and the decision is bound to the fingerprint
+// recomputed from the persisted target. The original request is never
+// rewritten; no plan, task, reservation or dispatch is created here.
+export async function reviewContextBridgeWorkRequest(
+  stateDirectory: string,
+  input: {
+    readonly consumer_workspace_id: string;
+    readonly producer_workspace_id: string;
+    readonly request_id: string;
+    readonly decision: ContextBridgeWorkRequestDecision;
+    readonly decided_at: string;
+  },
+): Promise<ContextBridgeWorkRequestReviewResult> {
+  assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
+  if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
+  const decision = validateContextBridgeWorkRequestDecision(input.decision);
+  const records = await listContextBridgeWorkRequests(stateDirectory);
+  const selected = selectContextBridgeWorkRequestsForPair(records, input.consumer_workspace_id, input.producer_workspace_id);
+  const target = selected.find((record) => record.request_id === input.request_id);
+  if (!target) {
+    throw new Error('Work request não encontrado para o par informado: ' + input.request_id + '.');
+  }
+  const candidate = buildContextBridgeWorkRequestReview({
+    consumer_workspace_id: target.consumer_workspace_id,
+    producer_workspace_id: target.producer_workspace_id,
+    request_id: target.request_id,
+    decision,
+    request_fingerprint_sha256: contextBridgeWorkRequestFingerprint(target),
+    decided_at: input.decided_at,
+  });
+  return createContextBridgeWorkRequestReview(stateDirectory, candidate);
 }

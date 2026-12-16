@@ -7,9 +7,9 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_POLICY_BYTES = 256 * 1024;
 const MAX_GRANTS = 512;
 
-export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read' | 'project.work_request.create' | 'project.work_request.read';
+export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read' | 'project.work_request.create' | 'project.work_request.read' | 'project.work_request.review';
 
-const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read', 'project.work_request.create', 'project.work_request.read'];
+const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read', 'project.work_request.create', 'project.work_request.read', 'project.work_request.review'];
 
 export interface ContextBridgeGrant {
   readonly consumer_workspace_id: string;
@@ -62,7 +62,7 @@ export function authorizeContextBridgeRead(
   if (!allowed) {
     throw new Error(permission === 'project.metrics.read'
       ? 'Acesso às métricas do Context Bridge negado.'
-      : permission === 'project.work_request.create' || permission === 'project.work_request.read'
+      : permission === 'project.work_request.create' || permission === 'project.work_request.read' || permission === 'project.work_request.review'
         ? 'Acesso ao work request do Context Bridge negado.'
         : 'Acesso ao pacote de capabilities negado.');
   }
@@ -82,6 +82,15 @@ export function authorizeContextBridgeWorkRequestRead(
   grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
 ): void {
   authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.read');
+}
+
+// Deciding a request addressed to a producer (GUB-015, Frente 65) is a fourth,
+// separate authority: deciding is neither opening nor listing, and no other
+// work-request grant implies it.
+export function authorizeContextBridgeWorkRequestReview(
+  grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
+): void {
+  authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.review');
 }
 
 export async function loadContextBridgeAccess(stateDirectory: string): Promise<readonly ContextBridgeGrant[]> {

@@ -100,6 +100,7 @@ gubern bridge metrics <producer> --workspace <consumer>
 gubern bridge brief <producer> --workspace <consumer> [--output json]
 gubern bridge request <producer> --workspace <consumer> --title <text> [--output json]
 gubern bridge requests <producer> --workspace <consumer> [--output json]
+gubern bridge request-review <producer> --workspace <consumer> --request <id> --decision accepted|rejected [--output json]
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
