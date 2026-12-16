@@ -1,0 +1,378 @@
+#!/usr/bin/python3
+"""gubern-claude-worker -- worker gubern.runtime.v2 sobre o Claude Code (GUB-008, docs/51 §15).
+
+Lê um request NDJSON v2 de stdin, valida-o de forma fail-closed (mesmas regras do
+gubern-agent-bridge, ADR-0033), grava `started` com fsync no journal cooperativo
+antes do efeito, executa uma única operação `claude-run` (o CLI oficial, com o
+login do dono e o prompt montado a partir da tarefa), grava o desfecho com fsync
+e emite os frames `reconciliation` (só em retry), `tool`, `usage` e `result`.
+
+O argv do CLI chega depois de `--` e é exatamente o que o plano de execução do
+GUBERN montou; o worker não acrescenta flags. Nunca lê credenciais, nunca repassa
+stderr do CLI e só reporta metadados de uso. Somente biblioteca padrão.
+"""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+WORKER_NAME = "gubern-claude-worker"
+WORKER_VERSION = "0.1.0"
+PROTOCOL_V2 = "gubern.runtime.v2"
+OPERATION = "claude-run"
+WORKING_DIRECTORY = "/workspace"
+JOURNAL_DIR = ".gubern-worker"
+JOURNAL_FILE = "effect-journal.jsonl"
+MAX_SUMMARY = 4000
+MAX_PROMPT_ITEMS = 100
+
+SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+TOP_LEVEL_KEYS = {
+    "protocol", "type", "session_id", "dispatch_id", "attempt_number",
+    "effect_scope", "attempt_id", "task",
+}
+TASK_KEYS = {
+    "task_id", "workspace_id", "objective", "constraints", "context_refs",
+    "acceptance_criteria", "risk_level", "budget", "working_directory",
+}
+
+USAGE = (
+    "usage: gubern-claude-worker --protocol gubern.runtime.v2 -- <claude> <args...>\n"
+    "       gubern-claude-worker --version\n"
+    "Reads one gubern.runtime.v2 NDJSON request line from stdin."
+)
+
+
+class WorkerInputError(Exception):
+    """Entrada inválida ou estado ambíguo: falhar fechado, sem efeito."""
+
+
+def _valid_text(value, max_length=128):
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= max_length
+        and all(32 <= ord(char) != 127 for char in value)
+    )
+
+
+def _valid_long_text(value, max_length):
+    return isinstance(value, str) and 1 <= len(value) <= max_length and "\x00" not in value
+
+
+def _valid_sha256(value):
+    return isinstance(value, str) and SHA256_RE.match(value) is not None
+
+
+def _text_list(value, max_length):
+    return (
+        isinstance(value, list)
+        and len(value) <= MAX_PROMPT_ITEMS
+        and all(_valid_long_text(item, max_length) for item in value)
+    )
+
+
+def validate_request(request):
+    if not isinstance(request, dict):
+        raise WorkerInputError("request must be a JSON object")
+    if set(request) - TOP_LEVEL_KEYS:
+        raise WorkerInputError("unknown top-level field")
+    if request.get("protocol") != PROTOCOL_V2:
+        raise WorkerInputError("protocol is not gubern.runtime.v2")
+    if request.get("type") != "start":
+        raise WorkerInputError("type is not start")
+    if not _valid_text(request.get("session_id")):
+        raise WorkerInputError("session_id invalid")
+    if not _valid_sha256(request.get("dispatch_id")):
+        raise WorkerInputError("dispatch_id invalid")
+    if not _valid_sha256(request.get("effect_scope")):
+        raise WorkerInputError("effect_scope invalid")
+    attempt_number = request.get("attempt_number")
+    if isinstance(attempt_number, bool) or not isinstance(attempt_number, int):
+        raise WorkerInputError("attempt_number invalid")
+    if attempt_number < 1 or attempt_number > 1000000:
+        raise WorkerInputError("attempt_number out of range")
+    if attempt_number == 1:
+        if "attempt_id" in request:
+            raise WorkerInputError("attempt_id must be absent on the initial attempt")
+    elif not _valid_sha256(request.get("attempt_id")):
+        raise WorkerInputError("attempt_id invalid on a retry attempt")
+    task = request.get("task")
+    if not isinstance(task, dict):
+        raise WorkerInputError("task invalid")
+    if set(task) - TASK_KEYS:
+        raise WorkerInputError("unknown task field")
+    if not _valid_text(task.get("task_id")):
+        raise WorkerInputError("task_id invalid")
+    if not _valid_text(task.get("workspace_id")):
+        raise WorkerInputError("workspace_id invalid")
+    if task.get("working_directory") != WORKING_DIRECTORY:
+        raise WorkerInputError("working_directory invalid")
+    if not _valid_long_text(task.get("objective"), 20000):
+        raise WorkerInputError("objective invalid")
+    if not _text_list(task.get("constraints", []), 2048):
+        raise WorkerInputError("constraints invalid")
+    if not _text_list(task.get("acceptance_criteria", []), 2048):
+        raise WorkerInputError("acceptance_criteria invalid")
+    budget = task.get("budget")
+    if not isinstance(budget, dict):
+        raise WorkerInputError("budget invalid")
+    seconds = budget.get("max_runtime_seconds")
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= 3600:
+        raise WorkerInputError("budget.max_runtime_seconds invalid")
+    return request
+
+
+def build_prompt(task):
+    lines = [
+        "You are running as an unattended GUBERN worker inside a sandbox.",
+        "Work only inside the current directory. Do not ask questions; if something is",
+        "blocked, stop and say why.",
+        "",
+        "Objective:",
+        task["objective"],
+    ]
+    if task.get("constraints"):
+        lines += ["", "Constraints:"] + ["- " + item for item in task["constraints"]]
+    if task.get("acceptance_criteria"):
+        lines += ["", "Acceptance criteria:"] + ["- " + item for item in task["acceptance_criteria"]]
+    lines += ["", "When finished, reply with a short summary of what you did."]
+    return "\n".join(lines) + "\n"
+
+
+def effect_key_for(scope):
+    return hashlib.sha256((scope + ":" + OPERATION).encode("utf-8")).hexdigest()
+
+
+def _journal_path():
+    return os.path.join(JOURNAL_DIR, JOURNAL_FILE)
+
+
+def append_journal(effect_key, attempt_ref, phase):
+    os.makedirs(JOURNAL_DIR, exist_ok=True)
+    with open(_journal_path(), "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"effect_key": effect_key, "attempt_id": attempt_ref, "phase": phase}) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def read_outcomes():
+    """Um desfecho por chave (último registro vence); `started` sem desfecho é `unknown`."""
+    outcomes = {}
+    if not os.path.exists(_journal_path()):
+        return outcomes
+    with open(_journal_path(), "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                raise WorkerInputError("journal entry is not valid JSON")
+            if not isinstance(entry, dict) or set(entry) != {"effect_key", "attempt_id", "phase"}:
+                raise WorkerInputError("journal entry has unexpected shape")
+            if not _valid_sha256(entry["effect_key"]) or not _valid_text(entry["attempt_id"]):
+                raise WorkerInputError("journal entry identity invalid")
+            if entry["phase"] == "started":
+                outcomes[entry["effect_key"]] = "unknown"
+            elif entry["phase"] in ("completed", "failed"):
+                outcomes[entry["effect_key"]] = entry["phase"]
+            else:
+                raise WorkerInputError("journal entry phase invalid")
+    return outcomes
+
+
+def _non_negative_int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def parse_cli_output(stdout):
+    """Último evento `result` do stream-json (ou o objeto json único)."""
+    final = None
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            final = event
+    return final
+
+
+def usage_from(final, elapsed_seconds):
+    usage = {"runtime_seconds": int(round(max(elapsed_seconds, 0.0)))}
+    if not isinstance(final, dict):
+        return usage
+    raw = final.get("usage") if isinstance(final.get("usage"), dict) else {}
+    usage["input_tokens"] = (
+        _non_negative_int(raw.get("input_tokens"))
+        + _non_negative_int(raw.get("cache_creation_input_tokens"))
+        + _non_negative_int(raw.get("cache_read_input_tokens"))
+    )
+    usage["output_tokens"] = _non_negative_int(raw.get("output_tokens"))
+    cost = final.get("total_cost_usd")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0:
+        # Estimativa do próprio CLI; com login de assinatura não há cobrança por token.
+        usage["estimated_cost"] = round(float(cost), 6)
+        usage["currency"] = "USD"
+    return usage
+
+
+def _clean_summary(text, fallback):
+    if not isinstance(text, str) or not text.strip():
+        return fallback
+    cleaned = "".join(char if char in "\n\t" or 32 <= ord(char) != 127 else " " for char in text).strip()
+    return cleaned[:MAX_SUMMARY]
+
+
+def run_claude(cli_argv, prompt, timeout_seconds):
+    """Executa o CLI uma vez. Devolve (ok, summary, usage); nunca levanta para falhas do CLI."""
+    import time
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(
+            cli_argv,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            cwd=os.getcwd(),
+            env=dict(os.environ),
+        )
+    except subprocess.TimeoutExpired:
+        return False, "claude-run timed out", usage_from(None, time.monotonic() - started)
+    except OSError:
+        return False, "claude-run could not start the CLI", usage_from(None, time.monotonic() - started)
+    elapsed = time.monotonic() - started
+    final = parse_cli_output(completed.stdout)
+    usage = usage_from(final, elapsed)
+    if final is None:
+        return False, "claude-run produced no result event (exit %d)" % completed.returncode, usage
+    if completed.returncode != 0 or final.get("is_error") is True or final.get("subtype") not in (None, "success"):
+        reason = _clean_summary(final.get("result"), str(final.get("subtype") or "error"))[:300]
+        return False, "claude-run failed: " + reason, usage
+    return True, _clean_summary(final.get("result"), "claude-run completed"), usage
+
+
+def emit(frame):
+    sys.stdout.write(json.dumps(frame) + "\n")
+    sys.stdout.flush()
+
+
+def result_frame(task_id, status, summary, scope, keys, usage):
+    return {
+        "type": "result",
+        "result": {
+            "task_id": task_id,
+            "status": status,
+            "summary": summary,
+            "checks": [],
+            "artifacts": [],
+            "usage": usage,
+        },
+        "effect_scope": scope,
+        "effect_keys": keys,
+    }
+
+
+def execute(request, cli_argv, key, attempt_ref):
+    task = request["task"]
+    try:
+        append_journal(key, attempt_ref, "started")
+    except OSError:
+        emit({"type": "tool", "name": OPERATION, "status": "failed", "effect_key": key})
+        emit(result_frame(task["task_id"], "failed", "claude-run journal unavailable", request["effect_scope"], [], {}))
+        return
+    # A chave é anunciada uma única vez, no desfecho (o adapter recusa anúncio duplicado).
+    emit({"type": "tool", "name": OPERATION, "status": "started"})
+    ok, summary, usage = run_claude(cli_argv, build_prompt(task), task["budget"]["max_runtime_seconds"])
+    phase = "completed" if ok else "failed"
+    try:
+        append_journal(key, attempt_ref, phase)
+    except OSError:
+        pass  # sem desfecho registrado o retry trata a chave como `unknown`
+    emit({"type": "tool", "name": OPERATION, "status": phase, "effect_key": key})
+    emit({"type": "usage", "usage": usage})
+    emit(result_frame(
+        task["task_id"], "succeeded" if ok else "failed", summary,
+        request["effect_scope"], [key] if ok else [], usage,
+    ))
+
+
+def run(cli_argv):
+    data = sys.stdin.read()
+    lines = [line for line in data.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise WorkerInputError("expected exactly one NDJSON request line")
+    try:
+        request = json.loads(lines[0])
+    except ValueError:
+        raise WorkerInputError("request is not valid JSON")
+    validate_request(request)
+    scope = request["effect_scope"]
+    key = effect_key_for(scope)
+    task_id = request["task"]["task_id"]
+    attempt_ref = request["session_id"] if request["attempt_number"] == 1 else request["attempt_id"]
+    outcomes = read_outcomes()
+
+    if request["attempt_number"] == 1:
+        if key in outcomes:
+            raise WorkerInputError("journal already contains this effect on the initial attempt")
+        execute(request, cli_argv, key, attempt_ref)
+        return 0
+
+    outcome = outcomes.get(key, "unknown")
+    emit({"type": "reconciliation", "effects": [{"effect_key": key, "outcome": outcome}]})
+    if outcome == "completed":
+        emit(result_frame(task_id, "succeeded", "claude-run already completed; not repeated", scope, [key], {}))
+        return 0
+    if outcome == "unknown":
+        emit(result_frame(task_id, "succeeded", "claude-run outcome unknown; not repeated", scope, [], {}))
+        return 0
+    execute(request, cli_argv, key, attempt_ref)
+    return 0
+
+
+def parse_argv(argv):
+    if "--" not in argv:
+        return None
+    split = argv.index("--")
+    own, cli = argv[:split], argv[split + 1:]
+    if own != ["--protocol", PROTOCOL_V2] or not cli:
+        return None
+    executable = cli[0]
+    if not os.path.isabs(executable) or os.path.basename(executable) != "claude":
+        return None
+    return cli
+
+
+def main(argv):
+    if argv == ["--version"]:
+        sys.stdout.write(WORKER_NAME + " " + WORKER_VERSION + "\n")
+        return 0
+    if argv in (["--help"], ["-h"]):
+        sys.stdout.write(USAGE + "\n")
+        return 0
+    cli_argv = parse_argv(argv)
+    if cli_argv is None:
+        sys.stderr.write(WORKER_NAME + ": invalid arguments\n")
+        return 2
+    try:
+        return run(cli_argv)
+    except WorkerInputError as error:
+        sys.stderr.write(WORKER_NAME + ": invalid input: " + str(error) + "\n")
+        return 2
+    except OSError:
+        sys.stderr.write(WORKER_NAME + ": local state unavailable\n")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

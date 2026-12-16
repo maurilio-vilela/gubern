@@ -222,3 +222,26 @@ CONNECT), porque o firewall atual libera qualquer endereço público na porta 44
   evento (para o journald) e encerra limpo em `SIGTERM`.
 - Com o proxy, o firewall do usuário do runtime passa a liberar só a porta do proxy em loopback;
   o egress público fica com o usuário do proxy (`docs/52` §5).
+
+## 15. Fatia 7: worker v2 sobre o Claude Code e host de dono no adapter
+
+- `workers/gubern-claude-worker/gubern-claude-worker` (Python, só biblioteca padrão, mesmo padrão do
+  `gubern-agent-bridge`, ADR-0033): valida o request `gubern.runtime.v2` de forma fail-closed,
+  monta o prompt a partir de objetivo, restrições e critérios de aceite, grava `started` com fsync
+  no journal cooperativo, executa a operação única `claude-run` (o CLI recebido depois de `--`,
+  sem flags acrescentadas), grava o desfecho e emite `tool`, `usage` e `result`. No retry,
+  reconcilia pelo journal: `completed` e `unknown` não repetem, `failed` repete uma vez. A chave é
+  anunciada uma vez só, no desfecho. Stderr do CLI nunca é repassado.
+- `usage`: `input_tokens` soma entrada, cache lido e cache criado; `output_tokens`;
+  `runtime_seconds` inteiro; `estimated_cost` em USD é o `total_cost_usd` **estimado** pelo CLI —
+  com login de assinatura não há cobrança por token, o consumo real é da quota.
+- `ownerRuntimeExecutionPlan(..., worker)`: argv vira `[gubern-claude-worker, --protocol,
+  gubern.runtime.v2, --, <claude>, ...]`; o worker precisa estar em raiz do sistema e ser o
+  conhecido do runtime (Antigravity ainda não tem worker).
+- `OwnerRuntimeExecutionHost` (`src/owner-runtime-host.ts`): `RuntimeExecutionHost` para o
+  `SandboxedNdjsonRuntimeAdapter`. Exige firewall detectado (`detectUidFirewall`: conexão a
+  loopback expira), confere que o perfil aprovado do runner é exatamente o argv do plano, reserva
+  e libera a vaga no `OwnerQuotaGate` e roda com `owner_plan`. O adapter continua dono do
+  protocolo, da sessão durável, do lock e da auditoria; `runCli` já aceita o adapter injetado, sem
+  mudança em `src/cli.ts`.
+- Pendente: sinal de quota esgotada do CLI (formato não verificado; hoje vira `failed`).
