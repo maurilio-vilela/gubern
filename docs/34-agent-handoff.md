@@ -9146,3 +9146,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   segue condicional à Trilha B em `idle` sem reivindicar `scripts/validate-blueprint.sh`
   nem a Fatia 8 do GUB-008, e o pedido da Trilha B de comandos `gubern grant …`
   (integração CLI/vault GUB-012/GUB-013) permanece registrado para depois do Bloco A.
+
+## Trilha B — GUB-016 Fatia 1: desenho do Control Plane remoto (2026-12-16)
+
+- **Entrega:** `docs/55-remote-control-plane-design.md` e ADR-0041 (só documentação).
+- **Decisões:** CP autoritativo único; workers discam por HTTPS; enrollment por convite assinado
+  (esquema do ADR-0040) e uso único; requisição assinada por Ed25519 sem bearer token; lease com
+  `fence` crescente persistido; worker se autoencerra antes de `ttl − margem`, CP declara
+  `interrupted` após `ttl + carência`; spool com `seq` e reconnect do fluxo de eventos; eventos
+  tardios só auditoria; reinício do CP mantém leases + um TTL; Temporal/PostgreSQL adiados.
+- **Validações:** `npm run check` verde; blueprint verde; links conferidos.
+- **Próximo:** Fatia 2 (núcleo sem rede, módulos novos, sem `src/cli.ts`). Fatia 3 precisa de
+  `src/cli.ts` para comandos de operador; fatia 4 precisa de aprovação de rede do dono.
