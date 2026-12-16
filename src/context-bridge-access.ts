@@ -7,9 +7,9 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_POLICY_BYTES = 256 * 1024;
 const MAX_GRANTS = 512;
 
-export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read';
+export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read' | 'project.work_request.create';
 
-const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read'];
+const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read', 'project.work_request.create'];
 
 export interface ContextBridgeGrant {
   readonly consumer_workspace_id: string;
@@ -62,8 +62,18 @@ export function authorizeContextBridgeRead(
   if (!allowed) {
     throw new Error(permission === 'project.metrics.read'
       ? 'Acesso às métricas do Context Bridge negado.'
-      : 'Acesso ao pacote de capabilities negado.');
+      : permission === 'project.work_request.create'
+        ? 'Acesso ao work request do Context Bridge negado.'
+        : 'Acesso ao pacote de capabilities negado.');
   }
+}
+
+// Opening a work request (GUB-015, Frente 62) uses its own exact grant, never a read
+// grant: capabilities/metrics authorization must not silently become write authority.
+export function authorizeContextBridgeWorkRequestCreate(
+  grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
+): void {
+  authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.create');
 }
 
 export async function loadContextBridgeAccess(stateDirectory: string): Promise<readonly ContextBridgeGrant[]> {

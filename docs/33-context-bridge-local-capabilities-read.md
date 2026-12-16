@@ -74,6 +74,60 @@ carregar o projeto.
   antes de exibir qualquer conteúdo. Nenhuma escrita ocorre no workspace produtor além da
   leitura dos dois artefatos fixos.
 
+## Work request local (`bridge request`, Frente 62)
+
+```bash
+gubern bridge request <producer-workspace> --workspace <consumer-workspace> --title <texto> [--output json]
+```
+
+O `bridge request` abre, como registro explícito e auditável, um work request de um
+workspace consumidor para um workspace produtor — o ciclo local
+capabilities/metrics/brief → work request, no sentido de `docs/03` §2/§6 ("o Office pode
+abrir um work request; o líder do projeto avalia e transforma a solicitação em plano
+local"). As decisões de entrada desta fatia, fixadas antes do código:
+
+1. **Permissão nova e exata:** `project.work_request.create` (o nome da ferramenta já
+   listada em `docs/03` §6), separada de `project.capabilities.read`/
+   `project.metrics.read`. O grant exato consumer→producer com `status: approved` é
+   exigido **antes** de qualquer escrita, registro ou auditoria; grants de leitura não
+   autorizam abrir pedido, grant revogado/ausente,
+   par invertido, outro par ou workspace fora do registry/desabilitado negam com a mesma
+   mensagem genérica, sem criar estado, registro ou evento. Os grants continuam vazios
+   por padrão e nenhum grant é criado ou inferido por esta fatia.
+2. **Persistência no consumidor, sem escrita no produtor:** o registro mora no estado
+   local do operador que executa a CLI (o mesmo estado da policy e do ledger já usados
+   por capabilities/metrics/brief), em `bridge-work-requests/<request_id>.json` privado
+   (`0700`/`0600`, publicação exclusiva por temporário + hard link + fsync, no padrão de
+   `src/route-budget-reservation.ts`). Nenhum arquivo é escrito na raiz do produtor e a
+   raiz do produtor nem é resolvida nesta fatia: o vínculo é o par exato do registry +
+   grant, e um produtor outro que o endereçado não é nomeado pelo registro. A leitura
+   posterior pelo produtor (sob grant exato e verbo explícito) é frente posterior; até
+   lá o pedido fica somente no lado consumidor.
+3. **Conteúdo metadata-only limitado:** o registro versionado guarda somente
+   `consumer_workspace_id`, `producer_workspace_id`, `title` (1–160 caracteres, sem
+   espaços nas bordas e sem caracteres de controle), `status: pending_local_review`,
+   `dispatch_authorized: false`, `plan_created: false`, `created_at` persistido e
+   `fingerprint_sha256` recalculado na releitura. Não há payload livre além do título,
+   segredo, candidate ref, instrução executável nem transformação em plano/tarefa; abrir
+   o pedido não despacha nem alega entrega.
+4. **Idempotência determinística e auditoria sem o título:** `request_id` é o SHA-256 de
+   `gubern.context-bridge-work-request.v1|<consumer>|<producer>|<title>`. Repetir o mesmo
+   par + título devolve o registro existente (`request_replayed: true`) sem novo arquivo
+   nem evento; o mesmo ID com fingerprint divergente (ou registro adulterado) falha
+   fechado. Limitação explícita: dois pedidos legitimamente distintos com o mesmo título
+   exato colidem nesta fatia local. Somente a criação grava um único evento
+   `contextbridge.work_request.created` metadata-only (consumer/producer, `request_id`,
+   status, `title_length`; **sem** o texto do título), falhando fechado se nome/validação
+   divergirem; não há transação ACID entre registro e ledger — uma falha de I/O entre os
+   dois deixa o registro inspecionável pelas consultas locais, nunca uma alegação falsa.
+5. **Nenhuma inferência:** abrir o pedido não concede grant, não publica
+   capabilities/metrics novas, não cria tarefa/plano, não reserva orçamento e não
+   despacha. Schema: [`contracts/context-bridge-work-request.schema.json`](../contracts/context-bridge-work-request.schema.json);
+   exemplo seguro: [`config/bridge-work-request.example.json`](../config/bridge-work-request.example.json).
+   As opções são fechadas (`--config`, `--workspace`, `--title`, `--output json`, cada uma
+   no máximo uma vez) e validadas antes de ler/escrever; workspace/título inválidos falham
+   fechados antes da leitura da policy.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -87,3 +141,6 @@ carregar o projeto.
   workspace produtor.
 - Não há comando para criar grants. A policy local deve ser editada pelo operador e os
   grants devem iniciar vazios.
+- O `bridge request` grava somente no estado local do consumidor e não toca o produtor;
+  transformar o pedido em plano local do líder, lê-lo no produtor e qualquer gateway
+  autenticado seguem pendentes.

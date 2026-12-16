@@ -67,6 +67,22 @@ nunca billing oficial). A leitura grava um único evento metadata-only
 de métrica). Contrato completo, decisões e limites:
 [`docs/33`](33-context-bridge-local-capabilities-read.md) seção “Brief local composto”.
 
+## Work request local (`bridge request`)
+
+```bash
+gubern bridge request <producer-workspace> --workspace <consumer-workspace> --title <texto> [--output json]
+```
+
+Na sequência capabilities/metrics/brief, o consumidor pode abrir um work request
+local para o produtor sob o grant exato e separado `project.work_request.create`
+(grants de leitura nunca autorizam escrita). O registro privado fica somente no
+estado local do consumidor (`bridge-work-requests/`, `0600`), com estado inicial
+`pending_local_review`, `dispatch_authorized: false` e `plan_created: false`; o
+evento `contextbridge.work_request.created` não copia o título. Nada é escrito no
+produtor, nenhum plano/tarefa é criado e nenhum dispatch é autorizado. Contrato
+completo e decisões: [`docs/33`](33-context-bridge-local-capabilities-read.md)
+seção “Work request local”.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -77,5 +93,5 @@ de métrica). Contrato completo, decisões e limites:
 - A fatia não lê summaries textuais, dados de cliente, issues, repositórios ou caminhos
   arbitrários; não faz escrita no workspace produtor.
 - Não há comando para criar grants; o brief local composto (`bridge brief`, com os dois
-  grants exatos) está implementado nesta fatia, e work requests e o gateway remoto seguem
-  pendentes.
+  grants exatos) e o registro local de work request (`bridge request`, Frente 62) estão
+  implementados, e o gateway remoto e a leitura do pedido no produtor seguem pendentes.
