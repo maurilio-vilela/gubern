@@ -62,7 +62,8 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 
 1. ~~Montador único de prompt por tipo de execução~~ — entregue (§7).
 2. ~~Memória particionada por workspace e departamento~~ — entregue (§8).
-3. Agente persistente dono de rotinas (docs/57) e conversa do CEO (GUB-018).
+3. ~~Tarefa atribuída a agente e rotina de agente executando como o agente~~ — entregue (§11).
+   Conversa do CEO (GUB-018) é a fatia seguinte, sobre esta.
 4. ~~CLI `gubern agent ...`~~ — entregue (§9); ~~`gubern memory`~~ — entregue (§10); `gubern delegate` entra com o agente persistente.
 
 ## 7. Montador único de prompt (Fatia 2, entregue)
@@ -130,3 +131,29 @@ Console do dono sobre a memória particionada (§8). As regras continuam na bibl
 
 O dono não escreve na partição de departamento de um agente: essas notas são do próprio agente,
 em execução. Pelo console o contexto é sempre supervisionado e sem conteúdo externo.
+
+## 11. Tarefa de agente executa como o agente (Fatia 4, entregue)
+
+`src/agent-assignment.ts` diz quem responde por uma tarefa, nesta ordem:
+
+1. tarefa filha de delegação: quem recebeu a delegação;
+2. tarefa atribuída pelo dono: `gubern agent assign <task> <agent> --as <dono>` grava
+   `agent.task_assigned`. Só o patrocinador de um agente ativo do mesmo workspace atribui, só tarefa
+   em `draft`, `ready` ou `queued`, e só dentro dos tetos do agente (risco, custo por tarefa, moeda).
+   A atribuição é definitiva; o replay valida cada uma contra o quadro daquele ponto e registra as
+   forjadas como rejeição;
+3. tarefa disparada por rotina criada por agente: esse agente.
+
+Sem nenhum dos três, a tarefa não é de agente e roda exatamente como antes.
+
+`gubern runtime run` de tarefa de agente:
+
+- confere de novo os tetos contra o plano como está e recusa se o agente foi aposentado;
+- exige perfil de protocolo v2 (o v1 não leva `task.prompt`), senão nada é iniciado;
+- monta o prompt pelo montador único com papel, persona e limite de turnos do agente e o envia como
+  `task.prompt` (worker 0.2.0, já instalado no firmvs).
+
+O montador ganhou a seção de memória (notas que o agente enxerga, rotuladas como dados de referência
+sem efeito de permissão, até 16 000 caracteres), que só entra quando a execução não lê conteúdo
+externo. O sandbox ainda não declara o que o runtime lê, então `runtime run` trata a execução como
+lendo conteúdo externo e a memória fica de fora. Declarar isso no perfil é o passo que liga a memória.

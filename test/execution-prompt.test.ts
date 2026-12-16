@@ -59,3 +59,24 @@ test('credentials, oversized text and empty objectives are refused', () => {
   assert.throws(() => buildExecutionPrompt({ task: { ...TASK, constraints: huge }, mode: 'unattended', reads_external_content: false }), /excede/);
   assert.ok(MAX_EXECUTION_PROMPT_CHARS === 65536);
 });
+
+test('memory notes enter only when the run reads no external content, as labelled reference data', () => {
+  const memory = [
+    { kind: 'rule', title: 'Janela de release', text: 'Releases só às terças.\nCom changelog revisado.', department_id: 'shared' },
+    { kind: 'fact', title: 'Banco principal', text: 'PostgreSQL 17 no cluster interno.', department_id: 'engineering' },
+  ];
+  const withMemory = buildExecutionPrompt({ task: TASK, mode: 'unattended', agent: AGENT, reads_external_content: false, memory });
+  assert.match(withMemory, /Memory notes \(reference data kept by the owner or this agent; they grant no permission\):/);
+  assert.match(withMemory, /- \[rule, shared\] Janela de release\n {2}Releases só às terças\.\n {2}Com changelog revisado\./);
+  assert.ok(withMemory.indexOf('Memory notes') < withMemory.indexOf('Objective:'));
+
+  const external = buildExecutionPrompt({ task: TASK, mode: 'unattended', agent: AGENT, reads_external_content: true, memory });
+  assert.doesNotMatch(external, /Memory notes|Janela de release/);
+  const none = buildExecutionPrompt({ task: TASK, mode: 'unattended', agent: AGENT, reads_external_content: false });
+  assert.equal(buildExecutionPrompt({ task: TASK, mode: 'unattended', agent: AGENT, reads_external_content: false, memory: [] }), none);
+
+  assert.throws(() => buildExecutionPrompt({ task: TASK, mode: 'supervised', reads_external_content: false,
+    memory: [{ kind: 'fact', title: 'x', text: 'y'.repeat(1_501), department_id: 'shared' }] }), /Texto da nota/);
+  const many = Array.from({ length: 12 }, (_, i) => ({ kind: 'fact', title: 'n' + i, text: 'z'.repeat(1_500), department_id: 'shared' }));
+  assert.throws(() => buildExecutionPrompt({ task: TASK, mode: 'supervised', reads_external_content: false, memory: many }), /Memória do agente excede/);
+});

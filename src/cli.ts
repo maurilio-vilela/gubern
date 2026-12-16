@@ -16,6 +16,8 @@ import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { agentCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
 import { RoutineTicker } from './routine-ticker.js';
+import { responsibleAgent } from './agent-assignment.js';
+import { buildExecutionPrompt } from './execution-prompt.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
@@ -119,6 +121,7 @@ const HELP = [
   '  agent list              List registered persistent agents and their status (read-only)',
   '  agent register          Register an agent from a definition file, as its sponsoring owner (--as)',
   '  agent retire <id>       Retire an agent; its id is never reused',
+  '  agent assign <task> <agent> Assign a task to an agent you sponsor; it then runs with that agent\'s persona and ceilings (--as)',
   '  memory write            Write an owner note to a workspace shared memory partition (--as)',
   '  memory show             Show the notes an agent you sponsor can read (read-only)',
   '  memory remove <note>    Remove an owner note from shared memory (--as)',
@@ -4780,6 +4783,24 @@ async function runtimeCommand(
     // Frente 95 (GUB-017): preparo somente leitura antes do estado.
     const prepared = await prepareRuntimeStart(project, taskId, profileId);
     await ensureStateInsideProject(project);
+    // Tarefa de agente (docs/58 §11): tetos conferidos de novo contra o plano e prompt com a persona do
+    // responsável. Só no protocolo v2, que leva `task.prompt`; v1 falha fechado em vez de rodar sem papel.
+    const agent = await responsibleAgent(project.stateDirectory, await getTaskPlan(project.stateDirectory, taskId));
+    let agentPrompt: string | undefined;
+    if (agent) {
+      if (prepared.profile.protocol_version !== 2) {
+        throw new GubernError('A tarefa é do agente ' + agent.agent_id + ' e exige um perfil de protocolo v2; nada foi iniciado.');
+      }
+      agentPrompt = buildExecutionPrompt({
+        task: prepared.runtimeTask,
+        mode: 'unattended',
+        agent,
+        // O sandbox não declara o que o runtime lê; sem essa declaração, trata como conteúdo externo
+        // (memória e instruções do dono ficam fora). Ver docs/58 §11.
+        reads_external_content: true,
+      });
+      io.stdout('Agente responsável: ' + agent.agent_id + ' (' + agent.role + ')\n');
+    }
     const adapter = createAdapter();
     const handle = await adapter.start({
       state_directory: project.stateDirectory,
@@ -4787,6 +4808,7 @@ async function runtimeCommand(
       profile: prepared.profile,
       task: prepared.runtimeTask,
       plan_revision: prepared.planRevision,
+      ...(agentPrompt !== undefined ? { prompt: agentPrompt } : {}),
     });
     io.stdout((handle.replayed ? 'Replay de Runtime Session: ' : 'Runtime Session: ') + handle.session_id + ' | tarefa: ' + taskId + '\n');
     const runRecord = await adapter.status(handle);

@@ -2,6 +2,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
+import { AgentAssignments } from './agent-assignment.js';
 import { DurableRoutineRegistry, type RoutineDefinition } from './routine-registry.js';
 import { RoutineEngine } from './routine-engine.js';
 import { readRoutineTickerStatus } from './routine-ticker.js';
@@ -104,6 +105,15 @@ const AGENT_KEYS = ['agent_id', 'role', 'sponsor_id', 'domain', 'workspace_id', 
   'max_risk_level', 'max_task_cost', 'currency', 'max_turns', 'persona'];
 
 export async function agentCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
+  if (args.positionals[0] === 'assign' && args.positionals.length === 3) {
+    onlyOptions(args, ['config', 'as'], 'agent assign');
+    const actor = owner(args);
+    const [, taskId, agentId] = args.positionals as [string, string, string];
+    const assignments = await AgentAssignments.open(ctx.stateDirectory);
+    await assignments.assign(taskId, agentId, actor);
+    ctx.stdout('Tarefa ' + taskId + ' atribuída a ' + agentId + '. Ao rodar, executa com a persona e os tetos do agente; a atribuição é definitiva.\n');
+    return;
+  }
   const [operation, target, ...rest] = args.positionals;
   if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
   if (operation === 'list' && target === undefined) {
@@ -142,7 +152,11 @@ export async function agentCommand(args: GovernanceArgs, ctx: GovernanceContext)
     ctx.stdout('Agente aposentado: ' + target + '. O id não pode ser reutilizado.\n');
     return;
   }
-  throw new Error('Uso inválido. Execute gubern agent list|register --file <f> --as <dono>|retire <id> --as <dono>.');
+  if (operation === 'assign' && target !== undefined) {
+    // `agent assign <task-id> <agent-id> --as <dono>`: o segundo id vem de `rest`.
+    throw new Error('Uso inválido: gubern agent assign <task-id> <agent-id> --as <dono>.');
+  }
+  throw new Error('Uso inválido. Execute gubern agent list|register --file <f> --as <dono>|retire <id> --as <dono>|assign <task-id> <agent-id> --as <dono>.');
 }
 
 const ROUTINE_KEYS = ['routine_id', 'workspace_id', 'schedule', 'time_zone', 'webhook_secret_ref', 'template'];
