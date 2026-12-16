@@ -1,6 +1,6 @@
 # 58 — Agentes persistentes e delegação governada (GUB-018/GUB-019 Fatia 1)
 
-Status: aceito (ADR-0045); quadro durável, delegação e montador de prompt (§7) entregues. Execução dos agentes (montador de
+Status: aceito (ADR-0045); quadro durável, delegação, montador de prompt (§7) e memória particionada (§8) entregues. Execução dos agentes (montador de
 prompt, memória, conversa do CEO) fica para as fatias seguintes (§6).
 
 ## 1. Problema
@@ -61,7 +61,7 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 ## 6. Fatias seguintes
 
 1. ~~Montador único de prompt por tipo de execução~~ — entregue (§7).
-2. Memória particionada por workspace e departamento, com portão de segredo e escrita auditável.
+2. ~~Memória particionada por workspace e departamento~~ — entregue (§8).
 3. Agente persistente dono de rotinas (docs/57) e conversa do CEO (GUB-018).
 4. CLI `gubern agent ...` e `gubern delegate ...` (Trilha A).
 
@@ -82,3 +82,24 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
   chamador passar a enviar o prompt. Nenhum chamador o envia nesta fatia.
 - Limite: o prompt pronto vive nas opções da execução, não no registro durável da sessão; um retry
   após reinício do processo volta ao `build_prompt` do worker (idêntico para tarefas sem agente).
+
+## 8. Memória particionada (Fatia 3, entregue)
+
+- `AgentMemory` (`src/agent-memory.ts`): partição = (domínio, workspace, departamento). Um agente lê
+  a própria partição e a `shared` do workspace, e grava só na própria; a `shared` só o dono humano
+  que patrocina algum agente ativo naquele workspace e domínio grava. Nada é lido entre workspaces ou
+  domínios.
+- Conteúdo em arquivos 0600 sob `<estado>/agent-memory/<domínio>/<workspace>/<departamento>/`, escrita
+  atômica (temporário, fsync, rename, fsync do diretório). O ledger recebe `memory.written` e
+  `memory.deleted` só com metadados (id, partição, tipo, digest); a leitura confere o digest e omite,
+  reportando em `tampered`, nota alterada, ausente ou com permissão ampla.
+- Portão de segredo: nota com cara de credencial (tokens, chaves privadas, `senha:`/`password=` etc.)
+  é recusada inteira, antes de qualquer gravação. Tipos fixos (`profile`, `rule`, `preference`,
+  `fact`, `decision`, `reference`, `status`), título ≤ 120, texto ≤ 1500, até 500 notas por partição.
+- Execução desassistida que lê conteúdo externo não grava memória: uma página não planta instrução
+  persistente.
+- O replay valida cada evento contra o quadro de agentes como estava naquele ponto do ledger: a
+  aposentadoria posterior de um agente não invalida o que ele gravou enquanto ativo; evento forjado
+  (agente gravando fora da própria partição) vira rejeição de auditoria.
+- Pendente: injetar notas no montador de prompt (com o mesmo critério de conteúdo externo) e a CLI
+  `gubern memory ...` (Trilha A).

@@ -9359,3 +9359,14 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** VPS `firmvs` intocado (worker 0.1.0 lá); atualizar o worker exige aprovação explícita.
 - **Próxima frente:** memória particionada por workspace e departamento (docs/58 §6 item 2).
+
+## Trilha B — GUB-018/GUB-019 Fatia 3: memória particionada de agentes (2026-12-16)
+
+- **Entrega:** branch `feat/human-agent-memory`. `src/agent-memory.ts` (`AgentMemory`),
+  `DurableAgentRoster.sponsors`, 7 testes e docs/58 §8.
+- **Decisão:** partição (domínio, workspace, departamento); agente grava só a própria, lê a própria +
+  `shared`; `shared` só pelo dono patrocinador; conteúdo em arquivos 0600 com digest no ledger;
+  portão de segredo; desassistida com conteúdo externo não grava; replay contra o quadro da época.
+- **Validações:** `npm run check` verde (1665 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** biblioteca; sem CLI nem injeção no prompt ainda; `src/cli.ts` intacto.
+- **Próxima frente:** agente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
