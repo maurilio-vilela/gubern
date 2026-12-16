@@ -9370,3 +9370,14 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1665 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** biblioteca; sem CLI nem injeção no prompt ainda; `src/cli.ts` intacto.
 - **Próxima frente:** agente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
+
+## Trilha B — CLI de governança `gubern routine` e `gubern agent` (2026-12-16)
+
+- **Entrega:** branch `feat/human-cli-governance`. `src/cli-governance.ts`, despacho e HELP em `src/cli.ts`,
+  `DurableAgentRoster.all`, 5 testes ponta a ponta e docs/57 §11, docs/58 §9.
+- **Decisão:** lógica fora do `cli.ts` (só despacho); `--as <dono>` grava ator `owner`; definição por
+  arquivo dentro do projeto, sem link simbólico, campos desconhecidos recusados; `list` somente leitura;
+  `routine tick` é o mesmo caminho do laço do supervisor. Feito com a Trilha A parada, com aval do dono.
+- **Validações:** `npm run check` verde (1670 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** novos comandos locais; nenhum comando existente mudou; tarefas de rotina ficam `queued`.
+- **Próxima frente:** agente dono de rotinas e conversa do CEO (docs/58 §6 item 3).

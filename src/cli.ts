@@ -14,6 +14,7 @@ import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.
 import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
+import { agentCommand, routineCommand, type GovernanceContext } from './cli-governance.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
@@ -114,6 +115,15 @@ const HELP = [
   '  skill verify <ws> <name> Verify installed .agents/skills content against its pinned SHA-256',
   '  connector list          List proposed workspace-scoped connector definitions',
   '  connector validate      Validate the private local connector catalog',
+  '  agent list              List registered persistent agents and their status (read-only)',
+  '  agent register          Register an agent from a definition file, as its sponsoring owner (--as)',
+  '  agent retire <id>       Retire an agent; its id is never reused',
+  '  routine list            List governed routines, status and runs (read-only)',
+  '  routine create          Create an owner routine from a definition file (--as)',
+  '  routine approve <id>    Approve a routine proposed by an agent',
+  '  routine pause <id>      Pause a routine',
+  '  routine resume <id>     Resume a paused routine',
+  '  routine tick            Run one firing tick now; due slots become queued tasks',
   '  route list              List logical model routes without candidate IDs',
   '  route validate          Validate routing policy metadata; does not dispatch',
   '  route resolve <profile> Resolve a logical profile against the local catalog (read-only; never dispatches or reserves)',
@@ -237,6 +247,9 @@ const HELP = [
   '  gubern skill validate [--output json]',
   '  gubern connector list [--output json]',
   '  gubern connector validate [--output json]',
+  '  gubern agent list [--output json]',
+  '  gubern routine list [--output json]',
+  '  gubern routine tick [--output json]',
   '  gubern route list [--output json]',
   '  gubern route validate [--output json]',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
@@ -291,7 +304,7 @@ const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
-  'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds',
+  'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds', 'as',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -2438,6 +2451,25 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // de o loader falhar por catálogo ausente. `--output json` projeta os
 // mesmos valores do texto padrão, sem segunda leitura; o texto permanece
 // byte-idêntico nos caminhos íntegros (catálogo presente, vazio ou não).
+// `gubern agent` e `gubern routine` (docs/57 §11, docs/58 §9): a lógica vive em
+// `cli-governance.ts`; aqui só o projeto, o estado e o registro de workspaces.
+async function governanceCommand(command: 'agent' | 'routine', args: ParsedArgs, io: CliIO): Promise<void> {
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  const readOnly = args.positionals[0] === 'list';
+  if (readOnly) await assertStateInsideProjectReadOnly(project);
+  else await ensureStateInsideProject(project);
+  const workspaces = await loadWorkspaces(project);
+  const ctx: GovernanceContext = {
+    projectRoot: await realpath(project.projectRoot),
+    stateDirectory: project.stateDirectory,
+    cwd: io.cwd,
+    enabledWorkspaces: new Set(workspaces.filter((item) => item.enabled).map((item) => item.id)),
+    stdout: io.stdout,
+  };
+  if (command === 'agent') await agentCommand(args, ctx);
+  else await routineCommand(args, ctx);
+}
+
 async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
@@ -5822,6 +5854,7 @@ export async function runCli(
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
+    if (command === 'agent' || command === 'routine') { await governanceCommand(command, args, io); return 0; }
     if (command === 'integration') { await integrationCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }

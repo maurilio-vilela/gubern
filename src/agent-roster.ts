@@ -149,6 +149,11 @@ export class DurableAgentRoster {
       && a.profile.domain === domain && a.profile.workspace_id === workspaceId);
   }
 
+  /** Todos os agentes, na ordem de registro. */
+  public all(): readonly AgentState[] {
+    return [...this.#agents.values()];
+  }
+
   public sync(): Promise<void> {
     if (this.#syncing) return this.#syncing;
     this.#syncing = this.syncOnce().finally(() => { this.#syncing = null; });
