@@ -34,6 +34,7 @@ import { discoverWorkspace } from './workspace-discovery.js';
 import { retrieveWorkspaceContext, validateWorkspaceContextSelectionShape } from './workspace-context.js';
 import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { evaluateAuditGaps } from './audit-gaps.js';
+import { evaluateCrossCoherence } from './coherence-diagnostic.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
 import { evaluateOperationalAlerts } from './operational-alerts.js';
 import { buildRuntimeCostReport } from './runtime-cost-report.js';
@@ -82,6 +83,7 @@ const HELP = [
   '  init                    Initialize GUBERN in the current directory',
   '  doctor                  Validate Node.js, configuration and workspace registry',
   '  status                  Show composed read-only local status (workspaces, tasks, recovery, ledger, alerts, cost)',
+  '  coherence               Diagnose cross-coherence of local plans, Context Bridge links, budget reservations and ledger (read-only; never repairs)',
   '  workspace list          List configured workspaces and local availability',
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan; discovery snapshot/event written to local state)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
@@ -220,6 +222,7 @@ const HELP = [
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
   '  gubern doctor [--output json]',
   '  gubern status --stale-after 3600 [--output json]',
+  '  gubern coherence [--workspace firmvs] [--output json]',
   '  gubern ledger list --limit 20 [--workspace firmvs] [--event-type task.plan.created] [--output json]',
   '  gubern ledger summary --workspace firmvs [--output json]',
   '  gubern ledger freshness --stale-after 3600 [--output json]',
@@ -1422,6 +1425,93 @@ async function statusCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     + ' verificada(s); complete: ' + String(cost.complete)
     + ' (cost_verification: unverified; official_billing: false).\n');
   io.stdout('Status somente leitura: nenhum arquivo, evento, transição ou lock foi criado, alterado ou removido.\n');
+}
+
+// `coherence` (GUB-004/GUB-015/GUB-017, Frente 102 — C3-5) é somente leitura:
+// valida as opções fechadas e a forma do workspace antes de carregar o
+// projeto, verifica o workspace contra o registry, lê e valida integralmente
+// planos, vínculos/decisões do Context Bridge, reservas/baixas/consumos/
+// estornos e a cadeia do Event Ledger e só então compõe o diagnóstico. É um
+// diagnóstico do operador local sobre o próprio estado (somente IDs e
+// workspaces, sem payload, objetivo, título ou comentário), como `status` e
+// `ledger gaps`: nenhum evento é gravado, nenhum estado é criado e nada é
+// reparado automaticamente. Achados são exit 0; opção inválida ou fonte
+// corrompida falham fechado com stdout vazio.
+async function coherenceCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 0
+    || [...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+    throw new GubernError('coherence aceita somente --config, --workspace e --output json.');
+  }
+  const workspaceId = option(args, 'workspace');
+  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+    throw new GubernError('--workspace inválido para coherence.');
+  }
+  const output = jsonOutputOption(args, 'coherence');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  if (workspaceId !== undefined) {
+    const workspaces = await loadWorkspaces(project);
+    if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+      throw new GubernError('Workspace não consta no registry configurado.');
+    }
+  }
+  let statePresent = true;
+  try { await lstat(project.stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    statePresent = false;
+  }
+  const plans = await listTaskPlans(project.stateDirectory);
+  const requests = await listContextBridgeWorkRequests(project.stateDirectory);
+  const reviews = await listContextBridgeWorkRequestReviews(project.stateDirectory);
+  const planLinks = await listContextBridgeWorkRequestPlans(project.stateDirectory);
+  const reservations = await listRouteBudgetReservations(project.stateDirectory);
+  const releases = await listRouteBudgetReleases(project.stateDirectory);
+  const consumptions = await listRouteBudgetConsumptions(project.stateDirectory);
+  const refunds = await listRouteBudgetRefunds(project.stateDirectory);
+  const records = await readEventLedger(project.stateDirectory);
+  const report = evaluateCrossCoherence({
+    plans,
+    requests,
+    reviews,
+    planLinks,
+    reservations,
+    releases,
+    consumptions,
+    refunds,
+    records,
+    evaluatedAt: new Date().toISOString(),
+    statePresent,
+    ...(workspaceId !== undefined ? { workspaceId } : {}),
+  });
+  if (output === 'json') {
+    io.stdout(JSON.stringify(report, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Coerência cruzada local (somente leitura): ' + report.total_findings + ' achado(s)'
+    + ' (planos ' + report.plans_checked
+    + '; pedidos ' + report.context_bridge.requests_checked
+    + ', decisões ' + report.context_bridge.reviews_checked
+    + ', vínculos ' + report.context_bridge.plan_links_checked
+    + '; reservas ' + report.route_budget.reservations_checked
+    + ', baixas ' + report.route_budget.releases_checked
+    + ', consumos ' + report.route_budget.consumptions_checked
+    + ', estornos ' + report.route_budget.refunds_checked
+    + '; eventos ' + report.ledger.events_checked
+    + '; estado local ' + (report.state_present ? 'presente' : 'ausente') + ').\n');
+  for (const finding of report.findings) {
+    const parts: string[] = [finding.code];
+    if (finding.workspace_id !== undefined) parts.push('workspace=' + finding.workspace_id);
+    if (finding.producer_workspace_id !== undefined) parts.push('producer=' + finding.producer_workspace_id);
+    if (finding.task_id !== undefined) parts.push('task=' + finding.task_id);
+    if (finding.request_id !== undefined) parts.push('request=' + finding.request_id);
+    if (finding.reservation_id !== undefined) parts.push('reservation=' + finding.reservation_id);
+    if (finding.record_type !== undefined) parts.push('record=' + finding.record_type);
+    if (finding.event_type !== undefined) parts.push('event=' + finding.event_type);
+    parts.push('sources=' + finding.sources.join(','));
+    io.stdout('  ' + parts.join(' ') + '\n');
+  }
+  io.stdout('Diagnóstico somente leitura: nenhum arquivo, evento ou estado foi criado, alterado ou reparado.\n');
 }
 
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -5921,6 +6011,7 @@ export async function runCli(
       return 0;
     }
     if (command === 'status') { await statusCommand(args, io); return 0; }
+    if (command === 'coherence') { await coherenceCommand(args, io); return 0; }
     if (command === 'workspace' && args.positionals.join(' ') === 'list') {
       if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
         throw new GubernError('workspace list aceita somente --config e --output json.');
