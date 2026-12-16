@@ -1,0 +1,126 @@
+# 51 — Runtime por assinatura do dono no VPS (GUB-008, redesenho)
+
+- **Estado:** desenho aprovado pelo operador em 2026-12-16; nada implementado. Substitui a
+  recomendação de `docs/50` §4 (chave de API da Console como primeiro provider). A classe B
+  continua bloqueada até as condições da seção 8.
+- **ADR:** [ADR-0039](adr/ADR-0039-owner-subscription-runtime.md)
+- **Depende de:** [docs/02](02-runtime-adapters.md), [docs/22](22-runtime-adapter-protocol.md),
+  [docs/49](49-provider-worker-egress-design.md), [docs/50](50-provider-compatibility-spike.md),
+  [ADR-0004](adr/ADR-0004-runtime-and-credential-boundaries.md).
+
+## 1. Decisão do operador
+
+O GUBERN foi concebido para orquestrar Claude Code, Antigravity e OpenCode **dentro dos
+limites das assinaturas** do dono, não por cobrança por token. A chave de API da Console
+(`anthropic-api-service`) deixa de ser o primeiro provider e fica como perfil opcional, só
+com aprovação explícita. O primeiro provider da classe B passa a ser o **Claude Code oficial,
+autenticado pela assinatura do próprio dono, rodando no VPS do dono**.
+
+## 2. Modelo (padrão do mission-control)
+
+O mission-control já opera assim na máquina local: um runner chama o `claude` oficial, que
+usa a autenticação feita pelo próprio dono; a aplicação nunca toca a credencial; persona por
+`--append-system-prompt`; trava anti-loop por teto de turnos automáticos sem humano. O GUBERN
+leva o mesmo padrão ao VPS:
+
+1. **Usuário Unix dedicado** no VPS (ex.: `gubern-claude`), com `HOME` próprio, sem shell
+   interativo para outros usuários e sem agent forwarding de SSH.
+2. **Login feito pelo dono, uma vez, via SSH**, como esse usuário: `claude auth login --claudeai`
+   (opção verificada no `--help` da 2.1.348). A credencial fica no armazenamento do próprio CLI
+   nesse `HOME`; o CLI cuida da renovação.
+3. **O GUBERN nunca lê, copia, persiste, registra ou transmite a credencial.** Ele só executa o
+   binário oficial, sem modificação, como esse usuário, e lê de `claude auth status --json`
+   apenas campos allowlisted de estado (logado ou não, tipo de autenticação). A saída inteira é
+   tratada como sensível e não é gravada.
+4. **Revogação:** `claude auth logout` executado pelo dono, mais a revogação de sessões na
+   conta. O runbook fica na fatia de implementação.
+
+`claude setup-token` **não** é o padrão: gera um token de longa duração que teria de viver no
+ambiente ou no vault do GUBERN, o que coloca a credencial da assinatura sob custódia do
+orquestrador. Só pode ser reconsiderado com ADR própria.
+
+## 3. Regras de uso (termos e ADR-0004)
+
+- **Dono único:** a assinatura é do operador e usada só para o trabalho dele, nos workspaces
+  de autoridade `gubern_owner`. Nenhum tenant, cliente ou usuário final do Dialogix/FIRMVS
+  dispara execução nesse perfil, direta ou indiretamente.
+- **Sem pool, rotação ou compartilhamento** de contas; sem expor o CLI como endpoint de modelo,
+  gateway ou proxy para outras aplicações (`docs/02`).
+- **Limite atingido = pausa:** a tarefa volta à fila com motivo explícito. Não há fallback
+  automático para chave de API, outra conta ou outro provider sem aprovação humana.
+- **Teto de turnos automáticos** entre agentes sem humano (o mission-control usa 6), além dos
+  limites de tempo e processo do runner.
+- Os limites de uso são compartilhados com o uso interativo do dono; o scheduler precisa
+  respeitar isso (prioridade e concorrência baixas por padrão).
+
+## 4. Execução do CLI
+
+- Modo não interativo: `-p`, `--output-format json|stream-json`, `--append-system-prompt`,
+  `--permission-mode`, `--allowedTools`/`--disallowedTools`, `--mcp-config` e
+  `--strict-mcp-config`, `--no-session-persistence` (todos no `--help` da 2.1.348).
+- **`--bare` não serve aqui:** ele ignora OAuth e só aceita chave de API. Sem `--bare`, o CLI
+  carrega hooks, plugins, skills e `CLAUDE.md` do ambiente. Por isso o `HOME` do usuário
+  dedicado é mínimo e versionado pelo GUBERN (settings sem plugins, sem hooks externos, MCP só
+  por `--mcp-config` estrito), e o worktree da tarefa é a única pasta de projeto adicionada.
+- Permissões: negar por padrão o que pediria aprovação; allowlist de ferramentas por perfil;
+  nunca `--dangerously-skip-permissions` nem `bypassPermissions` fora de sandbox sem rede.
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` em toda execução.
+
+## 5. Sandbox e egress
+
+- O runner Bubblewrap continua sendo o contêiner. Novidade: o `HOME` do usuário dedicado é
+  montado com leitura e escrita (necessária para a renovação do login) **pelo bwrap**, sem que
+  o processo GUBERN leia o conteúdo.
+- Como o CLI fala TLS de ponta a ponta com a Anthropic, **não há injeção de credencial**. O
+  controle de egress passa a ser por **host**, não por caminho:
+  - opção A: proxy `HTTPS_PROXY` em modo CONNECT com allowlist de `host:443`;
+  - opção B: firewall por UID (nftables) liberando só os hosts permitidos, o que também serve a
+    runtimes sem suporte documentado a proxy, como o Antigravity.
+- Allowlist inicial a confirmar na execução real: `api.anthropic.com` e os hosts de renovação
+  OAuth da documentação de rede (`platform.claude.com`, `claude.ai`); todo o resto negado.
+- O avaliador de ADR-0038 precisa de um **modo CONNECT** (decide só host e porta e dispensa as
+  regras de caminho e cabeçalho, que o proxy não enxerga). É a primeira fatia de código.
+
+## 6. Custo e consumo
+
+Não há custo por chamada: o teto é a quota da assinatura. O GUBERN registra o `usage` (tokens)
+do JSON de cada execução como métrica operacional, nunca como fatura. O "custo verificável" de
+`docs/49` §5, para este perfil, passa a ser **consumo de quota e número de execuções** por
+tarefa, com teto de turnos e de tempo. A forma oficial de consultar a quota restante pelo CLI
+ainda precisa ser verificada na versão instalada.
+
+## 7. Outros runtimes no mesmo perfil
+
+O padrão é genérico: **um perfil de dono por runtime**, cada um com usuário Unix próprio (um
+VPS comprometido não entrega as três contas de uma vez pelo mesmo `HOME`) e um manifesto
+verificado na versão instalada com: comando de login do dono, comando de status, fonte de
+quota, hosts de egress, flags não interativas e restrições dos termos. O scheduler trata a
+quota de cada runtime como recurso escasso e pausa ao esgotá-la.
+
+- **Antigravity:** os termos permitem o harness oficial sem modificação em modo headless e
+  ACP e proíbem pool de direitos e uso dos tokens OAuth fora do runtime oficial; o perfil de
+  dono único se aplica. O bloqueio de `docs/50` (proxy não documentado) cai com a opção B da
+  seção 5. `agy usage --json` dá a quota.
+- **OpenCode:** não usa a assinatura da Anthropic (OAuth de assinatura em harness de
+  terceiros não é permitido pelos termos da Anthropic); fica com providers próprios ou chave
+  de API, com aprovação separada.
+
+## 8. Riscos residuais (reduzidos, não zerados)
+
+- **Termos:** a documentação descreve o uso automatizado da assinatura por scripts do próprio
+  assinante (CI com `setup-token`), mas não trata explicitamente de um orquestrador em VPS. O
+  risco aceito pelo operador é o de a Anthropic ou o Google restringirem esse uso; o perfil se
+  mantém dentro do que está documentado (binário oficial, dono único, sem pool, sem proxy de
+  modelo) e deve ser revisto a cada mudança de termos.
+- **Comprometimento do VPS** equivale a acesso à conta do dono: usuário dedicado, disco
+  cifrado, SSH só por chave, sem forwarding, logout e revogação como resposta a incidente.
+- **Quota compartilhada** com o uso interativo: pode atrasar tarefas; nunca contornar.
+
+## 9. Condições para desbloquear este perfil
+
+1. VPS com usuário dedicado e login do dono feito por ele (`claude auth login --claudeai`).
+2. Binário oficial instalado sob raiz permitida, versão fixada, atualização desligada.
+3. Modo CONNECT do avaliador ou firewall por UID implementado e testado.
+4. `HOME` mínimo versionado (settings, permissões, MCP) e montagem pelo bwrap.
+5. Pausa por limite, teto de turnos e métrica de `usage` implementados.
+6. Checklist de `docs/42` §6 preenchido com evidência real e aprovação L4 da execução.

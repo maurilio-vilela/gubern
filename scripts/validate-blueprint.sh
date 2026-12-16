@@ -45,6 +45,7 @@ required = [
     "docs/49-provider-worker-egress-design.md", "docs/adr/ADR-0038-provider-worker-egress-policy.md",
     "contracts/egress-policy.schema.json", "src/egress-policy.ts", "test/egress-policy.test.ts",
     "docs/50-provider-compatibility-spike.md",
+    "docs/51-owner-subscription-runtime.md", "docs/adr/ADR-0039-owner-subscription-runtime.md",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]
 missing = [p for p in required if not (root / p).is_file()]

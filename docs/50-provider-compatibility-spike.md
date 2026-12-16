@@ -72,6 +72,10 @@ Os binários ficam no home do usuário, fora das raízes permitidas pelo runner 
 
 ## 4. Recomendação: primeiro provider da classe B
 
+> **Substituída em 2026-12-16** por [docs/51](51-owner-subscription-runtime.md) e ADR-0039: por
+> decisão do operador, o primeiro provider é o Claude Code autenticado pela assinatura do dono
+> no VPS dele. A análise abaixo continua válida para o perfil opcional `anthropic-api-service`.
+
 **Claude Code em modo `--bare -p`, autenticado por chave de serviço da Claude Console**
 (perfil `anthropic-api-service` de `docs/02`). É o único dos três que hoje atende os cinco
 critérios com documentação explícita: autenticação de serviço sem login, proxy e CA
