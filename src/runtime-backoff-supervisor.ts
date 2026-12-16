@@ -536,7 +536,13 @@ export async function writeSupervisorStatus(
  * (com o pid do lock vivo, se houver).
  */
 export async function readSupervisorStatus(stateDirectory: string): Promise<RuntimeBackoffSupervisorStatus> {
-  const stateRoot = await realpath(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch {
+    // Estado ainda não criado: status zerado sem criar diretório (leitura).
+    return { running: false, pid: null, started_at: null, last_tick_at: null, tick_count: 0, outcomes: zeroOutcomes() };
+  }
   let fileStatus: RuntimeBackoffSupervisorStatus | undefined;
   try {
     const info = await lstat(join(stateRoot, SUPERVISOR_STATUS_FILE));

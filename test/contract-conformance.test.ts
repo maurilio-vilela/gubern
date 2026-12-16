@@ -282,6 +282,27 @@ test('códigos de saída da CLI: erro é 1 com stdout vazio e diagnóstico em st
     { args: ['ledger', 'summary', '--output', 'yaml'], stderr: /^Erro: ledger summary aceita somente --output json/ },
     { args: ['ledger', 'freshness', '--stale-after', '60', '--output', 'yaml'], stderr: /^Erro: ledger freshness aceita somente --output json/ },
     { args: ['ledger', 'list', '--output', 'yaml'], stderr: /^Erro: ledger list aceita somente --output json/ },
+    // Frente 75: mesmo padrão nos diagnósticos somente leitura agrupados.
+    { args: ['workspace', 'list', '--output', 'yaml'], stderr: /^Erro: workspace list aceita somente --output json/ },
+    { args: ['workspace', 'validate', 'firmvs', '--output', 'yaml'], stderr: /^Erro: workspace validate aceita somente --output json/ },
+    { args: ['ledger', 'verify', '--output', 'yaml'], stderr: /^Erro: ledger verify aceita somente --output json/ },
+    { args: ['recovery', 'plan', '--output', 'yaml'], stderr: /^Erro: recovery plan aceita somente --output json/ },
+    { args: ['runner', 'runs', '--output', 'yaml'], stderr: /^Erro: runner runs aceita somente --output json/ },
+    { args: ['runner', 'profiles', '--output', 'yaml'], stderr: /^Erro: runner profiles aceita somente --output json/ },
+    { args: ['runner', 'doctor', '--output', 'yaml'], stderr: /^Erro: runner doctor aceita somente --output json/ },
+    { args: ['route', 'validate', '--output', 'yaml'], stderr: /^Erro: route validate aceita somente --output json/ },
+    { args: ['gate', 'list', '--output', 'yaml'], stderr: /^Erro: gate list aceita somente --output json/ },
+    { args: ['gate', 'checks', '--output', 'yaml'], stderr: /^Erro: gate checks aceita somente --output json/ },
+    { args: ['review', 'list', '--output', 'yaml'], stderr: /^Erro: review list aceita somente --output json/ },
+    { args: ['review', 'history', '--output', 'yaml'], stderr: /^Erro: review history aceita somente --output json/ },
+    { args: ['skill', 'list', '--output', 'yaml'], stderr: /^Erro: skill list aceita somente --output json/ },
+    { args: ['skill', 'validate', '--output', 'yaml'], stderr: /^Erro: skill validate aceita somente --output json/ },
+    { args: ['route', 'list', '--output', 'yaml'], stderr: /^Erro: route list aceita somente --output json/ },
+    { args: ['runtime', 'list', '--output', 'yaml'], stderr: /^Erro: runtime list aceita somente --output json/ },
+    { args: ['runtime', 'supervisor', 'status', '--output', 'yaml'], stderr: /^Erro: runtime supervisor status aceita somente --output json/ },
+    { args: ['task', 'list', '--output', 'yaml'], stderr: /^Erro: task list aceita somente --output json/ },
+    { args: ['task', 'scheduler', '--output', 'yaml'], stderr: /^Erro: task scheduler aceita somente --output json/ },
+    { args: ['worktree', 'list', '--output', 'yaml'], stderr: /^Erro: worktree list aceita somente --output json/ },
   ];
   for (const vector of vectors) {
     const root = await setupProject(t);
@@ -334,6 +355,41 @@ test('--output json documentado retorna JSON parseável com os marcadores de hon
   const listed = await runJson(['ledger', 'list', '--output', 'json']);
   assert.equal(listed.total_events, 0);
   assert.deepEqual(listed.records, []);
+  // Frente 75: diagnósticos somente leitura agrupados projetam os mesmos
+  // valores do texto; em projeto vazio, coleções vazias honestas.
+  const workspaces = await runJson(['workspace', 'list', '--output', 'json']);
+  assert.deepEqual(workspaces.workspaces, [{ id: 'firmvs', status: 'not-configured', authority_domain: 'product_workspace' }]);
+  assert.equal(workspaces.read_only, true);
+  const verified = await runJson(['ledger', 'verify', '--output', 'json']);
+  assert.deepEqual(verified, { event_count: 0, head_hash: null, read_only: true });
+  const recovery = await runJson(['recovery', 'plan', '--output', 'json']);
+  assert.deepEqual(recovery, {
+    state_present: false, pending_total: 0, pending: [], locks_total: 0, locks: [], read_only: true,
+  });
+  for (const [args, key] of [
+    [['runner', 'runs'], 'runs'],
+    [['runner', 'profiles'], 'profiles'],
+    [['gate', 'list'], 'gates'],
+    [['gate', 'checks'], 'checks'],
+    [['review', 'list'], 'reviewers'],
+    [['review', 'history'], 'reviews'],
+    [['skill', 'list'], 'skills'],
+    [['task', 'list'], 'tasks'],
+    [['worktree', 'list'], 'worktrees'],
+  ] as const) {
+    const projected = await runJson([...args, '--output', 'json']);
+    assert.deepEqual(projected[key], [], args.join(' '));
+    assert.equal(projected.read_only, true);
+  }
+  const skillValidated = await runJson(['skill', 'validate', '--output', 'json']);
+  assert.deepEqual(skillValidated, { entries: 0, read_only: true });
+  const sessions = await runJson(['runtime', 'list', '--output', 'json']);
+  assert.deepEqual(sessions, { sessions: [], matching: 0, read_only: true });
+  const supervisor = await runJson(['runtime', 'supervisor', 'status', '--output', 'json']);
+  assert.equal(supervisor.read_only, true);
+  assert.equal(supervisor.running, false);
+  const scheduler = await runJson(['task', 'scheduler', '--output', 'json']);
+  assert.deepEqual(scheduler, { queue: [], eligible: 0, blocked: 0, read_only: true });
   const list = capture(root);
   assert.equal(await runCli(['plan', 'list'], list.io), 0);
   assert.equal(list.output.stdout, '[]\n');

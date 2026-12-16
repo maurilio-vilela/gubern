@@ -5764,68 +5764,139 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   novos (grants vazios por padrão), nenhuma credencial/rede/provider; `doctor` continua
   somente leitura sem criar estado e sem executar agente/comando externo.
 
+### Registro da Frente 75 (ergonomia/observabilidade da CLI — `--output json` agrupado nos diagnósticos read-only restantes, GUB-017, Camada 2 item h)
+
+- Branch: `feat/gub-017-readonly-json-diagnostics`; worktree:
+  `.Codex/worktrees/feat-gub-017-readonly-json-diagnostics`, a partir de `origin/main`
+  (`4f91c5a`, Frente 74/PR #113). Nenhum `claimed_path` vigente da Trilha B foi tocado
+  (Fatia 8 do GUB-008 reivindica `scripts/owner-runtime-task.mjs`,
+  `config/owner-runtime-profiles.example.yaml`, `config/owner-runtime-home/`,
+  `docs/51`, `docs/52`, `docs/53`, ADR-0039, `docs/02`,
+  `scripts/validate-blueprint.sh` e `test/owner-runtime-*.test.ts`; todos intactos).
+- Inventário (decisão de entrada 1): grupo (a) projeção pura — 20 comandos somente
+  leitura que só tinham texto: `workspace list`, `workspace validate <id>`,
+  `ledger verify`, `recovery plan`, `runner doctor`, `runner profiles`,
+  `runner runs`, `gate list`, `gate checks`, `review list`, `review history`,
+  `skill list`, `skill validate`, `route list`, `route validate`, `runtime list`,
+  `runtime supervisor status`, `task list`, `task scheduler` e `worktree list`.
+  Grupo (b) fora, com motivo: `workspace inspect` (escreve manifesto de descoberta
+  e evento), `workspace context` (já emite JSON com conteúdo de arquivos e grava
+  evento), `connector list|validate` (prepara estado via
+  `ensureStateInsideProject`; não é somente leitura) e `bridge capabilities|metrics`
+  (já emitem JSON por padrão e gravam evento no ledger; não são somente leitura).
+  Já emitiam JSON por padrão sem aceitar a flag explícita — `plan list`, `plan show`,
+  `task show`, `report show`, `review show` e `runtime status` — e saem do escopo
+  pelo critério registrado (flag explícita seria cosmética); já aceitavam
+  `--output json` e não mudaram: `doctor`, trio `ledger` da Frente 74 e demais
+  comandos com JSON documentado (`alerts`, `ledger gaps|trace|summary|freshness|list`,
+  `plan dag|decompose|revise|risk`, `route resolve|reserve|release|consume|budget`,
+  `bridge brief|request*`, `runtime cost`, `integration evaluate`).
+- Entrega mínima em `src/cli.ts`: helper `jsonOutputOption` (valor diferente de
+  `json` falha fechado antes de qualquer saída) e `parseHistoryFilters` aceitando
+  `--output`; cada comando do grupo (a) projeta os mesmos valores já computados
+  para o texto (sem segunda leitura de estado): coleções com as chaves dos campos
+  exibidos no texto (`read_only: true`, `matching` nos históricos como o total do
+  texto), `workspace validate` espelha as cinco verificações, `ledger verify`
+  reporta `event_count`/`head_hash` (`null` no ledger vazio), `recovery plan`
+  espelha pendentes (teto de 30) e locks (teto de 20) com a guidance já calculada
+  por tipo, `runner doctor` projeta `available`/`detail` do probe já executado,
+  `route list` mantém candidates só como contagem (refs seguem somente no
+  `route resolve`) e `runtime list` expõe o uso apenas como
+  `worker_reported_usage` quando presente. Saída texto padrão byte-idêntica
+  (provada pelos testes existentes e por igualdade exata nos testes novos).
+- Correção mínima de honestidade read-only descoberta pelo inventário:
+  `runtime supervisor status` preparava estado (`ensureStateInsideProject`) só
+  para ler; passou à assertiva somente leitura, e `readSupervisorStatus`
+  (`src/runtime-backoff-supervisor.ts`) devolve zeros quando o diretório de
+  estado ainda não existe (era mascarado pela preparação; a docstring já
+  prometia zeros para arquivo ausente). `start`/`stop`/`run` mantêm a
+  preparação de estado existente.
+- HELP/`README.md`: `[--output json]` nos exemplos/help dos 20 comandos e linha
+  `runtime supervisor status` acrescentada ao vocabulário do README.
+- Validação no worktree: `npm run check` verde com **498 testes (458 paralelos +
+  40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 498 pass, 0 fail,
+  0 skips)**; `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes,
+  sem `package-lock.json` versionado (removido sem commit, no padrão anterior).
+  Cobertura nova: dois testes da Frente 75 em `test/cli.test.ts` (vazio sem
+  criar `.gubern` com deepEqual das 17 projeções + recusa de `yaml` nos 20
+  comandos; populado com plano/sessões/run/gate/review/route e chaves exatas),
+  dez regex de mensagem atualizadas nos testes existentes e vetores
+  correspondentes em `test/contract-conformance.test.ts` (recusa de `yaml` nos
+  20 comandos e JSON parseável vazio com marcadores).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint —
+  leitura direta do handoff (Frente 75 já exatamente definida), estado git/PRs e
+  claims de `.Codex/coord/` e somente os arquivos-alvo; executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: os cinco comandos que já emitiam JSON por padrão
+  (`plan list|show`, `task show`, `report show`, `review show`, `runtime status`)
+  continuam sem aceitar `--output` explícito por decisão registrada (sem
+  substituto cosmético); JSON novo espelha os tetos de exibição do texto nos
+  históricos (`--limit` validado) e em `recovery plan` (30/20 com totais ao
+  lado). GUB-017 permanece parcial (tracing distribuído e produtores externos
+  pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada,
+  Fatias 1–7 integradas pela Trilha B; Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace
+  novo, nenhum comando/permissão/escrita novos (grants vazios por padrão), nenhuma
+  credencial/rede/provider; cada projeção lê somente o que o texto já lia e
+  `runtime supervisor status` ficou estritamente mais somente leitura.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 75 — Camada 2:
-demais lacunas do item h demonstradas pelo inventário (ergonomia/observabilidade da
-CLI local, GUB-017)**: estender `--output json` somente leitura, agrupado numa única
-frente, aos diagnósticos/consultas somente leitura que ainda só têm texto, com saída
-texto padrão byte-idêntica à atual, JSON como projeção dos mesmos valores já
-computados (sem segunda leitura de estado nem campos derivados novos além de totais/
-marcadores de honestidade já usados pelos irmãos) e nenhum comando, permissão ou
-escrita novos. As fatias elegíveis da Camada 1, o item f (Frente 72), o item g
-(Frente 73) e o primeiro grupo do item h (Frente 74: `doctor` + trio `ledger`) estão
-entregues; a fila segue no endurecimento estrutural e na ergonomia local, sem tocar
-frentes gated.
-Decisões de entrada obrigatórias da Frente 75 (registrar antes de escrever código):
-(1) inventário primeiro — conferir no HELP, no dispatch de `src/cli.ts` e nos testes
-quais comandos somente leitura ainda recusam `--output` e só têm texto (candidatos a
-conferir, sem presumir a lista: `workspace list|validate`, `ledger verify`,
-`recovery plan`, `runner doctor|profiles`, `runtime supervisor status` e os
-históricos/listas somente leitura ainda sem JSON), dividindo-os em (a) projeção pura
-dos valores já computados — entram no escopo agrupado — e (b) comandos cuja saída
-embute conteúdo de arquivo ou outra semântica (ex.: `workspace context`) — ficam fora
-com o motivo registrado, sem substituto cosmético; (2) o JSON deve ser projeção dos
-mesmos valores já computados para o texto (sem segunda leitura de estado, sem novos
-campos derivados nem arredondamento divergente; totais/marcadores `read_only` no
-padrão dos irmãos só onde não alterarem nenhuma chave de uma saída padrão que já seja
-JSON); (3) opção inválida continua fail-closed antes de qualquer saída (exit 1,
-`stdout` vazio, `Erro:` em stderr), no mesmo padrão provado nas Frentes 73/74;
-(4) nenhum segredo, rede, provider, escrita fora dos diretórios temporários de teste
-nem toque em `.gubern/` real ou host externo.
-Escopo dentro: `--output json` aditivo somente nos comandos do grupo (a) que o
-inventário confirmar, em `src/cli.ts`, com testes em `test/cli.test.ts` (JSON
-parseável com chaves estáveis, texto padrão byte-idêntico, estado byte-idêntico,
-opção/fonte inválida fail-closed sem saída parcial) e vetores correspondentes em
-`test/contract-conformance.test.ts` quando um vetor fixar recusa atual; ponteiros em
-`docs/11` (GUB-017), `docs/25`, `README.md` (vocabulário somente dos comandos do
-grupo) e HELP somente nesses comandos; este handoff com o registro da frente e a
-seguinte exatamente definida. Se o inventário mostrar que um comando já aceita JSON
-na `main` então vigente, ele sai do escopo sem substituto cosmético; se o grupo (a)
-ficar vazio, a frente não abre PR cosmética — registra o inventário e desvia para a
-próxima workstream da sequência abaixo.
-Escopo fora: novo comando composto de status, agregação nova de fontes, mudanças de
-texto padrão, qualquer comando do grupo (b) sem redesenho próprio, provider/rede/
-egress, gateway autenticado, as frentes gated abaixo e flags triviais isoladas fora
-do grupo.
-Critérios de aceite: cada comando do grupo (a) com `--output json` parseável e
-marcadores de honestidade corretos, saída texto padrão byte-idêntica e estado
-inalterado cobertos pelos testes (existentes e novos), `npm run check`,
+A próxima workstream exata da Trilha A é a **Frente 76 — Camada 2 item f
+residual (caos/recuperação offline sobre as reservas persistidas de orçamento,
+GUB-014/GUB-017)**: suíte determinística de caos/recuperação offline, no padrão
+da Frente 72 (`test/context-bridge-chaos.test.ts`), sobre os registros
+persistidos em `route-reservations/` lidos por `src/route-budget-reservation.ts`
+e projetados por `route budget` — corrupção, truncamento e adulteração
+cruzada (reserva/baixa/consumos de outro par tarefa+perfil, fingerprint ou
+`reservation_id` divergente, sequência/acumulado quebrados, consumo após a
+baixa) devem fechar toda leitura existente do par afetado com exit não-zero,
+`stdout` vazio e estado byte-idêntico, sem criar arquivo/evento e sem expor
+registro de outro par; qualquer fail-open encontrado é corrigido no ponto
+mínimo do leitor/selector correspondente, com o vetor fixado no teste.
+Decisões de entrada obrigatórias da Frente 76 (registrar antes de escrever código):
+(1) inventário primeiro — mapear os diretórios/arquivos persistidos, os
+leitores/validadores já existentes e quais comandos os exercitam
+(`route reserve|release|consume|budget`), sem presumir cobertura da suíte
+`test/route-budget-reservation.test.ts`; (2) caos somente sobre cópias em
+diretório temporário de teste, nunca sobre `.gubern/` real, sem rede/provider;
+(3) nenhuma mudança de formato persistido, fingerprint, semântica de
+replay/divergência nem seleção de provider/modelo — correção somente se um
+vetor demonstrar fail-open, no menor ponto responsável; (4) quota oficial,
+preços, TTL/expiração e fallback executado seguem fora (gated pelo GUB-008).
+Escopo dentro: suíte nova `test/route-budget-chaos.test.ts` (offline,
+determinística; se subir bwrap/prlimit reais, registrar o arquivo na lista
+serial de `scripts/run-tests.mjs` quando esse arquivo estiver livre dos
+claims da Trilha B), correção mínima de fail-open somente se demonstrada,
+ponteiros em `docs/11` (GUB-014 e GUB-017), `docs/25` e este handoff com o
+registro da frente e a seguinte exatamente definida.
+Escopo fora: novo comando/fluxo de orçamento, TTL, estorno, importação de uso
+de worker, quota oficial/preços, seleção de provider/modelo, dispatch,
+`src/cli.ts` salvo se o inventário demonstrar que a correção exige a borda
+CLI (registrar o motivo e reivindicar o caminho no claim), e as frentes gated.
+Critérios de aceite: cada vetor de corrupção/truncamento/adulteração cruzada
+provando exit não-zero com `stdout` vazio e estado byte-idêntico (e o caminho
+íntegro correspondente lendo normalmente), `npm run check`,
 `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
 dedicado, sem `package-lock.json` versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-readonly-json-diagnostics`;
-worktree sob `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
+Branch/worktree sugeridos: `feat/gub-014-route-budget-chaos`; worktree sob
+`.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
-Sequência após a Frente 75 (a detalhar na definição dela): esgotado o item h →
-resíduos locais elegíveis da Camada 1/2f ainda abertos nos backlog/docs então
-vigentes (sem inventar escopo gated) → frentes gated (GUB-012, GUB-008, GUB-016,
-promoção do v2, integração CLI/vault do GUB-013), cada uma com definição e aprovação
-próprias. Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
-`src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
+Sequência após a Frente 76 (a detalhar na definição dela): demais resíduos
+locais elegíveis da Camada 1/2f ainda abertos → frentes gated (GUB-012,
+GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma
+com definição e aprovação próprias. Os arquivos quentes compartilhados
+(`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
 do v2 permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente
 própria.
@@ -5870,8 +5941,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 75 (Camada 2 item h restante: `--output json` nos demais
-  diagnósticos somente leitura que o inventário confirmar) → demais
+  para a Trilha A, Frente 76 (Camada 2 item f residual: caos offline sobre as
+  reservas persistidas de orçamento) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

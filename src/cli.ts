@@ -200,31 +200,37 @@ const HELP = [
   '  gubern bridge request-comments dialogix --workspace mundo-das-dunas --request <id> [--output json]',
   '  gubern bridge request-decision dialogix --workspace mundo-das-dunas --request <id> [--output json]',
   '  gubern bridge request-plan-link dialogix --workspace mundo-das-dunas --request <id> [--output json]',
-  '  gubern ledger verify',
+  '  gubern ledger verify [--output json]',
   '  gubern ledger gaps [--workspace firmvs] [--output json]',
   '  gubern ledger trace --correlation <task-id> [--output json]',
   '  gubern alerts --stale-after 3600 [--output json]',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
-  '  gubern worktree list [--workspace firmvs]',
-  '  gubern task list [--status draft] [--workspace firmvs]',
-  '  gubern task scheduler [--workspace firmvs]',
-  '  gubern runner doctor',
-  '  gubern runner profiles',
-  '  gubern runner runs [--workspace firmvs]',
-  '  gubern gate list [--workspace firmvs]',
-  '  gubern gate checks [--workspace firmvs]',
+  '  gubern worktree list [--workspace firmvs] [--output json]',
+  '  gubern task list [--status draft] [--workspace firmvs] [--output json]',
+  '  gubern task scheduler [--workspace firmvs] [--output json]',
+  '  gubern runner doctor [--output json]',
+  '  gubern runner profiles [--output json]',
+  '  gubern runner runs [--workspace firmvs] [--output json]',
+  '  gubern gate list [--workspace firmvs] [--output json]',
+  '  gubern gate checks [--workspace firmvs] [--output json]',
   '  gubern report <task-id>',
-  '  gubern review list [--workspace firmvs]',
-  '  gubern review history [--workspace firmvs]',
+  '  gubern review list [--workspace firmvs] [--output json]',
+  '  gubern review history [--workspace firmvs] [--output json]',
   '  gubern runtime status <session-id>',
   '  gubern runtime recover <session-id> --confirm-process-stopped yes',
   '  gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes',
   '  gubern runtime auto-retry <session-id> --profile <id>',
-  '  gubern runtime supervisor status',
-  '  gubern runtime list [--workspace firmvs]',
-  '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20',
+  '  gubern runtime supervisor status [--output json]',
+  '  gubern runtime list [--workspace firmvs] [--output json]',
+  '  gubern runtime list --task task_11111111-1111-4111-8111-111111111111 --status running --limit 20 [--output json]',
   '  gubern runtime cost [--workspace firmvs] [--output json]',
-  '  gubern recovery plan',
+  '  gubern recovery plan [--output json]',
+  '  gubern workspace list [--output json]',
+  '  gubern workspace validate firmvs [--output json]',
+  '  gubern skill list [--workspace firmvs] [--output json]',
+  '  gubern skill validate [--output json]',
+  '  gubern route list [--output json]',
+  '  gubern route validate [--output json]',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
   '  gubern plan show task_11111111-1111-4111-8111-111111111111',
   '  gubern plan list [--status draft] [--workspace firmvs]',
@@ -338,12 +344,16 @@ function parseHistoryFilters(
   args: ParsedArgs, statuses: readonly string[], command: string,
   options: { readonly allowWorkspace?: boolean } = {},
 ): HistoryFilters {
-  const accepted = ['--config', '--task', '--status', '--limit', ...(options.allowWorkspace ? ['--workspace'] : [])];
+  const accepted = ['--config', '--task', '--status', '--limit', '--output', ...(options.allowWorkspace ? ['--workspace'] : [])];
   for (const key of args.options.keys()) {
     if (!accepted.includes('--' + key)) {
       throw new GubernError(command + ' aceita somente '
         + accepted.join(', ').replace(/, ([^,]+)$/, ' e $1') + '.');
     }
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError(command + ' aceita somente --output json.');
   }
   const taskId = option(args, 'task');
   if (taskId !== undefined && !/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
@@ -363,6 +373,16 @@ function parseHistoryFilters(
     ...(taskId ? { task_id: taskId } : {}), ...(status ? { status } : {}),
     ...(workspaceId ? { workspace_id: workspaceId } : {}), limit,
   };
+}
+// `--output json` somente leitura (GUB-017, Frente 75): projeta os mesmos
+// valores já computados para o texto padrão, sem segunda leitura de estado.
+// Valor diferente de `json` falha fechado antes de qualquer saída.
+function jsonOutputOption(args: ParsedArgs, command: string): string | undefined {
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError(command + ' aceita somente --output json.');
+  }
+  return output;
 }
 function selectHistory<T extends { readonly task_id: string; readonly status: string; readonly workspace_id?: string }>(
   records: readonly T[], filters: HistoryFilters,
@@ -746,12 +766,38 @@ function printRecoveryDiagnosis(report: DoctorRecoveryReport, io: CliIO): void {
 
 async function recoveryCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (args.positionals.length !== 1 || args.positionals[0] !== 'plan'
-    || [...args.options.keys()].some((key) => key !== 'config')) {
-    throw new GubernError('Uso inválido. Execute gubern recovery plan [--config <path>].');
+    || [...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+    throw new GubernError('Uso inválido. Execute gubern recovery plan [--config <path>] [--output json].');
   }
+  const output = jsonOutputOption(args, 'recovery plan');
   const project = await loadProject(io.cwd, option(args, 'config'));
   await assertStateInsideProjectReadOnly(project);
   const state = await loadRecoveryDiagnosis(project.stateDirectory);
+  if (output === 'json') {
+    const pending = state ? pendingRecoveryEntries(state) : [];
+    const locks = state ? state.locks.slice(0, 20).map((lock) => ({
+      name: lock.name,
+      kind: lock.kind,
+      ...(lock.task_id !== undefined ? { task_id: lock.task_id } : {}),
+      ...(lock.workspace_id !== undefined ? { workspace_id: lock.workspace_id } : {}),
+      ...(lock.pid !== undefined ? { pid: lock.pid } : {}),
+      ...(lock.started_at !== undefined ? { started_at: lock.started_at } : {}),
+      guidance: lock.kind === 'task-transition'
+        ? 'confirme que nenhuma transição local ainda está em andamento antes de considerar limpeza manual.'
+        : lock.kind === 'runtime-session'
+          ? 'confirme se a finalização/recuperação ainda está ativa; o resíduo bloqueia mutações e não é removido automaticamente.'
+          : 'confirme o processo e a tarefa; PID isolado não é prova de identidade nem de lock residual.',
+    })) : [];
+    io.stdout(JSON.stringify({
+      state_present: state !== undefined,
+      pending_total: pending.length,
+      pending: pending.slice(0, 30),
+      locks_total: state ? state.locks.length : 0,
+      locks,
+      read_only: true,
+    }, null, 2) + '\n');
+    return;
+  }
   io.stdout('Plano de reconciliação manual (somente leitura):\n');
   if (!state) { io.stdout('Nenhum estado local inicializado; nenhuma ação recomendada.\n'); return; }
   const pending = pendingRecoveryEntries(state);
@@ -783,25 +829,35 @@ async function workspaceStatus(workspace: Workspace, env: NodeJS.ProcessEnv): Pr
   try { const info = await stat(root); return info.isDirectory() ? 'ready' : 'not-a-directory'; }
   catch { return 'path-not-found'; }
 }
-async function listWorkspaces(configArg: string | undefined, io: CliIO): Promise<void> {
+async function listWorkspaces(configArg: string | undefined, io: CliIO, output?: string): Promise<void> {
   const project = await loadProject(io.cwd, configArg);
   const workspaces = await loadWorkspaces(project);
-  io.stdout('WORKSPACE      STATUS            AUTHORITY\n');
+  const rows: Array<{ id: string; status: string; authority_domain: string }> = [];
   for (const workspace of workspaces.filter((item) => item.enabled)) {
-    io.stdout(workspace.id.padEnd(14) + ' ' + (await workspaceStatus(workspace, io.env)).padEnd(17) + ' ' + workspace.authority_domain + '\n');
+    rows.push({ id: workspace.id, status: await workspaceStatus(workspace, io.env), authority_domain: workspace.authority_domain });
+  }
+  if (output === 'json') {
+    io.stdout(JSON.stringify({ workspaces: rows, read_only: true }, null, 2) + '\n');
+    return;
+  }
+  io.stdout('WORKSPACE      STATUS            AUTHORITY\n');
+  for (const row of rows) {
+    io.stdout(row.id.padEnd(14) + ' ' + row.status.padEnd(17) + ' ' + row.authority_domain + '\n');
   }
 }
 
-async function validateWorkspace(workspaceId: string, configArg: string | undefined, io: CliIO): Promise<void> {
+async function validateWorkspace(workspaceId: string, configArg: string | undefined, io: CliIO, output?: string): Promise<void> {
   const project = await loadProject(io.cwd, configArg);
   await assertStateInsideProjectReadOnly(project);
   const workspaces = await loadWorkspaces(project);
   const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
   if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
   const rootPath = await resolveWorkspace(workspace, io.env);
-  const lines: string[] = ['workspace: ok', 'root: ok'];
+  const checks: Record<string, string> = { workspace: 'ok', root: 'ok' };
   if (workspace.kind === 'business_operations') {
-    lines.push('git repository: not-required', 'default branch: not-required', 'state ignore: not-required');
+    checks.git_repository = 'not-required';
+    checks.default_branch = 'not-required';
+    checks.state_ignore = 'not-required';
   } else {
     const inspection = await inspectWorkspaceRepository({
       workspace_root: rootPath,
@@ -821,10 +877,19 @@ async function validateWorkspace(workspaceId: string, configArg: string | undefi
       throw new GubernError('Validação falhou: o state_dir fica dentro do repositório do workspace ' + workspace.id
         + ', mas o Git não o ignora; inclua .gubern/ no .gitignore antes de criar worktrees.');
     }
-    lines.push('git repository: ok', 'default branch: ok',
-      'state ignore: ' + (inspection.state_inside_repository ? 'ok' : 'not-required'));
+    checks.git_repository = 'ok';
+    checks.default_branch = 'ok';
+    checks.state_ignore = inspection.state_inside_repository ? 'ok' : 'not-required';
   }
-  io.stdout(lines.join('\n') + '\n');
+  if (output === 'json') {
+    io.stdout(JSON.stringify({ workspace_id: workspace.id, checks, read_only: true }, null, 2) + '\n');
+    return;
+  }
+  const labels: Record<string, string> = {
+    workspace: 'workspace', root: 'root', git_repository: 'git repository',
+    default_branch: 'default branch', state_ignore: 'state ignore',
+  };
+  io.stdout(Object.entries(checks).map(([key, value]) => labels[key] + ': ' + value).join('\n') + '\n');
   io.stdout('Validação somente leitura: nada foi gravado e nenhum comando de projeto foi executado.\n');
 }
 
@@ -850,11 +915,20 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // locais do GUB-017): validam as opções antes de ler, usam a assertiva
   // somente leitura sem criar estado e não escrevem evento nem ledger.
   if (operation === 'verify' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => key !== 'config')) {
-      throw new GubernError('ledger verify aceita somente --config.');
+    if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+      throw new GubernError('ledger verify aceita somente --config e --output json.');
     }
+    const output = jsonOutputOption(args, 'ledger verify');
     await assertStateInsideProjectReadOnly(project);
     const result = await verifyEventLedger(project.stateDirectory);
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        event_count: result.event_count,
+        head_hash: result.head_hash ?? null,
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     io.stdout('Integridade OK: ' + result.event_count + ' evento(s) verificado(s).\n');
     io.stdout('Hash atual: ' + (result.head_hash ?? 'ledger vazio') + '\n');
     return;
@@ -1178,6 +1252,17 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     const all = await listRunnerRunRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
+    if (option(args, 'output') === 'json') {
+      io.stdout(JSON.stringify({
+        runs: records.map((record) => ({
+          run_id: record.run_id, task_id: record.task_id, workspace_id: record.workspace_id,
+          profile_id: record.profile_id, status: record.status, started_at: record.started_at,
+        })),
+        matching,
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (records.length === 0) {
       io.stdout(filters.workspace_id !== undefined && all.length > 0
         ? 'Nenhuma execução runner corresponde ao filtro.\n'
@@ -1197,11 +1282,24 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // portanto não há filtro `--workspace` nesta fatia. `run` mantém a
   // preparação de estado existente abaixo.
   if (operation === 'profiles' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => key !== 'config')) {
-      throw new GubernError('runner profiles aceita somente --config.');
+    if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+      throw new GubernError('runner profiles aceita somente --config e --output json.');
     }
+    const output = jsonOutputOption(args, 'runner profiles');
     await assertStateInsideProjectReadOnly(project);
     const profiles = await loadRunnerProfiles(project.stateDirectory);
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        profiles: profiles.map((profile) => ({
+          id: profile.id, executable: profile.executable, timeout_seconds: profile.timeout_seconds,
+          cpu_seconds: profile.cpu_seconds, memory_mb: profile.memory_mb,
+          process_limit: profile.process_limit, file_size_mb: profile.file_size_mb,
+          max_output_bytes: profile.max_output_bytes,
+        })),
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (profiles.length === 0) {
       io.stdout('Nenhum perfil autorizado. Edite .gubern/runner-profiles.yaml com permissões 0600.\n');
       return;
@@ -1221,12 +1319,17 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // a assertiva somente leitura sem criar estado e não escreve registro nem
   // ledger. `run` mantém a preparação de estado existente abaixo.
   if (operation === 'doctor' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => key !== 'config')) {
-      throw new GubernError('runner doctor aceita somente --config.');
+    if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+      throw new GubernError('runner doctor aceita somente --config e --output json.');
     }
+    const output = jsonOutputOption(args, 'runner doctor');
     await assertStateInsideProjectReadOnly(project);
     const probe = await probeSandboxTools();
     if (!probe.available) throw new GubernError(probe.detail);
+    if (output === 'json') {
+      io.stdout(JSON.stringify({ available: probe.available, detail: probe.detail, read_only: true }, null, 2) + '\n');
+      return;
+    }
     io.stdout('Sandbox Linux disponível: ' + probe.detail + '\n');
     io.stdout('Rede isolada, sistema base somente leitura, worktree gravável e limites de processo ativos.\n');
     return;
@@ -1369,9 +1472,10 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // por `loadQualityGates`. `check`/`checks` mantêm a preparação de estado
   // existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
-      throw new GubernError('gate list aceita somente --config e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('gate list aceita somente --config, --workspace e --output json.');
     }
+    const output = jsonOutputOption(args, 'gate list');
     const workspaceId = option(args, 'workspace');
     if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
       throw new GubernError('--workspace inválido para gate list.');
@@ -1387,6 +1491,15 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     const gates = filterQualityGates(allGates, {
       ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
     });
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        gates: gates.map((gate) => ({
+          id: gate.id, workspace_id: gate.workspace_id, profile_id: gate.profile_id, required: gate.required,
+        })),
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (gates.length === 0) {
       io.stdout(workspaceId !== undefined && allGates.length > 0
         ? 'Nenhum gate corresponde ao filtro.\n'
@@ -1417,6 +1530,17 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     const all = await listGateCheckRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
+    if (option(args, 'output') === 'json') {
+      io.stdout(JSON.stringify({
+        checks: records.map((record) => ({
+          check_id: record.check_id, task_id: record.task_id, workspace_id: record.workspace_id,
+          status: record.status, started_at: record.started_at,
+        })),
+        matching,
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (records.length === 0) {
       io.stdout(filters.workspace_id !== undefined && all.length > 0
         ? 'Nenhum gate check corresponde ao filtro.\n'
@@ -1663,9 +1787,10 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // validados por `loadReviewerProfiles`. `run` mantém a preparação
   // de estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
-      throw new GubernError('review list aceita somente --config e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('review list aceita somente --config, --workspace e --output json.');
     }
+    const output = jsonOutputOption(args, 'review list');
     const workspaceId = option(args, 'workspace');
     if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
       throw new GubernError('--workspace inválido para review list.');
@@ -1681,6 +1806,15 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     const reviewers = filterReviewerProfiles(allReviewers, {
       ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
     });
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        reviewers: reviewers.map((reviewer) => ({
+          id: reviewer.id, workspace_id: reviewer.workspace_id, profile_id: reviewer.profile_id,
+        })),
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (reviewers.length === 0) {
       io.stdout(workspaceId !== undefined && allReviewers.length > 0
         ? 'Nenhum reviewer corresponde ao filtro.\n'
@@ -1710,6 +1844,17 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     const all = await listReviewRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
+    if (option(args, 'output') === 'json') {
+      io.stdout(JSON.stringify({
+        reviews: records.map((record) => ({
+          review_id: record.review_id, task_id: record.task_id, workspace_id: record.workspace_id,
+          reviewer_id: record.reviewer_id, status: record.status, started_at: record.started_at,
+        })),
+        matching,
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (records.length === 0) {
       io.stdout(filters.workspace_id !== undefined && all.length > 0
         ? 'Nenhuma revisão corresponde ao filtro.\n'
@@ -1921,9 +2066,10 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // workspace não configurado. `verify` mantém a preparação de estado
   // existente abaixo (registra evento no ledger).
   if (operation === 'list' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
-      throw new GubernError('skill list aceita somente --config e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('skill list aceita somente --config, --workspace e --output json.');
     }
+    const output = jsonOutputOption(args, 'skill list');
     const workspaceId = option(args, 'workspace');
     if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
       throw new GubernError('--workspace inválido para skill list.');
@@ -1939,6 +2085,16 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     const skills = filterSkillEntries(allSkills, {
       ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
     });
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        skills: skills.map((skill) => ({
+          name: skill.name, workspace_id: skill.workspace_id, status: skill.status,
+          risk: skill.risk, scripts: skill.scripts ? true : false,
+        })),
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (skills.length === 0) {
       io.stdout(workspaceId !== undefined && allSkills.length > 0
         ? 'Nenhuma skill corresponde ao filtro.\n'
@@ -1966,14 +2122,19 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     if (args.positionals.length !== 1) {
       throw new GubernError('Uso inválido. Execute gubern skill list, skill validate ou skill verify <workspace> <name>.');
     }
-    if ([...args.options.keys()].some((key) => key !== 'config')) {
-      throw new GubernError('skill validate aceita somente --config.');
+    if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+      throw new GubernError('skill validate aceita somente --config e --output json.');
     }
+    const output = jsonOutputOption(args, 'skill validate');
     await assertStateInsideProjectReadOnly(project);
     const skills = await loadSkillRegistry(project.stateDirectory);
     const workspaceIds = new Set((await loadWorkspaces(project)).map((workspace) => workspace.id));
     const unknownWorkspace = skills.find((skill) => !workspaceIds.has(skill.workspace_id));
     if (unknownWorkspace) throw new GubernError('Skill ' + unknownWorkspace.name + ' referencia workspace não configurado: ' + unknownWorkspace.workspace_id + '.');
+    if (output === 'json') {
+      io.stdout(JSON.stringify({ entries: skills.length, read_only: true }, null, 2) + '\n');
+      return;
+    }
     io.stdout('Registry de skills válido: ' + skills.length + ' entrada(s). Nenhuma skill foi instalada ou executada.\n');
     return;
   }
@@ -2548,21 +2709,35 @@ async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
   if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
-    || args.options.size > (args.options.has('config') ? 1 : 0)) {
+    || [...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
     throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico>, route reserve <perfil-logico> --task <task-id>, route release <perfil-logico> --task <task-id>, route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO> ou route budget <perfil-logico> --task <task-id>.');
   }
+  const output = jsonOutputOption(args, 'route ' + operation);
   const routes = await loadModelRoutingConfig(project.projectRoot);
   if (operation === 'validate') {
     const candidates = routes.reduce((total, route) => total + route.candidates.length, 0);
+    if (output === 'json') {
+      io.stdout(JSON.stringify({ profiles: routes.length, candidates, read_only: true }, null, 2) + '\n');
+      return;
+    }
     io.stdout('Policy de roteamento válida: ' + routes.length + ' perfil(is), ' + candidates
       + ' candidate(s). Nenhum provider/modelo foi contatado ou validado; dispatch não está implementado.\n');
     return;
   }
+  const rows = routes.map((route) => ({
+    profile: route.profile,
+    capability: route.capability,
+    candidates: route.candidates.length,
+    review: route.require_independent_review || route.require_different_runtime_or_model ? 'required' : 'optional',
+  }));
+  if (output === 'json') {
+    io.stdout(JSON.stringify({ profiles: rows, read_only: true }, null, 2) + '\n');
+    return;
+  }
   io.stdout('PROFILE                 CAPABILITY                       CANDIDATES  REVIEW\n');
-  for (const route of routes) {
-    const review = route.require_independent_review || route.require_different_runtime_or_model ? 'required' : 'optional';
-    io.stdout(route.profile.padEnd(24) + ' ' + route.capability.padEnd(32) + ' '
-      + String(route.candidates.length).padEnd(11) + ' ' + review + '\n');
+  for (const row of rows) {
+    io.stdout(row.profile.padEnd(24) + ' ' + row.capability.padEnd(32) + ' '
+      + String(row.candidates).padEnd(11) + ' ' + row.review + '\n');
   }
   io.stdout('Candidate IDs são omitidos; nenhum provider é selecionado ou invocado.\n');
 }
@@ -3732,6 +3907,24 @@ async function runtimeCommand(
     }
     const all = await listRuntimeSessionRecords(project.stateDirectory);
     const { rows: records, matching } = selectHistory(all, filters);
+    if (option(args, 'output') === 'json') {
+      io.stdout(JSON.stringify({
+        sessions: records.map((record) => {
+          const usage: Record<string, unknown> = {};
+          for (const key of ['input_tokens', 'output_tokens', 'estimated_cost', 'currency', 'runtime_seconds'] as const) {
+            if (record[key] !== undefined) usage[key] = record[key];
+          }
+          return {
+            session_id: record.session_id, task_id: record.task_id, workspace_id: record.workspace_id,
+            status: record.status, started_at: record.started_at,
+            ...(Object.keys(usage).length > 0 ? { worker_reported_usage: usage } : {}),
+          };
+        }),
+        matching,
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (records.length === 0) {
       io.stdout(filters.workspace_id !== undefined && all.length > 0
         ? 'Nenhuma Runtime Session corresponde ao filtro.\n'
@@ -3847,7 +4040,13 @@ async function runtimeCommand(
     return;
   }
 
-  await ensureStateInsideProject(project);
+  // `runtime supervisor status` é somente leitura (GUB-017, Frente 75):
+  // não prepara estado; as demais operações mantêm a preparação abaixo.
+  if (operation === 'supervisor' && args.positionals.length === 2 && args.positionals[1] === 'status') {
+    await assertStateInsideProjectReadOnly(project);
+  } else {
+    await ensureStateInsideProject(project);
+  }
 
   if (operation === 'recover' && args.positionals.length === 2) {
     for (const key of args.options.keys()) {
@@ -4054,9 +4253,11 @@ async function runtimeCommand(
     if (!['start', 'stop', 'status', 'run'].includes(subOperation)) {
       throw new GubernError('Uso inválido. Execute gubern runtime supervisor start, stop ou status.');
     }
-    const allowedOptions = subOperation === 'stop' || subOperation === 'status'
-      ? ['config']
-      : ['config', 'interval-ms'];
+    const allowedOptions = subOperation === 'status'
+      ? ['config', 'output']
+      : subOperation === 'stop'
+        ? ['config']
+        : ['config', 'interval-ms'];
     for (const key of args.options.keys()) {
       if (!allowedOptions.includes(key)) {
         throw new GubernError('A opção --' + key + ' não é permitida em runtime supervisor ' + subOperation + '.');
@@ -4064,7 +4265,12 @@ async function runtimeCommand(
     }
 
     if (subOperation === 'status') {
+      jsonOutputOption(args, 'runtime supervisor status');
       const status = await readSupervisorStatus(project.stateDirectory);
+      if (option(args, 'output') === 'json') {
+        io.stdout(JSON.stringify({ ...status, read_only: true }, null, 2) + '\n');
+        return;
+      }
       const outcomes = status.outcomes;
       const summary = 'criadas ' + outcomes.created + ', replay ' + outcomes.replay
         + ', não-devidas ' + outcomes['not-due'] + ', esgotadas ' + outcomes.exhausted
@@ -4154,9 +4360,10 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
   // transiciona nem despacha. As demais operações mantêm a preparação de
   // estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'status', 'workspace'].includes(key))) {
-      throw new GubernError('task list aceita somente --config, --status e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'status', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('task list aceita somente --config, --status, --workspace e --output json.');
     }
+    const output = jsonOutputOption(args, 'task list');
     const status = option(args, 'status');
     if (status !== undefined && !(TASK_ENVELOPE_STATUSES as readonly string[]).includes(status)) {
       throw new GubernError('--status inválido para task list: ' + TASK_ENVELOPE_STATUSES.join(', ') + '.');
@@ -4177,6 +4384,16 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
       ...(status !== undefined ? { status: status as TaskStatus } : {}),
       ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
     });
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        tasks: plans.map((plan) => ({
+          task_id: plan.task_id, workspace_id: plan.workspace_id, status: plan.status,
+          dependencies_count: plan.dependencies.length,
+        })),
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (plans.length === 0) {
       io.stdout((status !== undefined || workspaceId !== undefined) && allPlans.length > 0
         ? 'Nenhuma tarefa corresponde ao filtro.\n'
@@ -4197,9 +4414,10 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
   // leitura sem criar estado e não escreve, transiciona nem despacha. As
   // demais operações mantêm a preparação de estado existente abaixo.
   if (operation === 'scheduler' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
-      throw new GubernError('task scheduler aceita somente --config e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('task scheduler aceita somente --config, --workspace e --output json.');
     }
+    const output = jsonOutputOption(args, 'task scheduler');
     const workspaceId = option(args, 'workspace');
     if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
       throw new GubernError('--workspace inválido para task scheduler.');
@@ -4219,6 +4437,18 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     const queue = filterSchedulerQueue(allQueue, {
       ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
     });
+    if (output === 'json') {
+      io.stdout(JSON.stringify({
+        queue: queue.map((item) => ({
+          task_id: item.task_id, workspace_id: item.workspace_id,
+          eligible: item.eligible, blocked_by: item.blocked_by,
+        })),
+        eligible: queue.filter((item) => item.eligible).length,
+        blocked: queue.filter((item) => !item.eligible).length,
+        read_only: true,
+      }, null, 2) + '\n');
+      return;
+    }
     if (queue.length === 0) {
       io.stdout(workspaceId !== undefined && allQueue.length > 0
         ? 'Nenhuma tarefa na fila corresponde ao filtro.\n'
@@ -4318,9 +4548,10 @@ async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
   // criar estado e aplica `lstat` somente nos registros filtrados. Cria/
   // remove mantêm a preparação de estado existente abaixo.
   if (operation === 'list' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'workspace'].includes(key))) {
-      throw new GubernError('worktree list aceita somente --config e --workspace.');
+    if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+      throw new GubernError('worktree list aceita somente --config, --workspace e --output json.');
     }
+    const output = jsonOutputOption(args, 'worktree list');
     const workspaceId = option(args, 'workspace');
     if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
       throw new GubernError('--workspace inválido para worktree list.');
@@ -4336,6 +4567,19 @@ async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
     const records = filterManagedWorktrees(allRecords, {
       ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
     });
+    const rows: Array<{ task_id: string; workspace_id: string; branch: string; status: string }> = [];
+    for (const record of records) {
+      let status = 'missing';
+      try {
+        const info = await lstat(record.worktree_path);
+        status = info.isDirectory() && !info.isSymbolicLink() ? 'present' : 'invalid';
+      } catch { status = 'missing'; }
+      rows.push({ task_id: record.task_id, workspace_id: record.workspace_id, branch: record.branch, status });
+    }
+    if (output === 'json') {
+      io.stdout(JSON.stringify({ worktrees: rows, read_only: true }, null, 2) + '\n');
+      return;
+    }
     if (records.length === 0) {
       io.stdout(workspaceId !== undefined && allRecords.length > 0
         ? 'Nenhum worktree corresponde ao filtro.\n'
@@ -4343,14 +4587,9 @@ async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
       return;
     }
     io.stdout('TASK ID                 WORKSPACE       BRANCH                                      STATUS\n');
-    for (const record of records) {
-      let status = 'missing';
-      try {
-        const info = await lstat(record.worktree_path);
-        status = info.isDirectory() && !info.isSymbolicLink() ? 'present' : 'invalid';
-      } catch { status = 'missing'; }
-      io.stdout(record.task_id.padEnd(24) + ' ' + record.workspace_id.padEnd(15) + ' '
-        + record.branch.padEnd(43) + ' ' + status + '\n');
+    for (const row of rows) {
+      io.stdout(row.task_id.padEnd(24) + ' ' + row.workspace_id.padEnd(15) + ' '
+        + row.branch.padEnd(43) + ' ' + row.status + '\n');
     }
     return;
   }
@@ -4972,7 +5211,13 @@ export async function runCli(
       await doctor(option(args, 'config'), io, output);
       return 0;
     }
-    if (command === 'workspace' && args.positionals.join(' ') === 'list') { await listWorkspaces(option(args, 'config'), io); return 0; }
+    if (command === 'workspace' && args.positionals.join(' ') === 'list') {
+      if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+        throw new GubernError('workspace list aceita somente --config e --output json.');
+      }
+      await listWorkspaces(option(args, 'config'), io, jsonOutputOption(args, 'workspace list'));
+      return 0;
+    }
     if (command === 'workspace' && args.positionals[0] === 'inspect' && args.positionals.length === 2) {
       await inspectWorkspace(args.positionals[1]!, option(args, 'config'), io);
       return 0;
@@ -4982,10 +5227,10 @@ export async function runCli(
       return 0;
     }
     if (command === 'workspace' && args.positionals[0] === 'validate' && args.positionals.length === 2) {
-      if ([...args.options.keys()].some((key) => key !== 'config')) {
-        throw new GubernError('workspace validate aceita somente --config.');
+      if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+        throw new GubernError('workspace validate aceita somente --config e --output json.');
       }
-      await validateWorkspace(args.positionals[1]!, option(args, 'config'), io);
+      await validateWorkspace(args.positionals[1]!, option(args, 'config'), io, jsonOutputOption(args, 'workspace validate'));
       return 0;
     }
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }

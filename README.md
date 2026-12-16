@@ -52,12 +52,12 @@ business systems under explicit permissions and audit.
 ```bash
 gubern init
 gubern doctor [--output json]
-gubern workspace list
-gubern workspace validate <workspace-id>
+gubern workspace list [--output json]
+gubern workspace validate <workspace-id> [--output json]
 gubern ledger list --limit 20 [--workspace <id>] [--event-type <type>] [--output json]
 gubern ledger summary [--workspace <id>] [--output json]
 gubern ledger freshness --stale-after <seconds> [--output json]
-gubern ledger verify
+gubern ledger verify [--output json]
 gubern ledger gaps [--workspace <id>] [--output json]
 gubern ledger trace --correlation <id> [--output json]
 gubern alerts --stale-after <seconds> [--output json]
@@ -69,31 +69,31 @@ gubern plan decompose --file <path-inside-project> [--apply] [--output json]
 gubern plan revise <task-id> [--objective <text>] [--risk <L0-L4>] [--accept <text>] [--output json]
 gubern plan risk <task-id> [--output json]
 gubern worktree create <task-id>
-gubern worktree list [--workspace <id>]
+gubern worktree list [--workspace <id>] [--output json]
 gubern worktree remove <task-id>
-gubern task list [--status <status>] [--workspace <id>]
+gubern task list [--status <status>] [--workspace <id>] [--output json]
 gubern task show <task-id>
 gubern task ready <task-id>
 gubern task queue <task-id>
-gubern task scheduler [--workspace <id>]
-gubern runner doctor
-gubern runner profiles
-gubern runner runs [--workspace firmvs]
+gubern task scheduler [--workspace <id>] [--output json]
+gubern runner doctor [--output json]
+gubern runner profiles [--output json]
+gubern runner runs [--workspace firmvs] [--output json]
 gubern runner run <task-id> --profile <id>
-gubern gate list [--workspace firmvs]
-gubern gate checks [--workspace firmvs]
+gubern gate list [--workspace firmvs] [--output json]
+gubern gate checks [--workspace firmvs] [--output json]
 gubern gate check <task-id>
 gubern report <task-id>
-gubern review list [--workspace firmvs]
-gubern review history [--workspace firmvs]
+gubern review list [--workspace firmvs] [--output json]
+gubern review history [--workspace firmvs] [--output json]
 gubern review run <task-id> --reviewer <id> --report <report-id>
-gubern skill list [--workspace firmvs]
-gubern skill validate
+gubern skill list [--workspace firmvs] [--output json]
+gubern skill validate [--output json]
 gubern skill verify firmvs golang-pro
 gubern connector list
 gubern connector validate
-gubern route list
-gubern route validate
+gubern route list [--output json]
+gubern route validate [--output json]
 gubern route resolve routine-engineering [--task <task-id>] [--output json]
 gubern route reserve routine-engineering --task <task-id> [--output json]
 gubern route release routine-engineering --task <task-id> [--output json]
@@ -112,9 +112,10 @@ gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
 gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes
-gubern runtime list [--workspace firmvs]
+gubern runtime list [--workspace firmvs] [--output json]
 gubern runtime cost [--workspace firmvs] [--output json]
-gubern recovery plan
+gubern runtime supervisor status [--output json]
+gubern recovery plan [--output json]
 gubern report show <report-id>
 gubern review show <review-id>
 gubern run <plan-or-task>
