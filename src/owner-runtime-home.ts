@@ -87,7 +87,22 @@ export interface OwnerRuntimeExecutionInput {
   readonly workspace_id: string;
   readonly worktree_path: string;
   readonly firewall_verified: boolean;
+  /**
+   * Worker gubern.runtime.v2 que envolve o CLI (docs/51 §15). Com ele o argv vira
+   * `[worker, --protocol, gubern.runtime.v2, --, <cli>, <args do CLI>]`.
+   */
+  readonly worker?: OwnerRuntimeWorker;
 }
+
+export interface OwnerRuntimeWorker {
+  readonly executable: string;
+}
+
+/** Workers conhecidos por runtime: só o binário instalado em raiz do sistema. */
+export const OWNER_RUNTIME_WORKERS: Readonly<Record<OwnerRuntimeProfile['runtime'], string | null>> = Object.freeze({
+  'claude-code': 'gubern-claude-worker',
+  antigravity: null,
+});
 
 /**
  * Plano de execução de uma tarefa: HOME do usuário dedicado montado em leitura/escrita (a
@@ -121,6 +136,15 @@ export function ownerRuntimeExecutionPlan(input: OwnerRuntimeExecutionInput): Ow
   }
   const sourcesAt = argv.indexOf('--setting-sources');
   if (sourcesAt >= 0 && argv[sourcesAt + 1] !== 'user') throw new Error('--setting-sources precisa ser user.');
+  if (input.worker !== undefined) {
+    const expected = OWNER_RUNTIME_WORKERS[profile.runtime];
+    const executable = input.worker.executable;
+    if (expected === null || typeof executable !== 'string'
+      || !/^\/(?:usr\/(?:local\/)?)?s?bin\/[a-z0-9-]+$/.test(executable) || executable.split('/').pop() !== expected) {
+      throw new Error('Worker do perfil de dono inválido.');
+    }
+    argv.unshift(executable, '--protocol', 'gubern.runtime.v2', '--');
+  }
   return Object.freeze({
     unix_user: profile.unix_user,
     home,
