@@ -28,7 +28,7 @@ critérios de aceite e revisão de segurança.
 | GUB-019 | Department agents | gestores e especialistas, filas, skills e orçamento | departamentos operam com fronteiras explícitas |
 | GUB-020 | Organization View | mapa visual ligado ao event ledger e frescor das fontes | UI reflete operação real com drill-down |
 | GUB-021 | Work Hub | conectores de documentos, planilhas, agenda, e-mail, arquivos e comunicação | agentes executam operações externas autorizadas |
-| GUB-022 | Business workflows | rotinas, triggers, schedules, retries e aprovações | workflow recorrente/even-driven auditável |
+| GUB-022 | Business workflows | rotinas, triggers, schedules, retries e aprovações | workflow recorrente/even-driven auditável; Fatia 1: agenda cron no fuso IANA e guardas de rotina (docs/57, ADR-0044) |
 | GUB-023 | Executive intelligence | metas, KPIs, alertas, briefings e análise por projeto/setor | resumo executivo com fontes e timestamps |
 
 ## Definition of Ready

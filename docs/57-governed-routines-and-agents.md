@@ -1,0 +1,85 @@
+# 57 — Rotinas e agentes persistentes governados (GUB-018/GUB-022 Fatia 1)
+
+Status: desenho aceito (ADR-0044) com núcleo puro entregue (§4 e §5). Integração com o scheduler de
+tarefas, o ledger e a CLI fica para as fatias seguintes (§8).
+
+## 1. Problema
+
+O GUBERN executa tarefas sob demanda. Falta o que torna a operação contínua: rotinas que disparam por
+agenda ou evento, e agentes persistentes (CEO e gestores, GUB-018/019) que acordam com contexto e
+delegam. Agentes de referência auditados (dossiê `refs/abacusai-bot-gubern-dossier.md` §4) mostram
+padrões validados em uso — guardas de rotina, recuperação de disparo perdido, horário silencioso — e
+também antipadrões que o GUBERN não pode repetir: subagentes sem gate de permissão, horário calculado
+no relógio do host, limites de criação por agente apenas consultivos.
+
+## 2. Invariantes
+
+1. Uma rotina é uma **fábrica de tarefas**: cada disparo vira uma tarefa comum do scheduler (docs/20),
+   com o mesmo envelope, autorização, quota e ledger. Rotina não é um caminho paralelo de execução.
+2. O nível de autonomia de uma execução de rotina é **fixado na criação** da rotina e é desassistido:
+   ações L3/L4 não são executadas; viram pedido de aprovação interativa (docs/56) que expira. Nada
+   herda `Full access`.
+3. Um agente não altera a própria rotina, a política, o orçamento ou o nível de autonomia. Rotina
+   criada por agente nasce pausada até aprovação humana e obedece aos limites bloqueantes da §5.
+4. Horário sempre no **fuso IANA da rotina** (o do tenant), nunca no relógio do host.
+5. Um disparo é idempotente: a mesma rotina no mesmo minuto agendado gera no máximo uma tarefa
+   (`routineRunKey`).
+6. Quota do perfil de dono é a quota durável (docs/51 §17): rotina não contorna pausa por esgotamento.
+7. Gatilhos externos (webhook) exigem assinatura HMAC com timestamp e nonce, segredo por `secret_ref`;
+   corpo nunca vai para o ledger, só o digest.
+
+## 3. Modelo
+
+| Entidade | Campos principais |
+|---|---|
+| Rotina | `routine_id`, `workspace_id`, dono, `schedule` (cron) ou `trigger` (evento/webhook), `time_zone`, template de tarefa, `autonomy` fixo, `created_by` (humano ou agente), `status` (`active`, `paused`, `pending_approval`) |
+| Disparo | `routine_id`, `scheduled_at`, `run_key`, `task_id`, `outcome` |
+| Agente persistente | `agent_id`, papel (CEO, gestor, especialista), escopo de delegação, orçamento, rotinas próprias |
+
+Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.paused`,
+`routine.resumed`, `routine.fired`, `routine.skipped`, `routine.run_finished`.
+
+## 4. Agenda (`src/routine-schedule.ts`, entregue)
+
+- Cron estrito de 5 campos; recusa segundos, nomes, `L`, `W`, `#`, `?` e macros `@daily`.
+- Dia do mês e da semana restritos ao mesmo tempo combinam por OU.
+- `nextRun(schedule, timeZone, after)` calcula no relógio de parede do fuso; sem disparo em 366 dias
+  devolve `null` (ex.: `0 0 31 2 *`).
+- Horário de verão: horário inexistente (salto) não dispara naquele dia; horário repetido (volta)
+  dispara só na primeira ocorrência.
+- Fuso só por nome IANA (`America/Sao_Paulo`, `UTC`); abreviações e deslocamentos fixos são recusados.
+- Implementação própria sobre `Intl.DateTimeFormat`, sem dependência nova.
+
+## 5. Guardas (`src/routine-guards.ts`, entregue)
+
+| Guarda | Regra |
+|---|---|
+| Falhas seguidas | 3 falhas (timeout conta) pausam a rotina; sucesso zera; sobreposição e cancelamento são neutros; retomada humana recomeça a contagem |
+| Sobreposição | disparo com execução da mesma rotina em andamento é pulado (`skipped_overlap`), nunca empilhado; execução presa há 30 min é dada como `timed_out` |
+| Recuperação | só o disparo perdido mais recente, com até 24 h, e só se o próximo estiver a 30 min ou mais |
+| Rotina de agente | intervalo mínimo de 10 min entre disparos (bloqueante, avaliado numa semana de agenda) |
+| Horário silencioso | no fuso da rotina, pode cruzar a meia-noite; adia alertas não urgentes, nunca prolonga aprovação L3/L4 |
+
+## 6. Agentes persistentes (desenho)
+
+- CEO e gestores são agentes com papel e escopo de delegação explícitos; delegar cria tarefa filha
+  com envelope próprio, nunca herda permissões maiores que as do delegante (o oposto do antipadrão
+  de subagente sem gate).
+- Profundidade de delegação limitada (filho não delega, como no agente de referência) e teto de
+  turnos por execução.
+- Estado conversacional fica fora do ledger; o ledger recebe decisões e delegações.
+
+## 7. Segurança e multi-tenant
+
+- Rotina pertence a um workspace; disparo valida que o template não sai dele.
+- Webhook: HMAC-SHA256 sobre `timestamp.nonce.digest`, janela de 5 min, nonce de uso único, segredo
+  por `secret_ref` (docs/54); sem segredo no payload do ledger.
+- Sem telemetria externa; nenhum conector administrativo genérico.
+
+## 8. Fatias seguintes
+
+1. Registro durável de rotinas no ledger e motor de disparo (tick) que cria tarefas idempotentes e
+   aplica as guardas.
+2. Gatilho por webhook assinado.
+3. CLI `gubern routine ...` (Trilha A, depende de `src/cli.ts`).
+4. Agentes persistentes CEO/gestor (GUB-018/019) sobre as rotinas.

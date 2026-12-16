@@ -45,3 +45,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0041 — Control Plane remoto: workers por canal de saída, leases fenceados e autoencerramento (GUB-016)](ADR-0041-remote-control-plane.md)
 - [ADR-0042 — Núcleo de lease e stream de eventos do Control Plane (GUB-016 Fatia 2a)](ADR-0042-control-plane-event-stream.md)
 - [ADR-0043 — Aprovação interativa vinculada, durável e de uso único (GUB-012/GUB-013 Fatia 3)](ADR-0043-interactive-approval-flow.md)
+- [ADR-0044 — Rotinas como fábrica de tarefas, com agenda no fuso do tenant e guardas bloqueantes (GUB-018/GUB-022)](ADR-0044-governed-routines-and-agents.md)
