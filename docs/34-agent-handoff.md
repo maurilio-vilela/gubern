@@ -7256,106 +7256,286 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   nenhuma credencial/rede/provider; o caos rodou somente sobre cópias em
   diretório temporário de teste.
 
+### Registro da Frente 87 (caos offline sobre a config raiz e o registry de workspaces)
+
+- Branch: `feat/gub-017-workspace-config-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-017-workspace-config-chaos`, a partir da `main`
+  integrada então vigente (`495f219`, Frente 86). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os dois arquivos e seus leitores são `gubern.yaml` (raiz do projeto,
+  `validateConfig` em `src/cli.ts`, escrito pelo `init` com
+  `workspace_registry`/`state_dir`/`default_workspace: null` em `0600`) e
+  `config/workspaces.yaml` (registry, `validateRegistry`/`loadWorkspaces`;
+  o `init` escreve `0600`, mas o arquivo versionado do repositório é
+  `100644` no git). Leitores somente leitura exercitados:
+  `workspace list` e `workspace validate <id>`, texto e `--output json`
+  (o `validate` saudável usa um workspace `business_operations`, sem
+  inspeção git); ambos carregam config+registry e falham fechados por
+  desenho — nenhuma degradação parcial faz parte da semântica confirmada.
+  Os parsers já eram estritos em ids únicos/enums, campos obrigatórios,
+  `enabled` booleano, referências de `connected_workspaces` existentes e
+  únicas, `workspace_registry`/`state_dir` absolutos ou com segmento
+  `..`, e chaves YAML duplicadas via `uniqueKeys: true` — hipótese da
+  Frente 86 refutada nesses pontos, confirmada nas bordas: (a) o leitor
+  `readYaml` era um `readFile` simples, sem teto de tamanho, sem recusa
+  de symlink/hardlink e sem reconferência; (b) os dois parsers toleravam
+  chave top-level extra e o registry tolerava campo extra por item;
+  (c) `root_path_env` era validado só pelo padrão, sem o vínculo com o
+  `id` que todas as entradas versionadas e seeds seguem;
+  (d) `default_workspace` órfão, vazio ou com espaços era aceito no
+  carregamento e só falhava no ponto de uso; (e) `state_dir: .` era
+  aceito pelo `list` (o `validate` já recusava pela asserção de estado);
+  (f) `connected_workspaces` aceitava auto-referência e
+  `context_sources` aceitava entradas vazias/duplicadas;
+  (g) `context_bridge_scopes`, presente no registry versionado, era
+  ignorado sem validação. Modo de arquivo NÃO é contrato do leitor:
+  impor `0600` quebraria o registry versionado `100644` e os seeds
+  legítimos, e nenhum dos dois arquivos carrega valor de credencial
+  (nomes de variáveis de ambiente e caminhos relativos) — `0644` pinado
+  como controle saudável. Drift adicional demonstrado por sonda: a
+  entrada `office` do registry versionado não tinha `default_branch`,
+  campo que o parser exige de todas as entradas — o arquivo shipped não
+  carregava (`default_branch deve ser um texto não vazio`); corrigido
+  adicionando `default_branch: main` àquela entrada, única edição em
+  exemplo versionado desta frente (autorizada pela definição quando o
+  inventário demonstra drift). Sonda pré-correção (a suíte antes das
+  correções): 82 testes, 61 passavam saudáveis; 21 eram fail-opens —
+  symlink, hardlink e arquivo >256 KiB aceitos nos dois arquivos; chave
+  top-level extra nos dois; variante de caixa `Version:`; `state_dir`
+  raiz; `default_workspace` órfão/vazio/com espaços; campo extra no
+  item; `root_path_env` divergente ou de outro workspace;
+  `context_sources` vazia/duplicada; `connected_workspaces`
+  auto-referente; `context_bridge_scopes` como string ou com entrada
+  vazia. Caminhos de escrita que regravam config/registry (`init`,
+  criação de tarefas/worktrees) não foram exercitados sobre
+  adulteração.
+- Entrega: suíte nova determinística e offline
+  `test/workspace-config-chaos.test.ts` (82 testes), no padrão das
+  Frentes 72/76–86, semeando um projeto saudável em formato exato dos
+  arquivos versionados (`0600` do `init` não imposto; seeds `0644`)
+  em diretório temporário de teste (nunca sobre config real).
+  Leitores exercitados sobre adulteração: `workspace list` e
+  `workspace validate ops`, em texto e `--output json`. Vetores de
+  conteúdo `gubern.yaml` (25): truncamento, vazio, não-objeto/escalar,
+  version divergente/como-string/ausente, chave top-level extra/caixa,
+  `workspace_registry` removido/número/absoluto/`..`/apontando para a
+  própria config, `state_dir` removido/absoluto/`..`/raiz/número,
+  `default_workspace` numérico/órfão/vazio/com espaços, chave YAML
+  duplicada, tab. Vetores de conteúdo registry (43): análogos +
+  `platform` divergente/ausente, `workspaces` não-lista/removido, item
+  não-objeto, id duplicado/maiúsculas/com underscore, cada campo
+  obrigatório removido, campo extra no item, enums inválidos,
+  `enabled` string/numérico, `root_path_env` divergente/de outro
+  workspace/fora do padrão, `context_sources` string/vazia/duplicada/
+  não-texto, `connected_workspaces` inexistente/duplicado/auto-referente,
+  `context_bridge_scopes` string/vazia. Vetores estruturais por arquivo
+  (5×2): symlink para cópia saudável, hardlink, >256 KiB, diretório no
+  lugar do arquivo, arquivo ausente — todos fecham as duas leituras
+  (exit não-zero, `stdout` vazio, árvore byte-idêntica) e o caminho
+  íntegro lê de novo após restaurar. Controles de comportamento exato
+  (4): `0644` lê normalmente nos dois arquivos; `default_workspace`
+  presente no registry lê normalmente; workspace desabilitado não é
+  emitido no `list` e o `validate` dele falha fechado; config
+  coerentemente re-forjada em forma válida é configuração do operador
+  e indistinguível de estado legítimo — pinada como resíduo.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente
+  nos parsers/leitor da config e do registry em `src/cli.ts` (nenhum
+  formato, nome, lifecycle nem comando novo; caminhos de escrita que
+  compartilham os loaders herdam o rigor, mas não foram exercitados
+  sobre adulteração nesta frente): (1) `readYaml` endurecido — arquivo
+  regular com `nlink=1`, sem symlink, aberto com `O_NOFOLLOW` e
+  reconferido no handle (dev/ino/`nlink`/teto de 256 KiB), espelhando
+  os loaders de estado sem a regra `0600` (ver inventário);
+  (2) conjuntos fechados nos dois níveis — config exatamente
+  `{version, workspace_registry, state_dir, default_workspace}`,
+  registry exatamente `{version, platform, workspaces}` e item de
+  workspace exatamente os 9 campos obrigatórios mais os opcionais
+  conhecidos `connected_workspaces`/`context_bridge_scopes` (este
+  último agora validado quanto à forma e carregado no tipo);
+  (3) `root_path_env` derivado do `id`
+  (`GUBERN_WORKSPACE_` + maiúsculas com `-`→`_`); (4)
+  `default_workspace` presente no registry (ou `null`/ausente) exigido
+  já em `loadWorkspaces`, com string vazia recusada no parser;
+  (5) `state_dir`/`workspace_registry` reduzidos só a segmentos `.`
+  recusados (raiz do projeto não é diretório dedicado nem registry);
+  (6) `connected_workspaces` auto-referente e `context_sources`/
+  `context_bridge_scopes` com entrada vazia ou duplicada recusados;
+  (7) drift do exemplo versionado: `default_branch: main` na entrada
+  `office` de `config/workspaces.yaml`, que passa a carregar (sonda:
+  os 6 workspaces listam normalmente).
+- Validação no worktree: `npm run check` verde com **1191 testes (1151
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  1191 pass, 0 fail, 0 skips)** — a suíte nova (82 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais nem inicia
+  processo (o `validate` exercitado é o de workspace
+  `business_operations`, sem inspeção git), logo
+  `scripts/run-tests.mjs` não foi alterado;
+  `bash ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 87 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `validateConfig`/`validateRegistry`/`readYaml` e na
+  fiação somente leitura de `src/cli.ts`, nos seeds existentes de
+  `test/cli.test.ts` e das suítes de caos, e no registry versionado);
+  a sonda pré-correção e a implementação foram executadas diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem
+  nenhum segredo lido ou delegado. Hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: config integralmente re-forjada com
+  forma e coerência válidas é indistinguível de configuração legítima
+  do operador para qualquer leitor local — o modelo de ameaça desta
+  suíte é corrupção/adulteração pontual detectável, não um atacante
+  com os parsers; não há assinatura externa à config local.
+  `0644` (e, por desenho do leitor, modos mais amplos) segue legível:
+  os arquivos não carregam valores de credencial e o registry é
+  distribuído versionado `100644`; apertar modo aqui seria falso
+  positivo sem ganho contra adulteração local, que symlink/hardlink/
+  teto/conjuntos fechados já fecham onde são detectáveis. O `validate`
+  de workspace `software` (com inspeção git real) não é exercitado
+  nesta suíte — segue coberto em `test/cli.test.ts`; aqui ele só é
+  provado fechado nos vetores de parse, antes de qualquer inspeção.
+  `default_workspace` apontando para workspace presente porém
+  desabilitado continua aceito no carregamento e falha no ponto de
+  uso com "não encontrado ou desabilitado", por desenho confirmado.
+  Os snapshots write-only de `discovery/` e o log/rotação do
+  supervisor seguem excluídos (sem leitor, já registrados nas Frentes
+  84/85). GUB-017 permanece parcial como registrado nos ponteiros de
+  `docs/11`/`docs/25`.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace
+  novo — o rigor novo fecha adulteração pontual dos dois arquivos que
+  todo comando carrega, inclusive o caso em que um `root_path_env`
+  divergente apontava status/resolução para a variável de outro
+  workspace e um `default_workspace` órfão era emitido como válido;
+  nenhuma credencial/rede/provider; o caos rodou somente sobre cópias
+  em diretório temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 87 — Camada 2 item f
-residual (caos/recuperação offline sobre o registry de workspaces e a
-config raiz do projeto — `gubern.yaml` e `config/workspaces.yaml`,
-GUB-017)**: suíte determinística de caos/recuperação offline, no padrão
-das Frentes 72 e 76–86, sobre os dois arquivos de configuração local que
-todo comando carrega e que os leitores somente leitura `workspace list`
-e `workspace validate <id>` consomem, exercitada somente por esses
-leitores confirmados pelo inventário sobre estado adulterado, sem
-exercitar caminhos de escrita que regravem a config ou o registry.
-Vetores conforme o inventário confirmar os parsers: YAML
-truncado/não-objeto, campos removidos/extras (conjunto fechado onde o
-inventário o confirmar), id de workspace duplicado, `kind`/policy/
-domínio de autoridade inválidos, `default_workspace` fora do registry,
-`state_dir` divergente ou com travessia para fora do projeto,
-`root_path_env` divergente do `id`, workspace desabilitado/duplicado
-com env ausente, arquivo gigante acima do teto que o leitor impuser (se
-houver), symlink, hardlink e permissões amplas **somente onde o
-inventário confirmar que o formato/modo é exigido** — atenção: a config
-raiz e o registry podem ser arquivos versionados do repositório do
-projeto (legivelmente `0644`), ao contrário dos catálogos `0600` da
-Frente 86; impor `0600` sem confirmação do inventário seria falso
-positivo. Cada vetor deve fechar toda leitura existente (exit não-zero,
-`stdout` vazio e estado byte-idêntico) ou degradar explicitamente sem
-emitir o item forjado como saudável, onde essa for a semântica
-confirmada pelo inventário para aquele arquivo; qualquer fail-open
-encontrado é corrigido no ponto mínimo do parser/leitor correspondente,
-com o vetor fixado no teste.
-Hipótese a confirmar ou refutar no inventário, sem presumir: os
-parsers de `loadProjectConfig`/`loadWorkspaces` (em `src/cli.ts`) já
-validam ids únicos, campos obrigatórios e o vínculo
-`root_path_env`×`id`, restando tolerâncias de borda análogas às das
-Frentes 79–86 (chave top-level extra ignorada, duplicidade YAML em
-chaves/itens, workspace desabilitado emitido como saudável no `list`,
-`default_workspace` órfão aceito, `state_dir` com `..` aceito).
-Qualquer família sem leitor somente leitura confirmado é excluída com
-registro no inventário.
-Decisões de entrada obrigatórias da Frente 87 (registrar antes de
-escrever código): (1) inventário primeiro — mapear os dois arquivos,
-os formatos que os exemplos versionados (`config/workspaces.yaml`,
-config raiz gerada pelo `init`) e os parsers efetivamente aceitam
-(chaves, enums, ids, unicidade, tetos, modo de arquivo esperado e se
-há escritor que imponha forma canônica), quais comandos somente
-leitura os leem sobre estado adulterado (texto e `--output json` onde
-existir) e se cada leitor falha fechado ou degrada por desenho, sem
-presumir a cobertura das suítes existentes nem das Frentes 72/76–86;
-(2) caos somente sobre cópias em diretório temporário de teste, nunca
-sobre `.gubern/` real nem sobre a config do repositório real, sem
-rede/provider e sem executar caminhos que regravem a config/o registry
-sobre estado adulterado — semear o projeto saudável em disco de teste
-no formato exato dos arquivos versionados; (3) nenhuma mudança de
-formato dos arquivos, de nome nem de lifecycle — correção somente se
-um vetor demonstrar fail-open, no menor ponto responsável (com
-`src/cli.ts` esperado, por ser onde vivem os parsers, reivindicado no
-claim); (4) config integralmente re-forjada com forma e coerência
-válidas é indistinguível para o leitor local, como nas Frentes 79–86:
-documentar o resíduo e provar o bloqueio da adulteração pontual
-detectável em vez de exigir rejeição além do formato.
-Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-um único arquivo no padrão da Frente 86, decidido pelo inventário; se
-subir `git`/sandbox reais — não esperado, pois nenhum processo real é
-iniciado e o `workspace validate` inspeciona prontidão sem escrever —
-registrar o arquivo na lista serial de `scripts/run-tests.mjs` quando
-esse arquivo estiver livre dos claims da Trilha B), correção mínima de
-fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-017),
-`docs/25` e este handoff com o registro da frente e a seguinte
-exatamente definida.
-Escopo fora: novo comando/fluxo de configuração, reparo/reescrita da
-config ou do registry sobre adulteração, mudança de formato/nome dos
-arquivos, edição dos exemplos versionados de `config/` salvo se o
-inventário demonstrar drift que a conformidade estrita deva corrigir
-(registrar o motivo), os snapshots write-only de `discovery/`, o log
-do supervisor, os catálogos da Frente 86 (já cobertos) e as frentes
-gated.
+A próxima workstream exata da Trilha A é a **Frente 88 — Camada 2 item f
+residual (caos/recuperação offline sobre os catálogos YAML locais
+restantes — `.gubern/connectors.yaml`, `.gubern/bridge-access.yaml` e
+`config/model-routing.yaml`, GUB-017 com GUB-014/GUB-015 conforme o
+inventário)**: suíte determinística de caos/recuperação offline, no
+padrão das Frentes 72 e 76–87, sobre os três arquivos YAML locais
+restantes com loader próprio e ainda sem suíte de caos dedicada —
+`.gubern/connectors.yaml` (`loadConnectorRegistry`), `.gubern/bridge-access.yaml`
+(`loadContextBridgeAccess`) e `config/model-routing.yaml`
+(`loadModelRoutingConfig`) — exercitada somente pelos leitores
+somente leitura que o inventário confirmar sobre estado adulterado,
+sem exercitar caminhos de escrita que regravem os catálogos/roteamento.
+Vetores conforme o inventário confirmar cada parser: YAML
+truncado/não-objeto, version divergente/ausente, campos
+removidos/extras (conjunto fechado onde o inventário o confirmar),
+ids/perfis duplicados, enums e domínios inválidos, referências
+cruzadas divergentes (conector × workspace/authority_domain do
+registry, grants × workspace/permissão, rotas × perfil/capability),
+candidatos com credencial embutida ou referência opaca inválida onde
+o formato o confirmar, chave YAML duplicada, symlink, hardlink e
+permissões **somente onde o inventário confirmar o modo exigido** —
+atenção à assimetria confirmada na Frente 87: os arquivos da raiz do
+estado são escritos `0600` pelo `init` (modo exigível, como nos
+catálogos da Frente 86), enquanto `config/model-routing.yaml` vive
+na árvore do projeto versionável `0644` (sem impor `0600` sem
+confirmação). Cada vetor deve fechar toda leitura existente (exit
+não-zero, `stdout` vazio e estado byte-idêntico) ou degradar
+explicitamente sem emitir o item forjado como saudável, onde essa
+for a semântica confirmada pelo inventário para aquele arquivo;
+qualquer fail-open encontrado é corrigido no ponto mínimo do
+parser/leitor correspondente, com o vetor fixado no teste.
+Hipóteses a confirmar ou refutar no inventário, sem presumir:
+(a) os três loaders já reusam a infraestrutura estrita dos leitores
+de estado/config (teto, `nlink=1`, reconferência no handle,
+`uniqueKeys`) ou ainda leem via `readFile` simples como o `readYaml`
+pré-Frente 87; (b) restam tolerâncias de borda análogas às das
+Frentes 79–87 (chave top-level extra ignorada, campo extra por item,
+referência cruzada só conferida em alguns comandos); (c) o comando
+`connector list|validate` chama `ensureStateInsideProject` antes de
+ler (prepara o estado) — o inventário deve registrar essa semântica
+e semear o estado presente para que o snapshot byte-idêntico seja
+provável sem exercitar criação de estado sobre adulteração;
+(d) `config/autonomy-policy.yaml` e `config/skills-registry.yaml`
+não têm loader em `src/` confirmado nesta leitura — famílias sem
+leitor somente leitura confirmado são excluídas com registro no
+inventário, como nos snapshots write-only de `discovery/`.
+Decisões de entrada obrigatórias da Frente 88 (registrar antes de
+escrever código): (1) inventário primeiro — mapear os três arquivos,
+os formatos que os exemplos versionados
+(`config/connectors.example.yaml`, `config/context-bridge-access.example.yaml`)
+e o `init` (roteamento gerado) efetivamente aceitam (chaves, enums,
+ids, unicidade, tetos, modo de arquivo esperado e se há escritor que
+imponha forma canônica), quais comandos somente leitura os leem
+sobre estado adulterado (texto e `--output json` onde existir) e se
+cada leitor falha fechado ou degrada por desenho, sem presumir a
+cobertura das suítes existentes nem das Frentes 72/76–87 (em
+especial: a Frente 72 cobriu os registros de work-requests do
+Context Bridge, não o catálogo `bridge-access.yaml`; a Frente 76
+cobriu reservas de orçamento, não o loader de `model-routing.yaml`);
+(2) caos somente sobre cópias em diretório temporário de teste,
+nunca sobre `.gubern/` real nem sobre a config do repositório real,
+sem rede/provider e sem executar caminhos que regravem os
+catálogos/roteamento sobre estado adulterado — semear os arquivos
+saudáveis em disco de teste no formato exato dos exemplos
+versionados/`init`; (3) nenhuma mudança de formato dos arquivos,
+de nome nem de lifecycle — correção somente se um vetor demonstrar
+fail-open, no menor ponto responsável; (4) arquivo integralmente
+re-forjado com forma e coerência válidas é indistinguível para o
+leitor local, como nas Frentes 79–87: documentar o resíduo e provar
+o bloqueio da adulteração pontual detectável em vez de exigir
+rejeição além do formato.
+Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s)
+(sugerido um único arquivo no padrão da Frente 86, decidido pelo
+inventário; se subir `git`/sandbox reais — não esperado, pois
+nenhum processo real é iniciado — registrar o arquivo na lista
+serial de `scripts/run-tests.mjs` quando esse arquivo estiver livre
+dos claims da Trilha B), correção mínima de fail-open somente se
+demonstrada, ponteiros em `docs/11` (GUB-017 e, conforme o
+inventário, GUB-014/GUB-015), `docs/25` e este handoff com o
+registro da frente e a seguinte exatamente definida.
+Escopo fora: novo comando/fluxo de configuração, reparo/reescrita
+dos catálogos ou do roteamento sobre adulteração, mudança de
+formato/nome dos arquivos, edição dos exemplos versionados de
+`config/` salvo se o inventário demonstrar drift que a conformidade
+estrita deva corrigir (registrar o motivo), os snapshots write-only
+de `discovery/`, o log do supervisor, os arquivos já cobertos
+pelas Frentes 72 e 76–87 e as frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 provando exit não-zero com `stdout` sem valores forjados e estado
-byte-idêntico (ou degradação explícita sem valores forjados, onde essa
-for a semântica confirmada pelo inventário), e o caminho íntegro
+byte-idêntico (ou degradação explícita sem valores forjados, onde
+essa for a semântica confirmada pelo inventário), e o caminho íntegro
 correspondente lendo normalmente, inclusive em JSON onde o comando o
 suportar, `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-workspace-config-chaos`;
+Branch/worktree sugeridos: `feat/gub-017-remaining-catalogs-chaos`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 87 (a detalhar na definição dela): demais
+Sequência após a Frente 88 (a detalhar na definição dela): demais
 resíduos locais elegíveis da Camada 1/2f ainda abertos, com inventário
 prévio de leitor somente leitura para cada candidato (snapshots de
 `discovery/` e log do supervisor excluídos por serem write-only;
-catálogos YAML cobertos na Frente 86) → Camada 2 itens g/h → frentes
-gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração CLI/vault
-do GUB-013), cada uma com definição e aprovação próprias. Os arquivos
-quentes compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
-`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
+catálogos/roteamento cobertos na Frente 88) → Camada 2 itens g/h →
+frentes gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração
+CLI/vault do GUB-013), cada uma com definição e aprovação próprias.
+Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
+`src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
+sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a
 promoção do v2 permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em
 frente própria.
@@ -7400,8 +7580,8 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 87 (Camada 2 item f residual: caos offline sobre o
-  registry de workspaces e a config raiz do projeto) → demais
+  para a Trilha A, Frente 88 (Camada 2 item f residual: caos offline sobre
+  `connectors.yaml`, `bridge-access.yaml` e `config/model-routing.yaml`) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

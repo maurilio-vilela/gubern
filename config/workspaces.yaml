@@ -90,6 +90,7 @@ workspaces:
     display_name: Escritório
     kind: business_operations
     root_path_env: GUBERN_WORKSPACE_OFFICE
+    default_branch: main
     context_sources:
       - policies/**
       - knowledge/**
