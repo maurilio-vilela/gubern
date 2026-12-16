@@ -41,7 +41,9 @@ function safeLabel(value: unknown, max: number): value is string {
 }
 
 export function parseConnectorRegistry(value: unknown): readonly ConnectorDefinition[] {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.connectors)
+  if (!isRecord(value) || Object.keys(value).length !== 2
+    || Object.keys(value).some((key) => key !== 'version' && key !== 'connectors')
+    || value.version !== 1 || !Array.isArray(value.connectors)
     || value.connectors.length > MAX_CONNECTORS) {
     throw new Error('Registry de conectores inválido: esperado version: 1 e connectors em lista.');
   }
