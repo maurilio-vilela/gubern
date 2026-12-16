@@ -6,6 +6,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { buildExecutionPrompt } from '../src/execution-prompt.js';
 
 const WORKER = resolve('workers/gubern-claude-worker/gubern-claude-worker');
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -168,5 +169,38 @@ test('fails closed on bad arguments, bad requests and prior state on the initial
   assert.match(again.stderr, /already contains this effect/);
   assert.equal((await calls(env.log)).length, 1);
   const version = spawnSync(WORKER, ['--version'], { encoding: 'utf8' });
-  assert.equal(version.stdout, 'gubern-claude-worker 0.1.0\n');
+  assert.equal(version.stdout, 'gubern-claude-worker 0.2.0\n');
+});
+
+function requestWith(taskPatch: Record<string, unknown>): string {
+  const base = JSON.parse(request()) as { task: Record<string, unknown> };
+  base.task = { ...base.task, ...taskPatch };
+  return JSON.stringify(base) + '\n';
+}
+
+test('worker prompt without task.prompt is byte-identical to the TypeScript builder (parity)', async (t) => {
+  const env = await setup(t);
+  assert.equal(run(env, request()).status, 0);
+  const [call] = await calls(env.log);
+  const expected = buildExecutionPrompt({
+    task: { objective: 'Create hello.txt containing hi', constraints: ['Do not touch other files'], acceptance_criteria: ['hello.txt exists'] },
+    mode: 'unattended',
+    reads_external_content: false,
+  });
+  assert.equal(call!.prompt, expected);
+});
+
+test('0.2.0 uses task.prompt verbatim when present and rejects an invalid one without running the CLI', async (t) => {
+  const env = await setup(t);
+  const prompt = 'Custom assembled prompt\nObjective:\nCreate hello.txt containing hi\n';
+  assert.equal(run(env, requestWith({ prompt })).status, 0);
+  const [call] = await calls(env.log);
+  assert.equal(call!.prompt, prompt);
+
+  const other = await setup(t);
+  for (const bad of ['', '   ', 'x'.repeat(65537), 'a\u0000b', 42]) {
+    const result = run(other, requestWith({ prompt: bad }));
+    assert.notEqual(result.status, 0, JSON.stringify(bad).slice(0, 20));
+  }
+  assert.deepEqual(await calls(other.log), [], 'the CLI never ran');
 });

@@ -267,6 +267,18 @@ test('runtime adapter rejects Task Envelopes with invalid identity, missing acce
 });
 
 
+test('runtime adapter refuses a ready-made prompt on a v1 profile or an empty one, before dispatch', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-runtime-prompt-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  await writeManagedWorktree(root);
+  await writeAuthorizedProfile(root);
+  const host = new ScriptedRuntimeHost([]);
+  const adapter = new SandboxedNdjsonRuntimeAdapter(host, testSandboxProbe);
+  await assert.rejects(adapter.start(options(root, { prompt: 'Objective:\nx\n' })), /Prompt de execução/);
+  await assert.rejects(adapter.start(options(root, { prompt: '   ' })), /Prompt de execução/);
+  assert.equal(host.request, undefined, 'nothing was dispatched');
+});
+
 test('runtime adapter rejects any protocol frame after the final result', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gubern-runtime-after-result-'));
   t.after(async () => rm(root, { recursive: true, force: true }));

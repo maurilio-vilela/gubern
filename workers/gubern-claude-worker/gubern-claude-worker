@@ -20,7 +20,7 @@ import subprocess
 import sys
 
 WORKER_NAME = "gubern-claude-worker"
-WORKER_VERSION = "0.1.0"
+WORKER_VERSION = "0.2.0"
 PROTOCOL_V2 = "gubern.runtime.v2"
 OPERATION = "claude-run"
 WORKING_DIRECTORY = "/workspace"
@@ -38,7 +38,10 @@ TOP_LEVEL_KEYS = {
 TASK_KEYS = {
     "task_id", "workspace_id", "objective", "constraints", "context_refs",
     "acceptance_criteria", "risk_level", "budget", "working_directory",
+    # 0.2.0: prompt pronto do montador único do GUBERN (opcional; ausente = build_prompt).
+    "prompt",
 }
+MAX_PROMPT_CHARS = 65536
 
 USAGE = (
     "usage: gubern-claude-worker --protocol gubern.runtime.v2 -- <claude> <args...>\n"
@@ -117,6 +120,8 @@ def validate_request(request):
         raise WorkerInputError("constraints invalid")
     if not _text_list(task.get("acceptance_criteria", []), 2048):
         raise WorkerInputError("acceptance_criteria invalid")
+    if "prompt" in task and (not _valid_long_text(task["prompt"], MAX_PROMPT_CHARS) or not task["prompt"].strip()):
+        raise WorkerInputError("prompt invalid")
     budget = task.get("budget")
     if not isinstance(budget, dict):
         raise WorkerInputError("budget invalid")
@@ -127,6 +132,10 @@ def validate_request(request):
 
 
 def build_prompt(task):
+    # O prompt pronto do GUBERN tem precedência; sem ele, o texto abaixo é idêntico ao do montador
+    # TypeScript (src/execution-prompt.ts) no modo desassistido sem agente.
+    if "prompt" in task:
+        return task["prompt"]
     lines = [
         "You are running as an unattended GUBERN worker inside a sandbox.",
         "Work only inside the current directory. Do not ask questions; if something is",

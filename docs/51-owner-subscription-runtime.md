@@ -289,3 +289,10 @@ este perfil, com as pendências listadas em `docs/53` §4.
 - O `OwnerRuntimeExecutionHost` aceita o gate em memória ou o durável (`OwnerQuotaController`).
 - Pendente: classificar o sinal de esgotamento do CLI (ver §15) e ligar a varredura `recoverStale` ao
   supervisor quando a integração com a CLI estiver livre.
+
+## 18. Worker 0.2.0: prompt pronto opcional
+
+- `gubern-claude-worker` 0.2.0 aceita `task.prompt` (opcional, até 64 KiB, sem NUL, não vazio) e o usa
+  como está; sem ele, o prompt é o mesmo de antes. O host `firmvs` continua com o 0.1.0 (docs/53), que
+  recusa o campo: o adapter só o envia quando quem chama passa `RuntimeStartOptions.prompt`, e nenhum
+  chamador o faz ainda. Atualizar o worker no VPS é um passo separado, com aprovação explícita.

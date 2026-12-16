@@ -9346,3 +9346,16 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1651 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** biblioteca; sem CLI nem execução de agente ainda; `src/cli.ts` intacto.
 - **Próxima frente:** montador único de prompt por tipo de execução (docs/58 §6 item 1).
+
+## Trilha B — GUB-018/GUB-019 Fatia 2: montador único de prompt (2026-12-16)
+
+- **Entrega:** branch `feat/human-execution-prompt`. `src/execution-prompt.ts` (`buildExecutionPrompt`,
+  `ownerInstructionsAllowed`), `RuntimeStartOptions.prompt` no adapter (só v2, validado),
+  `gubern-claude-worker` 0.2.0 com `task.prompt` opcional, testes (paridade byte a byte com o worker
+  real), docs/58 §7 e docs/51 §18.
+- **Decisão:** persona rotulada como só tom; instruções do dono só em execução supervisionada sem
+  conteúdo externo; campo opcional e retrocompatível — nenhum chamador envia o prompt ainda.
+- **Validações:** `npm run check` verde (1658 testes, 0 falhas; 1 flaky da CLI reportado à Trilha A),
+  `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** VPS `firmvs` intocado (worker 0.1.0 lá); atualizar o worker exige aprovação explícita.
+- **Próxima frente:** memória particionada por workspace e departamento (docs/58 §6 item 2).

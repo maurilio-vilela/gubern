@@ -144,6 +144,12 @@ export interface RuntimeStartOptions {
   readonly profile: RunnerProfile;
   readonly task: RuntimeAgentTask;
   readonly plan_revision: string;
+  /**
+   * Prompt pronto do montador único (`src/execution-prompt.ts`), enviado como `task.prompt` só no
+   * protocolo v2 e só se informado: workers anteriores ao 0.2.0 recusam o campo, então quem chama
+   * só o passa para perfis cujo worker o suporta. Ausente, o worker monta o prompt (texto idêntico).
+   */
+  readonly prompt?: string;
 }
 
 export interface RuntimeRetryOptions extends RuntimeStartOptions {
@@ -601,6 +607,10 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
     readonly identity: RuntimeDispatchIdentity;
   }> {
     validateTask(options.task);
+    if (options.prompt !== undefined
+      && (profileProtocolVersion(options.profile) !== 2 || !validText(options.prompt, 64 * 1024) || !options.prompt.trim())) {
+      throw new Error('Prompt de execução inválido ou não suportado pelo protocolo do perfil.');
+    }
     const stateRoot = await realpath(options.state_directory);
     const expectedWorktreePath = join(stateRoot, 'worktrees', options.task.workspace_id, options.task.task_id);
     if (options.worktree_path !== expectedWorktreePath) {
@@ -1031,6 +1041,7 @@ export class SandboxedNdjsonRuntimeAdapter implements RuntimeAdapter {
         risk_level: task.risk_level,
         budget: task.budget,
         working_directory: RUNTIME_WORKING_DIRECTORY,
+        ...(isV2 && session.options.prompt !== undefined ? { prompt: session.options.prompt } : {}),
       },
     };
     const requestLine = JSON.stringify(request) + '\n';
