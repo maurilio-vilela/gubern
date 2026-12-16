@@ -2,125 +2,503 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gubern.local/contracts/egress-policy.schema.json",
   "title": "GUBERN local egress policy evaluation (GUB-008 Fatia 1)",
-  "description": "Contrato somente local: decisão determinística, por salto, sobre se um futuro proxy mediado poderia encaminhar uma requisição de um worker de provider. Não abre rede, não resolve DNS, não lê credenciais e não executa a requisição.",
+  "description": "Contrato somente local: decisão determinística, por salto, sobre se um futuro proxy mediado poderia encaminhar uma requisição de um worker de provider. Não abre rede, não resolve DNS, não lê credenciais e não executa a requisição. Fatia 2 (ADR-0039): modo CONNECT, que decide só host:porta para runtimes com TLS de ponta a ponta e credencial sob custódia do CLI.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "policy", "grants", "request"],
+  "required": [
+    "version",
+    "policy",
+    "grants",
+    "request"
+  ],
   "properties": {
-    "version": { "const": 1 },
-    "policy": { "$ref": "#/$defs/policy" },
+    "version": {
+      "const": 1
+    },
+    "policy": {
+      "$ref": "#/$defs/policy"
+    },
     "grants": {
       "type": "array",
       "maxItems": 512,
       "description": "Grants no formato do AuthorizationGateway (contracts/authorization-gateway.schema.json#/$defs/grant), tipicamente ConnectorGrantStore.gatewayGrants(workspace_id).",
-      "items": { "type": "object" }
+      "items": {
+        "type": "object"
+      }
     },
-    "request": { "$ref": "#/$defs/request" }
+    "request": {
+      "$ref": "#/$defs/request"
+    }
   },
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
     "host": {
       "type": "string",
       "maxLength": 253,
       "pattern": "^(?!xn--)(?:(?!-)[a-z0-9-]{1,63}(?<!-)\\.)+(?!-)[a-z0-9-]*[a-z][a-z0-9-]*(?<!-)$",
       "description": "Nome DNS público exato em ASCII minúsculo. Sem curinga, IP literal, IDN, ponto final ou sufixos internos (.local, .internal, .localhost, .lan, .home, .corp, .arpa), validados também pelo motor."
     },
-    "method": { "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] },
+    "method": {
+      "enum": [
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
     "destination": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["destination_id", "connection_id", "host", "port", "path_prefixes", "methods", "allow_query", "max_body_bytes"],
+      "required": [
+        "destination_id",
+        "connection_id",
+        "host",
+        "port",
+        "path_prefixes",
+        "methods",
+        "allow_query",
+        "max_body_bytes"
+      ],
       "properties": {
-        "destination_id": { "$ref": "#/$defs/id" },
-        "connection_id": { "$ref": "#/$defs/id", "description": "Conector do catálogo cujo grant autoriza este destino." },
-        "host": { "$ref": "#/$defs/host" },
-        "port": { "const": 443 },
+        "destination_id": {
+          "$ref": "#/$defs/id"
+        },
+        "connection_id": {
+          "$ref": "#/$defs/id",
+          "description": "Conector do catálogo cujo grant autoriza este destino."
+        },
+        "host": {
+          "$ref": "#/$defs/host"
+        },
+        "port": {
+          "const": 443
+        },
         "path_prefixes": {
           "type": "array",
           "minItems": 1,
           "maxItems": 32,
           "uniqueItems": true,
-          "items": { "type": "string", "maxLength": 256, "pattern": "^/(?:[A-Za-z0-9._~-]+/?)*$" },
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^/(?:[A-Za-z0-9._~-]+/?)*$"
+          },
           "description": "Prefixos casados por fronteira de segmento; sem `.`/`..`."
         },
-        "methods": { "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": true, "items": { "$ref": "#/$defs/method" } },
-        "allow_query": { "type": "boolean" },
-        "max_body_bytes": { "type": "integer", "minimum": 0, "maximum": 8388608 }
+        "methods": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/method"
+          }
+        },
+        "allow_query": {
+          "type": "boolean"
+        },
+        "max_body_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8388608
+        }
       }
     },
     "policy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["policy_id", "revision", "workspace_id", "profile_id", "default_action", "destinations"],
+      "required": [
+        "policy_id",
+        "revision",
+        "workspace_id",
+        "profile_id",
+        "default_action",
+        "destinations"
+      ],
       "properties": {
-        "policy_id": { "$ref": "#/$defs/id" },
-        "revision": { "type": "integer", "minimum": 1 },
-        "workspace_id": { "$ref": "#/$defs/id" },
-        "profile_id": { "$ref": "#/$defs/id", "description": "Perfil de runner do worker de provider." },
-        "default_action": { "const": "deny" },
-        "destinations": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/destination" } }
+        "policy_id": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/id"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/id",
+          "description": "Perfil de runner do worker de provider."
+        },
+        "default_action": {
+          "const": "deny"
+        },
+        "destinations": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/destination"
+          }
+        }
       }
     },
     "request": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["request_id", "session_id", "workspace_id", "profile_id", "destination_id", "grant_id", "method", "url", "header_names", "body_bytes"],
+      "required": [
+        "request_id",
+        "session_id",
+        "workspace_id",
+        "profile_id",
+        "destination_id",
+        "grant_id",
+        "method",
+        "url",
+        "header_names",
+        "body_bytes"
+      ],
       "properties": {
-        "request_id": { "$ref": "#/$defs/id" },
-        "session_id": { "$ref": "#/$defs/id" },
-        "workspace_id": { "$ref": "#/$defs/id" },
-        "profile_id": { "$ref": "#/$defs/id" },
-        "destination_id": { "$ref": "#/$defs/id" },
-        "grant_id": { "$ref": "#/$defs/id" },
-        "method": { "type": "string" },
-        "url": { "type": "string", "maxLength": 2048 },
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "session_id": {
+          "$ref": "#/$defs/id"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/id"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/id"
+        },
+        "destination_id": {
+          "$ref": "#/$defs/id"
+        },
+        "grant_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2048
+        },
         "header_names": {
           "type": "array",
           "maxItems": 64,
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "Somente nomes, em minúsculas. Cabeçalhos de credencial, cookie, host e encaminhamento são recusados: o proxy injeta a credencial a partir do secret_ref."
         },
-        "body_bytes": { "type": "integer", "minimum": 0 }
+        "body_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "reason": {
       "enum": [
-        "allowed", "invalid_input", "policy_invalid", "workspace_mismatch", "profile_mismatch",
-        "destination_not_allowed", "url_invalid", "scheme_denied", "credentials_in_url_denied", "host_denied",
-        "host_mismatch", "port_mismatch", "path_denied", "query_denied", "method_denied", "header_denied",
-        "body_too_large", "grant_missing", "grant_revoked", "grant_not_yet_valid", "grant_expired", "grant_mismatch"
+        "allowed",
+        "invalid_input",
+        "policy_invalid",
+        "workspace_mismatch",
+        "profile_mismatch",
+        "destination_not_allowed",
+        "url_invalid",
+        "scheme_denied",
+        "credentials_in_url_denied",
+        "host_denied",
+        "host_mismatch",
+        "port_mismatch",
+        "path_denied",
+        "query_denied",
+        "method_denied",
+        "header_denied",
+        "body_too_large",
+        "grant_missing",
+        "grant_revoked",
+        "grant_not_yet_valid",
+        "grant_expired",
+        "grant_mismatch"
       ]
     },
     "decision": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["allowed", "reason", "destination_id", "audit_sequence"],
+      "required": [
+        "allowed",
+        "reason",
+        "destination_id",
+        "audit_sequence"
+      ],
       "properties": {
-        "allowed": { "type": "boolean" },
-        "reason": { "$ref": "#/$defs/reason" },
-        "destination_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "audit_sequence": { "type": "integer", "minimum": 1 }
+        "allowed": {
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "destination_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "audit_sequence": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "audit_event": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sequence", "decided_at", "request_id", "session_id", "workspace_id", "profile_id", "policy_id", "destination_id", "grant_id", "method", "host", "result", "reason"],
+      "required": [
+        "sequence",
+        "decided_at",
+        "request_id",
+        "session_id",
+        "workspace_id",
+        "profile_id",
+        "policy_id",
+        "destination_id",
+        "grant_id",
+        "method",
+        "host",
+        "result",
+        "reason"
+      ],
       "description": "Evento append-only; nunca contém caminho, query, cabeçalhos, corpo nem secret_ref.",
       "properties": {
-        "sequence": { "type": "integer", "minimum": 1 },
-        "decided_at": { "type": "string", "format": "date-time" },
-        "request_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "session_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "workspace_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "profile_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "policy_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "destination_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "grant_id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] },
-        "method": { "anyOf": [{ "$ref": "#/$defs/method" }, { "type": "null" }] },
-        "host": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
-        "result": { "enum": ["allow", "deny"] },
-        "reason": { "$ref": "#/$defs/reason" }
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decided_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destination_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/method"
+            },
+            {
+              "const": "CONNECT"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        }
+      }
+    },
+    "connect_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_id",
+        "revision",
+        "workspace_id",
+        "profile_id",
+        "mode",
+        "default_action",
+        "hosts"
+      ],
+      "properties": {
+        "policy_id": {
+          "$ref": "#/$defs/id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/id"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/id"
+        },
+        "mode": {
+          "const": "connect"
+        },
+        "default_action": {
+          "const": "deny"
+        },
+        "hosts": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "destination_id",
+              "host",
+              "port"
+            ],
+            "properties": {
+              "destination_id": {
+                "$ref": "#/$defs/id"
+              },
+              "host": {
+                "$ref": "#/$defs/host"
+              },
+              "port": {
+                "const": 443
+              }
+            }
+          }
+        }
+      },
+      "description": "host e destination_id únicos; sem caminho, método, cabeçalho ou grant (credencial sob custódia do CLI)."
+    },
+    "connect_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "session_id",
+        "workspace_id",
+        "profile_id",
+        "authority"
+      ],
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "session_id": {
+          "$ref": "#/$defs/id"
+        },
+        "workspace_id": {
+          "$ref": "#/$defs/id"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/id"
+        },
+        "authority": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "host:porta do CONNECT, sem userinfo, colchetes, caminho ou espaço."
+        }
+      }
+    },
+    "connect_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "policy",
+        "request"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "policy": {
+          "$ref": "#/$defs/connect_policy"
+        },
+        "request": {
+          "$ref": "#/$defs/connect_request"
+        }
       }
     }
   }

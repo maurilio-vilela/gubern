@@ -1,0 +1,43 @@
+version: 1
+# Perfis de dono por runtime (ADR-0039, docs/51). Somente metadado: nenhuma credencial aqui.
+# O login é feito pelo próprio dono, via SSH, como o unix_user do perfil; o GUBERN nunca executa
+# login_command nem lê o armazenamento de credencial do CLI. Comandos verificados no --help de
+# claude 2.1.348 e agy 1.5.31 (docs/50). Hosts de egress a confirmar na execução real.
+profiles:
+  - id: claude-owner-subscription
+    runtime: claude-code
+    owner_id: owner-user
+    unix_user: gubern-claude
+    executable: /usr/local/bin/claude
+    verified_version: 2.1.348
+    credential_custody: cli_managed
+    workspace_ids: [gubern]
+    login_command: [auth, login, --claudeai]
+    status_command: [auth, status, --json]
+    quota_command: null
+    invocation_args: [-p, --output-format, stream-json, --permission-mode, dontAsk, --strict-mcp-config, --no-session-persistence]
+    environment:
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+    egress_hosts: [api.anthropic.com, platform.claude.com, claude.ai]
+    limits:
+      max_concurrency: 1
+      max_auto_turns: 6
+      on_quota_exhausted: pause
+  - id: antigravity-owner-subscription
+    runtime: antigravity
+    owner_id: owner-user
+    unix_user: gubern-agy
+    executable: /usr/local/bin/agy
+    verified_version: 1.5.31
+    credential_custody: cli_managed
+    workspace_ids: [gubern]
+    login_command: [login, --no-browser]
+    status_command: [login, --status]
+    quota_command: [usage, --json]
+    invocation_args: [--print, --output-format, stream-json, --mode, plan, --sandbox]
+    environment: {}
+    egress_hosts: [accounts.google.com, oauth2.googleapis.com, cloudcode-pa.googleapis.com, daily-cloudcode-pa.googleapis.com]
+    limits:
+      max_concurrency: 1
+      max_auto_turns: 6
+      on_quota_exhausted: pause
