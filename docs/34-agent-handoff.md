@@ -4569,3 +4569,25 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   blueprint verde, `git diff --check` limpo. Somente documentação; classe B segue bloqueada.
 - **Próxima frente (não autorizada):** modo CONNECT do avaliador de egress e manifesto de perfil
   de dono por runtime (código local), depois o runbook do VPS.
+
+## Trilha B — GUB-008 Fatia 2: modo CONNECT e manifesto de perfil de dono (2026-12-16)
+
+- **Entrega:** aprovada pelo operador ("pode seguir com o desenvolvimento"), branch
+  `feat/human-gub008-owner-runtime`. `EgressPolicyEvaluator.evaluateConnect` (default deny,
+  `host:443` exato, autoridade validada antes da decisão, auditoria com `CONNECT` e só host) e
+  `src/owner-runtime-profile.ts` com contrato `contracts/owner-runtime-profile.schema.json` e
+  exemplo `config/owner-runtime-profiles.example.yaml` (Claude Code e Antigravity).
+- **Regras do manifesto:** `credential_custody: cli_managed`; login/status/quota fixados aos
+  verificados no `--help` instalado (quota do Claude Code `null` até verificação); executável
+  sob `/usr`/`/bin`/`/sbin`; um `unix_user` por perfil e um `owner_id`; sem variáveis ou valores
+  de credencial; argumentos de bypass, `--bare`, `setup-token`, canais remotos e troca de conta
+  proibidos; concorrência ≤ 2, ≤ 10 turnos automáticos, pausa ao esgotar a quota; política
+  CONNECT derivada só para workspaces do perfil. Flags do exemplo conferidas no `--help`
+  (`--permission-mode dontAsk`, `--strict-mcp-config`, `--no-session-persistence`, `agy --mode
+  plan`, `--sandbox`).
+- **Validações:** `npm run check` verde (340 testes, 338 aprovados, 0 falhas, 2 skips),
+  blueprint verde (inclui YAML do exemplo), `git diff --check` limpo.
+- **Impacto:** nenhum VPS, login, rede, credencial ou `.gubern/`; `src/cli.ts` intacto. Classe B
+  segue bloqueada (`docs/51` §9).
+- **Próxima frente (não autorizada):** `HOME` mínimo versionado e montagem pelo bwrap, pausa por
+  quota no scheduler e runbook do VPS (login do dono, usuário dedicado, firewall por UID).
