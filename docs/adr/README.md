@@ -44,3 +44,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0040 — Grants duráveis no Event Ledger com aprovação assinada por Ed25519 (GUB-012/GUB-013)](ADR-0040-durable-grants-approver-proof.md)
 - [ADR-0041 — Control Plane remoto: workers por canal de saída, leases fenceados e autoencerramento (GUB-016)](ADR-0041-remote-control-plane.md)
 - [ADR-0042 — Núcleo de lease e stream de eventos do Control Plane (GUB-016 Fatia 2a)](ADR-0042-control-plane-event-stream.md)
+- [ADR-0043 — Aprovação interativa vinculada, durável e de uso único (GUB-012/GUB-013 Fatia 3)](ADR-0043-interactive-approval-flow.md)

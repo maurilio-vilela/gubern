@@ -9266,3 +9266,19 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   No `firmvs`, o `HOME` do usuário dedicado precisa estar limpo para a próxima execução de dono (antes de
   ligar, conferir com o dono; nada foi verificado ou alterado no VPS).
 - **Próxima frente:** GUB-012/013 aprovação interativa vinculada (P2 do dossiê).
+
+## Trilha B — GUB-012/GUB-013 Fatia 3: aprovação interativa vinculada (2026-12-16)
+
+- **Entrega:** branch `feat/human-approval-flow`. `src/approval-flow.ts` (`DurableApprovalFlow`),
+  `authorizationBindingHash` exportado do gateway, `test/approval-flow.test.ts` (7 testes),
+  `docs/56-interactive-approval-flow.md` e ADR-0043.
+- **Segurança:** eventos `approval.requested/decided/consumed/expired` no Event Ledger; pedido guarda só o
+  hash de vínculo (pedido + política + grant + payload), linhagem e metadados; decisão exige a mesma
+  linhagem e o mesmo vínculo, decisor diferente do agente e, em L4, assinatura Ed25519 do registro de
+  aprovadores (reverificada no replay — decisão forjada é rejeitada); consumo de uso único por
+  `action_hash` exato (idempotência do ledger, atômico entre processos); validade 30 s–15 min, sem
+  "permitir sempre". Limite: decisão L3 forjada por quem já escreve no ledger não é detectável.
+- **Validações:** `npm run check` verde (1609 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** nenhum estado real, rede ou CLI; `src/cli.ts` intacto. Pedido à Trilha A quando livre:
+  comandos `gubern approval list/decide` sobre `DurableApprovalFlow`.
+- **Próxima frente:** GUB-008/GUB-014 quota durável entre processos e classificador de falhas de provedor.
