@@ -27,6 +27,7 @@ import {
   reviewContextBridgeWorkRequest,
   selectAcceptedContextBridgeWorkRequest,
   selectContextBridgeWorkRequestCommentsForPair,
+  selectContextBridgeWorkRequestDecisionForPair,
   selectContextBridgeWorkRequestsForPair,
   validateContextBridgeWorkRequestComment,
   validateContextBridgeWorkRequestDecision,
@@ -743,6 +744,115 @@ test('work request comment selection composes the persisted listings and a tampe
   const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
   await writeFile(path, JSON.stringify({ ...stored, comment: 'Adulterado' }) + '\n', { mode: 0o600 });
   await assert.rejects(listContextBridgeWorkRequestComments(state), /comentário de work request do Context Bridge inválido/);
+});
+
+test('work request decision selection returns only the exact pair decision (accepted or rejected), honestly null without one, and never mutates the input', () => {
+  const request = buildContextBridgeWorkRequest(input);
+  const otherRequest = buildContextBridgeWorkRequest({ ...input, title: 'Outro pedido do mesmo par' });
+  const inverted = buildContextBridgeWorkRequest({
+    consumer_workspace_id: 'dialogix', producer_workspace_id: 'mundo-das-dunas',
+    title: 'Pedido do par invertido', created_at: input.created_at,
+  });
+  const buildReview = (target: typeof request, decision: 'accepted' | 'rejected') => buildContextBridgeWorkRequestReview({
+    consumer_workspace_id: target.consumer_workspace_id,
+    producer_workspace_id: target.producer_workspace_id,
+    request_id: target.request_id, decision,
+    request_fingerprint_sha256: contextBridgeWorkRequestFingerprint(target),
+    decided_at: reviewInput.decided_at,
+  });
+  const accepted = buildReview(request, 'accepted');
+  const rejected = buildReview(otherRequest, 'rejected');
+  const invertedReview = buildReview(inverted, 'accepted');
+  const requests = [inverted, otherRequest, request];
+  const reviews = [invertedReview, rejected, accepted];
+  const snapshot = JSON.stringify({ requests, reviews });
+  const select = (list: typeof accepted[] = reviews, consumer = input.consumer_workspace_id, producer = input.producer_workspace_id, id = request.request_id) =>
+    selectContextBridgeWorkRequestDecisionForPair(requests, list, consumer, producer, id);
+  const found = select();
+  assert.deepEqual(found.request, request);
+  assert.deepEqual(found.review, accepted);
+  // Rejected is also a readable decision, not an absence.
+  assert.deepEqual(select(reviews, input.consumer_workspace_id, input.producer_workspace_id, otherRequest.request_id).review, rejected);
+  assert.deepEqual(select(reviews, 'dialogix', 'mundo-das-dunas', inverted.request_id).review, invertedReview);
+  // A request of the exact pair without a decision honestly reports absence;
+  // a decision of another request is never exposed in its place.
+  const bare = buildContextBridgeWorkRequest({ ...input, title: 'Pedido sem decisão' });
+  assert.deepEqual(
+    selectContextBridgeWorkRequestDecisionForPair([bare], reviews, input.consumer_workspace_id, input.producer_workspace_id, bare.request_id),
+    { request: bare, review: null },
+  );
+  assert.equal(JSON.stringify({ requests, reviews }), snapshot);
+  // Unknown, other-pair and inverted targets fail closed.
+  assert.throws(() => select(reviews, input.consumer_workspace_id, input.producer_workspace_id, '0'.repeat(64)), /não encontrado/);
+  assert.throws(() => select(reviews, input.consumer_workspace_id, input.producer_workspace_id, inverted.request_id), /não encontrado/);
+  assert.throws(() => select(reviews, 'dialogix', 'mundo-das-dunas', request.request_id), /não encontrado/);
+  assert.throws(() => selectContextBridgeWorkRequestDecisionForPair(requests, reviews, 'dialogix', 'dialogix', request.request_id), /distintos/);
+  assert.throws(() => select(reviews, input.consumer_workspace_id, input.producer_workspace_id, 'xyz'), /Request ID/);
+});
+
+test('work request decision selection fails closed on a divergent binding, another pair or a duplicate decision', () => {
+  const request = buildContextBridgeWorkRequest(input);
+  const fingerprint = contextBridgeWorkRequestFingerprint(request);
+  const accepted = buildContextBridgeWorkRequestReview({
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: request.request_id, decision: 'accepted',
+    request_fingerprint_sha256: fingerprint, decided_at: reviewInput.decided_at,
+  });
+  const select = (reviews: typeof accepted[]) => selectContextBridgeWorkRequestDecisionForPair(
+    [request], reviews, input.consumer_workspace_id, input.producer_workspace_id, request.request_id,
+  );
+  // Internally consistent review bound to a different request fingerprint.
+  const divergent = buildContextBridgeWorkRequestReview({
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: request.request_id, decision: 'accepted',
+    request_fingerprint_sha256: '0'.repeat(64), decided_at: reviewInput.decided_at,
+  });
+  assert.throws(() => select([divergent]), /divergente do pedido persistido/);
+  // Internally consistent review carrying the same request id under another pair.
+  const otherPair = buildContextBridgeWorkRequestReview({
+    consumer_workspace_id: 'dialogix', producer_workspace_id: 'firmvs',
+    request_id: request.request_id, decision: 'accepted',
+    request_fingerprint_sha256: fingerprint, decided_at: reviewInput.decided_at,
+  });
+  assert.throws(() => select([accepted, otherPair]), /divergente do pedido persistido/);
+  // Two individually valid reviews for the same request fail closed instead of choosing one.
+  const rejected = buildContextBridgeWorkRequestReview({
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: request.request_id, decision: 'rejected',
+    request_fingerprint_sha256: fingerprint, decided_at: reviewInput.decided_at,
+  });
+  assert.throws(() => select([accepted, rejected]), /divergente do pedido persistido/);
+});
+
+test('work request decision selection composes the persisted listings and a tampered other-request decision fails the listing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-decision-read-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const state = join(root, '.gubern');
+  await mkdir(state, { mode: 0o700 });
+  const created = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest(input));
+  const other = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest({ ...input, title: 'Outro pedido' }));
+  const reviewed = await reviewContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id, decision: 'accepted', decided_at: reviewInput.decided_at,
+  });
+  const otherReviewed = await reviewContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: other.record.request_id, decision: 'rejected', decided_at: reviewInput.decided_at,
+  });
+  const requests = await listContextBridgeWorkRequests(state);
+  const reviews = await listContextBridgeWorkRequestReviews(state);
+  const found = selectContextBridgeWorkRequestDecisionForPair(
+    requests, reviews, input.consumer_workspace_id, input.producer_workspace_id, created.record.request_id,
+  );
+  assert.deepEqual(found.review, reviewed.record);
+  assert.deepEqual(selectContextBridgeWorkRequestDecisionForPair(
+    requests, reviews, input.consumer_workspace_id, input.producer_workspace_id, other.record.request_id,
+  ).review, otherReviewed.record);
+  // Tampering the other request's decision makes the whole listing fail before any selection.
+  const path = join(state, 'bridge-work-request-reviews', other.record.request_id + '.json');
+  const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+  await writeFile(path, JSON.stringify({ ...stored, decision: 'accepted' }) + '\n', { mode: 0o600 });
+  await assert.rejects(listContextBridgeWorkRequestReviews(state), /decisão de work request do Context Bridge inválido/);
 });
 
 test('work request comment without local state finds no target and creates nothing', async (t) => {

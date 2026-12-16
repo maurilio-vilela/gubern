@@ -742,6 +742,47 @@ export function selectAcceptedContextBridgeWorkRequest(
   return { request, review };
 }
 
+// Local read of the decision of one work request by the addressed pair
+// (GUB-015, Frente 70): pure exact-pair selection over already-validated
+// listings. The request must exist in the exact pair (unknown, other-pair or
+// inverted ids fail closed before any output); a decision of the same pair
+// bound by request_id + fingerprint recomputed from the persisted request is
+// returned whether accepted or rejected, and a request of the exact pair
+// without any decision honestly reports absence (review: null) instead of
+// inferring state from the never-rewritten pending_local_review request. Any
+// review carrying this request id under another pair, with a divergent
+// binding, or more than one review for the id fails closed instead of being
+// silently hidden. The inputs are never mutated and nothing is written,
+// transitioned or dispatched here. See docs/33.
+export function selectContextBridgeWorkRequestDecisionForPair(
+  requests: readonly ContextBridgeWorkRequestRecord[],
+  reviews: readonly ContextBridgeWorkRequestReviewRecord[],
+  consumerWorkspaceId: string,
+  producerWorkspaceId: string,
+  requestId: string,
+): { readonly request: ContextBridgeWorkRequestRecord; readonly review: ContextBridgeWorkRequestReviewRecord | null } {
+  assertWorkspacePair(consumerWorkspaceId, producerWorkspaceId);
+  if (!ID_PATTERN.test(requestId)) throw new Error('Request ID do work request inválido.');
+  const selected = selectContextBridgeWorkRequestsForPair(requests, consumerWorkspaceId, producerWorkspaceId);
+  const request = selected.find((record) => record.request_id === requestId);
+  if (!request) {
+    throw new Error('Work request não encontrado para o par informado: ' + requestId + '.');
+  }
+  const expectedFingerprint = contextBridgeWorkRequestFingerprint(request);
+  const candidates = reviews.filter((record) => record.request_id === requestId);
+  for (const record of candidates) {
+    if (record.consumer_workspace_id !== consumerWorkspaceId
+      || record.producer_workspace_id !== producerWorkspaceId
+      || record.request_fingerprint_sha256 !== expectedFingerprint) {
+      throw new Error('Decisão de work request do Context Bridge divergente do pedido persistido: ' + requestId + '.');
+    }
+  }
+  if (candidates.length > 1) {
+    throw new Error('Decisão de work request do Context Bridge divergente do pedido persistido: ' + requestId + '.');
+  }
+  return { request, review: candidates[0] ?? null };
+}
+
 // Pure binding check for an existing link against the currently persisted
 // request and accepted decision of the exact pair: any divergence (pair,
 // request fingerprint or decision fingerprint) fails closed before replay.

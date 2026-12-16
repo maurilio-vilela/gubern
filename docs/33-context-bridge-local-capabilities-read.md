@@ -368,6 +368,45 @@ e sem resolver a raiz do produtor. Decisões de entrada fixadas antes do código
 4. **Nenhuma inferência:** ler comentários não transiciona pedido, decisão ou comentários, não
    cria plano (isso é `bridge request-plan`, Frente 66) e não concede gateway autenticado.
 
+## Leitura da decisão do pedido pelo par exato (`bridge request-decision`, Frente 70)
+
+```bash
+gubern bridge request-decision <producer-workspace> --workspace <consumer-workspace> --request <request-id> [--output json]
+```
+
+O par exato lê somente leitura a decisão já persistida (`bridge request-review`, Frente 65)
+de um work request — `accepted` ou `rejected` —, sem escrever nada, sem criar estado, sem
+evento novo e sem resolver a raiz do produtor. Decisões de entrada fixadas antes do código:
+
+1. **Permissão nova e exata `project.work_request.review.read`:** separada de
+   create/read/review/plan/comment/comment.read e das leituras de capabilities/métricas —
+   ler a decisão não implica decidir, comentar nem ser autorizado por nenhuma delas. O enum de
+   [`contracts/context-bridge-access.schema.json`](../contracts/context-bridge-access.schema.json)
+   é estendido e `authorizeContextBridgeWorkRequestReviewRead` exige o grant exato
+   consumer→producer `approved` **antes** de ler qualquer registro; grant ausente/`revoked`,
+   par invertido, outro par ou workspace fora do registry/desabilitado negam com a mesma
+   mensagem genérica, sem criar estado em projeto vazio. Os grants continuam vazios por padrão.
+2. **Pré-condição verificável:** o pedido precisa existir nas listagens persistidas (que
+   validam **todos** os registros antes da seleção por par) endereçado exatamente ao par
+   informado e a decisão desse mesmo par precisa estar vinculada por `request_id` +
+   fingerprint recalculado do pedido persistido — pedido/decisão de outro par, invertido,
+   desconhecido, divergente ou adulterado falha fechado antes de qualquer saída, com seleção
+   pura sobre os registros já validados no padrão de `bridge requests`/`request-comments`
+   (decisão com o mesmo `request_id` sob outro par, com vínculo divergente ou duplicada falha
+   fechado em vez de ser ocultada ou escolhida; adulteração de qualquer registro — do pedido
+   ou de outro já validado nas listagens — também fecha antes da saída). `rejected` também é
+   uma decisão legível: esta leitura não exige `accepted` (isso é a pré-condição do
+   `bridge request-plan`, Frente 66). Pedido existente do par exato ainda sem decisão relata
+   honestamente a ausência (`decision_count: 0`, `decision: null`) com exit 0, sem inferir
+   estado a partir do pedido `pending_local_review`, que nunca é reescrito.
+3. **Somente leitura real:** nunca cria `.gubern` em projeto vazio, nunca escreve
+   registro/evento/transição, nunca resolve a raiz do produtor e não decide, comenta, planeja
+   nem despacha. As opções são fechadas (`--config`, `--workspace`, `--request`, `--output json`,
+   cada uma no máximo uma vez) e validadas antes de ler; `--output json` emite par, `request_id`,
+   `decision_count` e o registro completo da decisão ou `null`.
+4. **Nenhuma inferência:** ler a decisão não transiciona pedido ou decisão, não cria plano
+   (isso é `bridge request-plan`, Frente 66) e não concede gateway autenticado.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -393,5 +432,7 @@ e sem resolver a raiz do produtor. Decisões de entrada fixadas antes do código
   encadeado no mesmo estado local, sem mudar o estado do pedido ou da decisão e
   sem criar plano ou dispatch; o `bridge request-comments` lê somente leitura, sob o grant
   exato e separado de leitura de comentários, a cadeia revalidada dos comentários do pedido
-  do par exato, sem escrever nada nem resolver a raiz do produtor. Qualquer gateway
-  autenticado segue pendente.
+  do par exato, sem escrever nada nem resolver a raiz do produtor; o `bridge request-decision`
+  lê somente leitura, sob o grant exato e separado de leitura da decisão, a decisão já
+  persistida do pedido do par exato (ou a ausência honesta dela), sem escrever nada nem
+  resolver a raiz do produtor. Qualquer gateway autenticado segue pendente.
