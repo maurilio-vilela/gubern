@@ -8337,71 +8337,172 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   `retrieveWorkspaceContext` (mesma função exportada, diagnósticos
   idênticos); frentes gated seguem pendentes de aprovação própria.
 
+### Registro da Frente 97 (reverificação item a item dos elegíveis locais das Camadas 1/2, GUB-004/GUB-009/GUB-010/GUB-011/GUB-014/GUB-015/GUB-017)
+
+- Branch: `feat/gub-017-local-layers-reverification`; worktree:
+  `.Codex/worktrees/feat-gub-017-local-layers-reverification`, a partir
+  da `main` integrada então vigente (`3fb8ba5`, Frente 96). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`,
+  `docs/25` e este handoff somente no fechamento sob rebase + merge
+  lock. Nenhum `src/` alterado: nenhuma lacuna local demonstrável sob
+  os contratos vigentes exigiu correção (ver sondas abaixo).
+- Método: inventário primeiro sobre `docs/11`/`docs/25` vigentes, sem
+  presumir a cobertura das frentes anteriores; cada item classificado
+  com evidência citada; lacuna local só seria corrigida onde sonda a
+  demonstrasse, no dono mínimo. Tudo sobre cópias temporárias, nunca
+  estado real; itens gated/externos registrados como tal, nunca
+  simulados; nenhum comando, flag ou formato novo.
+- Inventário da Camada 1:
+  - 1a/GUB-004: decomposição estruturada + materialização `--apply`
+    entregue-local (`src/plan-decomposition.ts`;
+    `test/plan-decomposition.test.ts`; caos da Frente 94); análise de
+    risco entregue (`plan risk`; `test/cli.test.ts`); DAG e revisão
+    validados entregues (`plan dag`/`plan revise`;
+    `test/task-plan-chaos.test.ts`, Frente 77); routing lógico offline
+    entregue via GUB-014. Decomposição automática de texto livre:
+    **gated** (dependeria de provider; declarada fora de escopo em
+    `docs/11` GUB-004 e nunca simulada no código vigente).
+  - 1b/GUB-017: lacunas legadas auditáveis entregue (`ledger gaps`;
+    `test/audit-gaps.test.ts`); custo rotulado entregue (`runtime cost`
+    com `unverified`; `test/runtime-cost-report.test.ts`); correlação
+    local entregue (`ledger trace`; `test/ledger-trace.test.ts`);
+    alertas operacionais locais entregue (`alerts`;
+    `test/operational-alerts.test.ts`). Tracing distribuído e
+    produtores externos autenticados: **externo** (`docs/11` GUB-017).
+  - 1c/GUB-014: resolução determinística de capabilities entregue
+    (`route resolve`; `test/route-resolution.test.ts`); reserva/
+    baixa/consumo/projeção locais entregues (`route
+    reserve|release|consume|budget`; `test/route-budget-reservation.test.ts`,
+    caos da Frente 76 e pinos novos da Frente 97). Quota oficial, teto
+    efetivo com preços e fallback executado: **gated** (`docs/11` GUB-014).
+  - 1d/GUB-009/GUB-010/GUB-011: bloqueio determinístico local entregue
+    (`integration evaluate` sobre a evidência mais nova, nunca
+    autorizando integração; `test/integration-evaluation.test.ts`);
+    integridade local de skills entregue (`skill verify`; caos da
+    árvore da Frente 91); registros auditáveis de gates/reviews
+    entregues (caos da Frente 79). Worker reviewer auditado e
+    identidade autenticada: **externo/gated** (limites em `docs/25`);
+    proveniência assinada, revisão semântica e instalação de skills:
+    **externo/gated** (`docs/11` GUB-011); merge/integração formal
+    automática: **gated** (`docs/25`: "Integração Git e transição
+    formal | Pendente").
+  - 1e/GUB-015: contratos, validação fail-closed e fluxo local de
+    summaries/briefs/work requests com isolamento por par entregue
+    (`context-bridge*.test.ts`; caos das Frentes 72/88/89). Gateway
+    multiusuário autenticado: **externo** (`docs/11` GUB-015).
+- Inventário dos demais pendentes declarados em `docs/11`/`docs/25`
+  (fora das Camadas, classificados para não deixar implícito):
+  GUB-002 fontes/remessas remotas **externo**; GUB-005
+  reconnect/dispatch distribuído **gated** (depende de GUB-008/GUB-016);
+  GUB-008 **PENDENTE DE APROVAÇÃO HUMANA** na Trilha A (Fatia 8 ativa
+  na Trilha B, não tocada por esta frente); GUB-012 vault/OAuth/MCP/
+  persistência/CLI **PENDENTE DE APROVAÇÃO HUMANA** (só a Fatia 1 em
+  memória está entregue); GUB-013 integração CLI/vault **PENDENTE DE
+  APROVAÇÃO HUMANA** (só o motor da Fatia 1 está entregue); GUB-016
+  **PENDENTE DE APROVAÇÃO HUMANA**; fase 2 P1–P10 e Portão P8 já
+  executados pela Trilha B somente no contêiner persistente nomeado
+  com aprovações humanas exatas (`docs/45`/`docs/46`) — perfis reais
+  fora desse arranjo seguem somente-manuais, sem nova alegação;
+  promoção do v2 **PENDENTE DE APROVAÇÃO HUMANA**; GUB-018–GUB-025 são
+  épicos de produto sem fatia local elegível definida em `docs/11`/
+  `docs/25` — fora do escopo elegível das Camadas 1/2, não lacuna local.
+- Inventário da Camada 2: 2f (caos/recuperação offline) entregue —
+  suítes das Frentes 72, 76–89, 91 (árvore de skill), 94 e 96, mapa
+  arquivo→leitor→suíte da Frente 90, exclusões write-only/sem-leitor
+  reconfirmadas por grep nesta frente (`discovery/` snapshots e log do
+  supervisor sem leitor; `config/autonomy-policy.yaml` e
+  `config/skills-registry.yaml` sem loader em `src/`). 2g (conformidade
+  estrita contracts/docs/src) entregue — `test/contract-conformance.test.ts`
+  (17 schemas, HELP↔dispatch dinâmico), Frentes 90/92/95 (matrizes de
+  opções e de entidade ausente) e 91 (HELP/exit codes), mais os pinos da
+  Frente 97. 2h (ergonomia/observabilidade) entregue — `gubern status`
+  composto e `--output json` de `connector list|validate` (Frente 93,
+  `test/cli-ergonomics-observability.test.ts`) e projeções JSON dos
+  diagnósticos (Frentes 74/75).
+- Sondas executadas sobre a CLI compilada (cópias temporárias), fixadas
+  como suíte determinística nova `test/local-layers-reverification.test.ts`
+  (5 testes): (1) 12 vetores de entidade/pré-condição ausente não
+  cobertos pelas matrizes anteriores — `integration evaluate`
+  (fake/bogus), `route reserve|budget` (fake, `--output yaml`), leitores
+  bridge `request-comments|request-decision|request-plan-link`,
+  `ledger trace` sem/duplicada `--correlation`, `alerts` sem
+  `--stale-after`, `status` sem valor — todos exit 1, `stdout` vazio,
+  árvore byte-idêntica e nenhum `.gubern/` criado; (2) irmão corrompido
+  em `plans/`: `plan revise`, `task ready` e `plan list` recusam sem
+  escrever (escritores de grafo validam a listagem inteira);
+  `integration evaluate` emite apenas o veredito incompleto do plano
+  endereçado (nunca autoriza integração) sem escrever; `status` e
+  `integration evaluate` recusam fechados sob `gate-checks/garbage.json`
+  de outra tarefa; (3) rota: replay idempotente da reserva no caminho
+  válido, `--max-cost` revisado via `plan revise` faz a nova reserva
+  divergente recusar fechada sem escrita (fingerprint), a projeção
+  segue sem resolução fresca e `unverified`, e reserva truncada fecha
+  `route reserve|consume|release|budget`; (4) **resíduo honesto por
+  desenho**: `worktree create` lê somente o plano endereçado e conclui
+  com o irmão truncado — o artefato criado (metadata/branch/worktree)
+  é só do par endereçado, nada do irmão é exposto (`worktree list` não
+  o cita) nem escondido (`plan list` segue recusando até o reparo);
+  não há contrato de validação do grafo inteiro para este comando, ao
+  contrário dos escritores de grafo do item (2) — pinado como controle,
+  sem correção; (5) exemplos YAML versionados (`gates`, `reviewers`,
+  `skills`, `runner-profiles`, `connectors`) carregam exit 0 nos
+  leitores locais; `context-bridge-access.example.yaml` é parseado (a
+  recusa é de grant, não de forma); `runtime-worker-profile.example.yaml`
+  recusa só por executável não instalado, exatamente a pré-condição
+  que o próprio exemplo declara.
+- Decisão: nenhuma correção de `src/` — nenhuma lacuna local foi
+  demonstrada sob os contratos vigentes; a frente fecha com o
+  inventário e os pinos acima provando o esgotamento dos elegíveis
+  locais das Camadas 1/2, sem inventar escopo gated.
+- Ponteiros em `docs/11` (GUB-017) e `docs/25` (GUB-017).
+- Validações: suíte nova 5/5; relacionadas (`writer-missing-entity` +
+  `cli-ergonomics-observability` + `route-budget-chaos` +
+  `task-plan-chaos`) 92/92; `npm run check` verde com 1501 testes na
+  fase paralela + 40 na serial (1541 no total, 0 falhas, 0 skips);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado; `package-lock.json` do `npm install` local removido
+  sem commit.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhum grant, credencial, rede ou provider;
+  apenas leitura de inventário e testes sobre cópias temporárias.
+  Nenhum gate humano foi aprovado, removido ou alterado: GUB-012,
+  GUB-008 (Trilha A), GUB-016, integração CLI/vault do GUB-013, fase 2
+  em perfis reais e promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
+  HUMANA**, cada um em frente própria.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do
+  handoff, estado git/PRs e coord; sondas e suíte sequenciais do agente
+  principal no worktree dedicado, sem subagentes pagos e sem leitura de
+  segredos.
+- Riscos residuais: o inventário cobre os itens declarados em
+  `docs/11`/`docs/25` e as sondas registradas; comportamento novo fora
+  dessas superfícies exigirá novas sondas. Resíduo do item (4) acima
+  permanece por desenho. Comportamentos semanticamente válidos
+  re-forjados seguem indistinguíveis para os leitores locais (já
+  documentado nas frentes de caos).
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-Verificação da Camada 1 antes de nomear a nova frente: os elos
-locais do planner completo de GUB-004 estão entregues (decomposição
-estruturada e materialização `--apply`, revisão validada, análise de
-risco, DAG, routing lógico local contra o catálogo); resta apenas a
-decomposição automática de texto livre, declarada fora de escopo e
-nunca simulada no código vigente (dependeria de provider — gated).
-Os pendentes locais de GUB-014 são gated (quota oficial, teto com
-preços, fallback executado) e os de GUB-017, externos (tracing
-distribuído, produtores autenticados). A próxima workstream exata da
-Trilha A é portanto a reverificação nomeada após a Frente 96 —
-**Frente 97 — reverificação item a item dos elegíveis locais das
-Camadas 1/2 em `docs/11`/`docs/25`, GUB-004/GUB-009/GUB-010/GUB-011/GUB-014/GUB-015/GUB-017**:
-(1) inventário primeiro, sem presumir cobertura das frentes
-anteriores: para cada item pendente declarado em `docs/11` e
-`docs/25` nas Camadas 1a–1e e 2f–2h do sprint, classificar com
-evidência (arquivo:linha/suíte) como entregue-local, gated (aprovação
-humana própria), externo (produtor/serviço fora do repo) ou lacuna
-local demonstrável; (2) lacuna local demonstrável vira correção
-substantiva na mesma frente, só onde a sonda a demonstrar, no dono
-mínimo, com teste novo determinístico; (3) se nenhuma lacuna local
-for demonstrada, a frente fecha com o inventário registrado neste
-handoff provando o esgotamento das camadas locais elegíveis, sem
-inventar escopo gated.
-Decisões de entrada obrigatórias (registrar antes de escrever
-código): (1) inventário com citação por item — nenhuma lacuna é
-presumida nem negada sem sonda; (2) tudo sobre cópias temporárias,
-nunca estado/workspace real; (3) item gated ou externo é registrado
-como tal e nunca simulado; (4) nenhum comando, flag ou formato novo,
-e nenhum diagnóstico ou chave de saída existente muda sem vetor
-demonstrado.
-Escopo dentro: inventário registrado neste handoff item a item,
-correções mínimas só nas lacunas locais demonstradas por sonda, com
-suite(s) determinística(s) nova(s) ou vetores novos em suíte irmã,
-ponteiros em `docs/11`/`docs/25` quando uma correção alterar
-comportamento, e este handoff com o registro da frente e a seguinte
-exatamente definida (ou o encerramento honesto das camadas locais).
-Escopo fora: dispatch real, provider, rede ou credencial; retry
-automático em perfil real e demais gates humanos; mudanças de
-formato de saída; items gated e os `claimed_paths` vigentes da
-Trilha B (em particular `scripts/validate-blueprint.sh`, somente
-executar).
-Critérios de aceite: cada item das Camadas 1/2 classificado com
-evidência citada; cada lacuna local demonstrada provada com exit
-não-zero, `stdout` vazio e árvore byte-idêntica onde o contrato é
-recusa (ou degradação honesta onde o contrato é degradar), com
-controles válidos byte-idênticos; `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
-no worktree dedicado, sem `package-lock.json` versionado, e este
-handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-local-layers-reverification`;
-worktree sob `.Codex/worktrees/` a partir da `main` integrada então
-vigente, respeitando os `claimed_paths` vigentes da Trilha B em
-`.Codex/coord/claim-human.md`.
-Sequência após a Frente 97 (a detalhar na definição dela): se o
-inventário demonstrar lacuna local, a correção dela na própria
-frente; esgotadas as camadas locais elegíveis sem lacuna, restam
-apenas as frentes gated (GUB-012, GUB-008, GUB-016, promoção do v2,
-integração CLI/vault do GUB-013), cada uma com definição e aprovação
-humanas próprias — nenhuma executável pela Trilha A sem aprovação.
+A Frente 97 concluiu a reverificação item a item: nenhum item
+pendente declarado em `docs/11`/`docs/25` nas Camadas 1a–1e e 2f–2h é
+lacuna local demonstrável — cada um está entregue-local (com suíte
+citada no registro da Frente 97), gated (aprovação humana própria) ou
+externo (produtor/serviço fora do repositório). As sondas da frente
+fixaram em `test/local-layers-reverification.test.ts` os vetores que
+as matrizes anteriores não cobriam; nenhuma exigiu correção de `src/`.
+Portanto as camadas locais elegíveis 1 e 2 estão **esgotadas** para a
+Trilha A: não há próxima frente local exatamente definida sem inventar
+escopo, e nenhuma frente gated pode ser executada pela Trilha A sem
+aprovação humana própria e exata. A sessão seguinte deve parar num
+checkpoint estável (sem PR aberta) até que o operador aprove uma
+frente gated específica ou defina nova fatia local com critérios
+próprios; se uma superfície nova for adicionada por outra trilha
+(ex.: integração com scheduler/CLI dos itens do GUB-008), ela entra
+como inventário novo a re-sondar, não como lacuna presumida.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
