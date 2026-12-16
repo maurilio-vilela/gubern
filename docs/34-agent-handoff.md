@@ -6556,89 +6556,222 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o caos rodou somente sobre cópias em diretório
   temporário de teste.
 
+### Registro da Frente 82 (caos offline sobre metadados de worktree gerenciado)
+
+- Branch: `feat/gub-006-worktree-metadata-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-006-worktree-metadata-chaos`, a partir da `main`
+  integrada então vigente (`6cc426a`, Frente 81). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `worktree-metadata/`
+  (`<workspace_id>-<task_id>.json` por worktree gerenciado), escritos por
+  `writeMetadata` a partir de `createManagedWorktree`
+  (`src/worktree-manager.ts`) com exatamente oito campos (`task_id`,
+  `workspace_id`, `repository_root`, `worktree_path` absoluto no caminho
+  gerenciado `<state>/worktrees/<workspace>/<task>`, `branch` derivada
+  `gubern/<workspace>/<task>`, `base_branch`, `base_commit` hex minúsculo
+  do Git e `created_at` canônico de `toISOString()`). A leitura
+  (`listManagedWorktrees`/`readMetadataFile`) já era limitada (diretório
+  `0700` não-simbólico dentro do estado, arquivo regular não-simbólico,
+  `0600`, ≤32 KiB, corrida dev/ino conferida, vínculo nome×conteúdo e
+  `worktree_path`×caminho gerenciado esperado conferidos na listagem) e
+  validava identidade, formatos, branches e revisão/data. O único leitor
+  somente leitura é `worktree list` puro/por workspace/JSON; `doctor`,
+  `alerts` e `recovery plan` não consomem estes metadados. Os consumidores
+  de escrita (`runner run`, gate checks, geração de relatório, review,
+  dispatch de runtime) não foram exercitados sobre estado adulterado
+  (decisão de entrada 2), embora compartilhem o mesmo validador. Sonda
+  pré-correção (a suíte antes da correção) demonstrou os fail-opens abaixo:
+  7 vetores de 41 passavam — campo extra (no registro endereçado e no do
+  outro workspace), `branch` válida mas divergente de workspace×tarefa,
+  `base_commit` maiúsculo, `created_at` não-canônico (sem milissegundos e
+  só a data, aceitos via `Date.parse`) e registro com hardlink (`nlink≠1`
+  sob nome não-`.json` ignorado pela listagem) eram emitidos como
+  saudáveis; os 34 controles restantes (truncamento, vínculo, filesystem,
+  junk não-`.json`, relabel, caminhos íntegros) já fechavam.
+- Entrega: suíte nova determinística e offline
+  `test/worktree-metadata-chaos.test.ts` (41 testes), no padrão das Frentes
+  72/76/77/78/79/80/81, semeando evidência saudável por escrita direta
+  `0600` no formato exato do writer (`writeMetadata` não é exportado)
+  em diretório temporário de teste (nunca sobre `.gubern/` real):
+  firmvs com TASK_A (10:00) e dialogix com TASK_B (09:00) — os dois lados
+  endereçados. Cada vetor prova o caminho íntegro, aplica a corrupção e
+  exige, para `worktree list` puro/por workspace (firmvs e dialogix) e
+  JSON puro/filtrado: exit não-zero, `stdout` vazio, estado byte-idêntico
+  ao estado corrompido (nenhum arquivo/evento criado, nenhum registro do
+  outro workspace exposto); após restaurar os bytes originais, o caminho
+  íntegro de novo. Vetores: truncado/vazio/não-objeto
+  (array/string)/acima de 32 KiB, campo removido (workspace/branch/
+  repository_root/created_at), campo extra, workspace/task divergentes do
+  nome do arquivo, workspace/task fora do formato ou numérico,
+  `worktree_path` divergente/relativo/com segmento `.`,
+  `repository_root` relativo/vazio, branch/base_branch inválidas, branch
+  divergente da identidade, `base_commit` fora do formato/curto/
+  maiúsculo, `created_at` inválido/não-canônico (sem milissegundos, só a
+  data) ou numérico, registro do outro workspace truncado ou com campo
+  extra, conteúdos trocados entre arquivos, symlink, permissões amplas,
+  hardlink, diretório disfarçado e diretório `worktree-metadata/` amplo.
+  Como controles: arquivos não-`.json` (incluindo o temporário do writer)
+  são ignorados sem exposição nem escrita; registro renomeado para
+  `.json.bak` deixa de ser lido sem escrita; e o relabel coerente
+  (workspace/task trocados junto com nome do arquivo, `worktree_path` e
+  `branch`) e o `repository_root` absoluto qualquer são resíduos
+  documentados (decisão de entrada 4) — sem avaliador semântico para
+  metadados de worktree, os filtros exatos passam a seguir os campos
+  persistidos (provado na suíte), sem exigir rejeição de forma além do
+  formato.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3):
+  `readMetadataFile` valida agora conjunto fechado com exatamente os oito
+  campos do writer, `nlink=1` no arquivo (lstat, handle aberto e
+  pós-leitura, espelhando `local-records.ts`), `created_at` canônico
+  (igualdade com `toISOString()`, espelhando as Frentes 80/81),
+  `base_commit` hex minúsculo (somente no leitor; o writer do Git já
+  produz minúsculo) e `branch` igual à derivada `gubern/<workspace>/<task>`
+  que `createManagedWorktree` sempre produz. Nenhum formato de registro,
+  lifecycle nem writer foi alterado (`writeMetadata` segue produzindo a
+  forma válida e o leitor fecha); `src/cli.ts` não foi tocado — a correção
+  ficou no ponto mínimo do validador, que também endurece os consumidores
+  de escrita que compartilham `listManagedWorktrees` sem exercitar nenhum
+  deles sobre adulteração.
+- Validação no worktree: `npm run check` verde com **819 testes (779
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  819 pass, 0 fail, 0 skips)** — a suíte nova (41 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 82 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/worktree-manager.ts`/`src/cli.ts` e nas fixtures que
+  semeiam metadados, suíte da Frente 81 como padrão); executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock, respeitando os `claimed_paths`
+  da Trilha B.
+- Limites e riscos residuais: um registro integralmente re-forjado com
+  forma e coerência válidas (inclusive relabel com workspace/task/nome/
+  `worktree_path`/`branch` trocados de forma coerente e `repository_root`
+  absoluto qualquer) é indistinguível de estado legítimo para qualquer
+  leitor local de forma — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os builders;
+  não há avaliador semântico de composição para metadados de worktree como
+  o `integration evaluate` dos reports, de modo que para relabels
+  semanticamente válidas a fronteira demonstrável é apenas a dos filtros
+  exatos seguindo os campos persistidos, como provado na suíte. Os
+  consumidores de escrita que compartilham `listManagedWorktrees` herdam o
+  validador apertado, mas não foram exercitados sobre adulteração nesta
+  frente — desenho confirmado no inventário. GUB-006 permanece parcial
+  (criar/remover reais e isolamento de checkout seguem os escopos locais já
+  entregues) e GUB-017 permanece parcial (tracing distribuído e produtores
+  externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler a listagem não ignora mais registro com campo extra, timestamp
+  não-canônico, branch divergente, commit maiúsculo ou hardlink), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 82 — Camada 2 item f
-residual (caos/recuperação offline sobre os metadados de worktree
-gerenciado persistidos em `worktree-metadata/`, GUB-006/GUB-017)**: suíte
-determinística de caos/recuperação offline, no padrão das Frentes 72, 76,
-77, 78, 79, 80 e 81, sobre os registros persistidos em
-`worktree-metadata/` (`<workspace_id>-<task_id>.json` por worktree
-gerenciado) lidos pelos comandos somente leitura existentes (`worktree
-list` puro/por workspace/JSON — o inventário deve confirmar quais leitores
-exercitam `listManagedWorktrees`/`readMetadataFile` sobre estado
-adulterado, sem exercitar os caminhos de escrita que consomem os metadados
-(`runner run`, review e afins) sobre adulteração) — corrupção, truncamento
-e adulteração cruzada (registro truncado/vazio/não-objeto/acima de 32 KiB,
-campo obrigatório removido ou extra, nome divergente de
-workspace×tarefa, `worktree_path` divergente do caminho gerenciado
-esperado, workspace/task fora do formato, branch/base_branch inválidas,
-`base_commit` fora do formato, `created_at` inválido/não-canônico,
-`repository_root`/`worktree_path` relativos) devem fechar toda leitura
-existente do registro/workspace afetado, inclusive as filtradas, com exit
-não-zero, `stdout` vazio e estado byte-idêntico, sem criar arquivo/evento
-e sem expor registro de outro workspace; qualquer fail-open encontrado é
-corrigido no ponto mínimo do validador correspondente (ou na borda CLI do
-comando afetado, com o motivo registrado e o caminho reivindicado no
-claim), com o vetor fixado no teste. Hipótese a confirmar ou refutar no
-inventário: `readMetadataFile` (`src/worktree-manager.ts`) não exige
-conjunto fechado de chaves (campo extra passa), não confere `nlink=1` e
-aceita `created_at` não-canônico (apenas `Date.parse`) — enquanto o vínculo
-nome×conteúdo e `worktree_path`×estado local já são conferidos em
-`listManagedWorktrees`; o mesmo padrão de correção mínima aplicado nas
-Frentes 79/80/81 deve valer aqui, sem presumir o resultado.
-Decisões de entrada obrigatórias da Frente 82 (registrar antes de escrever
-código): (1) inventário primeiro — mapear os arquivos persistidos em
-`worktree-metadata/`, o formato que o writer (`writeMetadata`/
-`createManagedWorktree` e seus chamadores) efetivamente produz,
-`ManagedWorktree`/`readMetadataFile`/`listManagedWorktrees` e quais
-comandos somente leitura os exercitam sobre estado adulterado, sem
-presumir cobertura das suítes existentes de worktree; (2) caos somente
-sobre cópias em diretório temporário de teste, nunca sobre `.gubern/`
-real, sem rede/provider e sem executar `worktree create`/`remove` (ou
-qualquer caminho de escrita que consuma os metadados) sobre estado
-adulterado — semear por escrita direta `0600` no formato exato do writer
-(`writeMetadata` não é exportado; registrar o seeding) em disco de teste;
-(3) nenhuma mudança de formato de registro nem de lifecycle — correção
-somente se um vetor demonstrar fail-open, no menor ponto responsável;
-(4) relabel coerente (workspace/task trocados junto com nome do arquivo e
-`worktree_path` coerentes) é indistinguível para o loader, como nas
-Frentes 79–81: não há avaliador semântico para metadados de worktree —
-documentar o resíduo e provar o bloqueio de forma onde ele existir (p.ex.
-nome×conteúdo e path×estado já conferidos, filtro exato por workspace já
-validado) em vez de exigir rejeição de forma além do formato;
-`repository_root` absoluto qualquer não é por si só incoerência de forma
-(o vínculo com o registry/workspace resolvido é semântico e o leitor de
-forma não o resolve); qualquer `git` real e as frentes gated seguem fora.
+A próxima workstream exata da Trilha A é a **Frente 83 — Camada 2 item f
+residual (caos/recuperação offline sobre o Event Ledger persistido em
+`events/ledger.ndjson`, GUB-017)**: suíte determinística de
+caos/recuperação offline, no padrão das Frentes 72, 76, 77, 78, 79, 80, 81
+e 82, sobre o ledger persistido (uma linha JSON por evento encadeado)
+lido pelos comandos somente leitura existentes (`ledger
+verify|list|summary|freshness|gaps|trace`, `alerts`, `doctor` e demais
+leitores que o inventário confirmar que exercitam
+`readEventLedger`/`verifyEventLedger` sobre estado adulterado, sem
+exercitar os caminhos de escrita `appendLedgerEvent`/`recordLocalEvent`
+sobre adulteração) — corrupção, truncamento e adulteração cruzada
+(última linha truncada/vazia, linha não-objeto, campo obrigatório
+removido ou extra, `sequence` divergente/duplicada/reordenada,
+`hash`/`previous_hash` divergentes, payload/ator/correlação adulterados
+mantendo o hash antigo, `recorded_at` inválido/não-canônico,
+`event_type` fora do formato, workspace fora do formato, linha gigante
+acima do teto do leitor) devem fechar toda leitura existente do ledger
+afetado, inclusive as filtradas por workspace/tipo/correlação, com exit
+não-zero, `stdout` vazio e estado byte-idêntico, sem criar
+arquivo/evento e sem expor evento de outro workspace; qualquer
+fail-open encontrado é corrigido no ponto mínimo do leitor/verify
+correspondente (ou na borda CLI do comando afetado, com o motivo
+registrado e o caminho reivindicado no claim), com o vetor fixado no
+teste. Hipótese a confirmar ou refutar no inventário: todos os leitores
+já passam pela verificação de cadeia de `readEventLedger` e fecham, com
+`verify` relatando inválido sem emitir eventos — enquanto uma linha
+adulterada de forma coerente o bastante para manter tipos mas quebrando
+a cadeia, ou um leitor que resuma sem verificar, pode vazar como
+saudável; `doctor`/`alerts` podem degradar em vez de falhar por desenho
+— sem presumir o resultado, no mesmo padrão das Frentes 79–82.
+Decisões de entrada obrigatórias da Frente 83 (registrar antes de escrever
+código): (1) inventário primeiro — mapear o arquivo persistido em
+`events/ledger.ndjson`, o formato que o writer (`appendLedgerEvent` e
+seus chamadores) efetivamente produz (`LedgerRecord`, cadeia
+`sequence`/`previous_hash`/`hash`, proveniência de fonte fora do
+payload), os tetos/lock do leitor e quais comandos somente leitura leem
+ledger verificado ou não-verificado sobre estado adulterado, sem
+presumir a cobertura dos 5 testes de `test/event-ledger.test.ts` nem das
+suítes de caos existentes; (2) caos somente sobre cópias em diretório
+temporário de teste, nunca sobre `.gubern/` real, sem rede/provider e
+sem executar escrita de evento (ou qualquer caminho que appende ao
+ledger) sobre estado adulterado — semear o ledger saudável pela própria
+store API (`appendLedgerEvent`) em disco de teste, nos dois workspaces;
+(3) nenhuma mudança de formato de registro, de cadeia/hash nem de
+lifecycle — correção somente se um vetor demonstrar fail-open, no menor
+ponto responsável; (4) reescrita integral e coerente da cadeia
+(recomputar `sequence`/`hash`/`previous_hash` de todas as linhas) é
+indistinguível para o leitor local, como nas Frentes 79–82: não há
+assinatura externa ao estado local — documentar o resíduo e provar o
+bloqueio da adulteração pontual detectável (hash antigo, reordenação,
+duplicação, truncamento) em vez de exigir rejeição além do formato;
+degradação explícita de diagnóstico (`doctor`/`alerts`), se existir por
+desenho, é provada como controle degradado sem emitir eventos
+adulterados, nunca como leitura saudável silenciosa; qualquer frente
+gated segue fora.
 Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-`test/worktree-metadata-chaos.test.ts`; se subir `git`/sandbox reais,
-registrar o arquivo na lista serial de `scripts/run-tests.mjs` quando esse
-arquivo estiver livre dos claims da Trilha B), correção mínima de
-fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-006 e
-GUB-017), `docs/25` e este handoff com o registro da frente e a seguinte
+`test/event-ledger-chaos.test.ts`; se subir `git`/sandbox reais,
+registrar o arquivo na lista serial de `scripts/run-tests.mjs` quando
+esse arquivo estiver livre dos claims da Trilha B), correção mínima de
+fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-017),
+`docs/25` e este handoff com o registro da frente e a seguinte
 exatamente definida.
-Escopo fora: novo comando/fluxo de worktree, `worktree create`/`remove`,
-qualquer invocação real de `git`, escrita/reparo de metadado, `src/cli.ts`
-salvo se o inventário demonstrar que a correção exige a borda CLI
-(registrar o motivo e reivindicar o caminho no claim), e as frentes gated.
+Escopo fora: novo comando/fluxo de ledger, reparo/reescrita de ledger,
+append sobre estado adulterado, mudança de formato/cadeia/hash,
+`src/cli.ts` salvo se o inventário demonstrar que a correção exige a
+borda CLI (registrar o motivo e reivindicar o caminho no claim), e as
+frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 cruzada provando exit não-zero com `stdout` vazio e estado byte-idêntico
-(e o caminho íntegro correspondente lendo normalmente, inclusive sob
-filtro), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
-versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-006-worktree-metadata-chaos`; worktree
+(ou degradação explícita sem eventos, onde essa for a semântica
+confirmada pelo inventário), e o caminho íntegro correspondente lendo
+normalmente, inclusive sob filtro, `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff
+atualizado.
+Branch/worktree sugeridos: `feat/gub-017-event-ledger-chaos`; worktree
 sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 82 (a detalhar na definição dela): demais resíduos
-locais elegíveis da Camada 1/2f ainda abertos → frentes gated (GUB-012,
-GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
-uma com definição e aprovação próprias. Os arquivos quentes compartilhados
+Sequência após a Frente 83 (a detalhar na definição dela): demais
+resíduos locais elegíveis da Camada 1/2f ainda abertos (candidatos
+naturais: locks persistidos de runner/runtime lidos pela inspeção de
+recuperação e snapshots de discovery) → frentes gated (GUB-012, GUB-008,
+GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma com
+definição e aprovação próprias. Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
@@ -6685,8 +6818,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 82 (Camada 2 item f residual: caos offline sobre os
-  metadados de worktree gerenciado persistidos) → demais
+  para a Trilha A, Frente 83 (Camada 2 item f residual: caos offline sobre o
+  Event Ledger persistido) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

@@ -146,7 +146,7 @@ async function readMetadataFile(path: string, stateRoot: string): Promise<Manage
   const directoryReal = await realpath(directoryPath);
   if (!withinRoot(stateRoot, directoryReal)) throw new Error('Metadados de worktree resolvem para fora do estado local.');
   const info = await lstat(path);
-  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_METADATA_BYTES || (info.mode & 0o077) !== 0) {
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > MAX_METADATA_BYTES || (info.mode & 0o077) !== 0) {
     throw new Error('Metadados de worktree inválidos ou com permissões amplas.');
   }
   const handle = await open(path, 'r');
@@ -154,8 +154,8 @@ async function readMetadataFile(path: string, stateRoot: string): Promise<Manage
   try {
     const opened = await handle.stat();
     const after = await lstat(path);
-    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino
-      || after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino) {
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== info.dev || opened.ino !== info.ino
+      || after.isSymbolicLink() || after.nlink !== 1 || after.dev !== opened.dev || after.ino !== opened.ino) {
       throw new Error('Metadados de worktree mudaram durante a leitura.');
     }
     raw = await handle.readFile('utf8');
@@ -165,6 +165,17 @@ async function readMetadataFile(path: string, stateRoot: string): Promise<Manage
   const value: unknown = JSON.parse(raw);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Metadados de worktree inválidos.');
   const item = value as Record<string, unknown>;
+  // Forma fechada do writer (`createManagedWorktree`): exatamente os oito
+  // campos, branch derivada de workspace×tarefa, base_commit hex minúsculo
+  // do Git e created_at canônico de `toISOString()`. Campo extra, timestamp
+  // não-canônico ou branch divergente fecham a leitura (Frente 82).
+  const expectedKeys = new Set([
+    'task_id', 'workspace_id', 'repository_root', 'worktree_path',
+    'branch', 'base_branch', 'base_commit', 'created_at',
+  ]);
+  if (Object.keys(item).length !== expectedKeys.size || Object.keys(item).some((key) => !expectedKeys.has(key))) {
+    throw new Error('Metadados de worktree inválidos.');
+  }
   if (typeof item.workspace_id !== 'string' || typeof item.task_id !== 'string') throw new Error('Metadados de worktree sem identidade.');
   validateIds(item.workspace_id, item.task_id);
   if (typeof item.repository_root !== 'string' || !isAbsolute(item.repository_root)
@@ -175,7 +186,12 @@ async function readMetadataFile(path: string, stateRoot: string): Promise<Manage
   }
   validateBranchName(item.branch, 'Branch');
   validateBranchName(item.base_branch, 'Branch base');
-  if (!/^[a-f0-9]{40,64}$/i.test(item.base_commit) || !Number.isFinite(Date.parse(item.created_at))) {
+  if (item.branch !== 'gubern/' + item.workspace_id + '/' + item.task_id) {
+    throw new Error('Branch de metadados de worktree inválida.');
+  }
+  if (!/^[a-f0-9]{40,64}$/.test(item.base_commit)
+    || !Number.isFinite(Date.parse(item.created_at))
+    || new Date(item.created_at).toISOString() !== item.created_at) {
     throw new Error('Metadados de worktree contêm revisão ou data inválida.');
   }
   return item as unknown as ManagedWorktree;
