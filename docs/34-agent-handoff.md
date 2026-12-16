@@ -9311,3 +9311,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1627 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** só biblioteca pura e documentação; nenhum efeito em produção, `src/cli.ts` intacto.
 - **Próxima frente:** registro durável de rotinas e motor de disparo (docs/57 §8 item 1).
+
+## Trilha B — GUB-022 Fatia 2: registro durável de rotinas e motor de disparo (2026-12-16)
+
+- **Entrega:** branch `feat/human-routine-engine`. `src/routine-registry.ts` (`DurableRoutineRegistry`,
+  eventos `routine.*` com replay validado), `src/routine-engine.ts` (`RoutineEngine.tick`), 8 testes e
+  docs/57 §9.
+- **Decisão:** Task ID derivado da run key, tarefa gravada antes do evento e adotada no próximo tick
+  após queda; sem retroativo depois de criação, aprovação ou retomada; motor só cria tarefas `queued`.
+- **Validações:** `npm run check` verde (1635 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** biblioteca sem laço ativo; `src/cli.ts` e `src/task-scheduler.ts` intactos.
+- **Pendente (Trilha A):** laço de tick no supervisor e CLI `gubern routine ...`.
+- **Próxima frente:** gatilho por webhook assinado (docs/57 §8 item 2).
