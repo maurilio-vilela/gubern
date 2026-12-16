@@ -107,6 +107,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Forma exata de `toISOString()` — a única que os escritores do supervisor produzem (Frente 85). */
+function isCanonicalTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
+}
+
 function zeroOutcomes(): Record<SupervisorOutcome, number> {
   return { created: 0, replay: 0, 'not-due': 0, exhausted: 0, 'failed-closed': 0 };
 }
@@ -129,7 +136,7 @@ function parseSupervisorLifeLock(value: unknown): SupervisorLifeLock {
   if (!isRecord(value) || Object.keys(value).length !== 2
     || !Object.hasOwn(value, 'pid') || !Object.hasOwn(value, 'started_at')
     || !Number.isSafeInteger(value.pid) || (value.pid as number) < 1
-    || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))) {
+    || !isCanonicalTimestamp(value.started_at)) {
     throw new Error('Conteúdo do lock do supervisor é inválido.');
   }
   return { pid: value.pid as number, started_at: value.started_at as string };
@@ -158,6 +165,11 @@ async function readSupervisorLifeLock(stateRoot: string): Promise<SupervisorLife
   let parsed: unknown;
   try { parsed = JSON.parse(content); }
   catch { throw new Error('Lock do supervisor contém JSON inválido.'); }
+  // Ida-e-volta canônica do escritor compacto (Frente 85, padrão da Frente 84):
+  // fecha chaves duplicadas, espaçamento e escapes não-canônicos.
+  if (JSON.stringify(parsed) !== content.trim()) {
+    throw new Error('Lock do supervisor não está na forma canônica do escritor.');
+  }
   return parseSupervisorLifeLock(parsed);
 }
 
@@ -167,8 +179,9 @@ function parseSupervisorStatus(value: unknown): RuntimeBackoffSupervisorStatus {
     || keys.some((key) => !Object.hasOwn(value, key))
     || typeof value.running !== 'boolean'
     || (value.pid !== null && (!Number.isSafeInteger(value.pid) || (value.pid as number) < 1))
-    || (value.started_at !== null && (typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))))
-    || (value.last_tick_at !== null && (typeof value.last_tick_at !== 'string' || !Number.isFinite(Date.parse(value.last_tick_at))))
+    || (value.running && value.pid === null) || (!value.running && value.pid !== null)
+    || (value.started_at !== null && !isCanonicalTimestamp(value.started_at))
+    || (value.last_tick_at !== null && !isCanonicalTimestamp(value.last_tick_at))
     || !Number.isSafeInteger(value.tick_count) || (value.tick_count as number) < 0
     || !isRecord(value.outcomes)) {
     throw new Error('Status do supervisor é inválido.');
@@ -545,11 +558,27 @@ export async function readSupervisorStatus(stateDirectory: string): Promise<Runt
   }
   let fileStatus: RuntimeBackoffSupervisorStatus | undefined;
   try {
-    const info = await lstat(join(stateRoot, SUPERVISOR_STATUS_FILE));
-    if (info.isFile() && !info.isSymbolicLink() && info.size <= MAX_SUPERVISOR_STATUS_BYTES) {
-      const handle = await open(join(stateRoot, SUPERVISOR_STATUS_FILE), fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    const statusPath = join(stateRoot, SUPERVISOR_STATUS_FILE);
+    const info = await lstat(statusPath);
+    // Mesmo rigor estrutural do lock de vida (Frente 85): arquivo regular
+    // único (nlink 1), sem permissões de grupo/outros, teto de tamanho.
+    if (info.isFile() && !info.isSymbolicLink() && info.nlink === 1
+      && info.size <= MAX_SUPERVISOR_STATUS_BYTES && (info.mode & 0o077) === 0) {
+      const handle = await open(statusPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
       try {
-        fileStatus = parseSupervisorStatus(JSON.parse(await handle.readFile('utf8')));
+        const opened = await handle.stat();
+        if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino || opened.nlink !== 1
+          || opened.size > MAX_SUPERVISOR_STATUS_BYTES || (opened.mode & 0o077) !== 0) {
+          throw new Error('Status do supervisor mudou durante a leitura.');
+        }
+        const content = await handle.readFile('utf8');
+        const parsed: unknown = JSON.parse(content);
+        // Ida-e-volta canônica do escritor pretty de `writeSupervisorStatus`:
+        // fecha chaves duplicadas, formatação e escapes/números não-canônicos.
+        if (JSON.stringify(parsed, null, 2) !== content.trimEnd()) {
+          throw new Error('Status do supervisor não está na forma canônica do escritor.');
+        }
+        fileStatus = parseSupervisorStatus(parsed);
       } finally {
         await handle.close();
       }
