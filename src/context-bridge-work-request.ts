@@ -173,6 +173,21 @@ function parseStoredRecord(id: string, value: unknown): ContextBridgeWorkRequest
   return record;
 }
 
+// Pure exact-pair selection for the producer-side listing (GUB-015, Frente 63):
+// only records whose persisted consumer/producer pair matches exactly are
+// returned; records of any other pair stay invisible. The input is never
+// mutated and its deterministic order is preserved. Fail-closed on an invalid
+// or identical pair, before any record is considered.
+export function selectContextBridgeWorkRequestsForPair(
+  records: readonly ContextBridgeWorkRequestRecord[],
+  consumerWorkspaceId: string,
+  producerWorkspaceId: string,
+): readonly ContextBridgeWorkRequestRecord[] {
+  assertWorkspacePair(consumerWorkspaceId, producerWorkspaceId);
+  return records.filter((record) => record.consumer_workspace_id === consumerWorkspaceId
+    && record.producer_workspace_id === producerWorkspaceId);
+}
+
 export async function listContextBridgeWorkRequests(
   stateDirectory: string,
 ): Promise<readonly ContextBridgeWorkRequestRecord[]> {

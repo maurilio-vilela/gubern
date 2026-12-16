@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { parsePublishedProjectContext, parsePublishedMetrics, readPublishedCapabilities, readPublishedMetrics } from '../src/context-bridge.js';
-import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestCreate, parseContextBridgeAccess } from '../src/context-bridge-access.js';
+import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestRead, parseContextBridgeAccess } from '../src/context-bridge-access.js';
 
 const valid = {
   version: 1,
@@ -94,6 +94,29 @@ test('Context Bridge work request permission is exact and never implied by read 
     permission: 'project.work_request.create', status: 'revoked',
   }] });
   assert.throws(() => authorizeContextBridgeWorkRequestCreate(revoked, 'firmvs', 'dialogix'), /work request/);
+});
+
+test('Context Bridge work request read permission is exact and never implied by the create grant', () => {
+  const createGrant = parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.work_request.create', status: 'approved',
+  }] });
+  assert.throws(() => authorizeContextBridgeWorkRequestRead(createGrant, 'firmvs', 'dialogix'), /work request/);
+  const readGrant = parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.work_request.read', status: 'approved',
+  }] });
+  assert.doesNotThrow(() => authorizeContextBridgeWorkRequestRead(readGrant, 'firmvs', 'dialogix'));
+  // A read grant never opens a request, and never implies capabilities/metrics reads.
+  assert.throws(() => authorizeContextBridgeWorkRequestCreate(readGrant, 'firmvs', 'dialogix'), /work request/);
+  assert.throws(() => authorizeContextBridgeRead(readGrant, 'firmvs', 'dialogix', 'project.capabilities.read'), /capabilities/);
+  assert.throws(() => authorizeContextBridgeRead(readGrant, 'firmvs', 'dialogix', 'project.metrics.read'), /métricas/);
+  assert.throws(() => authorizeContextBridgeWorkRequestRead(readGrant, 'dialogix', 'firmvs'), /work request/);
+  const revoked = parseContextBridgeAccess({ version: 1, grants: [{
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
+    permission: 'project.work_request.read', status: 'revoked',
+  }] });
+  assert.throws(() => authorizeContextBridgeWorkRequestRead(revoked, 'firmvs', 'dialogix'), /work request/);
 });
 
 const validMetrics = {

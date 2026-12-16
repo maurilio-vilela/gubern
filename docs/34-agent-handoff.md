@@ -4722,6 +4722,99 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   grant, credencial, rede, provider ou escrita no produtor foi criada e
   nenhum acesso cross-workspace foi aberto além do registro endereçado.
 
+### Registro da Frente 63 (leitura local do work request pelo produtor endereçado — GUB-015)
+
+- Branch: `feat/gub-015-bridge-work-requests-read`; worktree:
+  `.Codex/worktrees/sprint-gub015-bridge-work-requests-read`, a partir de
+  `origin/main` `7542e83` (merge da PR #97, Frente 62).
+- Definição/decisões de entrada (registradas antes do código, em `docs/33`
+  seção “Leitura local pelo produtor endereçado”, conforme a definição da
+  Frente 62): (1) permissão nova e exata `project.work_request.read`, separada
+  de `project.work_request.create` e das permissões de leitura existentes —
+  o grant de create nunca autoriza a leitura e vice-versa; enum do schema de
+  acesso estendido, grants vazios por padrão, e grant ausente/`revoked`, par
+  invertido, outro par ou workspace fora do registry/desabilitado negando com
+  a mesma mensagem genérica antes de ler qualquer registro; (2) isolamento por
+  par exato — seleção pura `selectContextBridgeWorkRequestsForPair` sobre
+  `listContextBridgeWorkRequests` já existente (sem duplicar parser/store):
+  somente registros cujo par persistido casa exatamente são listados, outros
+  pares ficam invisíveis, e como a listagem valida todos os registros antes da
+  seleção, um registro adulterado de qualquer par falha fechado antes de
+  qualquer saída; (3) somente leitura sem escrita alguma — nunca cria
+  `.gubern` em projeto vazio, nunca escreve registro/evento/transição e nunca
+  resolve nem lê a raiz do produtor (produtor validado somente no registry);
+  com grant aprovado e sem pedidos do par, zero honesto com exit `0` e sem
+  criar o diretório de registros; (4) nenhum evento de auditoria da leitura
+  (decisão explícita): diferente de capabilities/metrics/brief, que leem
+  artefatos externos do produtor, esta listagem lê somente registros locais já
+  validados e já auditados na criação — gravar um evento exigiria escrita no
+  ledger e quebraria a garantia somente-leitura com persistidos byte-idênticos;
+  (5) nenhuma inferência — listar não aceita, comenta, transforma em
+  plano/tarefa, reserva orçamento nem despacha; o estado permanece
+  `pending_local_review` e o título é exibido somente ao operador local.
+- Entrega: permissão `project.work_request.read` em
+  `src/context-bridge-access.ts` (`authorizeContextBridgeWorkRequestRead`) e
+  no enum de `contracts/context-bridge-access.schema.json`; projeção pura
+  `selectContextBridgeWorkRequestsForPair` em
+  `src/context-bridge-work-request.ts` (par inválido/igual fail-closed, ordem
+  determinística preservada, entrada nunca mutada); comando
+  `gubern bridge requests <producer> --workspace <consumer> [--config] [--output json]`
+  em `src/cli.ts` (opções fechadas validadas antes de ler, grant exato antes
+  de qualquer leitura de registros, `assertStateInsideProjectReadOnly`, nenhum
+  `ensureStateInsideProject`, nenhuma resolução da raiz do produtor; texto ou
+  JSON `{consumer_workspace_id, producer_workspace_id, request_count, requests}`;
+  ajuda e erro de uso atualizados). Testes novos: exatidão da permissão de
+  leitura em `test/context-bridge.test.ts` (create nunca autoriza read e
+  vice-versa; read nunca implica capabilities/metrics; invertido/`revoked`
+  negam), seleção pura em `test/context-bridge-work-request.test.ts` (par exato
+  listado em ordem, pares invertido/outro consumidor invisíveis, entrada não
+  mutada, par inválido/igual fail-closed, vazio honesto) e integração em
+  `test/cli.test.ts` (`Context Bridge requests lists...`: projeto vazio nega
+  sem criar `.gubern`; create-only/`revoked`/invertido/fantasma/par igual
+  negados sem saída; inválidos de opção/output/repetição/missing `--workspace`
+  fail-closed; grant aprovado sem pedidos relata zero sem criar o diretório;
+  texto/JSON com dois pedidos do par e o invertido invisível; persistidos
+  byte-idênticos após as leituras com o produtor intocado; registro adulterado
+  do par invertido falha fechado antes de qualquer saída). Registro em
+  `docs/33`, ponteiro em `docs/36` e ponteiros em `docs/11` (GUB-015),
+  `docs/25`, `README.md` e ajuda da CLI. Nenhum arquivo novo foi criado
+  (`scripts/validate-blueprint.sh` intacto, fora dos `claimed_paths` da
+  Trilha B); `bridge capabilities`/`metrics`/`brief`/`request` inalterados.
+- Validação: testes focados verdes (módulos do Bridge 16/16; suíte
+  `Context Bridge` da CLI 5/5); `npm run check` verde com **391 testes
+  (351 paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  391 pass, 0 fail, 0 skips)**, typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem commit,
+  no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 63 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, nenhum
+  `claimed_path` vigente; nenhuma mensagem `[ABERTA]` pendente) e somente os
+  arquivos-alvo (`src/context-bridge-access.ts`,
+  `src/context-bridge-work-request.ts`, `src/cli.ts`, testes correspondentes,
+  `contracts/context-bridge-access.schema.json`, `docs/33`, `docs/36`,
+  `docs/11`, `docs/25`, `README.md`); nenhum subagente pago e nenhum segredo
+  lido ou delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial — aceitação/rejeição/
+  comentários do produtor, transformação do pedido em plano local do líder
+  (GUB-004), gateway autenticado/multiusuário, expiração/TTL e produtores
+  externos seguem pendentes/gated e nenhum foi simulado; a listagem não marca
+  leitura no sentido de negócio e o pedido permanece `pending_local_review`.
+  A ausência de evento de leitura é a decisão registrada no item (4): quem
+  precisa auditar a abertura já tem `contextbridge.work_request.created`.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso novo além
+  do verbo explícito — a leitura fica no estado local do próprio operador,
+  filtrada pelo par exato já validado no registry e sob o grant `approved`
+  correspondente; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita no produtor foi criada e nenhum acesso cross-workspace foi aberto
+  além do registro endereçado.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -4729,76 +4822,72 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 63 — leitura local do
-work request pelo produtor endereçado (GUB-015, Camada 1e)**: fechar o
-ciclo aberto na Frente 62 permitindo ao operador ler, somente leitura e
-sob grant exato, os work requests registrados no estado local endereçados
-a um produtor, sem gateway autenticado, sem rede e sem escrita alguma.
-Forma proposta a fixar na frente: `gubern bridge requests <producer>
---workspace <consumer> [--config] [--output json]` (nome/flags exatos a
-confirmar contra a CLI vigente; listagem somente — um verbo `show` por
-`request_id` só entra se a frente o justificar como parte da mesma fatia,
-nunca como micro-PR separada). Os arquivos quentes compartilhados
-(`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
-`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
-respeitando os `claimed_paths` vigentes da Trilha B em
+A próxima workstream exata da Trilha A é a **Frente 64 — análise de risco
+estruturada de plano persistido (GUB-004, Camada 1a)**: diagnóstico local
+somente leitura dos riscos estruturais de um plano já persistido, derivado
+somente dos campos do contrato do envelope e do grafo já validado, sem
+transicionar, despachar, reservar orçamento nem inventar scores.
+Forma proposta a fixar na frente: `gubern plan risk <task-id> [--config]
+[--output json]` (nome/flags exatos a confirmar contra a CLI vigente).
+Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
+`src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob
+merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 63 (registrar antes de escrever
-código): (1) permissão exacta de leitura — fixar se a leitura usa permissão
-nova e separada (ex.: `project.work_request.read`, com schema de acesso
-atualizado e grant exato exigido antes de ler os registros) ou reaproveita
-o grant `project.work_request.create`, justificando a escolha em
-`docs/33`/`docs/36`; em qualquer caso, grant ausente/`revoked`, par
-invertido ou outro par negam sem saída parcial, grants continuam vazios por
-padrão e nenhuma leitura cross-workspace é inferida; (2) isolamento por
-par exato — somente registros cujo `consumer_workspace_id`/
-`producer_workspace_id` persistidos casem exatamente com o par consultado
-são listados; registros de outros pares ficam invisíveis, o filtro é
-validado antes de ler e nenhum caminho resolve para fora do estado local;
-(3) somente leitura fail-closed — o comando nunca cria `.gubern` em projeto
-vazio, nunca escreve registro/evento/transição e nunca lê a raiz do
-produtor; registro adulterado/inválido no estado falha fechado antes de
-qualquer saída (mesmo fora do par filtrado, no padrão de
-`plan dag --workspace`), e título continua metadado delimitado exibido
-somente ao operador local; (4) auditoria da leitura — fixar se a listagem
-grava um único evento metadata-only (ex.: `contextbridge.work_request.read`
-com contagens e par, sem títulos/IDs individuais conforme a decisão) ou
-nenhum evento, justificando; se gravar, seguir o padrão dos eventos de
-leitura existentes e falhar fechado sem saída se o registro falhar;
-(5) nenhuma inferência — listar não aceita, transforma em plano/tarefa,
-comenta, marca lido no sentido de negócio, reserva orçamento nem despacha;
-o estado persistido permanece `pending_local_review`.
-Escopo dentro (proposta a detalhar na frente): extensão do schema/parser
-de acesso somente se a decisão (1) introduzir permissão nova; leitura pura
-sobre `listContextBridgeWorkRequests` já existente (sem duplicar parser/
-store) com seleção exata por par; comando de listagem em `src/cli.ts`
-(opções fechadas validadas antes de ler; texto ou JSON consistente com
-`bridge request`); testes puros/de seleção e de CLI da matriz abaixo;
-seção em `docs/33` (e ponteiro em `docs/36`) e ponteiros em `docs/11`
-(GUB-015), `docs/25`, `README.md`, ajuda da CLI e este handoff;
+Decisões de entrada obrigatórias da Frente 64 (registrar antes de escrever
+código): (1) somente leitura fail-closed — nunca cria `.gubern` em projeto
+vazio, nunca transiciona, despacha ou reserva; Task ID validado antes de ler
+e plano ausente falha fechado sem criar artefato (precedente `plan show`);
+(2) fonte e determinismo — findings derivados somente de campos do contrato
+do envelope validado e do grafo de dependências já validado (semântica de
+`listTaskPlans`/`buildTaskPlanDag`): `risk_level` frente ao teto declarado
+`budget.max_estimated_cost`, `deadline_at` frente ao instante de referência,
+`depends_on` e os estados das dependências no mesmo workspace, presença de
+`runtime_profile` — nenhum limiar, peso ou probabilidade inventado fora do
+contrato, e relógio injetável no núcleo puro (a CLI usa o instante atual;
+testes puros com relógio fixo, incluído o caso-limite `deadline_at` igual ao
+instante de referência, cuja semântica deve ser fixada e testada);
+(3) conjunto fechado de achados nomeados com severidade local explícita
+(esperado, sem se limitar a: dependência em estado que bloqueia/impede —
+precedente direto da semântica `blocked_by` do scheduler —, risco L3/L4 com
+teto declarado zero/ausente, deadline vencido), sempre como projeção
+`{task_id, findings[], counts}` ou equivalente — nunca como autorização,
+score numérico ou alegação de quota/custo (`unverified` onde aplicável);
+nenhum achado altera `plan dag`, `task ready` ou qualquer transição;
+(4) grafo/envelope inválido continua falhando fechado antes de qualquer
+saída (mesmo padrão de `plan dag`), inclusive dependência fora do workspace
+ou ausente do conjunto validado; (5) nenhuma inferência — diagnosticar não
+transiciona para `ready`, não cria plano novo, não reserva orçamento
+(`route reserve` continua o verbo próprio, com resolução fresca) e não
+seleciona runtime/provider/modelo.
+Escopo dentro (proposta a detalhar na frente): projeção pura dos achados em
+`src/task-scheduler.ts` (ou módulo novo somente se o tamanho justificar);
+comando em `src/cli.ts` (opções fechadas `--config`/`--output json` validadas
+antes de ler; texto revisável ou JSON consistente com `plan dag`); testes
+puros (cada achado isolado e combinado, plano sem achados com lista vazia,
+dependência `done` não bloqueando, caso-limite do deadline, determinismo e
+não-mutação) e de CLI (vazio sem criar estado, ausente/inválidos fail-closed,
+persistidos byte-idênticos após a leitura); seção em `docs/20` e ponteiros em
+`docs/11` (GUB-004), `docs/25`, `README.md`, ajuda da CLI e este handoff;
 `scripts/validate-blueprint.sh` somente se arquivo obrigatório novo for
 introduzido, sob merge lock e respeitando os `claimed_paths` vigentes.
-Escopo fora: gateway autenticado/multiusuário, rede/egress, grants reais
-(GUB-012/GUB-013), aceitação/rejeição/comentários do produtor,
-transformação do pedido em plano/tarefa (GUB-004), dispatch/provider
-(GUB-008), expiração/TTL e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (seleção: par exato
-listado com proveniência/estado persistidos, outro par invisível, sem
-grant/grant errado/revogado/par invertido negados sem saída, projeto vazio
-sem criar estado relatando zero com exit 0 se a CLI assim fixar, registro
-adulterado falhando fechado antes da saída; CLI: inválidos/opção
-estranha/repetida/sem `--workspace` falham fechados sem criar estado,
-`bridge request`/`capabilities`/`metrics`/`brief` inalterados, persistidos
-byte-idênticos após a leitura), `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
-atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-015-bridge-work-requests-read`,
-worktree sob `.Codex/worktrees/` a partir da `main` integrada então
-vigente, respeitando os `claimed_paths` vigentes da Trilha B em
-`.Codex/coord/claim-human.md`.
+Escopo fora: transição `ready`/dispatch, reserva ou consumo de orçamento,
+resolução de rota/provider/modelo (GUB-014/GUB-008), scores probabilísticos
+de risco, gateway autenticado e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (cada achado do conjunto
+fixado demonstrado isolado e em combinação; plano limpo com exit `0` e
+`findings` vazia; dependência satisfeita não gera achado de bloqueio;
+deadline no instante exato de referência com a semântica fixada; projeto
+vazio/plano ausente/opção inválida fail-closed sem criar estado; persistidos
+byte-idênticos após a leitura; `plan dag`/`task ready`/`plan revise`
+inalterados), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+versionado, e este handoff atualizado com o registro da frente e a seguinte
+exatamente definida.
+Branch/worktree sugeridos: `feat/gub-004-plan-risk`; worktree sob
+`.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
+os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar

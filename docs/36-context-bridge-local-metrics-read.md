@@ -81,7 +81,12 @@ estado local do consumidor (`bridge-work-requests/`, `0600`), com estado inicial
 evento `contextbridge.work_request.created` não copia o título. Nada é escrito no
 produtor, nenhum plano/tarefa é criado e nenhum dispatch é autorizado. Contrato
 completo e decisões: [`docs/33`](33-context-bridge-local-capabilities-read.md)
-seção “Work request local”.
+seção “Work request local”. A leitura dos pedidos pelo produtor endereçado
+(`bridge requests`, Frente 63) usa o grant separado `project.work_request.read`
+— o de create nunca a autoriza — e é somente leitura: seleção pura por par exato,
+sem evento, sem escrita e sem resolver a raiz do produtor; listar não aceita,
+planeja nem despacha. Contrato completo: [`docs/33`](33-context-bridge-local-capabilities-read.md)
+seção “Leitura local pelo produtor endereçado”.
 
 ## Limites de autoridade
 
@@ -93,5 +98,6 @@ seção “Work request local”.
 - A fatia não lê summaries textuais, dados de cliente, issues, repositórios ou caminhos
   arbitrários; não faz escrita no workspace produtor.
 - Não há comando para criar grants; o brief local composto (`bridge brief`, com os dois
-  grants exatos) e o registro local de work request (`bridge request`, Frente 62) estão
-  implementados, e o gateway remoto e a leitura do pedido no produtor seguem pendentes.
+  grants exatos), o registro local de work request (`bridge request`, Frente 62) e sua
+  leitura somente leitura pelo produtor endereçado (`bridge requests`, Frente 63) estão
+  implementados, e o gateway remoto segue pendente.

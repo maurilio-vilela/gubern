@@ -128,6 +128,55 @@ local"). As decisões de entrada desta fatia, fixadas antes do código:
    no máximo uma vez) e validadas antes de ler/escrever; workspace/título inválidos falham
    fechados antes da leitura da policy.
 
+## Leitura local pelo produtor endereçado (`bridge requests`, Frente 63)
+
+```bash
+gubern bridge requests <producer-workspace> --workspace <consumer-workspace> [--output json]
+```
+
+A listagem fecha o ciclo aberto na Frente 62: o operador lê, somente leitura e sob
+grant exato, os work requests registrados no estado local endereçados ao produtor
+consultado. Decisões de entrada fixadas antes do código:
+
+1. **Permissão nova e exata `project.work_request.read`:** separada de
+   `project.work_request.create` e das permissões de leitura já existentes — ler
+   pedidos endereçados a um produtor não é a mesma autoridade que abrir pedidos nem
+   que ler capabilities/métricas publicadas. O enum de
+   [`contracts/context-bridge-access.schema.json`](../contracts/context-bridge-access.schema.json)
+   é estendido e `authorizeContextBridgeWorkRequestRead` exige o grant exato
+   consumer→producer `approved` **antes** de ler qualquer registro; grant de create
+   nunca autoriza a leitura e vice-versa, e grant ausente/`revoked`, par invertido,
+   outro par ou workspace fora do registry/desabilitado negam com a mesma mensagem
+   genérica, sem saída parcial. Os grants continuam vazios por padrão.
+2. **Isolamento por par exato:** somente registros cujo par persistido
+   `consumer_workspace_id`/`producer_workspace_id` casa exatamente com o par
+   consultado são listados (`selectContextBridgeWorkRequestsForPair`, projeção pura
+   sobre `listContextBridgeWorkRequests`); registros de outros pares ficam
+   invisíveis. Como a listagem existente valida e relê **todos** os registros antes
+   da seleção, um registro adulterado/inválido de qualquer par falha fechado antes
+   de qualquer saída — nenhuma saída parcial e nenhum caminho resolvido para fora
+   do estado local.
+3. **Somente leitura, sem escrita alguma:** o verbo nunca cria `.gubern` em projeto
+   vazio (negação sem grant, sem criar estado), nunca escreve registro, evento ou
+   transição e nunca resolve nem lê a raiz do produtor (os registros moram no
+   estado local do consumidor; o produtor é validado somente no registry). Em
+   projeto com o grant aprovado mas sem pedidos do par, relata zero com exit `0`.
+   Os persistidos permanecem byte-idênticos após a leitura.
+4. **Sem evento de auditoria da leitura (decisão explícita):** diferente das
+   leituras de artefatos publicados do produtor (`capabilities`/`metrics`/`brief`,
+   que auditam porque leem artefatos externos), esta listagem lê somente registros
+   locais já validados e já auditados na criação (`contextbridge.work_request.created`).
+   Gravar um evento `work_request.read` exigiria escrita no ledger — e, em projeto
+   vazio, a criação de estado — quebrando a garantia somente-leitura acima; por isso
+   nenhum evento é gravado e nenhuma saída depende de escrita.
+5. **Nenhuma inferência:** listar não aceita nem rejeita o pedido, não comenta,
+   não marca como lido no sentido de negócio, não o transforma em plano/tarefa, não
+   reserva orçamento e não despacha; o estado persistido permanece
+   `pending_local_review`. O título continua metadado delimitado exibido somente ao
+   operador local. As opções são fechadas (`--config`, `--workspace`, `--output json`,
+   cada uma no máximo uma vez) e validadas antes de ler; `--output json` emite
+   `{consumer_workspace_id, producer_workspace_id, request_count, requests}`.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -142,5 +191,6 @@ local"). As decisões de entrada desta fatia, fixadas antes do código:
 - Não há comando para criar grants. A policy local deve ser editada pelo operador e os
   grants devem iniciar vazios.
 - O `bridge request` grava somente no estado local do consumidor e não toca o produtor;
-  transformar o pedido em plano local do líder, lê-lo no produtor e qualquer gateway
-  autenticado seguem pendentes.
+  o `bridge requests` lê somente esse estado local sob o grant exato de leitura e
+  também não toca o produtor. Transformar o pedido em plano local do líder, aceitar/
+  comentar o pedido e qualquer gateway autenticado seguem pendentes.

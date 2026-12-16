@@ -9,6 +9,7 @@ import {
   contextBridgeWorkRequestId,
   createContextBridgeWorkRequest,
   listContextBridgeWorkRequests,
+  selectContextBridgeWorkRequestsForPair,
   validateContextBridgeWorkRequestTitle,
 } from '../src/context-bridge-work-request.js';
 
@@ -93,6 +94,28 @@ test('work request store detects tampering and divergent fingerprints without wr
   await assert.rejects(createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest({
     ...input, title: 'Pedido novo após adulteração',
   })), /work request do Context Bridge inválido/);
+});
+
+test('work request exact-pair selection lists only the addressed pair and never mutates the input', () => {
+  const first = buildContextBridgeWorkRequest(input);
+  const second = buildContextBridgeWorkRequest({ ...input, title: 'Segundo pedido do mesmo par' });
+  const otherPair = buildContextBridgeWorkRequest({
+    consumer_workspace_id: 'dialogix', producer_workspace_id: 'firmvs',
+    title: 'Pedido do par invertido', created_at: input.created_at,
+  });
+  const otherConsumer = buildContextBridgeWorkRequest({
+    consumer_workspace_id: 'outro-consumidor', producer_workspace_id: 'dialogix',
+    title: 'Pedido de outro consumidor', created_at: input.created_at,
+  });
+  const records = [otherPair, first, otherConsumer, second];
+  const snapshot = JSON.stringify(records);
+  const selected = selectContextBridgeWorkRequestsForPair(records, 'mundo-das-dunas', 'dialogix');
+  assert.deepEqual(selected.map((record) => record.request_id), [first.request_id, second.request_id]);
+  assert.deepEqual(selectContextBridgeWorkRequestsForPair(records, 'dialogix', 'mundo-das-dunas'), []);
+  assert.equal(JSON.stringify(records), snapshot);
+  assert.throws(() => selectContextBridgeWorkRequestsForPair(records, 'dialogix', 'dialogix'), /distintos/);
+  assert.throws(() => selectContextBridgeWorkRequestsForPair(records, 'Dialogix!', 'dialogix'), /distintos/);
+  assert.deepEqual(selectContextBridgeWorkRequestsForPair([], 'firmvs', 'dialogix'), []);
 });
 
 test('work request listing without local state is empty and creates nothing', async (t) => {

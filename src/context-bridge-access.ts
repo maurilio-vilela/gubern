@@ -7,9 +7,9 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_POLICY_BYTES = 256 * 1024;
 const MAX_GRANTS = 512;
 
-export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read' | 'project.work_request.create';
+export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read' | 'project.work_request.create' | 'project.work_request.read';
 
-const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read', 'project.work_request.create'];
+const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read', 'project.work_request.create', 'project.work_request.read'];
 
 export interface ContextBridgeGrant {
   readonly consumer_workspace_id: string;
@@ -62,7 +62,7 @@ export function authorizeContextBridgeRead(
   if (!allowed) {
     throw new Error(permission === 'project.metrics.read'
       ? 'Acesso às métricas do Context Bridge negado.'
-      : permission === 'project.work_request.create'
+      : permission === 'project.work_request.create' || permission === 'project.work_request.read'
         ? 'Acesso ao work request do Context Bridge negado.'
         : 'Acesso ao pacote de capabilities negado.');
   }
@@ -74,6 +74,14 @@ export function authorizeContextBridgeWorkRequestCreate(
   grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
 ): void {
   authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.create');
+}
+
+// Listing the requests addressed to a producer (GUB-015, Frente 63) is a third,
+// separate authority: the create grant never implies it and it never implies create.
+export function authorizeContextBridgeWorkRequestRead(
+  grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
+): void {
+  authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.read');
 }
 
 export async function loadContextBridgeAccess(stateDirectory: string): Promise<readonly ContextBridgeGrant[]> {
