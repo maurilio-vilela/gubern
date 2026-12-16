@@ -7,9 +7,9 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_POLICY_BYTES = 256 * 1024;
 const MAX_GRANTS = 512;
 
-export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read' | 'project.work_request.create' | 'project.work_request.read' | 'project.work_request.review';
+export type ContextBridgePermission = 'project.capabilities.read' | 'project.metrics.read' | 'project.work_request.create' | 'project.work_request.read' | 'project.work_request.review' | 'project.work_request.plan';
 
-const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read', 'project.work_request.create', 'project.work_request.read', 'project.work_request.review'];
+const PERMISSIONS: readonly ContextBridgePermission[] = ['project.capabilities.read', 'project.metrics.read', 'project.work_request.create', 'project.work_request.read', 'project.work_request.review', 'project.work_request.plan'];
 
 export interface ContextBridgeGrant {
   readonly consumer_workspace_id: string;
@@ -62,7 +62,7 @@ export function authorizeContextBridgeRead(
   if (!allowed) {
     throw new Error(permission === 'project.metrics.read'
       ? 'Acesso às métricas do Context Bridge negado.'
-      : permission === 'project.work_request.create' || permission === 'project.work_request.read' || permission === 'project.work_request.review'
+      : permission === 'project.work_request.create' || permission === 'project.work_request.read' || permission === 'project.work_request.review' || permission === 'project.work_request.plan'
         ? 'Acesso ao work request do Context Bridge negado.'
         : 'Acesso ao pacote de capabilities negado.');
   }
@@ -91,6 +91,15 @@ export function authorizeContextBridgeWorkRequestReview(
   grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
 ): void {
   authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.review');
+}
+
+// Turning an accepted request into a leader draft plan (GUB-015, Frente 66) is a
+// fifth, separate authority: deciding is not planning, and no other work-request
+// grant implies it.
+export function authorizeContextBridgeWorkRequestPlan(
+  grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
+): void {
+  authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.plan');
 }
 
 export async function loadContextBridgeAccess(stateDirectory: string): Promise<readonly ContextBridgeGrant[]> {
