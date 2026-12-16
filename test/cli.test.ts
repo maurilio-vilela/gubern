@@ -217,7 +217,13 @@ test('doctor and recovery plan inspect local execution state without modifying i
   for (const [id, task, status] of [[gateA, taskA, 'running'], [gateB, taskB, 'passed']] as const) {
     await put(gates, id, {
       schema_version: 1, check_id: id, task_id: task, workspace_id: 'firmvs', status,
-      started_at: started, gates: [],
+      started_at: started,
+      ...(status === 'passed' ? { finished_at: started } : {}),
+      gates: status === 'passed' ? [{
+        gate_id: 'tests', profile_id: 'tests', required: true, status: 'completed',
+        command_sha256: 'a'.repeat(64), duration_ms: 1, exit_code: 0, signal: null,
+        stdout_bytes: 0, stderr_bytes: 0,
+      }] : [],
     });
   }
   const reviewRecord = (id: string, task: string, status: 'running' | 'completed') => ({
@@ -815,7 +821,13 @@ test('gate checks filters by workspace read-only and fails closed on invalid fil
   const put = async (id: string, task: string, workspace: string, status: string, started: string) =>
     writeFile(join(checksDir, id + '.json'), JSON.stringify({
       schema_version: 1, check_id: id, task_id: task,
-      workspace_id: workspace, status, started_at: started, gates: [],
+      workspace_id: workspace, status, started_at: started,
+      ...(status === 'passed' ? { finished_at: started } : {}),
+      gates: status === 'passed' ? [{
+        gate_id: 'tests', profile_id: 'tests', required: true, status: 'completed',
+        command_sha256: 'a'.repeat(64), duration_ms: 1, exit_code: 0, signal: null,
+        stdout_bytes: 0, stderr_bytes: 0,
+      }] : [],
     }), { mode: 0o600 });
   // Datas distintas: a ordenação decrescente põe dialogix primeiro, então o
   // teste de --limit prova que o limite é aplicado depois do filtro.
@@ -7283,7 +7295,12 @@ test('readonly diagnostics --output json projects populated records without new 
   const gateA = '51111111-1111-4111-8111-111111111111';
   await put(await jsonDir('gate-checks'), gateA, {
     schema_version: 1, check_id: gateA, task_id: taskId, workspace_id: 'firmvs', status: 'passed',
-    started_at: started, gates: [],
+    started_at: started, finished_at: started,
+    gates: [{
+      gate_id: 'tests', profile_id: 'tests', required: true, status: 'completed',
+      command_sha256: 'a'.repeat(64), duration_ms: 1, exit_code: 0, signal: null,
+      stdout_bytes: 0, stderr_bytes: 0,
+    }],
   });
   const reviewA = '61111111-1111-4111-8111-111111111111';
   await put(await jsonDir('reviews'), reviewA, {

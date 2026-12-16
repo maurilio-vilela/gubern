@@ -215,6 +215,12 @@ function validateReviewRecord(value: unknown): ReviewRecord {
     || (value.status !== 'running' && (value.runner_status === 'not_started' || value.finished_at === undefined))) {
     throw new Error('Estado e timestamps do registro de review são inconsistentes.');
   }
+  // Frente 79 (GUB-010/GUB-017): o writer só carimba `finished_at` ao
+  // concluir a execução, nunca antes de `started_at`.
+  if (value.finished_at !== undefined
+    && Date.parse(value.finished_at as string) < Date.parse(value.started_at as string)) {
+    throw new Error('Estado e timestamps do registro de review são inconsistentes.');
+  }
   return { ...value, findings } as unknown as ReviewRecord;
 }
 
@@ -347,7 +353,12 @@ export async function readReviewRecord(stateDirectory: string, reviewId: string)
   let parsed: unknown;
   try { parsed = JSON.parse(content); }
   catch { throw new Error('Arquivo de review contém JSON inválido.'); }
-  return validateReviewRecord(parsed);
+  const record = validateReviewRecord(parsed);
+  // Frente 79 (GUB-010/GUB-017): o conteúdo precisa pertencer ao arquivo
+  // endereçado — arquivos trocados entre workspaces não podem ser emitidos
+  // como se fossem a revisão pedida.
+  if (record.review_id !== reviewId) throw new Error('Registro de review inválido.');
+  return record;
 }
 
 export async function listReviewRecords(stateDirectory: string): Promise<readonly ReviewRecord[]> {
@@ -361,6 +372,12 @@ export async function listReviewRecords(stateDirectory: string): Promise<readonl
     throw error;
   }
   const entries = await readPrivateJsonRecords(stateDirectory, 'reviews', REVIEW_ID_PATTERN, MAX_REVIEW_RECORD_BYTES);
-  return entries.map(({ value }) => validateReviewRecord(value))
-    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+  // Frente 79 (GUB-010/GUB-017): cada registro precisa pertencer ao nome do
+  // seu arquivo, como nos demais registros locais; conteúdo trocado entre
+  // arquivos fecha a listagem em vez de ser emitido sob o ID errado.
+  return entries.map(({ id, value }) => {
+    const record = validateReviewRecord(value);
+    if (record.review_id !== id) throw new Error('Registro de review inválido.');
+    return record;
+  }).sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
