@@ -38,7 +38,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function safeReference(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 256
     && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value)
-    && !/(?:Bearer\s+|(?:api[_-]?key|token|secret|password)\s*[:=])/i.test(value);
+    && !/(?:Bearer\s+|(?:api[_-]?key|token|secret|password)\s*[:=]|[^/\s@]+:[^/\s@]+@)/i.test(value);
 }
 
 export function parseModelRoutingConfig(value: unknown): readonly LogicalModelRoute[] {
