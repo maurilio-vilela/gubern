@@ -407,6 +407,45 @@ evento novo e sem resolver a raiz do produtor. Decisões de entrada fixadas ante
 4. **Nenhuma inferência:** ler a decisão não transiciona pedido ou decisão, não cria plano
    (isso é `bridge request-plan`, Frente 66) e não concede gateway autenticado.
 
+## Leitura do vínculo de plano do pedido pelo par exato (`bridge request-plan-link`, Frente 71)
+
+```bash
+gubern bridge request-plan-link <producer-workspace> --workspace <consumer-workspace> --request <request-id> [--output json]
+```
+
+O par exato lê somente leitura o vínculo de plano já persistido (`bridge request-plan`, Frente 66)
+de um work request, sem escrever nada, sem criar estado, sem evento novo e sem resolver a raiz
+do produtor. Decisões de entrada fixadas antes do código:
+
+1. **Permissão nova e exata `project.work_request.plan.read`:** separada de
+   create/read/review/plan/comment/comment.read/review.read e das leituras de
+   capabilities/métricas — ler o vínculo não implica planejar, decidir, comentar nem ser
+   autorizado por nenhuma delas. O enum de
+   [`contracts/context-bridge-access.schema.json`](../contracts/context-bridge-access.schema.json)
+   é estendido e `authorizeContextBridgeWorkRequestPlanRead` exige o grant exato
+   consumer→producer `approved` **antes** de ler qualquer registro; grant ausente/`revoked`,
+   par invertido, outro par ou workspace fora do registry/desabilitado negam com a mesma
+   mensagem genérica, sem criar estado em projeto vazio. Os grants continuam vazios por padrão.
+2. **Pré-condição verificável:** o pedido precisa existir nas listagens persistidas (que
+   validam **todos** os registros antes da seleção por par) endereçado exatamente ao par
+   informado e sua decisão — reusando o seletor da Frente 70 sobre as mesmas listagens —
+   vinculada por `request_id` + fingerprint recalculado do pedido persistido. Pedido ainda sem
+   decisão, rejeitado ou aceito ainda não transformado relata honestamente a ausência do vínculo
+   (`plan_link_count: 0`, `plan_link: null`) com exit 0, sem inferir estado. Um vínculo presente
+   exige decisão `accepted` do mesmo par vinculada por fingerprint (rechecada por
+   `assertContextBridgeWorkRequestPlanLinkMatches`): vínculo com o mesmo `request_id` sob outro
+   par, com vínculo divergente ou duplicado falha fechado em vez de ser ocultado ou escolhido;
+   adulteração de qualquer registro — do pedido, da decisão, do vínculo ou de outro já validado
+   nas listagens — também fecha antes da saída.
+3. **Somente leitura real:** nunca cria `.gubern` em projeto vazio, nunca escreve
+   registro/evento/transição, nunca resolve a raiz do produtor e não planeja, decide, comenta
+   nem despacha. As opções são fechadas (`--config`, `--workspace`, `--request`, `--output json`,
+   cada uma no máximo uma vez) e validadas antes de ler; esta leitura emite somente o registro
+   do vínculo (ou `null`), nunca o envelope do plano — o `task_id` permite a leitura existente
+   `plan show`.
+4. **Nenhuma inferência:** ler o vínculo não transiciona pedido, decisão ou vínculo, não cria
+   plano (isso é `bridge request-plan`, Frente 66) e não concede gateway autenticado.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -435,4 +474,7 @@ evento novo e sem resolver a raiz do produtor. Decisões de entrada fixadas ante
   do par exato, sem escrever nada nem resolver a raiz do produtor; o `bridge request-decision`
   lê somente leitura, sob o grant exato e separado de leitura da decisão, a decisão já
   persistida do pedido do par exato (ou a ausência honesta dela), sem escrever nada nem
-  resolver a raiz do produtor. Qualquer gateway autenticado segue pendente.
+  resolver a raiz do produtor; o `bridge request-plan-link` lê somente leitura, sob o grant
+  exato e separado de leitura do vínculo, o vínculo de plano já persistido do pedido do par
+  exato (ou a ausência honesta dele), emitindo só o registro do vínculo e nunca o envelope do
+  plano, sem escrever nada nem resolver a raiz do produtor. Qualquer gateway autenticado segue pendente.

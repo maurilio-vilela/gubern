@@ -5463,103 +5463,188 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o comando somente lê o estado local já existente
   sob o grant exato e nunca resolve nem escreve na raiz do produtor.
 
-### Próxima workstream exata
+### Registro da Frente 71 (leitura local do vínculo de plano do pedido pelo par exato — GUB-015)
 
+- Branch: `feat/gub-015-bridge-request-plan-link`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-request-plan-link`, a partir de
+  `origin/main` `dba25ea` (merge da PR #106, Frente 70).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição deixada pela Frente 70): (1) permissão nova e exata
+  `project.work_request.plan.read` fixada, separada de
+  create/read/review/plan/comment/comment.read/review.read — ler o vínculo
+  não implica planejar, decidir, comentar nem ser autorizado por nenhuma
+  delas; enum de `contracts/context-bridge-access.schema.json` estendido,
+  grants vazios por padrão e autorização exigida **antes** de ler qualquer
+  registro, com a mesma mensagem genérica para grant ausente/`revoked`, par
+  invertido, outro par ou workspace fora do registry/desabilitado; (2)
+  pré-condição verificável: pedido das listagens persistidas (todos os
+  registros validados antes da seleção) endereçado exatamente ao par
+  informado, com decisão desse mesmo par vinculada por
+  `request_id`+fingerprint recalculado do pedido persistido (reuso de
+  `selectContextBridgeWorkRequestDecisionForPair` da Frente 70) e, quando um
+  vínculo está presente, decisão `accepted` rechecada por
+  `assertContextBridgeWorkRequestPlanLinkMatches` — pedido/decisão/vínculo de
+  outro par, invertido, desconhecido, divergente ou adulterado falha fechado
+  antes de qualquer saída; pedido ainda sem decisão, rejeitado ou aceito
+  ainda não transformado relata honestamente a ausência do vínculo
+  (`plan_link_count: 0`, `plan_link: null`) com exit 0, sem inferir plano;
+  vínculo duplicado/divergente ou presente sem decisão `accepted` falha
+  fechado em vez de ser ocultado ou escolhido; (3) somente leitura real:
+  nunca cria `.gubern` em projeto vazio, nunca escreve registro/evento/
+  transição, nunca resolve a raiz do produtor e não planeja, decide, comenta
+  nem despacha; esta leitura emite somente o registro do vínculo (ou
+  `null`), nunca o envelope do plano — o `task_id` permite a leitura
+  existente `plan show`; (4) nenhuma inferência — sem transição do
+  pedido/decisão/vínculo, sem criar plano (isso é `request-plan`, Frente 66),
+  sem gateway autenticado. Forma fixada:
+  `gubern bridge request-plan-link <producer> --workspace <consumer>
+  --request <id> [--config] [--output json]` (nome distinguível do verbo de
+  escrita `request-plan`; opções fechadas validadas antes de ler).
+- Entrega: permissão e autorizador exato em `src/context-bridge-access.ts` +
+  enum em `contracts/context-bridge-access.schema.json`; seletor puro
+  `selectContextBridgeWorkRequestPlanLinkForPair` em
+  `src/context-bridge-work-request.ts` (reusa
+  `selectContextBridgeWorkRequestDecisionForPair` para pedido↔decisão e
+  `assertContextBridgeWorkRequestPlanLinkMatches` para vínculo↔pedido/decisão
+  sobre as três listagens já validadas; sem vínculo devolve `plan: null`
+  honesto nos três estados sem decisão/rejeitado/aceito-não-transformado;
+  entradas nunca mutadas); comando `bridge request-plan-link` em
+  `src/cli.ts` (autorização antes de ler; as três listagens — pedidos,
+  decisões e vínculos — validam todos os registros antes da seleção; somente
+  leitura via `assertStateInsideProjectReadOnly`, sem resolver a raiz do
+  produtor e sem gravar evento — o vínculo já foi auditado na escrita,
+  Frente 66; JSON com par/`request_id`/`plan_link_count`/`plan_link`
+  (registro ou `null`) ou texto revisável sem o título; ajuda e erro de uso
+  atualizados). Testes novos: exatidão da permissão em
+  `test/context-bridge.test.ts` (create/read/review/plan/comment/
+  comment.read/review.read e capabilities/metrics nunca implicam ler o
+  vínculo e vice-versa), puros/de listagem em
+  `test/context-bridge-work-request.test.ts` (somente o vínculo do par exato,
+  ausência honesta sem decisão/rejeitado/aceito-não-transformado sem mutar a
+  entrada, vínculo divergente/outro par/duplicado/sem decisão aceita
+  fail-closed, composição pelas listagens persistidas com adulteração do
+  vínculo de outro pedido fechando a leitura) e CLI em `test/cli.test.ts`
+  (sem grant/sem estado, create/read/review/plan/comment/comment.read/
+  review.read/revogado/invertido/fantasma negados, inválidos sem saída,
+  pedido desconhecido fail-closed, leitura em texto e JSON sem escrever
+  nada — ledger, pedido, vínculo, policy e diretório de vínculos
+  byte-idênticos, raiz do produtor vazia, título ausente da saída e envelope
+  do plano nunca emitido —, rejeitado e aceito-não-transformado relatando
+  ausência com exit 0, adulteração de outro vínculo fechando a leitura).
+  Registro em `docs/33` (seção nova e limites), ponteiro em `docs/36` e
+  ponteiros em `docs/11` (GUB-015), `docs/25`, `README.md` e ajuda da CLI.
+  Nenhum arquivo novo obrigatório foi criado
+  (`scripts/validate-blueprint.sh` intacto).
+- Validação: testes focados verdes (permissão, seletor puro/store e CLI
+  `request-plan-link`); `npm run check` verde com **438 testes (398
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 438
+  pass, 0 fail, 0 skips)**; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+  versionado (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 71 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, sem
+  `[ABERTA]` pendente e sem `claimed_paths`) e somente os arquivos-alvo;
+  executada diretamente pelo agente principal, sem delegar escritas,
+  sem modelo pago e sem nenhum segredo lido ou delegado. Nenhum
+  `claimed_path` da Trilha B foi tocado; hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como
+  capabilities/métricas/brief/request/requests/review/decision-read/plan/
+  comment/comments-read/plan-link-read locais — expiração/TTL, edição/remoção
+  de comentário, notificações e gateway autenticado/multiusuário seguem fora.
+  Os metadados do vínculo (task_id, timestamps, fingerprints) são exibidos
+  somente ao par exato autorizado nesta leitura local: quem tem acesso ao
+  filesystem lê os arquivos diretamente, como nas demais fatias locais; esta
+  leitura nunca grava evento e nunca emite o envelope do plano.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhuma permissão além da exata
+  `project.work_request.plan.read` (vazia por padrão), nenhuma
+  credencial/rede/provider; o comando somente lê o estado local já existente
+  sob o grant exato e nunca resolve nem escreve na raiz do produtor.
+
+### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 71 — leitura local do
-vínculo de plano do pedido pelo par exato (GUB-015, Camada 1e)**: leitura
-somente leitura do vínculo já persistido (`bridge request-plan`, Frente 66)
-sobre um work request do par exato, com pedido, decisão e vínculo
-revalidados das listagens, sem escrever nada, sem criar estado, sem evento
-novo e sem resolver a raiz do produtor — hoje o par só alcança o `task_id`
-do plano draft criado pela saída do verbo de escrita, sem verbo de leitura.
-Forma proposta a fixar na frente: `gubern bridge request-plan-link
-<producer> --workspace <consumer> --request <id> [--config] [--output json]`
-(nome/flags exatos a confirmar contra a CLI vigente e os precedentes
-`bridge requests`/`request-comments`/`request-decision`; o nome deve ser
-distinguível do verbo de escrita `request-plan`).
-Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
-`src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob
-merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
-`.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
-CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
-HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 71 (registrar antes de escrever
-código): (1) permissão nova e exata para a leitura do vínculo
-(`project.work_request.plan.read` como candidata a fixar), separada de
-create/read/review/plan/comment/comment.read/review.read — ler o vínculo
-não implica planejar nem ser autorizado por nenhuma delas; enum de
-`contracts/context-bridge-access.schema.json` estendido, grants vazios por
-padrão e autorização exigida **antes** de ler qualquer registro, com a mesma
-mensagem genérica para grant ausente/`revoked`, par invertido, outro par ou
-workspace fora do registry/desabilitado;
-(2) pré-condição verificável: pedido das listagens persistidas (todos os
-registros validados antes da seleção) endereçado exatamente ao par
-produtor/consumidor informado — pedido de outro par, invertido,
-desconhecido ou adulterado falha fechado antes de qualquer saída, com
-seleção pura por pedido+par sobre os registros já validados no padrão de
-`bridge requests`/`request-comments`/`request-decision` (reuso de
-`selectContextBridgeWorkRequestDecisionForPair` para o vínculo pedido↔decisão
-e de `assertContextBridgeWorkRequestPlanLinkMatches` para o vínculo
-vínculo↔pedido/decisão, sem exigir plano nesta leitura: pedido ainda sem
-decisão, rejeitado ou aceito ainda não transformado relata honestamente a
-ausência do vínculo com exit 0; vínculo presente exige decisão `accepted`
-do mesmo par vinculada por fingerprint, e vínculo de outro par, divergente
-ou duplicado falha fechado em vez de ser ocultado ou escolhido);
-(3) somente leitura real: nunca cria `.gubern` em projeto vazio, nunca
-escreve registro/evento/transição, nunca resolve a raiz do produtor e não
-planeja, decide, comenta nem despacha; esta leitura emite somente o
-registro do vínculo (ou `null`), não o envelope do plano — o `task_id`
-permite a leitura existente `plan show`;
-(4) nenhuma inferência — sem transição do pedido/decisão/vínculo, sem criar
-plano (isso é `request-plan`, Frente 66), sem gateway autenticado.
-Escopo dentro (proposta a detalhar na frente): permissão, enum e autorizador
-exato em `src/context-bridge-access.ts` + contrato de acesso; seletor puro
-por pedido+par com vínculos recalculados em
-`src/context-bridge-work-request.ts` (reuso das listagens validadas de
-pedidos/decisões/vínculos das Frentes 62/65/66 e dos seletores puros já
-existentes); comando somente leitura em `src/cli.ts` (opções fechadas
-validadas antes de ler, autorização antes de ler, somente leitura via
-`assertStateInsideProjectReadOnly`, JSON com pedido/par/vínculo ou ausência
-honesta, texto revisável, roteamento exato e ajuda); testes de exatidão da
-permissão, puros/de listagem (somente o par exato, vínculo presente legível,
-ausência honesta sem decisão/rejeitado/aceito-não-transformado, outro
-par/pedido invisível, vínculo divergente/duplicado e adulteração
-fail-closed) e de CLI (grants negados sem criar estado, leitura sem escrever
-nada — diretório, ledger e policy byte-idênticos —, pedido
-desconhecido/outro par fail-closed); seção em `docs/33`, ponteiro em
-`docs/36` e ponteiros em `docs/11` (GUB-015), `docs/25`, `README.md`, ajuda
-da CLI e este handoff; `scripts/validate-blueprint.sh` somente se arquivo
+A próxima workstream exata da Trilha A é a **Frente 72 — Camada 2:
+caos/recuperação offline das listagens persistidas do Context Bridge
+(GUB-015/GUB-017, item f da fila do sprint)**: suíte determinística
+somente-local que injeta corrupção, truncamento e adulteração cruzada nos
+quatro diretórios privados persistidos (pedidos, decisões, vínculos de
+plano e comentários) e prova que cada leitura existente
+(`bridge requests`/`request-comments`/`request-decision`/
+`request-plan-link`) falha fechado sem saída, sem escrita e sem exposição
+de registros de outro par — corrigindo com mudança mínima qualquer
+vetor que demonstre fail-open. As fatias elegíveis da Camada 1 estão
+concluídas ou dependem de fonte determinística local inexistente
+(decomposição automática de texto livre da GUB-004), de execução com
+provider (fallback executado da GUB-014) ou dos gates humanos abaixo;
+por isso a fila avança para o endurecimento estrutural, sem micro-PR de
+flag trivial.
+Decisões de entrada obrigatórias da Frente 72 (registrar antes de escrever
+código): (1) nenhuma capacidade, comando ou permissão novos — somente
+testes de caos sobre listagens/seletores/comandos já existentes e
+correções mínimas fail-closed quando um vetor demonstrar leitura indevida,
+parcial ou silenciosa; (2) matriz mínima a cobrir: JSON truncado,
+fingerprint adulterado, campo obrigatório removido, campo extra, registro
+duplicado em seletor puro, par invertido/outro par, vínculo cruzado
+pedido↔decisão↔plano↔comentário divergente e adulteração de um registro
+de outro pedido/par (a listagem inteira deve fechar antes de qualquer
+saída); arquivo temporário residual de escrita interrompida não pode ser
+exposto como registro válido quando o leitor existente já o rejeita;
+(3) para cada vetor, o fechamento honesto é exit não-zero, `stdout` vazio,
+estado (ledger, registros e policy) byte-idêntico ao anterior e nenhum
+registro de outro par/pedido na saída; o caminho são continua legível e
+inalterado; (4) nenhum segredo, rede, provider, escrita fora dos
+diretórios temporários de teste nem toque em `.gubern/` real.
+Escopo dentro (proposta a detalhar na frente): suíte nova dedicada de
+caos/recuperação offline (ex.: `test/context-bridge-chaos.test.ts`) sobre
+os quatro diretórios e os seletores puros, com composição pelas listagens
+persistidas e pelos comandos somente leitura existentes; correções mínimas
+em `src/context-bridge-work-request.ts`/`src/cli.ts` somente se um vetor
+falhar aberto (sem redesenho de formato, permissões ou comandos);
+registro em `docs/33` (seção nova de caos/recuperação e limites) e
+ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md` somente se algum
+comando/documento observável mudar, ajuda da CLI somente nesses casos e
+este handoff; `scripts/validate-blueprint.sh` somente se arquivo
 obrigatório novo for introduzido, sob merge lock e respeitando os
 `claimed_paths` vigentes.
-Escopo fora: criar/editar o vínculo ou o plano, ler o envelope do plano por
-este verbo, decidir, comentar, notificações, gateway
-autenticado/multiusuário, produtores externos e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (somente o par exato com a
-permissão exata lê o vínculo do pedido informado; ausência de vínculo sobre
-pedido existente é relatada sem inferência; pedido divergente/desconhecido,
-vínculo divergente/duplicado ou adulteração falham fechados sem saída;
-leitura nunca escreve nem cria estado; nenhum
-candidate/provider/dispatch), `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
-atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-015-bridge-request-plan-link`;
+Escopo fora: caos de journals/sandbox de runtime (já cobertos pelas
+suítes S/E/B), novas permissões/comandos/leituras, expiração/TTL,
+notificações, gateway autenticado, reparo/retroescrita de registros
+corrompidos e as frentes gated abaixo.
+Critérios de aceite: matriz de caos verde e determinística (cada vetor
+corrompido falha fechado com exit não-zero e `stdout` vazio, sem escrever
+nem criar estado, sem expor outro par/pedido; o caminho íntegro continua
+legível; nenhum fail-open conhecido permanece sem correção registrada),
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+versionado, e este handoff atualizado com o registro da frente e a
+seguinte exatamente definida.
+Branch/worktree sugeridos: `feat/gub-015-bridge-chaos-recovery`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 71 (a detalhar na definição dela): demais fatias
-locais da fila do sprint, somente com fonte local verificável (GUB-017
-alertas/tracing sobre produtores já persistidos; GUB-004 somente com
-fonte determinística local; Camada 2 de endurecimento: caos/recuperação
-offline, conformidade `contracts/`↔`docs/`↔`src/` e ergonomia da CLI) →
-frentes gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração
-CLI/vault do GUB-013), cada uma com definição e aprovação próprias.
-
+Sequência após a Frente 72 (a detalhar na definição dela): Camada 2 item
+g — conformidade estrita entre `contracts/`, `docs/` e `src/` (validação
+de schemas, códigos de saída CLI, diagnósticos fail-closed e detecção de
+drift contratual) → Camada 2 item h — ergonomia e observabilidade da CLI
+local (comandos compostos de diagnóstico/status somente leitura,
+`--output json` consistente) → frentes gated (GUB-012, GUB-008, GUB-016,
+promoção do v2, integração CLI/vault do GUB-013), cada uma com definição
+e aprovação próprias. Os arquivos quentes compartilhados
+(`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
+GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
+do v2 permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente
+própria.
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar
   a menor fatia do gateway de autorização local de `docs/44` §§3–6: ponto
@@ -5601,8 +5686,8 @@ CLI/vault do GUB-013), cada uma com definição e aprovação próprias.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 71 (GUB-015 leitura somente leitura do vínculo
-  de plano do pedido do par exato) → demais
+  para a Trilha A, Frente 72 (Camada 2: caos/recuperação offline das
+  listagens persistidas do Context Bridge) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

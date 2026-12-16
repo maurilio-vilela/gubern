@@ -800,6 +800,50 @@ export function assertContextBridgeWorkRequestPlanLinkMatches(
   }
 }
 
+// Local read of the plan link of one work request by the exact pair
+// (GUB-015, Frente 71): pure exact-pair selection over already-validated
+// listings. The request must exist in the exact pair and its decision —
+// selected by the Frente 70 selector over the same validated listings —
+// must be bound by request_id + fingerprint recomputed from the persisted
+// request; unknown, other-pair, inverted or divergent requests/decisions
+// fail closed before any output. A request of the exact pair without a
+// decision, with a rejected decision or accepted but not yet transformed
+// honestly reports absence of the link (plan: null) instead of inferring a
+// plan. A present link requires an `accepted` decision of the same pair
+// bound by fingerprint (rechecked via assertContextBridgeWorkRequestPlanLinkMatches);
+// any link carrying this request id under another pair, with a divergent
+// binding, or more than one link for the id fails closed instead of being
+// silently hidden. The inputs are never mutated and nothing is written,
+// transitioned or dispatched here. This read emits only the link record,
+// never the plan envelope. See docs/33.
+export function selectContextBridgeWorkRequestPlanLinkForPair(
+  requests: readonly ContextBridgeWorkRequestRecord[],
+  reviews: readonly ContextBridgeWorkRequestReviewRecord[],
+  links: readonly ContextBridgeWorkRequestPlanRecord[],
+  consumerWorkspaceId: string,
+  producerWorkspaceId: string,
+  requestId: string,
+): {
+  readonly request: ContextBridgeWorkRequestRecord;
+  readonly review: ContextBridgeWorkRequestReviewRecord | null;
+  readonly plan: ContextBridgeWorkRequestPlanRecord | null;
+} {
+  const { request, review } = selectContextBridgeWorkRequestDecisionForPair(
+    requests, reviews, consumerWorkspaceId, producerWorkspaceId, requestId,
+  );
+  const candidates = links.filter((record) => record.request_id === requestId);
+  if (candidates.length > 1) {
+    throw new Error('Vínculo de plano de work request do Context Bridge divergente do pedido persistido: ' + requestId + '.');
+  }
+  const plan = candidates[0] ?? null;
+  if (plan === null) return { request, review, plan: null };
+  if (review === null || review.decision !== 'accepted') {
+    throw new Error('Vínculo de plano de work request do Context Bridge divergente do pedido persistido: ' + requestId + '.');
+  }
+  assertContextBridgeWorkRequestPlanLinkMatches(plan, request, review);
+  return { request, review, plan };
+}
+
 // Local producer comment over a work request (GUB-015, Frente 68): the
 // addressed producer appends a bounded text comment to a request of the exact
 // pair, under the exact `project.work_request.comment` grant (see

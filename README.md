@@ -105,6 +105,7 @@ gubern bridge request-plan <producer> --workspace <consumer> --request <id> --ri
 gubern bridge request-comment <producer> --workspace <consumer> --request <id> --comment <text> [--output json]
 gubern bridge request-comments <producer> --workspace <consumer> --request <id> [--output json]
 gubern bridge request-decision <producer> --workspace <consumer> --request <id> [--output json]
+gubern bridge request-plan-link <producer> --workspace <consumer> --request <id> [--output json]
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
