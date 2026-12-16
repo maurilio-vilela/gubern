@@ -56,7 +56,11 @@ function validId(value: unknown): value is string {
 }
 
 export function parseQualityGates(value: unknown): readonly QualityGate[] {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.gates) || value.gates.length > MAX_GATES) {
+  // Frente 86 (GUB-009/GUB-017): subconjunto fechado também no nível superior
+  // — só `version` e `gates`, como os exemplos versionados; chave extra
+  // (inclusive variante de caixa) fecha a leitura em vez de ser ignorada.
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.gates) || value.gates.length > MAX_GATES
+    || Object.keys(value).length !== 2 || !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'gates')) {
     throw new Error('Registry de gates inválido: esperado version: 1 e gates em lista.');
   }
   const keys = new Set<string>();
@@ -125,14 +129,18 @@ export async function loadQualityGates(stateDirectory: string): Promise<readonly
     }
     throw error;
   }
-  if (!before.isFile() || before.isSymbolicLink() || before.size > MAX_REGISTRY_BYTES || (before.mode & 0o077) !== 0) {
+  // Frente 86: `nlink=1` e reconferência completa no handle aberto,
+  // espelhando reviewers/skills — hardlink para fora do estado é
+  // adulteração detectável, não um segundo nome legítimo do catálogo.
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > MAX_REGISTRY_BYTES || (before.mode & 0o077) !== 0) {
     throw new Error('Registry de gates inválido: use arquivo regular com permissões 0600 e até 128 KiB.');
   }
   const opened = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
   let content: string;
   try {
     const after = await opened.stat();
-    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino) throw new Error('Registry de gates mudou durante a leitura.');
+    if (!after.isFile() || after.nlink !== 1 || after.dev !== before.dev || after.ino !== before.ino
+      || after.size > MAX_REGISTRY_BYTES || (after.mode & 0o077) !== 0) throw new Error('Registry de gates mudou durante a leitura.');
     content = await opened.readFile('utf8');
   } finally { await opened.close(); }
   let parsed: unknown;
