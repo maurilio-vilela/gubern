@@ -1,0 +1,7439 @@
+# 34 — Arquivo do handoff para CLIs e agentes de desenvolvimento
+
+Este arquivo preserva o histórico antigo do [`docs/34-agent-handoff.md`](34-agent-handoff.md).
+A entrada para retomar o trabalho continua sendo o handoff; este arquivo é referência
+somente para leitura e não recebe frentes novas.
+
+- **Rotação:** frente 103 (C3-6 da Camada 3), 2026-12-16. O handoff havia chegado a 657.557 bytes
+  (9.472 linhas), tamanho que impede a leitura numa sessão limpa.
+- **O que foi movido:** o trecho inicial da seção "Estado atual e próximos candidatos" do
+  handoff — o registro da frente GUB-003, os registros das Frentes 2 a 87 e os registros da
+  Trilha B intercalados nesse trecho (índice abaixo).
+- **O que permaneceu no handoff:** preâmbulo, resumo executivo, tabela de gates humanos,
+  próxima frente exata, regra temporária de orquestração e os registros da Frente 88 em diante
+  (inclusive os da Trilha B).
+- **Integridade:** o conteúdo abaixo é cópia integral, por faixa de linhas, do handoff antes da
+  rotação — nenhum registro foi alterado, resumido ou apagado. Os textos internos de cada
+  registro (inclusive a "próxima frente exata" de então) refletem o momento em que foram
+  escritos e não foram atualizados.
+- **Como citar:** cite como `docs/34-agent-handoff-archive.md`, seção "Registro da Frente N".
+  Referências históricas em `docs/40` a `docs/43` ao handoff, quando tratam de Frentes
+  anteriores à 88, apontam para os registros aqui arquivados.
+
+`test/agent-handoff-rotation.test.ts` protege a rotação: cada frente registrada precisa aparecer
+exatamente uma vez entre o handoff e este arquivo.
+
+## Índice
+
+| Registro | Frente | Título |
+| --- | --- | --- |
+| [frente GUB-003](#registro-da-frente-gub-003) | GUB-003 |  |
+| [Frente 2](#registro-da-frente-2) | 2 |  |
+| [Frente 3/13](#registro-da-frente-313) | 3 |  |
+| [Frente 4/13](#registro-da-frente-413) | 4 |  |
+| [Frente 5/13](#registro-da-frente-513) | 5 |  |
+| [Frente 6/13](#registro-da-frente-613) | 6 |  |
+| [Frente 7/13](#registro-da-frente-713) | 7 |  |
+| [Frente 8/13](#registro-da-frente-813) | 8 |  |
+| [Frente 9/13](#registro-da-frente-913) | 9 |  |
+| [Frente 10/13](#registro-da-frente-1013) | 10 |  |
+| [Frente 11/13](#registro-da-frente-1113) | 11 |  |
+| [Frente 12/13 (integração)](#registro-da-frente-1213-integração) | 12 | integração |
+| [Frente 13/13 (desenho do supervisor de backoff)](#registro-da-frente-1313-desenho-do-supervisor-de-backoff) | 13 | desenho do supervisor de backoff |
+| [Frente 14/14 (implementação do supervisor de backoff)](#registro-da-frente-1414-implementação-do-supervisor-de-backoff) | 14 | implementação do supervisor de backoff |
+| [Frente 15/15 (integração)](#registro-da-frente-1515-integração) | 15 | integração |
+| [Frente 16 (desenho da prova por worker real auditado)](#registro-da-frente-16-desenho-da-prova-por-worker-real-auditado) | 16 | desenho da prova por worker real auditado |
+| [Frente 17 (qualificação do worker concreto e do host — classe A)](#registro-da-frente-17-qualificação-do-worker-concreto-e-do-host-classe-a) | 17 | qualificação do worker concreto e do host — classe A |
+| [Frente 18 (desbloqueio e requalificação tentados — não qualificado)](#registro-da-frente-18-desbloqueio-e-requalificação-tentados-não-qualificado) | 18 | desbloqueio e requalificação tentados — não qualificado |
+| [Frente 19 (implementação do worker real `gubern-agent-bridge`)](#registro-da-frente-19-implementação-do-worker-real-gubern-agent-bridge) | 19 | implementação do worker real `gubern-agent-bridge` |
+| [Frente 20 (requalificação em contêiner descartável — não qualificado)](#registro-da-frente-20-requalificação-em-contêiner-descartável-não-qualificado) | 20 | requalificação em contêiner descartável — não qualificado |
+| [Frente 21 (requalificação corretiva em contêiner persistente — não qualificado)](#registro-da-frente-21-requalificação-corretiva-em-contêiner-persistente-não-qualificado) | 21 | requalificação corretiva em contêiner persistente — não qualificado |
+| [Frente 22 (correção do probe por tasks — probe verde, qualificação incompleta)](#registro-da-frente-22-correção-do-probe-por-tasks-probe-verde-qualificação-incompleta) | 22 | correção do probe por tasks — probe verde, qualificação incompleta |
+| [Frente 23 (checklist atrás do sandbox demonstrado — qualificado neste arranjo; fase 2 não executada)](#registro-da-frente-23-checklist-atrás-do-sandbox-demonstrado-qualificado-neste-arranjo-fase-2-não-executada) | 23 | checklist atrás do sandbox demonstrado — qualificado neste arranjo; fase 2 não executada |
+| [Frente 24 (primeira fatia local do GUB-004 — projeção DAG somente leitura)](#registro-da-frente-24-primeira-fatia-local-do-gub-004-projeção-dag-somente-leitura) | 24 | primeira fatia local do GUB-004 — projeção DAG somente leitura |
+| [Frente 25 (filtro somente leitura em `plan list` — segunda fatia local do GUB-004)](#registro-da-frente-25-filtro-somente-leitura-em-plan-list-segunda-fatia-local-do-gub-004) | 25 | filtro somente leitura em `plan list` — segunda fatia local do GUB-004 |
+| [Frente 26 (filtro somente leitura em `ledger list` — fatia local do GUB-017)](#registro-da-frente-26-filtro-somente-leitura-em-ledger-list-fatia-local-do-gub-017) | 26 | filtro somente leitura em `ledger list` — fatia local do GUB-017 |
+| [Frente 27 (filtro somente leitura em `task list` — terceira fatia local do GUB-004)](#registro-da-frente-27-filtro-somente-leitura-em-task-list-terceira-fatia-local-do-gub-004) | 27 | filtro somente leitura em `task list` — terceira fatia local do GUB-004 |
+| [Frente 28 (filtro somente leitura em `worktree list` — fatia local do GUB-006)](#registro-da-frente-28-filtro-somente-leitura-em-worktree-list-fatia-local-do-gub-006) | 28 | filtro somente leitura em `worktree list` — fatia local do GUB-006 |
+| [Frente 29 (filtro somente leitura em `gate list` — fatia local do GUB-009)](#registro-da-frente-29-filtro-somente-leitura-em-gate-list-fatia-local-do-gub-009) | 29 | filtro somente leitura em `gate list` — fatia local do GUB-009 |
+| [Frente 30 (filtro somente leitura em `review list` — fatia local do GUB-010)](#registro-da-frente-30-filtro-somente-leitura-em-review-list-fatia-local-do-gub-010) | 30 | filtro somente leitura em `review list` — fatia local do GUB-010 |
+| [Frente 31 (filtro somente leitura em `skill list` — fatia local do GUB-011)](#registro-da-frente-31-filtro-somente-leitura-em-skill-list-fatia-local-do-gub-011) | 31 | filtro somente leitura em `skill list` — fatia local do GUB-011 |
+| [Frente 32 (filtro somente leitura em `runtime list --workspace` — fatia local do GUB-017)](#registro-da-frente-32-filtro-somente-leitura-em-runtime-list---workspace-fatia-local-do-gub-017) | 32 | filtro somente leitura em `runtime list --workspace` — fatia local do GUB-017 |
+| [Frente 33 (filtro somente leitura em `runner runs --workspace` — fatia local do GUB-017)](#registro-da-frente-33-filtro-somente-leitura-em-runner-runs---workspace-fatia-local-do-gub-017) | 33 | filtro somente leitura em `runner runs --workspace` — fatia local do GUB-017 |
+| [Frente 34 (filtro somente leitura em `gate checks --workspace` — fatia local do GUB-017)](#registro-da-frente-34-filtro-somente-leitura-em-gate-checks---workspace-fatia-local-do-gub-017) | 34 | filtro somente leitura em `gate checks --workspace` — fatia local do GUB-017 |
+| [Frente 35 (filtro somente leitura em `review history --workspace` — fatia local do GUB-017)](#registro-da-frente-35-filtro-somente-leitura-em-review-history---workspace-fatia-local-do-gub-017) | 35 | filtro somente leitura em `review history --workspace` — fatia local do GUB-017 |
+| [Frente 36 (filtro somente leitura em `plan dag --workspace` — fatia local do GUB-004)](#registro-da-frente-36-filtro-somente-leitura-em-plan-dag---workspace-fatia-local-do-gub-004) | 36 | filtro somente leitura em `plan dag --workspace` — fatia local do GUB-004 |
+| [Frente 37 (filtro somente leitura em `task scheduler --workspace` — quarta fatia local do GUB-004)](#registro-da-frente-37-filtro-somente-leitura-em-task-scheduler---workspace-quarta-fatia-local-do-gub-004) | 37 | filtro somente leitura em `task scheduler --workspace` — quarta fatia local do GUB-004 |
+| [Frente 38 (leitura somente leitura em `runner profiles` sem criar estado — fatia local do GUB-017)](#registro-da-frente-38-leitura-somente-leitura-em-runner-profiles-sem-criar-estado-fatia-local-do-gub-017) | 38 | leitura somente leitura em `runner profiles` sem criar estado — fatia local do GUB-017 |
+| [frente Trilha B — desenho do gateway de autorização (GUB-013)](#registro-da-frente-trilha-b-desenho-do-gateway-de-autorização-gub-013) | Trilha B | — |
+| [Frente 39 (leitura somente leitura em `runner doctor` sem criar estado — fatia local do GUB-017)](#registro-da-frente-39-leitura-somente-leitura-em-runner-doctor-sem-criar-estado-fatia-local-do-gub-017) | 39 | leitura somente leitura em `runner doctor` sem criar estado — fatia local do GUB-017 |
+| [Frente 40 (leitura somente leitura em `ledger verify` sem criar estado — fatia local do GUB-017)](#registro-da-frente-40-leitura-somente-leitura-em-ledger-verify-sem-criar-estado-fatia-local-do-gub-017) | 40 | leitura somente leitura em `ledger verify` sem criar estado — fatia local do GUB-017 |
+| [Frente 41 (leitura somente leitura em `ledger summary` sem criar estado — fatia local do GUB-017)](#registro-da-frente-41-leitura-somente-leitura-em-ledger-summary-sem-criar-estado-fatia-local-do-gub-017) | 41 | leitura somente leitura em `ledger summary` sem criar estado — fatia local do GUB-017 |
+| [frente Trilha B — fase 2: matriz P1–P10 executada no contêiner persistente (GUB-005)](#registro-da-frente-trilha-b-fase-2-matriz-p1p10-executada-no-contêiner-persistente-gub-005) | Trilha B | — |
+| [Frente 42 (leitura somente leitura em `ledger freshness` sem criar estado — fatia local do GUB-017)](#registro-da-frente-42-leitura-somente-leitura-em-ledger-freshness-sem-criar-estado-fatia-local-do-gub-017) | 42 | leitura somente leitura em `ledger freshness` sem criar estado — fatia local do GUB-017 |
+| [Frente 43 (leitura somente leitura em `ledger list` sem criar estado — fatia local do GUB-017)](#registro-da-frente-43-leitura-somente-leitura-em-ledger-list-sem-criar-estado-fatia-local-do-gub-017) | 43 | leitura somente leitura em `ledger list` sem criar estado — fatia local do GUB-017 |
+| [Frente 44 (leitura somente leitura em `report show` sem criar estado — fatia local do GUB-017)](#registro-da-frente-44-leitura-somente-leitura-em-report-show-sem-criar-estado-fatia-local-do-gub-017) | 44 | leitura somente leitura em `report show` sem criar estado — fatia local do GUB-017 |
+| [Frente 45 (leitura somente leitura em `review show` sem criar estado — fatia local do GUB-017)](#registro-da-frente-45-leitura-somente-leitura-em-review-show-sem-criar-estado-fatia-local-do-gub-017) | 45 | leitura somente leitura em `review show` sem criar estado — fatia local do GUB-017 |
+| [Frente 46 (leitura somente leitura em `task show` sem criar estado — fatia local do GUB-004)](#registro-da-frente-46-leitura-somente-leitura-em-task-show-sem-criar-estado-fatia-local-do-gub-004) | 46 | leitura somente leitura em `task show` sem criar estado — fatia local do GUB-004 |
+| [Frente 47 (leitura somente leitura em `runtime status` sem criar estado — fatia local do GUB-017)](#registro-da-frente-47-leitura-somente-leitura-em-runtime-status-sem-criar-estado-fatia-local-do-gub-017) | 47 | leitura somente leitura em `runtime status` sem criar estado — fatia local do GUB-017 |
+| [frente Trilha B — Portão P8: retry automático em perfil real (GUB-005)](#registro-da-frente-trilha-b-portão-p8-retry-automático-em-perfil-real-gub-005) | Trilha B | — |
+| [Frente 48 (leitura somente leitura em `skill validate` sem criar estado — fatia local do GUB-011)](#registro-da-frente-48-leitura-somente-leitura-em-skill-validate-sem-criar-estado-fatia-local-do-gub-011) | 48 | leitura somente leitura em `skill validate` sem criar estado — fatia local do GUB-011 |
+| [Frente 49 (avaliação local de evidência para integração — fatias locais do GUB-009/GUB-010)](#registro-da-frente-49-avaliação-local-de-evidência-para-integração-fatias-locais-do-gub-009gub-010) | 49 | avaliação local de evidência para integração — fatias locais do GUB-009/GUB-010 |
+| [Frente 50 (resolução local de capabilities e orçamento — fatia do GUB-014)](#registro-da-frente-50-resolução-local-de-capabilities-e-orçamento-fatia-do-gub-014) | 50 | resolução local de capabilities e orçamento — fatia do GUB-014 |
+| [Frente 51 (proposta estruturada de decomposição do plano — fatia local do GUB-004)](#registro-da-frente-51-proposta-estruturada-de-decomposição-do-plano-fatia-local-do-gub-004) | 51 | proposta estruturada de decomposição do plano — fatia local do GUB-004 |
+| [Frente 52 (diagnóstico local de lacunas legadas auditáveis — fatia do GUB-017)](#registro-da-frente-52-diagnóstico-local-de-lacunas-legadas-auditáveis-fatia-do-gub-017) | 52 | diagnóstico local de lacunas legadas auditáveis — fatia do GUB-017 |
+| [Frente 53 (brief local somente leitura do Context Bridge — fatia do GUB-015)](#registro-da-frente-53-brief-local-somente-leitura-do-context-bridge-fatia-do-gub-015) | 53 | brief local somente leitura do Context Bridge — fatia do GUB-015 |
+| [Frente 54 (tracing local por `correlation_id` — fatia do GUB-017)](#registro-da-frente-54-tracing-local-por-correlation_id-fatia-do-gub-017) | 54 | tracing local por `correlation_id` — fatia do GUB-017 |
+| [Frente 55 (alertas operacionais locais — fatia do GUB-017)](#registro-da-frente-55-alertas-operacionais-locais-fatia-do-gub-017) | 55 | alertas operacionais locais — fatia do GUB-017 |
+| [Frente 56 (materialização validada da decomposição em planos draft — GUB-004)](#registro-da-frente-56-materialização-validada-da-decomposição-em-planos-draft-gub-004) | 56 | materialização validada da decomposição em planos draft — GUB-004 |
+| [Frente 57 (reserva local persistida de orçamento do roteador — GUB-014)](#registro-da-frente-57-reserva-local-persistida-de-orçamento-do-roteador-gub-014) | 57 | reserva local persistida de orçamento do roteador — GUB-014 |
+| [Frente 58 (revisão/edição validada de plano draft — GUB-004)](#registro-da-frente-58-revisãoedição-validada-de-plano-draft-gub-004) | 58 | revisão/edição validada de plano draft — GUB-004 |
+| [Frente 59 (baixa/release local auditável da reserva — GUB-014)](#registro-da-frente-59-baixarelease-local-auditável-da-reserva-gub-014) | 59 | baixa/release local auditável da reserva — GUB-014 |
+| [Frente 60 (relatório local agregado de custo reportado — GUB-017)](#registro-da-frente-60-relatório-local-agregado-de-custo-reportado-gub-017) | 60 | relatório local agregado de custo reportado — GUB-017 |
+| [Frente 61 (consumo parcial local auditável da reserva — GUB-014)](#registro-da-frente-61-consumo-parcial-local-auditável-da-reserva-gub-014) | 61 | consumo parcial local auditável da reserva — GUB-014 |
+| [Frente 62 (registro local de work request via Context Bridge — GUB-015)](#registro-da-frente-62-registro-local-de-work-request-via-context-bridge-gub-015) | 62 | registro local de work request via Context Bridge — GUB-015 |
+| [Frente 63 (leitura local do work request pelo produtor endereçado — GUB-015)](#registro-da-frente-63-leitura-local-do-work-request-pelo-produtor-endereçado-gub-015) | 63 | leitura local do work request pelo produtor endereçado — GUB-015 |
+| [Frente 64 (análise de risco estruturada de plano persistido — GUB-004)](#registro-da-frente-64-análise-de-risco-estruturada-de-plano-persistido-gub-004) | 64 | análise de risco estruturada de plano persistido — GUB-004 |
+| [Frente 65 (decisão local do produtor sobre work request — GUB-015)](#registro-da-frente-65-decisão-local-do-produtor-sobre-work-request-gub-015) | 65 | decisão local do produtor sobre work request — GUB-015 |
+| [Frente 66 (transformação de pedido aceito em plano draft do líder — GUB-015/GUB-004)](#registro-da-frente-66-transformação-de-pedido-aceito-em-plano-draft-do-líder-gub-015gub-004) | 66 | transformação de pedido aceito em plano draft do líder — GUB-015/GUB-004 |
+| [Frente 67 (projeção local somente leitura do teto efetivo da reserva — GUB-014)](#registro-da-frente-67-projeção-local-somente-leitura-do-teto-efetivo-da-reserva-gub-014) | 67 | projeção local somente leitura do teto efetivo da reserva — GUB-014 |
+| [Frente 68 (comentário local do produtor endereçado sobre work request — GUB-015)](#registro-da-frente-68-comentário-local-do-produtor-endereçado-sobre-work-request-gub-015) | 68 | comentário local do produtor endereçado sobre work request — GUB-015 |
+| [Frente 69 (leitura local dos comentários do pedido pelo par exato — GUB-015)](#registro-da-frente-69-leitura-local-dos-comentários-do-pedido-pelo-par-exato-gub-015) | 69 | leitura local dos comentários do pedido pelo par exato — GUB-015 |
+| [Frente 70 (leitura local da decisão do pedido pelo par exato — GUB-015)](#registro-da-frente-70-leitura-local-da-decisão-do-pedido-pelo-par-exato-gub-015) | 70 | leitura local da decisão do pedido pelo par exato — GUB-015 |
+| [Frente 71 (leitura local do vínculo de plano do pedido pelo par exato — GUB-015)](#registro-da-frente-71-leitura-local-do-vínculo-de-plano-do-pedido-pelo-par-exato-gub-015) | 71 | leitura local do vínculo de plano do pedido pelo par exato — GUB-015 |
+| [Frente 72 (caos/recuperação offline das listagens do Context Bridge — GUB-015/GUB-017, Camada 2 item f)](#registro-da-frente-72-caosrecuperação-offline-das-listagens-do-context-bridge-gub-015gub-017-camada-2-item-f) | 72 | caos/recuperação offline das listagens do Context Bridge — GUB-015/GUB-017, Camada 2 item f |
+| [Frente 73 (conformidade estrita contracts/docs/src — GUB-017, Camada 2 item g)](#registro-da-frente-73-conformidade-estrita-contractsdocssrc-gub-017-camada-2-item-g) | 73 | conformidade estrita contracts/docs/src — GUB-017, Camada 2 item g |
+| [Frente 74 (ergonomia/observabilidade da CLI — `--output json` em doctor e ledger summary/freshness/list, GUB-017, Camada 2 item h)](#registro-da-frente-74-ergonomiaobservabilidade-da-cli---output-json-em-doctor-e-ledger-summaryfreshnesslist-gub-017-camada-2-item-h) | 74 | ergonomia/observabilidade da CLI — `--output json` em doctor e ledger summary/freshness/list, GUB-017, Camada 2 item h |
+| [Frente 75 (ergonomia/observabilidade da CLI — `--output json` agrupado nos diagnósticos read-only restantes, GUB-017, Camada 2 item h)](#registro-da-frente-75-ergonomiaobservabilidade-da-cli---output-json-agrupado-nos-diagnósticos-read-only-restantes-gub-017-camada-2-item-h) | 75 | ergonomia/observabilidade da CLI — `--output json` agrupado nos diagnósticos read-only restantes, GUB-017, Camada 2 item h |
+| [Frente 76 (caos offline sobre as reservas de orçamento)](#registro-da-frente-76-caos-offline-sobre-as-reservas-de-orçamento) | 76 | caos offline sobre as reservas de orçamento |
+| [Frente 77 (caos offline sobre os planos persistidos)](#registro-da-frente-77-caos-offline-sobre-os-planos-persistidos) | 77 | caos offline sobre os planos persistidos |
+| [Frente 78 (caos offline sobre as sessões de runtime persistidas)](#registro-da-frente-78-caos-offline-sobre-as-sessões-de-runtime-persistidas) | 78 | caos offline sobre as sessões de runtime persistidas |
+| [Frente 79 (caos offline sobre gate checks e reviews persistidos)](#registro-da-frente-79-caos-offline-sobre-gate-checks-e-reviews-persistidos) | 79 | caos offline sobre gate checks e reviews persistidos |
+| [Frente 80 (caos offline sobre execution reports persistidos)](#registro-da-frente-80-caos-offline-sobre-execution-reports-persistidos) | 80 | caos offline sobre execution reports persistidos |
+| [Frente 81 (caos offline sobre runner runs persistidos)](#registro-da-frente-81-caos-offline-sobre-runner-runs-persistidos) | 81 | caos offline sobre runner runs persistidos |
+| [Frente 82 (caos offline sobre metadados de worktree gerenciado)](#registro-da-frente-82-caos-offline-sobre-metadados-de-worktree-gerenciado) | 82 | caos offline sobre metadados de worktree gerenciado |
+| [Frente 83 (caos offline sobre o Event Ledger persistido)](#registro-da-frente-83-caos-offline-sobre-o-event-ledger-persistido) | 83 | caos offline sobre o Event Ledger persistido |
+| [Frente 84 (caos offline sobre os locks persistidos da inspeção de recuperação)](#registro-da-frente-84-caos-offline-sobre-os-locks-persistidos-da-inspeção-de-recuperação) | 84 | caos offline sobre os locks persistidos da inspeção de recuperação |
+| [Frente 85 (caos offline sobre o estado persistido do supervisor local de backoff)](#registro-da-frente-85-caos-offline-sobre-o-estado-persistido-do-supervisor-local-de-backoff) | 85 | caos offline sobre o estado persistido do supervisor local de backoff |
+| [Frente 86 (caos offline sobre os catálogos locais YAML da raiz do estado)](#registro-da-frente-86-caos-offline-sobre-os-catálogos-locais-yaml-da-raiz-do-estado) | 86 | caos offline sobre os catálogos locais YAML da raiz do estado |
+| [Frente 87 (caos offline sobre a config raiz e o registry de workspaces)](#registro-da-frente-87-caos-offline-sobre-a-config-raiz-e-o-registry-de-workspaces) | 87 | caos offline sobre a config raiz e o registry de workspaces |
+## Estado atual e próximos candidatos — registros arquivados (até a Frente 87)
+### Registro da frente GUB-003
+
+- Branch: `feat/gub-003-envelope-contract`; worktree:
+  `.Codex/worktrees/feat-gub-003-envelope-contract`.
+- PR: [#27](https://github.com/maurilio-vilela/gubern/pull/27). Os checks remotos do commit de
+  implementação passaram em Node.js 22, 24 e 26 e no GitGuardian antes do commit de handoff.
+  Confirme o estado atual da PR antes de integrar ou retomá-la.
+- A PR #9 não foi alterada pela frente GUB-003; sua reconciliação foi isolada na Frente 2.
+- Riscos residuais de GUB-003: envelopes locais malformados ou legados fora do contrato atual
+  falham fechados até correção manual; plano e Event Ledger continuam sem transação ACID única;
+  planner, dispatch durável, providers, gateway autenticado e control plane remoto seguem
+  pendentes.
+
+### Registro da Frente 2
+
+- PR: [#9](https://github.com/maurilio-vilela/gubern/pull/9); branch:
+  `docs/mundo-das-dunas-integration-model`; worktree:
+  `.Codex/worktrees/docs-mundo-das-dunas-integration-model`.
+- O merge `47cd3de` reconcilia a branch com o `main` `106e62d`. A resolução preserva a linha
+  GUB-002 do `main` e a expansão GUB-024 da PR. O conteúdo reconciliado fica limitado a
+  `README.md`, `docs/11-initial-backlog.md` e
+  `docs/23-mundo-das-dunas-domain-and-integration-contract.md`; este handoff é o único registro
+  operacional adicional.
+- Os gates locais passaram com 104/104 testes, typecheck, build e validação do blueprint. Os
+  checks remotos de `47cd3de` passaram em Node.js 22, 24 e 26 e no GitGuardian. O HEAD com este
+  handoff também deve estar verde antes da integração da PR.
+- A entrega é exclusivamente documental: nenhum módulo, endpoint, runtime ou integração
+  Dialogix/FIRMVS passa a ser declarado implementado. Antes de usar o contrato em código, o
+  líder técnico do FIRMVS deve validá-lo contra schemas, APIs e módulos reais. A coexistência
+  de `docs/23-quality-gates.md` com o novo documento de número 23 permanece uma ambiguidade de
+  numeração, sem colisão de arquivo, e não foi alterada nesta frente.
+- Nenhuma outra PR aberta foi alterada. Não houve mudança de autorização, isolamento,
+  credenciais, dados de clientes ou efeitos externos de negócio.
+
+### Registro da Frente 3/13
+
+- Branch: `feat/gub-005-durable-dispatch-recovery`; worktree:
+  `.Codex/worktrees/feat-gub-005-durable-dispatch-recovery`.
+- PR: [#28](https://github.com/maurilio-vilela/gubern/pull/28). O commit de desenho `e01e36d`
+  passou por typecheck, build, 104/104 testes, validação do blueprint e `git diff --check`.
+  Confirme os checks remotos do HEAD final desta PR antes de integrá-la.
+- A entrega é exclusivamente documental: ADR-0027 e `docs/37-durable-local-dispatch-recovery.md`
+  fecham o desenho e a Definition of Ready da menor fatia de recuperação local. A matriz R1–R12
+  exige restart real, replay, idempotência, recuperação explícita para `interrupted`, fencing,
+  reparo do ledger e prova de ausência de novos dispatches/efeitos.
+- Duas revisões independentes somente leitura foram incorporadas: evento `started` antes do host,
+  lock de mutação por sessão, `limits` persistidos, autoridade do registro sobre memória/eventos e
+  namespace `runtime:v2:*` para não alterar replays históricos da ADR-0025.
+- Nenhum código de produção, Task Envelope, protocolo NDJSON, lifecycle, sandbox, lock ou Event
+  Ledger foi alterado. Não houve provider worker, rede, credenciais, grants, efeitos externos,
+  mudança de autorização ou impacto multi-workspace. Nenhum runtime/provider GUBERN foi executado;
+  custo dos modelos do ambiente de desenvolvimento não é instrumentado.
+- Riscos residuais: locks residuais e corrupção externa do ledger exigem ação manual; sessões v1
+  não finais não recebem migração automática; terminais v1 não deduplicam uma nova chamada v2
+  explícita. GUB-005 permanece parcial; retry/reconnect após `interrupted` não pertencem à fatia.
+
+### Registro da Frente 4/13
+
+- Branch: `feat/gub-005-runtime-session-v2-recovery`; worktree:
+  `.Codex/worktrees/feat-gub-005-runtime-session-v2-recovery`. A branch partiu de `origin/main`
+  em `062cd98`, merge da PR #28 autorizado explicitamente pelo operador e integrado antes desta
+  frente. PR da implementação: [#29](https://github.com/maurilio-vilela/gubern/pull/29), a partir
+  do commit `5273c27`. Confirme os checks/estado atuais antes de integrá-la.
+- Entrega: identidade v2 antes do host, evento `started` durável antes do spawn, replay sem novo
+  probe/spawn, `runtime recover --confirm-process-stopped yes`, fencing contra finalização tardia,
+  reparo de eventos `runtime:v2:*`, diagnóstico de locks `runtime-session` e contrato
+  `contracts/runtime-session.schema.json`. Task Envelope, protocolo NDJSON, transições do scheduler,
+  perfis de runner e sandbox não foram alterados.
+- Validações locais finais: baseline 104/104 sobre `062cd98`; após a implementação,
+  `npm run check` passou com 116/116 testes, typecheck e build verdes;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` passaram.
+- A matriz R1–R12 está coberta por testes focados e por dois processos CLI separados com worker
+  fake local sem rede. O fixture de restart injeta um host fake no `runCli` e **não exercita
+  Bubblewrap**: a execução sandboxed real não foi verificada neste ambiente, onde o probe real de
+  Bubblewrap/`prlimit` falhou fechado. Nenhum provider, rede, credencial, grant ou estado real do
+  usuário foi acessado; os efeitos ficaram em diretórios temporários de teste.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace novo, nenhum
+  grant validado e nenhuma autoridade ampliada. A confirmação de processo parado continua uma
+  declaração do operador; PID não participa do fence. GUB-005 permanece parcial.
+- Riscos residuais: lock de mutação residual e cadeia de ledger inválida exigem inspeção manual;
+  falha de I/O após rename pode deixar ausência ou presença incerta até a releitura; sessões v1 não
+  finais exigem reconciliação manual; terminais v1 não deduplicam retroativamente uma chamada v2;
+  effects de worker arbitrário não têm exactly-once. Uma revisão independente somente leitura foi
+  delegada, mas não pôde concluir por limite de uso do pool Go; a auditoria final foi feita pelo
+  agente principal a partir da ADR-0027, do diff e dos testes.
+
+### Registro da Frente 5/13
+
+- Branch: `docs/gub-005-retry-after-interrupted-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-retry-after-interrupted`. A branch empilha sobre
+  `feat/gub-005-runtime-session-v2-recovery` em `f207941` (Frente 4/PR #29), sem merge: a PR #29
+  foi confirmada aberta, `MERGEABLE`, com checks `validate (22)`, `validate (24)`, `validate (26)`
+  e GitGuardian verdes em 2026-12-14; integrá-la continua exigindo autorização explícita do
+  operador, não concedida nesta frente. A PR desta frente deve usar a branch da Frente 4 como base
+  até ela ser integrada.
+- Entrega exclusivamente documental (commit `d33f067`): ADR-0028 e
+  `docs/38-runtime-retry-after-interrupted.md` fecham o desenho e a Definition of Ready da menor
+  fatia de nova tentativa após `interrupted`. Ponteiros atualizados em `docs/37` (seção 9),
+  `docs/22`, `docs/11`, `docs/25`, `README.md`, índice de ADRs e lista exigida de
+  `scripts/validate-blueprint.sh`. Nenhum código de produção, contrato, protocolo NDJSON, lifecycle,
+  sandbox ou ledger foi alterado, e nenhum comando `runtime`/`retry` foi executado sobre estado
+  real: a operação desenhada ainda não existe.
+- Decisão central: retry é operação separada e singular por sessão anterior `interrupted` válida,
+  com o mesmo `request_sha256`, duas confirmações literais frescas
+  (`--confirm-process-stopped yes` e `--confirm-unknown-effects yes`), identidade de tentativa v3
+  (`attempt_id`/`attempt_number`/`retry_of_session_id`), locks residuais fail-closed sem limpeza e
+  auditoria `runtime:v3:*`. `runtime run` nunca retrya implicitamente e passa a relatar a tentativa
+  mais recente da cadeia.
+- Evidência de exploração: leitura somente leitura com `opencode/deepseek-v4.1-flash-free`
+  confirmou, com citações, que o worker recebe só envelope e novo `session_id` (sem `dispatch_id`
+  nem chave de efeitos), que `findRuntimeDispatch` é o único ponto de multiplicidade por
+  `dispatch_id`, e que os locks de execução/mutação são não bloqueantes e sem limpeza automática
+  (ADR-0022/ADR-0024). A primeira delegação ao `explore` falhou por limite da janela Go de 5h; a
+  leitura foi refeita pelo modelo free indicado pelo operador, sem leitura de segredos.
+- Validações locais: `npm run check` passou com 116/116 testes (typecheck e build incluídos);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` passaram sobre o desenho.
+- Impacto de segurança/autorização e multi-workspace: nenhum. Nenhum acesso cross-workspace,
+  grant, credencial, rede, provider ou estado real do usuário; nenhuma autoridade ampliada. O
+  desenho não autoriza implementação, merge da PR #29, retry automático ou reconnect.
+- Riscos residuais: efeitos de worker arbitrário continuam sem exactly-once (a tentativa anterior
+  pode ter produzido efeitos desconhecidos que a nova repete — por isso a confirmação separada);
+  locks residuais e cadeias inválidas continuam exigindo inspeção manual; a cadeia v3 e os vetores
+  de `attempt_id` ainda não têm implementação nem testes. GUB-005 permanece parcial.
+
+### Registro da Frente 6/13
+
+- Branch: `feat/gub-005-runtime-retry-after-interrupted`; worktree:
+  `.Codex/worktrees/feat-gub-005-runtime-retry-after-interrupted`, criada de
+  `origin/docs/gub-005-retry-after-interrupted-design` (`6693bd5`, Frente 5). PR
+  [#31](https://github.com/maurilio-vilela/gubern/pull/31) empilhada nessa base (que empilha a
+  PR #29/Frente 4): a PR #29 foi confirmada **aberta, `MERGEABLE` e não integrada**, com checks
+  `validate (22)`, `validate (24)`, `validate (26)` e GitGuardian verdes em `f207941`;
+  integrá-la (e as demais) continua exigindo autorização explícita do operador, não concedida
+  nesta frente. A PR #31 deve manter a branch da Frente 5 como base até a pilha ser integrada
+  na ordem #29 → #30 → #31.
+- Entrega (commit de implementação `763f697`): `runtime retry` singular com as duas confirmações
+  literais `yes`, identidade v3 em cadeia (`attempt_id` determinístico com vetor fixo em teste,
+  `attempt_number`, `retry_of_session_id`), `resolveRuntimeAttemptChain` fail-closed (base v2
+  única, elos `interrupted`, fingerprint constante), replay do retry e de `runtime run` sobre a
+  tentativa mais recente sem probe/spawn, `recover`/`finish`/`status` generalizados para v2/v3,
+  auditoria `runtime:v3:*` com comparação estrita no ledger, contrato `sessionV3` e ajuda/uso da
+  CLI. Ordem obrigatória da seção 5.2 de `docs/38` seguida no adapter (o CLI valida as flags
+  antes de ler a sessão anterior apenas para localizar a tarefa; o adapter revalida tudo nessa
+  ordem). Task Envelope, NDJSON, scheduler, perfis/sandbox, ledger histórico e
+  `recovery-inspection.ts` não foram alterados.
+- Orquestração (regra temporária do operador): as duas primeiras delegações sem modelo fixado
+  falharam com o limite de 5h do OpenCode Go; a leitura foi refeita pelo `explore` com
+  `opencode/deepseek-v4.1-flash-free` explícito (confirmou write set, matriz N1–N12 e que
+  `findRuntimeDispatch` é o único ponto de multiplicidade). Os testes foram escritos pelo
+  `general` na reserva free `opencode/mimo-v2.6-flash-free` (a tentativa com
+  `muse-ember-1.1-free` falhou por `tool_choice` não suportado no provider); o agente principal
+  auditou o diff arquivo a arquivo e refez os gates. Nenhum segredo foi lido ou delegado.
+- Validações locais sobre `763f697`: baseline 116/116 sobre `6693bd5`; após a implementação,
+  `npm run check` passou com **129/129** testes (typecheck e build incluídos);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` passaram. A matriz N1–N12 está em
+  `test/runtime-recovery.test.ts` (+ comparação estrita v3 em `test/event-ledger.test.ts`) e o
+  cenário de processo CLI separado (kill real → recover → retry sem confirmações negado →
+  retry `yes`/`yes` → replay, sem sessão/efeito duplicados) em `test/runtime-restart.test.ts`.
+  O fixture de restart injeta host fake no `runCli` e **não exercita Bubblewrap**: a execução
+  sandboxed real continua não verificada neste ambiente (probe real indisponível), como na
+  Frente 4. Nos cenários N4/N10/restart o teste remove manualmente o lock de execução
+  residual para simular o operador que confirmou o término (o host fake ainda está pendente
+  exercitando a corrida tardia contra o fence); a prova de que o retry nunca remove locks
+  sozinho é o N8. Checks remotos exibidos na PR #31: GitGuardian `SUCCESS`; o workflow
+  `validate` não aparece para PR empilhada fora da `main` (mesmo padrão da PR #30) — confirme-o
+  quando a base integrar. Confirme o estado atual da PR antes de integrar.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace, grant,
+  credencial, rede, provider ou estado real do usuário; nenhuma autoridade ampliada. O retry
+  exige o mesmo fingerprint (`dispatch_id`/`request_sha256`) da sessão anterior e as duas
+  declarações literais do operador; locks residuais bloqueiam e permanecem para inspeção.
+- Riscos residuais: efeitos de worker arbitrário continuam sem exactly-once (a confirmação
+  `--confirm-unknown-effects yes` é a fronteira explícita desse risco); lock de execução
+  residual de processo morto exige remoção manual do operador após confirmação; cadeias
+  inválidas e ledger corrupto exigem inspeção manual; sessões v1 não são retryable. GUB-005
+  permanece parcial.
+
+### Registro da Frente 7/13
+
+- Branch: `docs/worker-effect-identity-design`; worktree:
+  `.Codex/worktrees/docs-worker-effect-identity`, empilhada no tip da Frente 6
+  (`eda1e83`, branch da PR #31). Commit de desenho: `d448a02`.
+- Pilha confirmada em 2026-12-14 via `gh pr view`: PR #29 OPEN, base `main`, `CLEAN`/
+  `MERGEABLE`, checks `validate (22/24/26)` e GitGuardian `SUCCESS`; PR #30 OPEN, base na
+  branch da #29, `CLEAN`/`MERGEABLE`, GitGuardian `SUCCESS` (sem `validate` no rollup);
+  PR #31 OPEN, base na branch da #30, `CLEAN`/`MERGEABLE`, GitGuardian `SUCCESS` (sem
+  `validate` no rollup). **Nenhum merge foi executado pela Frente 7:** cada integração
+  exige autorização explícita do operador para a ação exata. Ordem de integração:
+  #29 → #30 → #31. Revalidar os checks de `validate` das PRs #30/#31 no momento de cada merge.
+- A entrega é exclusivamente documental: ADR-0029 e `docs/39` fecham o desenho e a
+  Definition of Ready do contrato de identidade durable de efeitos do worker — revisão
+  aditiva `gubern.runtime.v2` opt-in por perfil, `effect_scope` estável por dispatch
+  entregue ao worker, chaves por operação validadas pelo parser, journal cooperativo do
+  worker, reconciliação obrigatória em retry, sessão v4/`runtime:v4:*` e matriz E1–E12.
+  A ADR-0011 permanece vigente para o v1 e é sucedida parcialmente apenas quanto ao
+  versionamento do protocolo. Nenhum código de produção, schema, Task Envelope, lifecycle,
+  sandbox ou ledger foi alterado; nenhum worker/provider foi executado.
+- Probe verificado no ambiente desta frente: `/usr/bin/bwrap` e `/usr/bin/prlimit`
+  presentes; `npm run check` passou com 129/129 testes e zero skips neste host Linux, o
+  que exercita o runner com os binários reais do sandbox. Isso **não** comprova a
+  execução pelo adapter com worker fake atrás do sandbox real, que permanece pendente
+  como item E12 da Frente 8; nenhum sandbox é declarado suportado além da evidência do
+  runner registrada aqui.
+- Orquestração: a delegação inicial ao `explore` falhou pelo limite de 5h do OpenCode Go;
+  conforme a regra temporária abaixo, a Frente 7 foi executada diretamente pelo agente
+  principal free, sem subagentes pagos.
+- Riscos residuais: merges da pilha pendentes de autorização explícita; PRs #30/#31 sem
+  `validate` remoto no rollup atual; protocolo v2 sem worker real; retry automático
+  continua proibido e GUB-005 permanece parcial.
+
+### Registro da Frente 8/13
+
+- Branch: `feat/gub-005-worker-effect-identity`; worktree:
+  `.Codex/worktrees/feat-gub-005-worker-effect-identity`, empilhada no tip da Frente 7
+  (`7703eab`, branch da PR #32, base empilhada equivalente confirmada). PR:
+  [#33](https://github.com/maurilio-vilela/gubern/pull/33), base
+  `docs/worker-effect-identity-design`. **Nenhum merge foi executado:** cada integração
+  da pilha (#29 → #30 → #31 → #32 → #33) exige autorização explícita do operador para a
+  ação exata; revalidar os checks de `validate` das PRs empilhadas no momento de cada merge.
+- Entrega: protocolo `gubern.runtime.v2` opt-in por perfil (`protocol_version` opcional,
+  ausente = 1, fora do `request_sha256`, comparado contra o registry), `effect_scope`
+  canônico estável por dispatch, `effect_key` validada pelo parser, journal cooperativo
+  do fake, reconciliação obrigatória como primeiro frame de retry v2 (completed nunca
+  reexecutado; failed uma vez; unknown bloqueado), sessão v4 base/retry com
+  `runtime:v4:*` incluindo evento próprio `reconciled` reparável a partir do resumo
+  persistido na sessão, e `effect_attestation` restrito a retry v4 reconciliado
+  terminado por result válido. Perfil v1 mantém o wire byte-idêntico. Decisões fixadas
+  em `docs/39` §§4–7 e registro em `docs/39` §10. Exceção mínima registrada: parsing
+  opcional de `protocol_version` em `src/sandbox-runner.ts` (sem mudança de execução
+  sandboxed) e impressão do protocolo derivado da sessão em `src/cli.ts`.
+- Matriz E1–E12 coberta em `test/runtime-effect-identity.test.ts` e no cenário E7/E3 de
+  restart real de processo CLI em `test/runtime-restart.test.ts`. Validação local:
+  `npm run check` com 145 testes (144 pass, 1 skip registrado do E12), blueprint e
+  `git diff --check` verdes. **E12 neste ambiente:** `bwrap`/`prlimit` presentes, mas
+  `probeSandboxTools` indisponível (criação de namespaces sob `RLIMIT_NPROC` falha
+  contra a contagem do kernel para o UID, invisível no `/proc` do container); o teste
+  registra o skip com o motivo, sem alegar suporte de sandbox pelo adapter. Em host com
+  probe disponível o mesmo teste executa o fake real atrás do sandbox.
+- Orquestração: leituras delegadas ao `explore` free
+  (`opencode/deepseek-v4.1-flash-free`, após falha do pool Go por limite de 5h) concluíram
+  o handoff e o mapa de código. O lote do adapter delegado ao `general`
+  (`opencode/mimo-v2.6-flash-free`) atingiu o limite de passos sem editar arquivos,
+  entregando plano preciso por linha; o agente principal implementou os lotes B/C a
+  partir dele e auditou cada diff antes de commitar. Nenhum segredo foi enviado a
+  subagentes.
+- Nenhuma mudança de Task Envelope, transições do scheduler, execução de sandbox,
+  RBAC/grants/credenciais/egress ou autoridade; nenhum provider worker, rede ou efeito
+  externo. GUB-005 permanece parcial; exatamente-once vale somente para o fake contratual.
+
+### Registro da Frente 9/13
+
+- Branch: `docs/gub-005-front9-integration-handoff`; worktree:
+  `.Codex/worktrees/docs-gub-005-front9-integration-handoff`, a partir de `origin/main`
+  (`bc699e3`, já integrada). PR deste registro aberta contra a `main`; o merge dela não
+  foi autorizado nesta sessão.
+- Definição: nenhuma Frente 9/13 estava definida nos documentos versionados. O operador
+  definiu nesta sessão que a Frente 9/13 é a integração da pilha #29 → #30 → #31 → #32 →
+  #33, sem feature nova, a partir do tip empilhado (#33), com merges sequenciais
+  autorizados explicitamente para essas cinco ações exatas e parada imediata em falha ou
+  conflito. Nenhum outro merge, push ou apagamento de branch foi autorizado ou executado;
+  as branches de origem das PRs permanecem intactas.
+- Integração executada com merge commits travados no head exato de cada PR
+  (`--match-head-commit`): #29 `f207941` → merge `c5e666e`; #30 `6693bd5` → merge
+  `eeec08a`; #31 `eda1e83` → merge `d5421b5`; #32 `7703eab` → merge `cf09724`; #33
+  `672538c` → merge `bc699e3`. Cada PR foi retargetada para `main` após o merge da
+  anterior (via REST API, porque `gh pr edit` falha no campo depreciado do Projects
+  classic). A árvore final da `main` é idêntica à árvore do head da #33
+  (`git diff origin/main 672538c` vazio): a integração não alterou conteúdo.
+- Validação: antes dos merges, o tip #33 foi validado localmente com `npm run check`
+  (145 testes: 144 pass, 1 skip registrado do E12) e blueprint verdes. O workflow
+  `Documentation and CLI validation` rodou verde na `main` após cada merge, em Node
+  22/24/26 (runs `49421031173`, `49421138778`, `49421257908`, `49421402344`,
+  `49421529171`). Antes do retarget, as PRs empilhadas #30–#33 exibiam apenas o
+  GitGuardian no rollup (o workflow dispara em PR para `main` e em push para `main`, e
+  retarget não redispara); a revalidação completa ocorreu no push pós-merge de cada uma.
+- Orquestração: a leitura de handoff, estado git e PRs foi delegada ao `explore` free
+  (`opencode/deepseek-v4.1-flash-free`); o agente principal executou a auditoria e todas
+  as operações de git/GitHub desta frente. Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: nenhuma mudança de código, contrato, autorização,
+  multi-workspace, Task Envelope ou autoridade nesta frente — apenas os cinco merges
+  autorizados e este registro. GUB-005 permanece parcial e exactly-once vale somente
+  para o fake contratual; o E12 segue com skip neste host (probe real
+  `bwrap`/`prlimit` indisponível para o adapter), sem alegação de sandbox verificado.
+  Retry automático/backoff, reconnect/resume (GUB-016), provider worker (GUB-008) e
+  gateway autenticado (GUB-013) seguem fora de escopo e exigem definição própria do
+  operador. O checkout principal local estava atrasado em relação a `origin/main` e sujo
+  (`AGENTS.md` modificado e `AGENTS.mdOB` não rastreado); não foi tocado nesta frente e
+  deve ser reconciliado pelo operador antes de ser reutilizado.
+
+### Registro da Frente 10/13
+
+- Branch: `docs/gub-005-front10-automatic-retry-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-front10-automatic-retry-design`, a partir de
+  `origin/main` `f445772` (merge da PR #34, head `b2890e9`, autorizado
+  explicitamente pelo operador nesta sessão e executado com
+  `--match-head-commit` travado nesse head; a branch de origem da PR #34 permanece
+  intacta). PR deste desenho aberta contra a `main`; o merge dela não foi
+  autorizado nesta sessão.
+- Definição: nenhuma Frente 10/13 estava definida nos documentos versionados. O
+  operador definiu nesta sessão que a Frente 10/13 é somente o desenho/ADR do
+  retry automático (orçamento/backoff), sem implementação, com os limites:
+  nenhuma mudança de autoridade/RBAC/grants/Task Envelope; nenhuma alegação de
+  exactly-once fora do fake contratual nem de GUB-005 completo; compatibilidade
+  v1 intacta; sem rede/provider/egress; aceite pelos gates do repositório; base na
+  `main` integrada via merge da PR #34. O checkout principal local (atrasado, com
+  `AGENTS.md` modificado e `AGENTS.mdOB` não rastreado) não foi tocado.
+- Entrega: `docs/40` e ADR-0030 decidem o significado de “automático” sem daemon
+  (decisão derivada dos registros, ocasionada por invocação do control plane),
+  elegibilidade somente para cadeias v2 com ponta `interrupted` pós-`recover`,
+  orçamento opt-in por perfil em [1, 3] (padrão 2) derivado da cadeia, backoff
+  determinístico `min(900s, 30s × 2^(k−1))` sem jitter, portão fail-closed em que
+  qualquer efeito `unknown` aborta antes dos efeitos e termina a cadeia, e a
+  Definition of Ready/matriz A1–A12 da implementação futura (somente fake local).
+  Registros em `README.md`, `scripts/validate-blueprint.sh`, `docs/25` e ponteiros
+  em `docs/38`/`docs/39`. Nenhum arquivo de `src/`, `test/`, `contracts/` ou
+  `config/` foi alterado e nenhum comando ou flag é alegado como existente.
+- Validação: `npm run check` neste worktree com 145 testes (144 pass, 1 skip
+  registrado do E12 — probe real `bwrap`/`prlimit` indisponível para o adapter
+  neste host, sem alegação de sandbox verificado); `bash
+  ./scripts/validate-blueprint.sh` verde incluindo `docs/40`/ADR-0030; `git diff
+  --check` verde. O `package-lock.json` gerado pelo `npm install` local deste
+  worktree não é versionado e foi removido sem commit.
+- Orquestração: a leitura inicial do handoff e do estado git/PRs foi delegada ao
+  `explore` free; a definição da frente (objetivo, escopo/limites e base via merge
+  da PR #34) foi confirmada com o operador antes de qualquer implementação; o
+  agente principal executou a auditoria, as operações de git/GitHub (fetch, merge
+  exato da PR #34, worktree dedicado), o desenho e os gates. Nenhum segredo foi
+  enviado a subagentes.
+- Limites e riscos residuais: esta ADR decide desenho, não autoriza código — o
+  retry automático implementado continua inexistente/proibido até frente posterior
+  sobre `docs/40` seção 7/8, primeiro sobre o fake local; a prova por worker real
+  auditado de `docs/39` §9 continua pendente e o verde futuro sobre o fake não a
+  substitui. GUB-005 permanece parcial e exactly-once vale somente para o fake
+  contratual; o E12 segue com skip neste host. Promoção de
+  `gubern.runtime.v2` a obrigatório, reconnect/resume (GUB-016), provider worker
+  (GUB-008), gateway autenticado (GUB-013) e qualquer daemon seguem frentes
+  separadas. O checkout principal local continua atrasado e sujo; deve ser
+  reconciliado pelo operador antes de ser reutilizado.
+
+### Registro da Frente 11/13
+
+- Branch: `feat/gub-005-front11-automatic-retry`; worktree:
+  `.Codex/worktrees/feat-gub-005-front11-automatic-retry`, a partir de
+  `origin/main` `a9b5598` (merge da PR #35, head `5630c50`, autorizado
+  explicitamente pelo operador nesta sessão e executado com
+  `--match-head-commit` travado nesse head; a branch de origem da PR #35
+  permanece intacta). PR desta implementação aberta contra a `main`; o merge
+  dela não foi autorizado nesta sessão.
+- Definição: nenhuma Frente 11/13 estava definida nos documentos versionados. O
+  operador definiu nesta sessão que a Frente 11/13 é implementar o retry
+  automático sobre o fake local executando `docs/40` seções 7/8 (matriz A1–A12),
+  com o write set dessas seções acrescido da exceção mínima de parsing da
+  política em `src/sandbox-runner.ts`, nomes fixados (`runtime auto-retry`,
+  bloco `automatic_retry.max_automatic_attempts`, marcação
+  `retry_trigger: "automatic"`), sem mudança de autoridade/RBAC/grants/Task
+  Envelope, sem rede/provider/egress/daemon/reconnect/worker real, e base na
+  `main` integrada via merge da PR #35. A continuação nesta mesma sessão (em vez
+  do `/new` do Hard Stop) foi instrução expressa do operador. O checkout
+  principal local (atrasado, com `AGENTS.md` modificado e `AGENTS.mdOB` não
+  rastreado) não foi tocado.
+- Entrega: comando `runtime auto-retry` (opções fechadas `--config`/`--profile`,
+  sem confirmações manuais) sobre o núcleo compartilhado com o retry manual;
+  elegibilidade somente para cadeias v2 com ponta `interrupted` pós-`recover`;
+  orçamento opt-in [1, 3] (padrão 2) derivado da cadeia e relido sob lock;
+  backoff determinístico sem jitter com relógio injetável no adapter; portão em
+  que `unknown` na reconciliação aborta antes de efeitos e termina a cadeia;
+  trio estrito de origem automática na sessão v4 de retry e nos payloads
+  `runtime:v4:*` (sem mudança de código no Event Ledger); parsing da política
+  somente em `RunnerProfile`, com o bloco documentado no exemplo versionado.
+  Registro completo em `docs/40` seção 12; ponteiros em `docs/22`, `docs/38`,
+  `docs/39`, ADR-0030, `docs/25`, `docs/11`, `README.md` e blueprint/`docs/34`.
+- Validação: `npm run check` neste worktree com 157 testes (156 pass, 1 skip
+  registrado do E12 — probe real `bwrap`/`prlimit` indisponível para o adapter
+  neste host, sem alegação de sandbox verificado ou de worker real);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes. A12 é o
+  E12 existente e inalterado. O `package-lock.json` gerado pelo `npm install`
+  local deste worktree não é versionado e foi removido sem commit.
+- Orquestração: a leitura inicial do handoff, do estado git/PRs e do mapa de
+  código foi delegada ao `explore` free (sessão nova); a definição da frente
+  (objetivo, write set/exceção, nomes, limites e base via merge da PR #35) foi
+  confirmada com o operador antes da implementação; o agente principal executou
+  a auditoria, as operações de git/GitHub (fetch, merge exato da PR #35,
+  worktree dedicado), a implementação multi-arquivo sequencial, os testes e os
+  gates. Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: a garantia vale somente para o worker fake
+  contratual que implementa journal + reconciliação; workers v1/arbitrários/reais
+  seguem sob o limite honesto de `docs/38` seção 8 e `docs/39` seção 6, e a prova
+  por worker real auditado de `docs/39` §9 continua pendente — o verde sobre o
+  fake não a substitui nem habilita perfis reais. GUB-005 permanece parcial; o
+  E12 segue com skip neste host. Promoção de `gubern.runtime.v2` a obrigatório,
+  reconnect/resume (GUB-016), daemon/supervisor, provider worker (GUB-008) e
+  gateway autenticado (GUB-013) seguem frentes separadas. O checkout principal
+  local continua atrasado e sujo; deve ser reconciliado pelo operador antes de
+  ser reutilizado.
+
+### Registro da Frente 12/13 (integração)
+
+- Definição: nenhuma Frente 12/13 estava definida nos documentos
+  versionados. O operador definiu nesta sessão, antes de qualquer escrita,
+  que a Frente 12/13 é integrar a implementação da Frente 11/13 (PR #36) à
+  `main` e que a Frente 13/13 é somente desenho da próxima candidata.
+- Entrega: merge exato da PR #36
+  (`feat/gub-005-front11-automatic-retry`, head
+  `d065cf3d8534e44d08d5b279266fa9ae3b3dfee7`) na `main` pelo operador-agente
+  com `--match-head-commit` travado nesse head; merge commit `75f60e7`.
+  Antes do merge: checks `validate (22)`, `validate (24)`, `validate (26)`
+  e GitGuardian verdes na PR e `npm run check` local no worktree da Frente
+  11 com 157 testes (156 pass, 1 skip registrado do E12), working tree
+  limpo e sincronizado com `origin/...`.
+- Orquestração: leitura inicial do handoff (atualizado no worktree da
+  Frente 11; o do checkout principal está desatualizado) e do estado
+  git/PRs delegada ao `explore` free em sessão nova; o agente principal
+  executou a confirmação de definição com o operador, a validação local do
+  tip, o merge exato e a criação do worktree da Frente 13/13. Nenhum
+  segredo foi enviado a subagentes; o checkout principal (atrasado 27
+  commits, com `AGENTS.md` modificado e `AGENTS.mdOB` não rastreado) não
+  foi tocado.
+
+### Registro da Frente 13/13 (desenho do supervisor de backoff)
+
+- Branch: `docs/gub-005-front13-backoff-supervisor-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-front13-backoff-supervisor-design`, a
+  partir de `origin/main` `75f60e7` (merge da PR #36, Frente 12/13).
+- Definição: operador fixou nesta sessão que a Frente 13/13 é somente
+  desenho (docs), sem código, do daemon/supervisor de fundo que observe o
+  vencimento do backoff sem redesenhar orçamento (opt-in [1, 3], padrão 2)
+  nem o portão fail-closed de `unknown` da ADR-0030. A candidata nomeada
+  pelo operador foi “daemon/supervisor de fundo para vencimento de
+  backoff”, a de menor risco entre as candidatas do handoff (não exige
+  worker real, não quebra compatibilidade v1 e não introduz
+  reconnect/resume).
+- Entrega: `docs/41` e ADR-0031 decidem o supervisor como
+  observador-disparador que delega 100% ao caminho existente de
+  `runtime auto-retry` — descoberta somente leitura de candidatas, tick
+  sequencial/determinístico com relógio injetável, ciclo de vida explícito
+  com instância única por estado e parada graciosa sem sinalizar workers,
+  log local metadata-only fora do Event Ledger, comportamento fail-closed
+  em falhas, Definition of Ready e matriz S1–S12 para a implementação
+  futura. Ponteiros em `docs/22`, `docs/40`, `docs/11`, `docs/25`,
+  `README.md` e blueprint/`docs/34`. Nenhum arquivo de `src/`, `test/`,
+  `contracts/` ou `config/` foi alterado; nenhum comando, serviço ou
+  processo de fundo foi criado, alegado como existente ou iniciado.
+- Validação: ver o fechamento desta sessão (comandos e resultados no
+  relatório/commit da frente). Limites residuais: o desenho não implementa
+  nem prova nada em runtime — orçamento/backoff/portão continuam os da
+  ADR-0030 valendo somente sobre o fake contratual; prova por worker real
+  auditado (`docs/39` §9), promoção do v2 a obrigatório, reconnect/resume
+  (GUB-016), provider worker (GUB-008) e gateway autenticado (GUB-013)
+  seguem frentes separadas. GUB-005 permanece parcial; o E12 segue com
+  skip neste host.
+- Orquestração: leitura inicial delegada ao `explore` free (sessão nova);
+  definição confirmada com o operador antes da implementação/integração
+  (duas confirmações: Frentes 12+13 e candidata da 13); o agente principal
+  executou diretamente o merge exato da PR #36, o worktree dedicado, o
+  desenho multi-documento, a auditoria e os gates, sem delegar escritas
+  ao `general` por se tratar de desenho/integração sob contrato, no mesmo
+  padrão das Frentes 10/11. A execução das Frentes 12 e 13/13 numa única
+  sessão foi instrução expressa do operador. Nenhum segredo foi enviado a
+  subagentes.
+
+### Registro da Frente 14/14 (implementação do supervisor de backoff)
+
+- Branch: `feat/gub-005-front14-backoff-supervisor`; worktree:
+  `.Codex/worktrees/feat-gub-005-front14-backoff-supervisor`, a partir de
+  `origin/main` `dc4e806` (merge da PR #37, Frente 13/13).
+- Base/sequência executada nesta sessão, conforme definição confirmada com
+  o operador: (4) base reconciliada pela `main` integrada via worktree
+  dedicado a partir de `origin/main` pós-merge, sem tocar o checkout
+  principal local (atrasado e com `AGENTS.md` modificado/`AGENTS.mdOB`
+  não rastreado); (1) merge exato da PR #37
+  (`docs/gub-005-front13-backoff-supervisor-design`, head `78a9259`)
+  com `--match-head-commit`, após checks da PR verdes e `npm run check`
+  local no worktree da Frente 13/13 (157 testes, 156 pass, 1 skip do
+  E12); Frente 14/14 = implementação do supervisor de `docs/41` (§§7/8).
+  A alternativa de implementar empilhado sobre a branch da PR sem merge
+  ficou superada pela base já integrada (nenhuma branch duplicada foi
+  criada). As demais candidatas (prova por worker real, promoção do v2,
+  reconnect/resume) não foram implementadas nem alegadas: são frentes
+  próprias posteriores ao Hard Stop, cada uma com definição própria —
+  a prova depende de GUB-008, a promoção depende da evidência da prova,
+  e reconnect/resume (GUB-016) exige definição própria de
+  autenticação/autoridade/egress.
+- Entrega: novo módulo `src/runtime-backoff-supervisor.ts`
+  (observador-disparador: enumeração somente leitura determinística,
+  vencimento derivado da fórmula da ADR-0030 exportada de
+  `runtime-adapter.ts` sem duplicação, delegação síncrona sequencial ao
+  núcleo existente de `runtime auto-retry`, lock de vida por estado com
+  substituição somente de lock obsoleto de pid morto comprovado, status
+  metadata-only, log local metadata-only fora do Event Ledger com
+  rotação em um único `.1` ao exceder 1 MiB e parada graciosa que nunca
+  sinaliza workers); fiação em `src/cli.ts`
+  (`runtime supervisor start|stop|status`, `--interval-ms` operacional
+  limitado, comando interno `run` do processo destacado e delegação com
+  preparação/auditoria espelhando a invocação manual); testes novos em
+  `test/runtime-backoff-supervisor.test.ts` (S1–S11, S11b, integração CLI
+  start/status/stop) e fixture de subprocesso
+  `test/fixtures/supervisor-loop-process.ts`; registros em `docs/41`
+  (§12), `docs/40` (§13 e ponteiro na §10), `docs/22`, `docs/11`,
+  `docs/25`, `README.md` e este handoff. Orçamento/backoff/portão,
+  contratos/wire v2, scheduler, sandbox e retry manual não foram
+  alterados; nenhuma autoridade, grant, credencial ou egress foi criado.
+- Validação: matriz do supervisor com 14 testes (13 pass, 1 skip
+  explícito do S12 — probe real `bwrap`/`prlimit` indisponível neste
+  host, sem alegação de suporte, mesmo padrão do E12); `npm run check`
+  completo com 171 testes (169 pass, 2 skip registrados: E12 e S12),
+  `bash ./scripts/validate-blueprint.sh` verde e `git diff --check`
+  limpo. GUB-005 permanece parcial: exatamente-uma-tentativa e o portão
+  valem somente sobre o fake contratual; prova por worker real, promoção
+  do v2, reconnect/resume, provider worker (GUB-008), gateway
+  autenticado (GUB-013), auto-start/serviço de sistema e a reconciliação
+  do checkout principal local seguem pendentes de definições próprias.
+- Orquestração: leitura inicial do handoff, do estado git/PRs e do mapa
+  de faltantes/sequência delegada ao `explore` free explícito; o
+  `general` free explícito implementou o módulo do supervisor e seus
+  testes até o limite de passos (entrega parcial auditada: núcleo verde,
+  S8/S4/S9/S10 pendentes); o agente principal auditou a entrega,
+  depurou sequencialmente o ciclo de vida (timer do intervalo cancelado
+  na parada, asserts de corrida nos helpers de teste) e executou a
+  fiação CLI, o teste de integração CLI, a documentação e os gates no
+  worktree dedicado. Nenhum segredo foi enviado a subagentes.
+
+### Registro da Frente 15/15 (integração)
+
+- Branch: `docs/gub-005-front15-integration-handoff`; worktree:
+  `.Codex/worktrees/docs-gub-005-front15-integration-handoff`, a partir de
+  `origin/main` `0ccc885` (merge da PR #38, Frente 14/14). PR deste registro
+  aberta contra a `main`; o merge dela não foi autorizado nesta sessão.
+- Definição: nenhuma frente seguinte estava definida nos documentos
+  versionados. O operador definiu nesta sessão, antes de qualquer escrita,
+  que a Frente 15/15 é integrar a implementação da Frente 14/14 (PR #38) à
+  `main`, sem feature nova: merge exato do head aprovado
+  `5127e3c4b1ca770d1e50c4dd2428878725f899ee` com `--match-head-commit`,
+  write set limitado a este handoff e sem tocar o checkout principal local
+  (atrasado, com `AGENTS.md` modificado e `AGENTS.mdOB` não rastreado).
+  Prova por worker real, promoção do v2, reconnect/resume (GUB-016),
+  provider worker (GUB-008), gateway autenticado (GUB-013) e
+  auto-start/serviço de sistema seguem fora de escopo, dependentes de
+  definições próprias.
+- Entrega: merge commit `0ccc885fa70aa6f4ff3f9283bebfb4151e19dcec`, pais
+  `dc4e806` + `5127e3c`; árvore idêntica à do head da PR #38
+  (`d496dc4a290e1cf7ddada06750263421b0a81a13`) — a integração não alterou
+  conteúdo. Antes do merge: PR #38 `OPEN`, `MERGEABLE`/`CLEAN`, checks
+  `validate (22)`, `validate (24)`, `validate (26)` e GitGuardian verdes;
+  a branch de origem permanece intacta.
+- Validação: `npm run check` local no worktree da Frente 15/15 sobre
+  `0ccc885` com 171 testes (169 pass, 2 skips registrados: E12 e S12 —
+  probe real `bwrap`/`prlimit` indisponível neste host, sem alegação de
+  sandbox verificado); `bash ./scripts/validate-blueprint.sh` verde; CI
+  `Documentation and CLI validation` verde na `main` para `0ccc885`
+  (run `49557219533`); `git diff --check` verde sobre este registro. O
+  `package-lock.json` gerado pelo `npm install` local deste worktree não é
+  versionado e foi removido sem commit.
+- Orquestração: a leitura inicial do handoff (versão da PR #38; o do
+  checkout principal está desatualizado) e do estado git/PRs foi delegada
+  ao `explore` free em sessão nova; a definição da Frente 15/15 foi
+  confirmada com o operador antes de qualquer escrita; o agente principal
+  executou a revalidação do head exato e dos checks, o merge travado, o
+  worktree dedicado, a validação local do tip integrado e este registro.
+  Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: nenhuma mudança de código, contrato,
+  autorização, multi-workspace, Task Envelope ou autoridade nesta
+  frente — apenas o merge autorizado e este registro. GUB-005 permanece
+  parcial: exatamente-uma-tentativa, retry automático e supervisor valem
+  somente sobre o fake contratual; prova por worker real auditado
+  (`docs/39` §9), promoção do v2, reconnect/resume, auto-start e
+  reconciliação do checkout principal local seguem pendentes de
+  definições próprias do operador. Não declarar prova de worker real,
+  exactly-once fora do fake, suporte de sandbox neste host nem GUB-005
+  completo.
+
+### Registro da Frente 16 (desenho da prova por worker real auditado)
+
+- Branch: `docs/gub-005-front16-real-worker-proof-design`; worktree:
+  `.Codex/worktrees/docs-gub-005-front16-real-worker-proof-design`, a partir
+  de `origin/main` `8bda624bc7404c4be9e2aaa6bb67b1129c756e41` (merge da
+  PR #39). A PR #39 (head exato
+  `be977a45f39cfda210449c9c1d2afe085379a371`) foi mergeada nesta sessão de
+  retomada por autorização explícita do operador, após a sessão da Frente
+  15/15 não a ter autorizado: merge commit `8bda624`, checks das
+  `validate (22/24/26)` e GitGuardian verdes na PR. Na `main`, a tentativa
+  1 do CI falhou em 1/171 testes no Node 24 (`R5/R3`, contenção de ledger:
+  “Event Ledger está sendo atualizado por outro processo”); a árvore do
+  merge é idêntica à do head da PR e o rerun dos jobs falhos ficou verde —
+  flake intermitente registrado como risco residual, não introduzido por
+  um merge docs-only.
+- Definição: confirmada com o operador antes de qualquer escrita desta
+  frente — fase 1 somente de desenho (documentos), forma `docs/42` + ADR
+  própria, critérios para **ambas** as classes de worker (A local sem
+  rede/credenciais e B provider/GUB-008, com fronteiras explícitas) e
+  política de fase 2 exigindo probe de sandbox verde no host-alvo. A
+  execução nesta mesma sessão ocorreu por exceção expressa do operador ao
+  limite de uma workstream por sessão.
+- Entrega: `docs/42-real-worker-audit-proof.md` (definição operacional de
+  “worker real auditado” em 9 critérios de identidade/procedência/versão/
+  digest/instalação/auditor/evidência/escopo/re-auditoria, distinção das
+  classes fake/v1/A/B, critérios por classe, checklist de 12 itens contra
+  o contrato v2, política do probe verde, modelo de evidência independente
+  da CLI com o journal como cooperação e não prova, matriz P1–P10
+  rastreada a E1–E12/A1–A12/S1–S12 incluindo o portão P8 para retry
+  automático em perfil real, Definition of Ready completa da fase 2 e
+  não-alegações) e `docs/adr/ADR-0032-real-worker-audit-proof.md` (status
+  accepted somente como critérios de desenho; não autoriza fase 2,
+  provider/GUB-008, auth/egress/credenciais, promoção do v2 nem mudança
+  de autoridade). Ponteiros cirúrgicos sem mudança de status em `docs/39`
+  (§9), `docs/40`, `docs/41`, `docs/22`, `docs/11` (GUB-005/GUB-008),
+  `docs/25` (GUB-005), `README.md` (mapa) e
+  `scripts/validate-blueprint.sh` (documentos obrigatórios, seguindo o
+  padrão de `docs/41`/ADR-0031). Nenhum arquivo de `src/`, `test/`,
+  `contracts/` ou `config/` foi alterado.
+- Validação local no worktree: `npm run check` verde com 171 testes
+  (169 pass, 2 skips registrados E12/S12 — o probe real
+  `bwrap`/`prlimit` segue indisponível neste host por namespaces sob
+  `RLIMIT_NPROC`, sem alegação de sandbox); `bash
+  ./scripts/validate-blueprint.sh` verde; `git diff --check` verde sobre
+  este registro. O `package-lock.json` gerado pelo `npm install` local
+  não é versionado e foi removido sem commit.
+- Orquestração: o `explore` em sessão nova leu `docs/39` §9, GUB-008,
+  ADR-0028–0031/0011, `docs/21` e a fronteira fake/testes, e fundamentou o
+  desenho; o `general` escreveu `docs/42`, ADR-0032 e os ponteiros até o
+  limite de passos; o agente principal auditou integralmente os diffs e
+  os documentos novos, completou este handoff, executou os gates e o
+  git/PR/merge na mesma sessão. Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: desenho somente — nenhum worker concreto
+  foi qualificado, nenhum host com probe verde foi confirmado e nenhuma
+  prova foi executada. GUB-005 permanece parcial: exatamente-uma-
+  tentativa, retry automático e supervisor valem somente sobre o fake
+  contratual; classe B permanece bloqueada até a GUB-008 ser definida em
+  frente própria; neste host o probe segue indisponível (E12/S12 em
+  skip honesto); o flake `R5/R3` de contenção de ledger foi observado
+  uma vez no CI da `main` (rerun verde na mesma árvore) e deve ser
+  monitorado; a reconciliação do checkout principal local (atrasado e
+  sujo: `AGENTS.md` modificado, `AGENTS.mdOB` não rastreado) continua
+  pendência manual do operador — agentes não descartam essas mudanças.
+  Impacto de segurança/autorização e multi-workspace: nenhum — frente
+  exclusivamente documental, sem mudança de autoridade, dados, grants ou
+  escopo multi-tenant. Não declarar prova de worker real, exactly-once
+  fora do fake, suporte de sandbox neste host nem GUB-005 completo.
+
+### Registro da Frente 17 (qualificação do worker concreto e do host — classe A)
+
+- Branch: `docs/gub-005-front17-real-worker-qualification`; worktree:
+  `.Codex/worktrees/docs-gub-005-front17-real-worker-qualification`, a
+  partir de `origin/main` `e29544e` (merge da PR #40, Frente 16).
+- Definição: confirmada com o operador antes de qualquer escrita desta
+  frente — classe de entrada **A (local neste host)**, a opção
+  recomendada por ser a única que inicia a qualificação sem antes
+  exigir a frente própria da GUB-008 (gate da classe B em `docs/42`
+  seção 5.2). A sessão executou somente esta frente, com as regras
+  permanentes do operador (PR até o merge em `main` na mesma sessão;
+  próxima frente exatamente definida neste handoff) e o Hard Stop.
+- Resultado: **qualificação NÃO concluída**, por duas causas
+  independentes registradas com evidência em `docs/43`: (i) o probe
+  real executado pelo código (`probeSandboxTools` do `dist` deste
+  worktree) retornou `available: false` neste host — réplica manual do
+  mesmo vetor estreitou a falha à criação de namespaces sob o teto
+  `--nproc=232` derivado de `/proc` (`Resource temporarily
+  unavailable`), sem converter nada em suporte (seção 2 de `docs/43`);
+  (ii) nenhum programa worker real que implemente
+  `gubern.runtime.v2` está instalado neste host — varredura em `/usr`,
+  `/bin`, `/sbin`, `/usr/sbin` e `/usr/local/bin` encontrou apenas
+  interpretadores genéricos (`/usr/bin/python3` 3.12.3 e `/usr/bin/node`
+  v18.19.1, com digests em `docs/43` §3), o bridge do exemplo ausente e
+  CLIs de provider fora de `/usr` rejeitadas no pré-filtro de classe;
+  o fake contratual segue sendo o único worker v2 e nunca é worker
+  real. Checklist de `docs/42` seção 6 preenchido item a item como
+  não demonstrável (§5 de `docs/43`); plano de instrumentação (§6) e
+  Definition of Ready da fase 2 com valores concretos de
+  runtime/budget/timeouts (§7) fixados, com worker e probe marcados
+  PENDENTE.
+- Entrega: novo `docs/43-real-worker-qualification.md` (registro de
+  `docs/42` seção 4 com os 9 itens e vereditos, evidência metadata-only
+  de host/probe/candidatos, checklist da seção 6, plano de
+  instrumentação da seção 8, Definition of Ready atualizada e a seção 9
+  com o desvio exato); ponteiros de status sem mudança de alegação em
+  `docs/42` (§12), `docs/11` (GUB-005), `docs/25` (GUB-005),
+  `README.md` e `scripts/validate-blueprint.sh` (seguindo o padrão de
+  listagem de `docs/42`). Nenhum arquivo de `src/`, `test/`,
+  `contracts/` ou `config/` foi alterado; nenhum comando `runtime`
+  sobre estado real foi executado; nenhum `.gubern` real foi tocado;
+  nenhum segredo foi lido ou delegado.
+- Validação: baseline e pós-mudança com `npm run check` verde (171
+  testes: 169 pass, 2 skips registrados E12/S12 — probe indisponível
+  neste host, sem alegação de sandbox), `bash
+  ./scripts/validate-blueprint.sh` verde e `git diff --check` verde.
+  O `package-lock.json` gerado pelo `npm install` local não é
+  versionado e foi removido sem commit, no padrão das frentes anteriores.
+- Orquestração: o `explore` em sessão nova executou somente a
+  conferência barata de git/PRs solicitada (nenhuma PR aberta,
+  `origin/main` em `e29544e`, checkout principal atrasado/sujo e não
+  tocado); a decisão de classe foi confirmada com o operador antes de
+  qualquer escrita; o agente principal executou diretamente a auditoria
+  de host/candidatos, a escrita de `docs/43` e ponteiros, os gates e
+  git/PR/merge, sem delegar escritas, por se tratar de registro de
+  auditoria sob contrato. Nenhum segredo foi enviado a subagentes.
+- Limites e riscos residuais: sem worker qualificado e sem probe verde,
+  a fase 2 (P1–P10) **não** é executável e nenhuma alegação nova é
+  feita — GUB-005 permanece parcial; exactly-once, retry automático e
+  supervisor valem somente sobre o fake contratual; classe B permanece
+  bloqueada até a definição própria da GUB-008; a reconciliação do
+  checkout principal local (atrasado 37 commits e sujo: `AGENTS.md`
+  modificado, `AGENTS.mdOB` não rastreado) continua pendência manual
+  do operador — agentes não descartam essas mudanças. Impacto de
+  segurança/autorização e multi-workspace: nenhum — frente
+  exclusivamente documental e de auditoria somente-leitura, sem mudança
+  de autoridade, credenciais, dados, grants ou escopo multi-workspace.
+
+### Registro da Frente 18 (desbloqueio e requalificação tentados — não qualificado)
+
+- Branch: `docs/gub-005-front18-requalification`; worktree:
+  `.Codex/worktrees/docs-gub-005-front18-requalification`, a partir de
+  `origin/main` `53026c6` (merge da PR #41, Frente 17).
+- Definição: a Frente 18 já estava definida na seção “Próxima
+  workstream exata” deixada pela Frente 17. As decisões de entrada
+  foram confirmadas com o operador **antes de qualquer escrita**:
+  (1) host substituto = VPS do FIRMVS via `ssh firmvs` **somente
+  leitura** (metadados + réplica `prlimit`/`bwrap` com
+  `/usr/bin/true`; sem Docker comandos — nenhum foi executado —, sem
+  upload de código, sem instalação, sem criação de usuário, sem
+  leitura de configuração/credenciais/dados); (2) worker = o operador
+  autorizou o agente a **definir qualquer um**, ficando definido o
+  `gubern-agent-bridge` da seção 10.4 de `docs/43` (programa Python 3
+  biblioteca padrão, classe A, a implementar em frente própria);
+  a recomendação de não executar código de teste em VPS de produção
+  foi registrada em sessão antes da escolha somente-leitura.
+- Evidência do VPS (somente leitura, 2026-12-15; `docs/43` seção
+  10.2): Linux `6.8.0-155-generic` x86_64; acesso **UID 0**;
+  **`bwrap` ausente** de `/usr/bin`, `/bin` e `/usr/local/bin`
+  (`command -v` vazio — a réplica saiu 127 com e sem `--nproc` porque
+  o caminho era vazio, sem provar/refutar namespaces);
+  `prlimit` 2.39.3 (`util-linux`, SHA-256 em `docs/43`);
+  `python3` 3.12.3 e `node` v18.19.1 presentes; user namespaces
+  habilitados no kernel (`unprivileged_userns_clone=1`,
+  `max_user_namespaces=47686`); nenhum nome de worker/bridge nos
+  diretórios de sistema. Para UID 0 o probe real é recusado pelo
+  contrato em `src/sandbox-runner.ts` antes de iniciar comando.
+- Evidência local refeita: nenhum worker/bridge instalado sob
+  `/usr`/`/bin`/`/sbin` (o placeholder do exemplo continua ausente;
+  só interpretadores Python 3.12.3/Node v18.19.1 e o fake contratual,
+  que nunca é worker real). Conclusão evidenciada nos dois hosts:
+  **nenhum candidato existente implementa `gubern.runtime.v2`**;
+  checklist de `docs/42` seção 6 segue não demonstrável com worker
+  real (`docs/43` seção 10.5).
+- Entrega: revisão de `docs/43` (estado, campos worker/host da seção
+  7 e nova seção 10 com a evidência, o worker definido e os vereditos,
+  preservando o registro histórico da Frente 17); ponteiros de status
+  em `docs/42` (seção 12), `docs/11` (GUB-005), `docs/25` (GUB-005) e
+  este handoff, com a definição exata da Frente 19 substituindo a da
+  Frente 18 abaixo. Nenhum arquivo de `src/`, `test/`, `contracts/`
+  ou `config/` foi alterado; nenhum comando `runtime` sobre estado
+  real foi executado; nenhum `.gubern` real foi tocado; nenhum
+  segredo foi lido ou delegado.
+- Validação: baseline sobre `53026c6` e pós-mudança com
+  `npm run check` verde (171 testes: 169 pass, 2 skips registrados
+  E12/S12 — probe local indisponível, sem alegação de sandbox),
+  `bash ./scripts/validate-blueprint.sh` verde e `git diff --check`
+  verde. O `package-lock.json` do `npm install` local deste worktree
+  não é versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: o `explore` em sessão nova executou somente a
+  conferência barata de git/PRs pedida (nenhuma PR aberta; checkout
+  principal 39 commits atrás e sujo — `AGENTS.md` modificado e
+  `AGENTS.mdOB` não rastreado — não tocado); o agente principal leu
+  `docs/42`/`docs/43` na `main` integrada, executou a auditoria local
+  e o acesso somente-leitura ao VPS (não delegado, por envolver host
+  externo de produção), a escrita documental, os gates e
+  git/PR/merge na mesma sessão, sem delegar escritas e sem deixar PR
+  aberta. As decisões de host/worker foram confirmadas com o operador
+  em duas rodadas antes de qualquer escrita.
+- Limites e riscos residuais: requalificação **não** concluída —
+  nenhum probe verde de código real em nenhum host examinado e
+  nenhum worker real instalado/auditado; a fase 2 continua não
+  executável e GUB-005 permanece parcial, com exactly-once valendo
+  somente para o fake contratual. O VPS do FIRMVS não foi escrita
+  nenhuma vez: instalá-lo (`bwrap`, usuário ≠ 0) segue fora de
+  escopo e exigiria frente própria sobre host descartável, com
+  aprovação exata. A reconciliação do checkout principal local
+  continua pendência manual do operador. Impacto de
+  segurança/autorização e multi-workspace: nenhum — frente
+  documental e de auditoria somente-leitura, sem mudança de
+  autoridade, credenciais, dados, grants, código ou escopo
+  multi-workspace.
+
+### Registro da Frente 19 (implementação do worker real `gubern-agent-bridge`)
+
+- Branch: `feat/gub-005-front19-real-bridge`; worktree:
+  `.Codex/worktrees/feat-gub-005-front19-real-bridge`, a partir de
+  `origin/main` `f051c47` (merge da PR #42, Frente 18).
+- Definição: a Frente 19 já estava exatamente definida na seção
+  “Próxima workstream exata” deixada pela Frente 18. Na sessão autônoma
+  de sprint autorizada pelo operador, as decisões de entrada foram
+  tomadas conforme essa definição fixada, sem reexploração ampla:
+  (1) definição de `docs/43` §10.4 confirmada sem ajuste (nome
+  `gubern-agent-bridge`, instalação-alvo `/usr/local/bin/gubern-agent-bridge`,
+  Python 3 somente biblioteca padrão, operação única `append-record`,
+  efeito-fixture local em `.gubern-worker/effects.ndjson`);
+  (2) ADR-0033 conferida como próxima livre após a ADR-0032 e caminho
+  do fonte fixado em `workers/gubern-agent-bridge/gubern-agent-bridge`;
+  (3) nenhum host de requalificação decidido nesta frente (VPS do
+  FIRMVS excluído para instalação/execução).
+- Entrega: programa real versionado `gubern-agent-bridge` 0.1.0
+  (SHA-256 da fonte em `docs/43` §11.1) implementando integralmente
+  `gubern.runtime.v2` para `append-record` — validação fail-closed do
+  request, journal `started` com fsync antes do efeito, desfecho com
+  fsync depois, reconciliação com um desfecho por chave derivada do
+  escopo corrente (`completed` nunca reexecutado, `failed` uma vez,
+  `unknown` sem novo efeito); suíte `test/runtime-real-bridge.test.ts`
+  (matriz B1–B11: subprocesso direto, adapter em sessão v4 com o
+  programa real como worker e sandbox real com skip honesto do probe);
+  ADR-0033; registro em `docs/43` §11 (preservando §§1–10) e no campo
+  worker da §7; ponteiros em `docs/39` §9, `docs/42` §12, `docs/11`,
+  `docs/25`, `docs/22`, `README.md`, índice de ADRs e
+  `scripts/validate-blueprint.sh`; exemplo de perfil alinhado ao v2
+  (`config/runtime-worker-profile.example.yaml`: `args --protocol
+  gubern.runtime.v2`, `protocol_version: 2`), conforme decisão da
+  ADR-0033. Nenhum arquivo de `src/` ou `contracts/` foi alterado;
+  nenhum comando `runtime` sobre estado real foi executado; nenhum
+  `.gubern` real foi tocado; nada foi instalado em host algum.
+- Validação: baseline sobre `f051c47` com `npm run check` verde (171
+  testes: 169 pass, 2 skips E12/S12); após a implementação, 182 testes
+  (179 pass, 3 skips registrados: E12/S12 e o B11 desta frente — probe
+  real `bwrap`/`prlimit` indisponível neste host, sem alegação de
+  sandbox), `bash ./scripts/validate-blueprint.sh` verde (incluindo
+  ADR-0033, a fonte do bridge e o novo teste como obrigatórios) e
+  `git diff --check` verde. O `package-lock.json` do `npm install`
+  local não é versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma de sprint sem subagentes pagos e sem
+  reexploração ampla — leitura direta apenas dos arquivos-alvo
+  (`docs/43` §10.4, `docs/39`, parser/adapter v2, fake contratual como
+  oráculo, exemplo de perfil) pelo agente principal, que implementou
+  sequencialmente o programa, a suíte B1–B11, a ADR e os ponteiros no
+  worktree dedicado, auditou os diffs e executou os gates. Nenhum
+  segredo foi lido ou enviado a subagente.
+- Limites e riscos residuais: implementação concluída **sem**
+  qualificação — o bridge não está instalado sob `/usr` nem auditado,
+  nenhum probe verde de código real foi obtido em host-alvo e a fase 2
+  (P1–P10) continua não executável; GUB-005 permanece parcial e a
+  garantia de não repetição vale para o comportamento testado deste
+  programa (direto e via adapter), com o journal como cooperação e não
+  prova. A reconciliação cobre somente a chave derivada do
+  `effect_scope` corrente (ADR-0033); a execução sandboxed real segue
+  skip honesto neste host (B11). Classe B (GUB-008), gateway
+  autenticado (GUB-013), reconnect/resume (GUB-016), portão P8 e
+  promoção do v2 seguem frentes próprias. Impacto de
+  segurança/autorização e multi-workspace: nenhum — sem rede,
+  credenciais, grants, autoridade nova ou escopo multi-workspace; o
+  programa não lê configuração/segredos e o efeito é local ao worktree
+  gravável.
+
+### Registro da Frente 20 (requalificação em contêiner descartável — não qualificado)
+
+- Branch: `docs/gub-005-front20-requalification`; worktree:
+  `.Codex/worktrees/docs-gub-005-front20-requalification`, a partir de
+  `origin/main` `3088830` (merge da PR #43, Frente 19).
+- Definição/aprovação: a Frente 20 já estava exatamente definida na
+  seção “Próxima workstream exata” deixada pela Frente 19. Nesta
+  sessão o operador concedeu **aprovação humana explícita exata
+  antes de qualquer escrita**: (1) host-alvo somente um contêiner
+  Docker local efêmero criado para esta requalificação e destruído
+  ao final (`docker rm -f`), proibido acessar `firmvs`/`dialogix-vps`
+  e proibido instalar/escrever em `/usr` do host local; (2) somente
+  dentro do contêiner, via `docker exec`, instalar apenas
+  `bubblewrap`, `util-linux` e `python3`, criar o usuário não-root
+  UID 1000 para o probe e usar as flags de runtime estritamente
+  necessárias aos user namespaces do `bwrap` em Docker
+  (seccomp/apparmor `unconfined`), registrando literalmente o
+  `docker run`; (3) instalar somente no contêiner
+  `workers/gubern-agent-bridge/gubern-agent-bridge` em
+  `/usr/local/bin/gubern-agent-bridge` validando o SHA-256
+  `fdb11cb6…c5b`; (4) entrega com write set estritamente documental,
+  destruição do contêiner, gates, CI verde, merge na `main`,
+  atualização da `main` local e remoção do worktree. Registro
+  completo em `docs/43` §12.
+- Resultado: **não qualificado**. O bridge foi instalado no
+  contêiner com digest/versão (`0.1.0`) conferidos e exercitado
+  **diretamente** (sem sandbox) como UID 1000 — tentativa inicial,
+  reconciliações `completed`/`failed`/`unknown` e malformados
+  fail-closed demonstrados com efeitos/journal contados por arquivo
+  pelo harness (§12.3 de `docs/43`). O sandbox do contrato, porém,
+  ficou bloqueado no arranjo aprovado por **duas causas independentes
+  registradas com o vetor exato do probe** (§12.2 de `docs/43`):
+  (B1) `EAGAIN` ao criar namespaces sob o teto `--nproc=9:9` derivado
+  do `/proc` do contêiner (baseline 1), porque a contagem do kernel
+  para o UID real 1000 compartilhado com o host (237 processos
+  visíveis no host) já excede o teto; e (B2) `EPERM` ao montar
+  `/proc` com `--unshare-pid` sobre o `/proc` mascarado do Docker
+  (bissecção: remover só `--proc` elimina o erro; nenhum contorno
+  fora das flags aprovadas foi tentado — as tentativas
+  `--userns=auto`/`keep-id` foram rejeitadas pelo daemon sem criar
+  contêiner). Ademais, o probe pelo **código real**
+  (`probeSandboxTools`/`gubern runner doctor`) e o adapter v4 atrás
+  do sandbox **não foram executados no contêiner**: Node.js estava
+  fora do conjunto de pacotes autorizado e ausente no contêiner, e
+  réplica fiel do vetor não é probe de código real. Os itens 10–11
+  do checklist (`docs/42` §6) seguem demonstrados somente no host
+  via adapter sem sandbox real (B7–B10; B11 em skip honesto).
+- Entrega: exclusivamente documental — `docs/43` (atualização do
+  cabeçalho, campos worker/host da §7 que permanecem **PENDENTE** com
+  os bloqueios nomeados, e nova §12 com comando literal, instalação,
+  probe/bissecção, cenários diretos com contadores, tabela dos 9
+  itens para a instalação efêmera, critérios de aceite e veredito),
+  `docs/42` §12, `docs/11` (GUB-005), `docs/25` (GUB-005) e este
+  handoff (com a Frente 21 corretiva exatamente definida abaixo).
+  Nenhum arquivo de `src/`, `test/`, `contracts/`, `config/`,
+  `README.md` ou `scripts/validate-blueprint.sh` foi alterado; o
+  contêiner foi destruído e verificado ausente; nenhum comando
+  `runtime` sobre estado real foi executado e nenhum `.gubern` real
+  foi tocado.
+- Validação: baseline sobre `3088830` neste worktree com
+  `npm run check` verde (182 testes: 179 pass, 3 skips registrados
+  E12/S12/B11 — probe pelo código real indisponível neste host, sem
+  alegação de sandbox); pós-mudança com os mesmos 182 testes
+  (179 pass, 3 skips), `bash ./scripts/validate-blueprint.sh` verde
+  e `git diff --check` limpo. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no
+  padrão anterior.
+- Orquestração: sessão executada diretamente pelo agente principal
+  sob a aprovação exata acima, sem subagentes e sem delegar escritas:
+  auditoria/leitura dos arquivos-alvo, operação do contêiner
+  descartável (não delegada, por envolver o host local), escrita
+  documental, gates e git/PR/merge na mesma sessão. Nenhum segredo
+  foi lido ou delegado.
+- Limites e riscos residuais: requalificação **não** concluída — a
+  instalação existiu somente no contêiner destruído, nenhum probe
+  verde de código real foi obtido no arranjo e nenhum checklist foi
+  demonstrado atrás do sandbox do contrato; a fase 2 (P1–P10)
+  continua não executável e GUB-005 permanece parcial, com
+  exactly-once valendo somente para o fake contratual e para o
+  comportamento direto/testado do bridge. A frente corretiva exata
+  (Frente 21) está definida abaixo e exige **decisão de entrada nova**
+  do operador sobre o arranjo (runtime Node do código real no
+  host-alvo e ausência do mascaramento de `/proc` que bloqueou B2),
+  sem alterar probe/contrato para forçar verde. Impacto de
+  segurança/autorização e multi-workspace: nenhum no repositório —
+  frente documental e de execução somente dentro do contêiner
+  descartável aprovado; nenhuma mudança de autoridade, credenciais,
+  grants, dados ou escopo multi-workspace. As flags
+  `seccomp=unconfined`/`apparmor=unconfined` valeram somente para o
+  contêiner efêmero destruído e não são alegação de suporte.
+
+### Registro da Frente 21 (requalificação corretiva em contêiner persistente — não qualificado)
+
+- Branch: `docs/gub-005-front21-requalification-correction`; worktree:
+  `.Codex/worktrees/docs-gub-005-front21-requalification-correction`,
+  a partir de `origin/main` `1572a29` (merge da PR #44, Frente 20).
+- Definição/aprovação: a Frente 21 já estava exatamente definida na
+  seção “Próxima workstream exata” deixada pela Frente 20. Nesta
+  sessão o operador concedeu **aprovação humana explícita exata
+  antes de qualquer escrita**: (1) host-alvo somente o contêiner
+  Docker local **persistente** nomeado `gubern-qual-front21`, da
+  imagem `node:22-bookworm-slim`, usando exclusivamente
+  `--security-opt systempaths=unconfined --security-opt
+  seccomp=unconfined --security-opt apparmor=unconfined` (sem
+  `--privileged` e sem `--pid=host`), com usuário dedicado não-root
+  `gubernqual` UID 2000 (sem compartilhar o UID 1000 do host),
+  **não destruído ao concluir** (mantido para a fase 2), proibidos o
+  VPS do FIRMVS, `dialogix-vps`, qualquer host produtivo e qualquer
+  escrita em `/usr` do host local; (2) acesso via `docker exec` e
+  artefatos via `docker cp` (incluindo o build do repositório para o
+  código real), pacotes/runtimes exclusivamente `nodejs` v22 da
+  imagem base, `bubblewrap`, `util-linux` e `python3`; (3) instalação
+  persistente somente no contêiner de
+  `workers/gubern-agent-bridge/gubern-agent-bridge` em
+  `/usr/local/bin/gubern-agent-bridge`, com SHA-256 `fdb11cb6…c5b` e
+  `--version 0.1.0` conferidos; (4) write set estritamente
+  documental, gates, CI verde, merge na `main`, atualização da
+  `main` local e remoção do worktree. Registro completo em
+  `docs/43` §13.
+- Resultado: **não qualificado** — com os bloqueios do *arranjo*
+  corrigidos e um bloqueio residual novo isolado. O bridge está
+  instalado persistentemente no contêiner nomeado (digest/versão
+  reconferidos após restarts; contêiner deixado UP e limpo ao final)
+  e foi exercitado **diretamente** (sem sandbox) como UID 2000 —
+  tentativa inicial, reconciliações `completed`/`failed`/`unknown`
+  e malformados fail-closed demonstrados com efeitos/journal
+  contados por arquivo pelo harness (13 execuções do subprocesso
+  instalado; §13.3 de `docs/43`). O `/proc` do contêiner não tem as
+  submontagens mascaradas da Frente 20 (uma única linha no
+  `mountinfo`) e, com o UID 2000 dedicado (baseline 2 processos), a
+  **réplica fiel em Python do vetor completo do probe passou**
+  (`exit 0` com `--nproc=10`, inclusive `--unshare-pid`+`--proc`) —
+  ou seja, **B1** (compartilhamento do UID 1000 do host) e **B2**
+  (`EPERM` ao montar `/proc`) do arranjo anterior foram corrigidos.
+  O probe pelo **código real**, porém, continuou vermelho nas duas
+  vias (`probeSandboxTools` importado e `gubern runner doctor`,
+  `available:false` com `--nproc=10`, mesmo pós-restart limpo), e o
+  erro completo capturado de um processo Node é
+  `bwrap: Can't fork for pid 1: Resource temporarily unavailable`:
+  causa residual nova **B3** — o kernel conta *tasks* no
+  `RLIMIT_NPROC` (o processo Node tem 7 threads no startup, 11 após
+  E/S assíncrona, 8 com `UV_THREADPOOL_SIZE=1` em diagnóstico),
+  enquanto o baseline do probe conta *processos* (threads
+  principais) e soma a margem fixa 8; a réplica em Python (1 thread,
+  mesmo teto) passa, isolando as threads do pai Node. Variantes
+  diagnósticas de lançamento não reduziram as threads de startup;
+  nenhum teto/argumento do probe foi alterado para forçar verde.
+  Efeito secundário: execuções `bwrap` bem-sucedidas deixaram
+  monitores zumbis filhos do PID 1 `sleep` (10 contados; a
+  tentativa do adapter mediu baseline inflado `--nproc=20`), o que
+  não explica a falha limpa inicial e foi mitigado por restart com
+  a instalação persistida. O adapter real atrás do sandbox (perfil
+  fixture com o executável instalado, `protocol_version: 2`) falhou
+  **fechado no portão do probe**, com 0 sessões/efeitos/journal/
+  ledger na fixture. Os itens 10–11 do checklist (`docs/42` §6)
+  seguem demonstrados somente no host via adapter sem sandbox real
+  (B7–B10; B11 em skip honesto).
+- Entrega: exclusivamente documental — `docs/43` (atualização do
+  cabeçalho, campos worker/host da §7 que permanecem **PENDENTE**
+  com B3 nomeado, e nova §13 com comando literal, riscos/limites,
+  instalação persistente, probe real/réplica/threads/zumbis,
+  cenários diretos, tabela dos 9 itens persistente, tentativa do
+  adapter, critérios de aceite e veredito), `docs/42` §12,
+  `docs/11` (GUB-005), `docs/25` (GUB-005) e este handoff (com a
+  Frente 22 corretiva exatamente definida abaixo). Nenhum arquivo
+  de `src/`, `test/`, `contracts/`, `config/`, `README.md` ou
+  `scripts/validate-blueprint.sh` foi alterado; o contêiner
+  `gubern-qual-front21` **não foi destruído** (deixado UP após
+  restart limpo, instalação reconferida); nenhum comando `runtime`
+  sobre estado real foi executado e nenhum `.gubern` real foi
+  tocado.
+- Validação: baseline sobre `1572a29` neste worktree com
+  `npm run check` verde (182 testes: 179 pass, 3 skips registrados
+  E12/S12/B11 — probe pelo código real indisponível neste host, sem
+  alegação de sandbox); pós-mudança com os mesmos 182 testes
+  (179 pass, 3 skips), `bash ./scripts/validate-blueprint.sh` verde
+  e `git diff --check` limpo. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no
+  padrão anterior.
+- Orquestração: sessão executada diretamente pelo agente principal
+  sob a aprovação exata acima, sem subagentes e sem delegar escritas:
+  auditoria/leitura dos arquivos-alvo, operação do contêiner
+  persistente (não delegada, por envolver o host local), escrita
+  documental, gates e git/PR/merge na mesma sessão. Nenhum segredo
+  foi lido ou delegado.
+- Limites e riscos residuais: requalificação **não** concluída —
+  apesar da instalação persistente conferida no contêiner mantido
+  UP, nenhum probe verde de código real foi obtido (B3) e nenhum
+  checklist foi demonstrado atrás do sandbox do contrato; a fase 2
+  (P1–P10) continua não executável e GUB-005 permanece parcial, com
+  exactly-once valendo somente para o fake contratual e para o
+  comportamento direto/testado do bridge. A correção de B3 exige
+  frente própria de **código** (baseline do probe contar tasks, ou
+  desenho equivalente aprovado, com ADR/testes) — fora deste write
+  set documental — definida abaixo como Frente 22, a executar sobre
+  este mesmo contêiner persistente (restart limpo antes de medir,
+  por causa dos zumbis do PID 1 `sleep`). Impacto de
+  segurança/autorização e multi-workspace: nenhum no repositório —
+  frente documental e de execução somente dentro do contêiner
+  persistente aprovado; nenhuma mudança de autoridade, credenciais,
+  grants, dados ou escopo multi-workspace. As flags
+  `systempaths`/`seccomp`/`apparmor=unconfined` valem somente para
+  este contêiner local sem dados/credenciais e não são alegação de
+  suporte (riscos registrados em `docs/43` §13.1).
+
+### Registro da Frente 22 (correção do probe por tasks — probe verde, qualificação incompleta)
+
+- Branch: `docs/gub-005-front22-probe-taskcount-correction`; worktree:
+  `.Codex/worktrees/docs-gub-005-front22-probe-taskcount-correction`,
+  a partir de `origin/main` `eca1f5e` (merge da PR #45, Frente 21).
+- Definição/decisões: a Frente 22 já estava exatamente definida na
+  seção “Próxima workstream exata” da Frente 21. Executada em sessão
+  autônoma de sprint (operador ausente) sob as regras do sprint:
+  decisões de entrada registradas sem ampliação — (1) desenho mínimo
+  fixado na definição (baseline por *tasks* via `/proc/<pid>/task/*`,
+  margem e fail-closed preservados, nenhuma elevação de teto nem
+  remoção de `--nproc`/`--proc`/`--unshare-pid`/`--privileged`),
+  formalizado na ADR-0034; (2) reutilização somente do contêiner
+  persistente local já nomeado
+  `gubern-qual-front21` (UID 2000, restart limpo antes de medir,
+  nenhum pacote/init adicional, proibidos `firmvs`/`dialogix-vps`/
+  host produtivo e escrita em `/usr` do host); (3) write set da
+  definição. A Frente 21 concluiu **não qualificado**, portanto a
+  aprovação de sprint para a fase 2 (P1–P10) **não** se aplica e
+  nenhuma fase 2 foi executada; o Portão P8 permanece intocado.
+- Entrega: correção mínima em `getCurrentRealUidProcessCount`
+  (`src/sandbox-runner.ts`): soma as entradas de `/proc/<pid>/task/*`
+  dos processos do UID real (antes: 1 por processo), preservando
+  recusa de UID/EUID 0, erro em `Uid` ilegível, contagem vazia e
+  `EACCES` do próprio UID, e `ENOENT`/outro-UID como antes; raiz/UID
+  injetáveis só para testes. ADR-0034; caveat de `docs/21`
+  atualizado; testes novos de baseline em
+  `test/sandbox-runner.test.ts` (tasks por UID com fixture, dois
+  fail-closed, UID 0, sanidade no `/proc` real); registro em
+  `docs/43` §14 (com reprodução de B3, probe verde, tentativa do
+  adapter e veredito), campos worker/host da §7 atualizados mas
+  **PENDENTE**, cabeçalho de `docs/43`, ponteiros em `docs/42` §12,
+  `docs/11`, `docs/25`, `README.md`, índice de ADRs e
+  `scripts/validate-blueprint.sh`. Nenhum outro `src/`, `contracts/`
+  ou `config/` foi alterado; nada foi instalado fora do contêiner.
+- Evidência no contêiner persistente (restart limpo antes de medir,
+  UID 2000, bridge SHA-256 `fdb11cb6…c5b`/`0.1.0` reconferidos):
+  **antes** da correção, reproduzida B3 limpa (`selfTasks=11`,
+  baseline por processos=1, `--nproc=9`, `available:false`);
+  **depois**, probe pelo código real **verde** nas duas vias
+  (`probeSandboxTools` importado: baseline por tasks=11,
+  `available:true`; `gubern runner doctor` exit 0), suíte B1–B11
+  dentro do contêiner com 11 pass / 0 fail / 0 skipped (B11
+  executando o sandbox real), e o harness da Frente 21 reexecutado
+  com o build corrigido: adapter real com o executável **instalado**
+  atrás do sandbox concluiu a tentativa inicial (sessão v4
+  `succeeded`, eventos tool/result/session_end, efeitos=1, journal
+  `started→completed`, `effect_attestation=none` correto para
+  tentativa inicial). No host, E12/S12/B11 deixaram de pular por
+  probe e executaram o sandbox real (ver Validação).
+- Validação: baseline sobre `eca1f5e` com `npm run check` verde
+  (182 testes: 179 pass, 3 skips E12/S12/B11 por probe); pós-correção
+  com `npm run check` verde (185 testes: 183 pass, 2 skipped
+  registrados sem relação com o probe — E12/S12/B11 executaram o
+  sandbox real neste host), blueprint e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não
+  é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma de sprint sem subagentes pagos e sem
+  reexploração ampla — leitura direta do handoff, estado git/PRs,
+  backlog e somente os arquivos-alvo (`src/sandbox-runner.ts`,
+  `test/sandbox-runner.test.ts`, `docs/21`, `docs/42`/`docs/43` §13,
+  ADR-0033 como formato); agente principal implementou, testou,
+  operou o contêiner persistente já aprovado (não delegado, por
+  envolver o host local) e executou os gates. Nenhum segredo foi
+  lido ou delegado.
+- Limites e riscos residuais: correção concluída, **qualificação não
+  concluída** — reconciliação `completed`/`failed`/`unknown`,
+  `effect_attestation` em retry reconciliado e frames malformados
+  **atrás do sandbox** não foram demonstrados no contêiner; a §7
+  permanece PENDENTE e a fase 2 (P1–P10) continua não executável.
+  A contagem de `/proc` segue instantânea/best-effort (não substitui
+  cgroup `pids.max`); zumbis do PID 1 `sleep` no contêiner continuam
+  exigindo restart antes de medir. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após qualificação completa), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: a correção reduz uma
+  subestimação do teto de processos ao alinhar o baseline à grandeza
+  do kernel, sem ampliar margem, caminhos, autoridade ou escopo;
+  nenhum acesso cross-workspace, grant, credencial, rede, provider
+  ou estado real; efeitos somente em fixtures dentro do contêiner
+  local persistente e nos testes locais. Flake residual registrado:
+  suítes completas repetidas neste host falharam intermitentemente
+  em B11/E12 fechados no probe sob carga paralela do mesmo UID
+  (margem fixa 8 vs spikes transitivos; probe isolado verde com
+  baseline 1922 tasks) — ver `docs/43` §14.3; a CI da PR é a
+  verificação aplicável à integração.
+
+### Registro da Frente 23 (checklist atrás do sandbox demonstrado — qualificado neste arranjo; fase 2 não executada)
+
+- Branch: `docs/gub-005-front23-behind-sandbox-checklist`; worktree:
+  `.Codex/worktrees/docs-gub-005-front23-behind-sandbox-checklist`,
+  a partir de `origin/main` `b86018d` (merge da PR #46, Frente 22).
+- Definição/decisões: a Frente 23 já estava exatamente definida na
+  seção “Próxima workstream exata” da Frente 22. Executada em sessão
+  autônoma de sprint (operador ausente) sob as regras do sprint,
+  decisões de entrada registradas sem ampliação — (1) reutilização
+  exclusiva do contêiner persistente nomeado já aprovado
+  `gubern-qual-front21` (UID 2000, restart limpo antes de medir,
+  nenhum pacote/init/flag adicional, proibidos `firmvs`/
+  `dialogix-vps`/host produtivo e escrita em `/usr` do host);
+  (2) mecanismo de retry sem forjar registros de sessão: sessão
+  `interrupted` real produzida pelo adapter real via lock do ledger +
+  `recover` (zero spawn provado por contadores antes da semente,
+  padrão B8–B10), semente da tentativa 1 executando o bridge
+  instalado diretamente (`completed` determinístico; `failed` via
+  `effects.ndjson` como diretório, removido antes do retry; `unknown`
+  orgânico por kill após `started` — `SIGSTOP`/`SIGKILL` na 1ª
+  tentativa, journal só com `started`, efeitos=0), malformados por
+  args inválidos via adapter e stdin via `runSandboxedCommand` real
+  com controle válido; (3) write set documental, harness/fixtures
+  somente dentro do contêiner. A Frente 21 concluiu **não
+  qualificado**, portanto a aprovação de sprint para a fase 2 não se
+  aplica; nenhuma fase 2 foi executada e o Portão P8 permanece
+  intocado.
+- Entrega: registro completo em `docs/43` §15 (pré-condição de probe,
+  tabela de cenários com contadores, leitura do checklist §6, tabela
+  dos 9 itens revalidada, critérios/veredito e fronteiras), campos
+  worker/host da §7 sem PENDENTE **somente neste arranjo** (campo
+  Aprovações permanece PENDENTE DE APROVAÇÃO HUMANA), cabeçalho de
+  `docs/43`, ponteiros em `docs/42` §12, `docs/11` (GUB-005),
+  `docs/25` (GUB-005) e este handoff. Nenhum arquivo de `src/`,
+  `test/`, `contracts/` ou `config/` foi alterado; nada foi instalado
+  fora do contêiner e o bridge não foi reinstalado.
+- Evidência no contêiner persistente (restart limpo, UID 2000):
+  probe pelo código real verde (import `available:true`, baseline por
+  tasks=12; `gubern runner doctor` exit 0; reconferido verde ao final,
+  digest `fdb11cb6…c5b`/`0.1.0` idêntico antes/depois). Inicial atrás
+  do sandbox: sessão v4 `succeeded`, attestation `none`, efeitos=1,
+  journal `started→completed`. Retries atrás do sandbox pelo adapter
+  real: `completed` reconciliado sem reexecução (efeitos=1, journal
+  inalterado, attestation `contract worker`); `failed` reexecutado
+  uma vez sob a mesma chave (efeitos 0→1, journal
+  `started→failed→started→completed`); `unknown` rejeitado sem
+  `--confirm-unknown-effects yes` com contadores inalterados e, com
+  as duas confirmações, reconciliado sem novo efeito (efeitos=0,
+  journal só `started`). Malformados: `--bogus` via adapter →
+  sessão `failed`, efeitos=0, journal ausente; stdin malformado
+  atrás de `bwrap`/`prlimit` reais → exit 2, stdout=0, sem
+  efeito/journal (controle válido no mesmo vetor: `completed`,
+  efeitos=1). Ressalva registrada: frames inválidos *emitidos pelo
+  worker* atrás do sandbox não são produzíveis pelo bridge via
+  adapter; o parser para esses frames segue coberto no host sobre o
+  fake (E6), sem alegação atrás do sandbox.
+- Validação: baseline sobre `b86018d` neste worktree com
+  `npm run check` (185 testes: 183 pass, 1 fail intermitente de B11
+  fechado no probe sob carga paralela do host — flake já registrado
+  na Frente 22/§14.3 — e 1 skip; arquivo `runtime-real-bridge.test.ts`
+  isolado verde 11/11 com B11 executando o sandbox real); pós-mudança
+  com `npm run check` verde (185 testes: 183 pass, 2 skipped, 0 fail),
+  blueprint e `git diff --check` verdes. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no
+  padrão anterior.
+- Orquestração: sessão autônoma de sprint sem subagentes pagos e sem
+  reexploração ampla — leitura direta do handoff, estado git/PRs,
+  backlog e somente os arquivos-alvo (`docs/42`/`docs/43` §§6–7/13–14,
+  `test/runtime-real-bridge.test.ts`, APIs de `runtime-adapter`/
+  `sandbox-runner`); agente principal implementou o harness somente
+  dentro do contêiner, operou o contêiner persistente já aprovado
+  (não delegado, por envolver o host local) e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: **qualificado somente neste arranjo** —
+  a fase 2 (P1–P10) continua não executada e **PENDENTE DE APROVAÇÃO
+  HUMANA**; o Portão P8, GUB-013, GUB-012, GUB-008 e GUB-016 seguem
+  preservados como pendentes, não aprovados nem executados. GUB-005
+  permanece parcial: exatamente-uma-tentativa vale para o
+  comportamento demonstrado deste programa neste arranjo (journal
+  como cooperação, não prova isolada); zumbis do PID 1 `sleep` no
+  contêiner continuam exigindo restart antes de novas medições; o
+  flake B11/E12 sob carga paralela no host segue registrado. Impacto
+  de segurança/autorização e multi-workspace: nenhum no repositório —
+  frente documental e de execução somente dentro do contêiner local
+  persistente já aprovado; nenhuma mudança de autoridade, credenciais,
+  grants, dados ou escopo multi-workspace; efeitos somente em
+  fixtures dentro do contêiner.
+
+### Registro da Frente 24 (primeira fatia local do GUB-004 — projeção DAG somente leitura)
+
+- Branch: `feat/gub-004-plan-dag`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-dag`, a partir de `origin/main`
+  `443399b` (merge da PR #47, Frente 23).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila:
+  primeira fatia 100% local e independente do GUB-004 (planner), sem
+  decomposição automática, sem proposta de runtime, sem dispatch, sem
+  rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `buildTaskPlanDag` em `src/task-scheduler.ts` (projeção pura e
+  determinística: níveis topológicos, desempate por `created_at`/Task ID,
+  `blocked_by` com a mesma semântica do scheduler, falha fechada em
+  duplicidade, referência ausente, cross-workspace, autorreferência e
+  ciclo) e comando somente leitura `gubern plan dag` em `src/cli.ts`
+  (forma texto revisável por nível ou `--output json` com
+  `{total_tasks, level_count, levels, nodes}`; aceita apenas `--config` e
+  `--output json`; reutiliza a leitura validada de `listTaskPlans`, sem
+  criar `.gubern`, sem transicionar tarefas e sem despachar). Testes em
+  `test/task-envelope.test.ts` (projeção pura e fail-closed) e
+  `test/cli.test.ts` (integração: vazio read-only, texto/JSON, objetivo
+  iniciado por "dag" continua criando plano, opções inválidas e envelope
+  corrompido falham fechados). Ponteiros em `docs/20`, `docs/11`
+  (GUB-004), `docs/25` (GUB-004), `README.md` e ajuda da CLI. Nenhum
+  contrato em `contracts/`, perfil, scheduler de fila ou autoridade foi
+  alterado.
+- Validação: baseline sobre `443399b` com `npm run check` verde (185
+  testes: 183 pass, 2 skips registrados); pós-implementação com
+  `npm run check` verde em reexecução (188 testes: 186 pass, 2 skips —
+  registros de probe preexistentes, sem relação com esta frente),
+  typecheck e build incluídos; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O flake B11 sob carga
+  paralela do mesmo UID (Frentes 22/23, `docs/43` §14.3) foi reobservado
+  em suítes completas desta frente e confirmado verde isolado
+  (`runtime-real-bridge.test.ts` 11/11 com o sandbox real) e em suíte
+  completa reexecutada. O `package-lock.json` do `npm install` local
+  não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente os
+  arquivos-alvo (`src/task-scheduler.ts`, `src/cli.ts`,
+  `test/task-envelope.test.ts`, `test/cli.test.ts`, `docs/20`); agente
+  principal implementou sequencialmente e executou os gates. Nenhum
+  segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; a
+  projeção não autoriza dispatch nem transição. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum — leitura local do
+  próprio estado, grafo validado na mesma fronteira de workspace já
+  existente (cross-workspace falha fechado), nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 25 (filtro somente leitura em `plan list` — segunda fatia local do GUB-004)
+
+- Branch: `feat/gub-004-plan-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-list-filter`, a partir de `origin/main`
+  `2b9c2b8` (merge da PR #48, Frente 24).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila:
+  segunda fatia 100% local e independente do GUB-004 (planner), sem
+  decomposição automática, sem proposta de runtime, sem dispatch, sem
+  rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterTaskPlans` em `src/task-scheduler.ts` (projeção pura
+  sobre os planos já validados por `listTaskPlans`: filtro por `status`
+  exato e/ou `workspace_id`, ordem `created_at`/Task ID preservada, falha
+  fechada em status ou workspace fora do contrato do envelope) e
+  `gubern plan list [--status <status>] [--workspace <id>]` em
+  `src/cli.ts` (aceita somente `--config`, `--status` e `--workspace`,
+  cada um no máximo uma vez; status validado contra
+  `TASK_ENVELOPE_STATUSES`; workspace validado sintaticamente e contra o
+  registry configurado, mesmo precedente de `ledger summary`; saída
+  continua sendo o array JSON dos envelopes persistidos, sem criar
+  `.gubern`, sem transicionar tarefas e sem despachar). Testes em
+  `test/task-envelope.test.ts` (projeção pura e fail-closed) e
+  `test/cli.test.ts` (integração: vazio filtrado read-only, filtros por
+  status/workspace/combinados, persistidos inalterados, status/workspace
+  inválidos, workspace fora do registry, opção repetida e opção
+  desconhecida falham fechados). Ponteiros em `docs/20`, `docs/11`
+  (GUB-004), `docs/25` (GUB-004), `README.md` e ajuda da CLI. Nenhum
+  contrato em `contracts/`, perfil, scheduler de fila ou autoridade foi
+  alterado; `plan show` e `plan dag` permanecem sem filtro.
+- Validação: baseline sobre `2b9c2b8` com `npm run check` verde em
+  reexecução (188 testes: 188 pass, 0 skipped; a primeira execução
+  completa observou o flake de probe já registrado nas Frentes 22–24,
+  confirmado verde isolado e em reexecução); pós-implementação com
+  `npm run check` verde (190 testes; uma execução completa com 190 pass
+  e a de fechamento com 187 pass + 3 skips de probe E12/S12/B11 sob
+  carga paralela do mesmo UID — flake já registrado nas Frentes 22–24,
+  com `runtime-real-bridge.test.ts` isolado verde 11/11 executando o
+  sandbox real), `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente, sem alegação além da
+  evidência dos testes. O `package-lock.json` do `npm install`
+  local não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/task-scheduler.ts`, `src/cli.ts`,
+  `test/task-envelope.test.ts`, `test/cli.test.ts`, `docs/20`,
+  `docs/11`, `docs/25`); agente principal implementou sequencialmente e
+  executou os gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não autoriza dispatch nem transição e não altera a validação
+  do grafo (um grafo inválido continua bloqueando a leitura antes do
+  filtro). **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados
+  nem executados):** fase 2 P1–P10 (só após aprovação exata,
+  exclusivamente no contêiner persistente `gubern-qual-front21` como
+  UID 2000), Portão P8 (`automatic_retry` em perfil real), GUB-013,
+  GUB-012, GUB-008 e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum novo acesso — o filtro lê somente o próprio
+  estado local já legível por `plan list` sem filtro, com workspace
+  exigido no registry configurado; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 26 (filtro somente leitura em `ledger list` — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-list-filter`, a partir de
+  `origin/main` `be39fae` (merge da PR #49, Frente 25).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 25: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova.
+- Entrega: `filterEventRecords` em `src/event-ledger.ts` (projeção pura
+  sobre os registros já verificados por `readEventLedger`: filtro exato
+  por `workspace_id` e/ou `event_type`, ordem do ledger preservada,
+  falha fechada em workspace/tipo fora do contrato gravável) e
+  `gubern ledger list [--limit <n>] [--workspace <id>] [--event-type
+  <type>]` em `src/cli.ts` (aceita somente `--config`, `--limit`,
+  `--workspace` e `--event-type`, cada um no máximo uma vez; workspace
+  validado sintaticamente e contra o registry configurado, mesmo
+  precedente de `ledger summary`/`plan list`; tipo validado no formato
+  `domínio.acao` gravável; `--limit` aplicado **depois** do filtro, os
+  mais recentes que casam; saída aditiva `{total_events,
+  filtered_events, returned, records}`, com `total_events` inalterado;
+  nenhum evento escrito ou transicionado). Testes em
+  `test/event-ledger.test.ts` (projeção pura: nenhum/workspace/tipo/
+  combinados/sem casamento, ordem, inválidos fail-closed) e
+  `test/cli.test.ts` (integração: sem filtro, por workspace, por tipo,
+  combinados com limite, limite após o filtro, sem casamento, workspace
+  fora do registry/sintaxe inválida, tipo inválido, opção estranha e
+  repetida falham fechados, ledger persistido inalterado). Ponteiros
+  em `docs/18`, `docs/11` (GUB-017), `docs/25` (GUB-017), `README.md`
+  e ajuda da CLI. Nenhum contrato em `contracts/`, perfil, cadeia de
+  hash ou autoridade foi alterado; `ledger summary`/`freshness`/
+  `verify` permanecem sem o filtro de tipo.
+- Validação: baseline sobre `be39fae` com `npm run check` verde (190
+  testes: 189 pass, 1 skip de probe); pós-implementação com
+  `npm run check` verde em reexecução (192 testes: 192 pass, 0
+  skipped), typecheck e build incluídos — duas execuções completas
+  anteriores observaram o flake B11/E12 já registrado nas Frentes
+  22–25 (probe fechado sob carga paralela do mesmo UID), confirmado
+  verde isolado (`runtime-real-bridge.test.ts` 11/11 com o sandbox
+  real; `event-ledger`+`cli` 53/53) e na reexecução completa sem
+  alegação além da evidência; `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes. O `package-lock.json` do `npm install`
+  local não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem
+  reexploração ampla — leitura direta do handoff, estado git/PRs,
+  backlog e somente os arquivos-alvo (`src/event-ledger.ts`,
+  `src/cli.ts`, `test/event-ledger.test.ts`, `test/cli.test.ts`,
+  `docs/18`, `docs/11`, `docs/25`); agente principal implementou
+  sequencialmente e executou os gates. Nenhum segredo foi lido ou
+  delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; o filtro não
+  muda a verificação da cadeia (um ledger inválido continua falhando
+  antes do filtro) nem cria `.gubern` novo além da preparação de
+  estado já existente de `ledgerCommand`. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry`
+  em perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o
+  filtro lê somente o próprio ledger local já legível por
+  `ledger list` sem filtro, com workspace exigido no registry
+  configurado e eventos não escopados excluídos do filtro por
+  workspace; nenhuma autoridade, grant, credencial, rede, provider
+  ou escrita fora do worktree da frente.
+
+### Registro da Frente 27 (filtro somente leitura em `task list` — terceira fatia local do GUB-004)
+
+- Branch: `feat/gub-004-task-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-list-filter`, a partir de
+  `origin/main` `6b9112f` (merge da PR #50, Frente 26).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 26: terceira fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova.
+- Entrega: `gubern task list [--status <status>] [--workspace <id>]` em
+  `src/cli.ts` (ramo `list` de `manageTasks` somente leitura: aceita
+  somente `--config`, `--status` e `--workspace`, cada um no máximo uma
+  vez; status validado contra `TASK_ENVELOPE_STATUSES`; workspace
+  validado sintaticamente e contra o registry configurado, mesmo
+  precedente de `plan list`/`ledger list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** — as demais
+  operações de `task` mantêm a preparação de estado existente; reaplica
+  `filterTaskPlans` sobre os planos já validados por `listTaskPlans`,
+  preservando colunas/ordem, com `Total:` contando as linhas filtradas e
+  mensagens distintas para estado vazio (`Nenhuma tarefa persistida no
+  GUBERN.`) e filtro sem casamento (`Nenhuma tarefa corresponde ao
+  filtro.`); nenhum envelope escrito ou transicionado). Comentário de
+  `filterTaskPlans` em `src/task-scheduler.ts` atualizado para o reuso.
+  Testes em `test/cli.test.ts` (integração: vazio filtrado read-only sem
+  criar `.gubern`, sem filtro, por status, por workspace, combinados,
+  sem casamento, persistidos inalterados, status/workspace inválidos,
+  workspace fora do registry, opção repetida e desconhecida falham
+  fechados, grafo em ciclo continua bloqueando antes do filtro).
+  Ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25` (GUB-004),
+  `README.md` e ajuda da CLI. Nenhum contrato em `contracts/`, perfil,
+  scheduler de fila ou autoridade foi alterado; `task scheduler`/`show` e
+  as transições permanecem como estavam.
+- Validação: baseline sobre `6b9112f` com `npm run check` verde (192
+  testes: 190 pass, 2 skips de probe); teste focado `task list` verde
+  (2/2, incluindo o ciclo pré-existente); pós-implementação com
+  `npm run check` verde em reexecução (193 testes: 193 pass, 0 skipped;
+  execução de fechamento verde com 191 pass + 2 skips de probe) —
+  execuções completas desta frente reobservaram flakes já registrados
+  nas Frentes 22–26 (no supervisor, `created` vs `failed-closed`,
+  confirmado verde isolado 14/14 com S12 executando o sandbox real; no
+  B11 fechado no probe sob carga paralela do mesmo UID, confirmado
+  verde isolado 11/11 com o sandbox real), sem alegação além da evidência;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `manageTasks`/`listPlanEnvelopes`,
+  `src/task-scheduler.ts`, `test/cli.test.ts`, `docs/20`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou
+  os gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não altera a validação do grafo (um grafo inválido continua
+  bloqueando a leitura antes do filtro) e `task list` deixa de criar o
+  diretório de estado em projeto vazio, alinhando-se a `plan list` (as
+  demais operações de `task` preservam a preparação existente).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o filtro lê somente o próprio estado local já legível
+  por `task list`/`plan list` sem filtro, com workspace exigido no
+  registry configurado; nenhuma autoridade, grant, credencial, rede,
+  provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 28 (filtro somente leitura em `worktree list` — fatia local do GUB-006)
+
+- Branch: `feat/gub-006-worktree-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-006-worktree-list-filter`, a partir de
+  `origin/main` `6c6c1d8` (merge da PR #51, Frente 27).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 27: fatia 100% local e
+  independente do GUB-006 (Git worktree manager), sem escrita/transição/
+  dispatch, sem rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterManagedWorktrees` em `src/worktree-manager.ts` (projeção
+  pura sobre os registros já validados por `listManagedWorktrees`: filtro
+  exato por `workspace_id`, ordem preservada, falha fechada em workspace
+  fora do contrato) e `listManagedWorktrees` retorna `[]` quando o
+  diretório de estado ainda não existe (`ENOENT`), sem criar estado — os
+  chamadores que executam/transicionam preparam o estado antes e não
+  dependem desse `ENOENT`; `gubern worktree list [--workspace <id>]` em
+  `src/cli.ts` (aceita somente `--config` e `--workspace`, cada um no
+  máximo uma vez; workspace validado sintaticamente e contra o registry
+  configurado, mesmo precedente de `plan list`/`task list`/`ledger list`;
+  leitura com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `create`/`remove` mantêm a preparação de estado existente; `lstat` de
+  presença somente nos registros filtrados; mensagens distintas para
+  estado vazio (`Nenhum worktree gerenciado pelo GUBERN.`) e filtro sem
+  casamento (`Nenhum worktree corresponde ao filtro.`); nenhum metadado
+  escrito ou transicionado). Testes novos em
+  `test/worktree-manager.test.ts` (projeção pura: nenhum/workspace/sem
+  casamento/vazio, inválidos fail-closed; listagem vazia sem estado) e em
+  `test/cli.test.ts` (integração: vazio filtrado e sem filtro read-only sem
+  criar `.gubern`, sem filtro, por workspace, sem casamento, metadados e
+  ledger persistidos inalterados, workspace inválido/fora do registry,
+  opção repetida e desconhecida falham fechados). Ponteiros em `docs/19`,
+  `docs/11` (GUB-006), `docs/25` (GUB-006), `README.md`,
+  `scripts/validate-blueprint.sh` (novo arquivo de teste) e ajuda da CLI.
+  Nenhum contrato em `contracts/`, perfil, scheduler ou autoridade foi
+  alterado; `worktree create`/`remove` permanecem como estavam.
+- Validação: baseline sobre `6c6c1d8` com `npm run check` verde (193
+  testes: 192 pass, 1 skip de probe registrado); pós-implementação com
+  `npm run check` verde (196 testes: 196 pass, 0 skipped), typecheck e
+  build incluídos — execuções completas de fechamento reobservaram o
+  flake B11 já registrado nas Frentes 22–27 (probe fechado sob carga
+  paralela do mesmo UID), confirmado verde isolado
+  (`runtime-real-bridge.test.ts` 11/11 com o sandbox real) e na primeira
+  execução completa pós-implementação, sem alegação além da evidência;
+  testes focados `worktree-manager` + `cli` verdes
+  (53/53, com o novo teste de integração executando Git real);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/worktree-manager.ts`, `src/cli.ts`
+  `manageWorktree`, `test/cli.test.ts`, `docs/19`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-006 permanece parcial como manager
+  completo (criação/remoção já existentes sem filtro novo); o filtro não
+  altera a validação dos metadados (um registro inválido continua
+  bloqueando a leitura antes do filtro) e `worktree list` deixa de criar
+  o diretório de estado em projeto vazio, alinhando-se a
+  `plan list`/`task list` (as demais operações de `worktree` preservam a
+  preparação existente). **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados):** fase 2 P1–P10 (só após aprovação
+  exata, exclusivamente no contêiner persistente `gubern-qual-front21`
+  como UID 2000), Portão P8 (`automatic_retry` em perfil real), GUB-013,
+  GUB-012, GUB-008 e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum novo acesso — o filtro lê somente o próprio
+  estado local já legível por `worktree list` sem filtro, com workspace
+  exigido no registry configurado; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 29 (filtro somente leitura em `gate list` — fatia local do GUB-009)
+
+- Branch: `feat/gub-009-gate-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-009-gate-list-filter`, a partir de
+  `origin/main` `4d270b6` (merge da PR #52, Frente 28).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 28: fatia 100% local e
+  independente do GUB-009 (quality gate registry), sem escrita/transição/
+  dispatch, sem rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterQualityGates` em `src/gate-registry.ts` (projeção pura
+  sobre os gates já validados por `loadQualityGates`: filtro exato por
+  `workspace_id`, ordem preservada, falha fechada em workspace fora do
+  contrato) e `loadQualityGates` retorna `[]` quando o diretório de estado
+  ainda não existe (`ENOENT` do `realpath`), sem criar estado — o caminho
+  de `gate check`/`checks` prepara o estado antes e não depende desse
+  `ENOENT`; um estado existente sem `gates.yaml` continua falhando fechado
+  com o erro de registry não encontrado. `gubern gate list [--workspace
+  <id>]` em `src/cli.ts` (ramo `list` de `gateCommand` somente leitura:
+  aceita somente `--config` e `--workspace`, cada um no máximo uma vez;
+  workspace validado sintaticamente e contra o registry configurado,
+  mesmo precedente de `plan list`/`task list`/`worktree list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `check`/`checks` mantêm a preparação de estado existente; mensagens
+  distintas para estado vazio (`Nenhum gate configurado. …`) e filtro sem
+  casamento (`Nenhum gate corresponde ao filtro.`); nenhum registry,
+  registro de check ou ledger escrito). Testes novos em
+  `test/gate-registry.test.ts` (projeção pura: nenhum/workspace/sem
+  casamento/vazio, inválidos fail-closed; leitura vazia sem estado) e em
+  `test/cli.test.ts` (integração: vazio filtrado e sem filtro read-only sem
+  criar `.gubern`, estado sem `gates.yaml` fail-closed, sem filtro, por
+  workspace, sem casamento, registry persistido inalterado e nenhum
+  `gate-checks` criado, workspace inválido/fora do registry, opção
+  repetida e desconhecida falham fechados, `gate check --workspace`
+  continua recusado). Ponteiros em `docs/23`, `docs/11` (GUB-009),
+  `docs/25` (GUB-009), `README.md` e ajuda da CLI. Nenhum contrato em
+  `contracts/`, perfil, scheduler ou autoridade foi alterado;
+  `gate check`/`checks` permanecem como estavam.
+- Validação: baseline sobre `4d270b6` com `npm run check` (196 testes:
+  194 pass, 1 skip de probe e 1 fail do flake S12 do supervisor já
+  registrado nas Frentes 22–28, confirmado verde isolado 14/14 com o
+  sandbox real); pós-implementação com `npm run check` verde em
+  reexecução (199 testes: 197 pass, 2 skips de probe registrados,
+  0 fail), typecheck e build incluídos — a primeira execução completa
+  pós-implementação observou o flake E12 já registrado (probe fechado sob
+  carga paralela do mesmo UID), confirmado verde isolado
+  (`runtime-effect-identity` + `gate-registry` 20/20 com o sandbox real;
+  `gate list` na CLI 2/2); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e é removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/gate-registry.ts`, `src/cli.ts` `gateCommand`,
+  `test/gate-registry.test.ts`, `test/cli.test.ts`, `docs/23`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-009 permanece implementado localmente
+  como registry; esta fatia não altera execução de gates nem a validação
+  do registry (um registry inválido continua bloqueando a leitura antes
+  do filtro) e `gate list` deixa de criar o diretório de estado em
+  projeto vazio, alinhando-se a `plan list`/`task list`/`worktree list`
+  (`check`/`checks` preservam a preparação existente). **PENDENTE DE
+  APROVAÇÃO HUMANA (preservados, não aprovados nem executados):** fase 2
+  P1–P10 (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o filtro
+  lê somente o próprio registry local já legível por `gate list` sem
+  filtro, com workspace exigido no registry configurado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
+### Registro da Frente 30 (filtro somente leitura em `review list` — fatia local do GUB-010)
+
+- Branch: `feat/gub-010-review-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-010-review-list-filter`, a partir de
+  `origin/main` `29d8547` (merge da PR #53, Frente 29).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 29: fatia 100% local e
+  independente do GUB-010 (independent review), sem escrita/transição/
+  dispatch, sem rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterReviewerProfiles` em `src/review-registry.ts` (projeção
+  pura sobre os reviewers já validados por `loadReviewerProfiles`: filtro
+  exato por `workspace_id`, ordem preservada, falha fechada em workspace
+  fora do contrato) e `loadReviewerProfiles` retorna `[]` quando o
+  diretório de estado ainda não existe (`ENOENT` do `realpath`), sem criar
+  estado — o caminho de `review run` prepara o estado antes e não depende
+  desse `ENOENT`; um estado existente sem `reviewers.yaml` continua
+  falhando fechado com o erro de registry não encontrado.
+  `gubern review list [--workspace <id>]` em `src/cli.ts` (ramo `list` de
+  `reviewCommand` somente leitura: aceita somente `--config` e
+  `--workspace`, cada um no máximo uma vez; workspace validado
+  sintaticamente e contra o registry configurado, mesmo precedente de
+  `gate list`; leitura com `assertStateInsideProjectReadOnly`, **sem criar
+  `.gubern`** — `run`/`show`/`history` mantêm a preparação de estado
+  existente; mensagens distintas para estado vazio (`Nenhum reviewer
+  configurado. …`, preservada) e filtro sem casamento (`Nenhum reviewer
+  corresponde ao filtro.`); nenhum registry, registro de revisão ou
+  ledger escrito). Testes novos em `test/review-registry.test.ts`
+  (projeção pura: nenhum/workspace/sem casamento/vazio, inválidos
+  fail-closed; leitura vazia sem estado) e em `test/cli.test.ts`
+  (integração: vazio filtrado e sem filtro read-only sem criar `.gubern`,
+  estado sem `reviewers.yaml` fail-closed, sem filtro, por workspace, sem
+  casamento, registry persistido inalterado e nenhum `reviews` criado,
+  workspace inválido/fora do registry, opção repetida e desconhecida
+  falham fechados, `review run --workspace` continua recusado). Ponteiros
+  em `docs/26`, `docs/11` (GUB-010), `docs/25` (GUB-010), `README.md` e
+  ajuda da CLI. Nenhum contrato em `contracts/`, perfil, scheduler ou
+  autoridade foi alterado; `review run`/`show`/`history` permanecem como
+  estavam.
+- Validação: baseline sobre `29d8547` com `npm run check` verde (199
+  testes: 198 pass, 1 skip de probe); pós-implementação com `npm run
+  check` verde (202 testes: 201 pass, 1 skip de probe registrado;
+  reexecução final verde com 200 pass + 2 skips de probe — uma execução
+  completa intermediária reobservou o flake do supervisor
+  `created` vs `failed-closed` já registrado nas Frentes 22–29,
+  confirmado verde isolado 14/14 com o sandbox real),
+  typecheck e build incluídos; `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes ao fechar a frente. O
+  `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/review-registry.ts`, `src/cli.ts`
+  `reviewCommand`, `test/review-registry.test.ts`, `test/cli.test.ts`,
+  `docs/26`, `docs/11`, `docs/25`); agente principal implementou
+  sequencialmente e executou os gates. Nenhum segredo foi lido ou
+  delegado.
+- Limites e riscos residuais: GUB-010 permanece implementado localmente
+  como adapter; esta fatia não altera execução de revisão nem a validação
+  do registry (um registry inválido continua bloqueando a leitura antes
+  do filtro) e `review list` deixa de criar o diretório de estado em
+  projeto vazio, alinhando-se a `gate list`/`worktree list`
+  (`run`/`show`/`history` preservam a preparação existente).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o filtro lê somente o próprio registry local já legível
+  por `review list` sem filtro, com workspace exigido no registry
+  configurado; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita fora do worktree da frente.
+
+### Registro da Frente 31 (filtro somente leitura em `skill list` — fatia local do GUB-011)
+
+- Branch: `feat/gub-011-skill-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-011-skill-list-filter`, a partir de
+  `origin/main` `6875418` (merge da PR #54, Frente 30).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 30: fatia 100% local e
+  independente do GUB-011 (skill registry), sem escrita/transição/
+  dispatch, sem rede/provider/credenciais/grants e sem autoridade nova.
+- Entrega: `filterSkillEntries` em `src/skill-registry.ts` (projeção
+  pura sobre as skills já validadas por `loadSkillRegistry`: filtro
+  exato por `workspace_id`, ordem preservada, falha fechada em workspace
+  fora do contrato) e `loadSkillRegistry` retorna `[]` quando o
+  diretório de estado ainda não existe (`ENOENT` do `realpath`), sem
+  criar estado — o caminho de `skill validate`/`verify` prepara o
+  estado antes e não depende desse `ENOENT`; um estado existente sem
+  `skills.yaml` continua falhando fechado com o erro de registry não
+  encontrado. `gubern skill list [--workspace <id>]` em `src/cli.ts`
+  (ramo `list` de `skillCommand` somente leitura: aceita somente
+  `--config` e `--workspace`, cada um no máximo uma vez; workspace
+  validado sintaticamente e contra o registry configurado, mesmo
+  precedente de `review list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `validate`/`verify` mantêm a preparação de estado existente; a
+  recusa pré-existente de skill com workspace não configurado é
+  preservada e avaliada sobre todas as skills antes do filtro;
+  mensagens distintas para estado vazio (`Nenhuma skill registrada.
+  …`, preservada) e filtro sem casamento (`Nenhuma skill corresponde
+  ao filtro.`); nenhum registry ou ledger de verificação escrito).
+  Testes novos em `test/skill-registry.test.ts` (projeção pura:
+  nenhum/workspace/sem casamento/vazio, inválidos fail-closed; leitura
+  vazia sem estado) e em `test/cli.test.ts` (integração: vazio filtrado
+  e sem filtro read-only sem criar `.gubern`, estado sem `skills.yaml`
+  fail-closed, sem filtro, por workspace, sem casamento, registry
+  persistido inalterado e nenhum ledger criado, workspace
+  inválido/fora do registry, opção repetida e desconhecida falham
+  fechados, `skill validate --workspace` continua recusado, skill com
+  workspace não configurado falha fechado antes do filtro). Ponteiros
+  em `docs/27`, `docs/11` (GUB-011), `docs/25` (GUB-011), `README.md` e
+  ajuda da CLI. Nenhum contrato em `contracts/`, perfil, scheduler ou
+  autoridade foi alterado; `skill validate`/`verify` permanecem como
+  estavam.
+- Validação: baseline sobre `6875418` com `npm run check` verde (202
+  testes: 202 pass, 0 skipped); pós-implementação com `npm run check`
+  verde em reexecução (205 testes: 203 pass, 2 skips de probe
+  registrados, 0 fail), typecheck e build incluídos — a primeira
+  execução completa pós-implementação observou o flake do supervisor
+  `created` vs `failed-closed` já registrado nas Frentes 22–30,
+  confirmado verde isolado 14/14 com o sandbox real; testes focados
+  `skill-registry` + `cli` verdes (60/60); `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/skill-registry.ts`, `src/cli.ts`
+  `skillCommand`, `test/skill-registry.test.ts`, `test/cli.test.ts`,
+  `docs/27`, `docs/11`, `docs/25`); agente principal implementou
+  sequencialmente e executou os gates. Nenhum segredo foi lido ou
+  delegado.
+- Limites e riscos residuais: GUB-011 permanece implementado localmente
+  como metadata registry; proveniência assinada, revisão semântica e
+  instalação continuam pendentes; esta fatia não altera a verificação
+  de checksum nem a validação do registry (um registry inválido
+  continua bloqueando a leitura antes do filtro) e `skill list` deixa
+  de criar o diretório de estado em projeto vazio, alinhando-se a
+  `review list`/`gate list` (`validate`/`verify` preservam a
+  preparação existente). **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados):** fase 2 P1–P10 (só após aprovação
+  exata, exclusivamente no contêiner persistente `gubern-qual-front21`
+  como UID 2000), Portão P8 (`automatic_retry` em perfil real), GUB-013,
+  GUB-012, GUB-008 e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum novo acesso — o filtro lê somente o próprio
+  registry local já legível por `skill list` sem filtro, com workspace
+  exigido no registry configurado e skills de outros workspaces
+  excluídas do resultado filtrado; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 32 (filtro somente leitura em `runtime list --workspace` — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runtime-list-filter`; worktree:
+  `.Codex/worktrees/feat-gub-017-runtime-list-filter`, a partir de
+  `origin/main` `9cb9152` (merge da PR #55, Frente 31).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 31: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova.
+- Entrega: `parseHistoryFilters`/`selectHistory` em `src/cli.ts` estendidos
+  com `workspace_id` opt-in (`allowWorkspace`, habilitado somente para
+  `runtime list` nesta fatia): filtro exato por `workspace_id` combinado a
+  `--task`/`--status`, com `--limit` aplicado **depois** de todos os filtros
+  (semântica preservada de `selectHistory`); `gubern runtime list
+  [--task <id>] [--status <status>] [--limit <n>] [--workspace <id>]` aceita
+  somente `--config`/`--task`/`--status`/`--limit`/`--workspace`, cada um no
+  máximo uma vez; workspace validado sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra o registry configurado, mesmo
+  precedente de `skill list`/`review list`; ramo `list` de `runtimeCommand`
+  somente leitura com `assertStateInsideProjectReadOnly`, **sem criar
+  `.gubern`** (`status`/`recover`/`retry`/`auto-retry`/`run`/`supervisor`
+  mantêm a preparação de estado existente); mensagens distintas para estado
+  vazio (`Nenhuma Runtime Session registrada.`) e filtro sem casamento
+  (`Nenhuma Runtime Session corresponde ao filtro.`); exibição de uso
+  reportado pelo worker inalterada. `listRuntimeSessionRecords` em
+  `src/runtime-session.ts` retorna `[]` quando o diretório de estado ainda
+  não existe (`ENOENT` do `realpath`), sem criar estado — os demais
+  chamadores preparam o estado antes e não dependem desse `ENOENT`; um
+  estado existente inválido continua falhando fechado na leitura dos
+  registros. Teste novo em `test/cli.test.ts` (integração: vazio filtrado e
+  sem filtro read-only sem criar `.gubern`, sem filtro, por workspace,
+  combinados com `--status`/`--task`, `--limit` após o filtro, sem
+  casamento, registros persistidos inalterados, workspace inválido/fora do
+  registry, opção repetida e desconhecida e status inválido falham
+  fechados, `runner runs --workspace` continua recusado). Ponteiros em
+  `docs/22`, `docs/11` (GUB-017), `docs/25` (GUB-017), `README.md` e ajuda
+  da CLI. Nenhum contrato em `contracts/`, perfil, scheduler ou autoridade
+  foi alterado; `runner runs`/`gate checks`/`review history` permanecem
+  sem `--workspace` nesta fatia.
+- Validação: baseline sobre `9cb9152` com `npm run check` verde (205
+  testes: 203 pass, 2 skips de probe registrados); pós-implementação com
+  `npm run check` verde (206 testes: 204 pass, 2 skips de probe
+  registrados, 0 fail), typecheck e build incluídos; teste focado `cli`
+  verde (55/55); `bash ./scripts/validate-blueprint.sh` e `git diff
+  --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e é removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `parseHistoryFilters`/`selectHistory`/
+  `runtimeCommand`, `src/runtime-session.ts`
+  `listRuntimeSessionRecords`, `src/local-records.ts`,
+  `test/cli.test.ts`, `docs/22`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi
+  lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não altera
+  a validação dos registros (um registro inválido continua bloqueando a
+  leitura antes do filtro) e `runtime list` deixa de criar o diretório de
+  estado em projeto vazio, alinhando-se a `skill list`/`review list`/
+  `gate list` (as demais operações de `runtime` preservam a preparação
+  existente). **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados
+  nem executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o filtro lê somente o próprio estado local já legível por
+  `runtime list` sem filtro, com workspace exigido no registry configurado
+  e sessões de outros workspaces excluídas do resultado filtrado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
+### Registro da Frente 33 (filtro somente leitura em `runner runs --workspace` — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runner-runs-filter`; worktree:
+  `.Codex/worktrees/feat-gub-017-runner-runs-filter`, a partir de
+  `origin/main` `3f105b1` (merge da PR #56, Frente 32).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 32: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova.
+- Entrega: `parseHistoryFilters`/`selectHistory` em `src/cli.ts` estendidos
+  com `workspace_id` opt-in (`allowWorkspace`, já habilitado para
+  `runtime list` na Frente 32 e agora também para `runner runs` nesta
+  fatia): filtro exato por `workspace_id` combinado a
+  `--task`/`--status`, com `--limit` aplicado **depois** de todos os filtros
+  (semântica preservada de `selectHistory`); `gubern runner runs
+  [--task <id>] [--status <status>] [--limit <n>] [--workspace <id>]` aceita
+  somente `--config`/`--task`/`--status`/`--limit`/`--workspace`, cada um no
+  máximo uma vez; workspace validado sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra o registry configurado, mesmo
+  precedente de `runtime list`/`skill list`; ramo `runs` de `runnerCommand`
+  somente leitura movido para antes de `ensureStateInsideProject`, com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**
+  (`doctor`/`profiles`/`run` mantêm a preparação de estado existente);
+  mensagens distintas para estado vazio (`Nenhuma execução runner registrada.`)
+  e filtro sem casamento (`Nenhuma execução runner corresponde ao filtro.`);
+  tabela de saída inalterada. `listRunnerRunRecords` em
+  `src/sandbox-runner.ts` retorna `[]` quando o diretório de estado ainda
+  não existe (`ENOENT` do `realpath`), sem criar estado — os demais
+  chamadores preparam o estado antes e não dependem desse `ENOENT`; um
+  estado existente inválido continua falhando fechado na leitura dos
+  registros. Teste novo em `test/cli.test.ts` (integração: vazio filtrado e
+  sem filtro read-only sem criar `.gubern`, sem filtro, por workspace,
+  combinados com `--status`/`--task`, `--limit` após o filtro, sem
+  casamento, registros persistidos inalterados, workspace inválido/fora do
+  registry, opção repetida e desconhecida e status inválido falham
+  fechados) e asserção do teste de `runtime list` atualizada para
+  `gate checks --workspace` como histórico ainda sem o filtro. Ponteiros em
+  `docs/35`, `docs/11` (GUB-017), `docs/25` (GUB-017), `README.md` e ajuda
+  da CLI. Nenhum contrato em `contracts/`, perfil, scheduler ou autoridade
+  foi alterado; `gate checks`/`review history` permanecem sem `--workspace`
+  nesta fatia.
+- Validação: baseline sobre `3f105b1` com `npm run check` verde (206
+  testes: 205 pass, 1 skip de probe registrado); pós-implementação com
+  `npm run check` verde (207 testes: 206 pass, 1 skip de probe
+  registrado, 0 fail), typecheck e build incluídos; teste focado `cli`
+  verde (56/56); `bash ./scripts/validate-blueprint.sh` e `git diff
+  --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e é removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `parseHistoryFilters`/`selectHistory`/
+  `runnerCommand`, `src/sandbox-runner.ts` `listRunnerRunRecords`,
+  `src/local-records.ts`, `test/cli.test.ts`, `docs/35`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não altera
+  a validação dos registros (um registro inválido continua bloqueando a
+  leitura antes do filtro) e `runner runs` deixa de criar o diretório de
+  estado em projeto vazio, alinhando-se a `runtime list` (as demais
+  operações de `runner` preservam a preparação existente).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o filtro lê somente o próprio estado local já legível por
+  `runner runs` sem filtro, com workspace exigido no registry configurado
+  e execuções de outros workspaces excluídas do resultado filtrado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
+### Registro da Frente 34 (filtro somente leitura em `gate checks --workspace` — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-gate-checks-filter`; worktree:
+  `.Codex/worktrees/feat-gub-017-gate-checks-filter`, a partir de
+  `origin/main` `e02d181` (merge da PR #57, Frente 33).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 33: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova.
+- Entrega: `parseHistoryFilters`/`selectHistory` em `src/cli.ts` estendidos
+  com `workspace_id` opt-in (`allowWorkspace`, já habilitado para
+  `runtime list` na Frente 32 e `runner runs` na Frente 33 e agora também
+  para `gate checks` nesta fatia): filtro exato por `workspace_id`
+  combinado a `--task`/`--status`, com `--limit` aplicado **depois** de
+  todos os filtros (semântica preservada de `selectHistory`);
+  `gubern gate checks [--task <id>] [--status <status>] [--limit <n>]
+  [--workspace <id>]` aceita somente `--config`/`--task`/`--status`/
+  `--limit`/`--workspace`, cada um no máximo uma vez; workspace validado
+  sintaticamente (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra o registry
+  configurado, mesmo precedente de `runner runs`/`runtime list`; ramo
+  `checks` de `gateCommand` somente leitura movido para antes de
+  `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
+  **sem criar `.gubern`** (`list`/`check` mantêm a preparação de estado
+  existente); mensagens distintas para estado vazio (`Nenhum gate check
+  registrado.`) e filtro sem casamento (`Nenhum gate check corresponde ao
+  filtro.`); tabela de saída e rodapé inalterados.
+  `listGateCheckRecords` em `src/gate-registry.ts` retorna `[]` quando o
+  diretório de estado ainda não existe (`ENOENT` do `realpath`), sem
+  criar estado — os demais chamadores preparam o estado antes e não
+  dependem desse `ENOENT`; um estado existente inválido continua
+  falhando fechado na leitura dos registros. Teste novo em
+  `test/cli.test.ts` (integração: vazio filtrado e sem filtro read-only
+  sem criar `.gubern`, sem filtro, por workspace, combinados com
+  `--status`/`--task`, `--limit` após o filtro, sem casamento, registros
+  persistidos inalterados, workspace inválido/fora do registry, opção
+  repetida e desconhecida e status inválido falham fechados) e asserção
+  do teste de `runtime list` atualizada para `review history --workspace`
+  como histórico ainda sem o filtro. Ponteiros em `docs/35`, `docs/11`
+  (GUB-017), `docs/25` (GUB-017), `README.md` e ajuda da CLI. Nenhum
+  contrato em `contracts/`, perfil, scheduler ou autoridade foi
+  alterado; `review history` permanece sem `--workspace` nesta fatia.
+- Validação: baseline sobre `e02d181` com `npm run check` verde (207
+  testes: 206 pass, 1 skip de probe registrado); pós-implementação com
+  `npm run check` verde (208 testes: 208 pass, 0 skipped, 0 fail),
+  typecheck e build incluídos; teste focado `cli` verde (57/57);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `parseHistoryFilters`/`selectHistory`/
+  `gateCommand`, `src/gate-registry.ts` `listGateCheckRecords`,
+  `src/local-records.ts`, `test/cli.test.ts`, `docs/35`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a validação dos registros (um registro inválido continua
+  bloqueando a leitura antes do filtro) e `gate checks` deixa de criar o
+  diretório de estado em projeto vazio, alinhando-se a `runner runs`
+  (as demais operações de `gate` preservam a preparação existente).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o filtro lê somente o próprio estado local já legível
+  por `gate checks` sem filtro, com workspace exigido no registry
+  configurado e checks de outros workspaces excluídos do resultado
+  filtrado; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita fora do worktree da frente.
+
+### Registro da Frente 35 (filtro somente leitura em `review history --workspace` — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-review-history-filter`; worktree:
+  `.Codex/worktrees/feat-gub-017-review-history-filter`, a partir de
+  `origin/main` `005a23c` (merge da PR #58, Frente 34).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 34: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova.
+- Entrega: `parseHistoryFilters`/`selectHistory` em `src/cli.ts` estendidos
+  com `workspace_id` opt-in (`allowWorkspace`, já habilitado para
+  `runtime list` na Frente 32, `runner runs` na Frente 33 e `gate checks`
+  na Frente 34 e agora também para `review history` nesta fatia): filtro
+  exato por `workspace_id` combinado a `--task`/`--status`, com `--limit`
+  aplicado **depois** de todos os filtros (semântica preservada de
+  `selectHistory`); `gubern review history [--task <id>] [--status
+  <status>] [--limit <n>] [--workspace <id>]` aceita somente
+  `--config`/`--task`/`--status`/`--limit`/`--workspace`, cada um no
+  máximo uma vez; workspace validado sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra o registry configurado, mesmo
+  precedente de `gate checks`/`runner runs`; ramo `history` de
+  `reviewCommand` somente leitura movido para antes de
+  `ensureStateInsideProject`, com `assertStateInsideProjectReadOnly`,
+  **sem criar `.gubern`** (`list`/`run`/`show` mantêm a preparação de
+  estado existente); mensagens distintas para estado vazio (`Nenhuma
+  revisão registrada.`) e filtro sem casamento (`Nenhuma revisão
+  corresponde ao filtro.`); tabela de saída e rodapé inalterados.
+  `listReviewRecords` em `src/review-adapter.ts` retorna `[]` quando o
+  diretório de estado ainda não existe (`ENOENT` do `realpath`), sem
+  criar estado — os demais chamadores preparam o estado antes e não
+  dependem desse `ENOENT`; um estado existente inválido continua
+  falhando fechado na leitura dos registros. Teste novo em
+  `test/cli.test.ts` (integração: vazio filtrado e sem filtro read-only
+  sem criar `.gubern`, sem filtro, por workspace, combinados com
+  `--status`/`--task`, `--limit` após o filtro, sem casamento, registros
+  persistidos inalterados, workspace inválido/fora do registry, opção
+  repetida e desconhecida e status inválido falham fechados) e a
+  asserção do teste de `runtime list` que exigia a recusa de
+  `review history --workspace` foi removida (os quatro históricos agora
+  aceitam o filtro). Ponteiros em `docs/35`, `docs/11` (GUB-017),
+  `docs/25` (GUB-017), `README.md` e ajuda da CLI. Nenhum contrato em
+  `contracts/`, perfil, scheduler ou autoridade foi alterado.
+- Validação: baseline sobre `005a23c` com `npm run check` verde (208
+  testes: 208 pass, 0 skipped); pós-implementação com `npm run check`
+  verde (209 testes: 208 pass, 1 skip de probe registrado, 0 fail),
+  typecheck e build incluídos; `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes ao fechar a frente. O
+  `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `parseHistoryFilters`/`selectHistory`/
+  `reviewCommand`, `src/review-adapter.ts` `listReviewRecords`,
+  `src/local-records.ts`, `test/cli.test.ts`, `docs/35`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a validação dos registros (um registro inválido continua
+  bloqueando a leitura antes do filtro) e `review history` deixa de
+  criar o diretório de estado em projeto vazio, alinhando-se a
+  `gate checks` (as demais operações de `review` preservam a preparação
+  existente). **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados
+  nem executados):** fase 2 P1–P10 (só após aprovação exata,
+  exclusivamente no contêiner persistente `gubern-qual-front21` como UID
+  2000), Portão P8 (`automatic_retry` em perfil real), GUB-013, GUB-012,
+  GUB-008 e GUB-016. Impacto de segurança/autorização e multi-workspace:
+  nenhum novo acesso — o filtro lê somente o próprio estado local já
+  legível por `review history` sem filtro, com workspace exigido no
+  registry configurado e revisões de outros workspaces excluídas do
+  resultado filtrado; nenhuma autoridade, grant, credencial, rede,
+  provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 36 (filtro somente leitura em `plan dag --workspace` — fatia local do GUB-004)
+
+- Branch: `feat/gub-004-plan-dag-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-dag-filter`, a partir de
+  `origin/main` `8c48352` (merge da PR #59, Frente 35).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 35: fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova.
+- Entrega: `gubern plan dag [--output json] [--workspace <id>]` em
+  `src/cli.ts` (ramo `showPlanDag` somente leitura: aceita somente
+  `--config`, `--output json` e `--workspace`, cada um no máximo uma vez;
+  workspace validado sintaticamente (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra
+  o registry configurado, mesmo precedente de `plan list`/`task list`;
+  leitura com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**;
+  `listTaskPlans` valida o grafo completo **antes** do filtro, e
+  `filterTaskPlans` projeta somente o workspace exato sobre os planos já
+  validados antes de `buildTaskPlanDag` — como as dependências são
+  intra-workspace por essa validação, a projeção filtrada permanece
+  fechada; mensagens distintas em texto para estado vazio (`Nenhuma
+  tarefa persistida.`, preservada) e filtro sem casamento (`Nenhuma
+  tarefa corresponde ao filtro.`), com a segunda linha do estado vazio
+  preservada; saída JSON inalterada em forma (`total_tasks` conta o
+  filtrado); nenhum envelope escrito ou transicionado). Comentário de
+  `filterTaskPlans` em `src/task-scheduler.ts` atualizado para o reuso.
+  Testes em `test/cli.test.ts` (atualização da asserção de opção inválida
+  de `plan dag --workspace`, agora aceita, para `--status`; teste novo de
+  integração: vazio filtrado e sem filtro read-only sem criar `.gubern` em
+  texto e JSON, sem filtro, por workspace em texto e JSON com níveis e
+  `blocked_by` preservados, sem casamento em texto e JSON, persistidos
+  inalterados, workspace inválido/fora do registry, opção repetida,
+  desconhecida e `--output` inválido falham fechados, e ciclo no
+  workspace **fora** do filtro continua bloqueando a leitura filtrada —
+  decisão fixada em teste). Ponteiros em `docs/20`, `docs/11` (GUB-004),
+  `docs/25` (GUB-004), `README.md` e ajuda da CLI. Nenhum contrato em
+  `contracts/`, perfil, scheduler de fila ou autoridade foi alterado;
+  `plan list`/`task list`/`show` permanecem como estavam.
+- Validação: baseline sobre `8c48352` com `npm run check` verde (209
+  testes: 208 pass, 1 skip de probe registrado); pós-implementação com
+  `npm run check` verde (210 testes: 210 pass, 0 skipped, 0 fail),
+  typecheck e build incluídos; teste focado `plan dag` verde (2/2);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, backlog e somente
+  os arquivos-alvo (`src/cli.ts` `showPlanDag`/`listPlanEnvelopes`,
+  `src/task-scheduler.ts` `filterTaskPlans`/`buildTaskPlanDag`/
+  `listTaskPlans`, `test/cli.test.ts`, `docs/20`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não altera a validação do grafo (um grafo inválido continua
+  bloqueando a leitura antes do filtro, inclusive fora do workspace
+  filtrado) e não autoriza dispatch nem transição. **PENDENTE DE
+  APROVAÇÃO HUMANA (preservados, não aprovados nem executados):** fase 2
+  P1–P10 (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o filtro
+  lê somente o próprio estado local já legível por `plan dag` sem filtro,
+  com workspace exigido no registry configurado e planos de outros
+  workspaces excluídos da projeção; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 37 (filtro somente leitura em `task scheduler --workspace` — quarta fatia local do GUB-004)
+
+- Branch: `feat/gub-004-task-scheduler-filter`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-scheduler-filter`, a partir de
+  `origin/main` `85e8f61` (merge da PR #60, Frente 36).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 36: quarta fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova. Coordenação com a Trilha B: `claim-human.md` em
+  `idle` e nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início da
+  frente; claim da Trilha A registrado em `.Codex/coord/claim-sprint.md`.
+- Entrega: `filterSchedulerQueue` em `src/task-scheduler.ts` (projeção
+  pura sobre a fila já validada por `getSchedulerQueue`/`listTaskPlans`:
+  filtro exato por `workspace_id`, ordem preservada, falha fechada em
+  workspace fora do contrato) e `gubern task scheduler [--workspace
+  <id>]` em `src/cli.ts` (ramo `scheduler` de `manageTasks` somente
+  leitura, movido para antes de `ensureStateInsideProject`: aceita
+  somente `--config` e `--workspace`, cada um no máximo uma vez;
+  workspace validado sintaticamente (`^[a-z0-9][a-z0-9-]{0,62}$`) e
+  contra o registry configurado, mesmo precedente de
+  `plan dag`/`task list`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em
+  projeto vazio — as demais operações de `task` mantêm a preparação de
+  estado existente; `getSchedulerQueue` valida o grafo completo via
+  `listTaskPlans` **antes** do filtro, e como as dependências são
+  intra-workspace por essa validação, a fila filtrada permanece
+  fechada; mensagens distintas para fila vazia (`Fila vazia. Nenhuma
+  tarefa está no estado queued.`, preservada) e filtro sem casamento
+  (`Nenhuma tarefa na fila corresponde ao filtro.`), com a segunda
+  linha do scheduler preservada nos dois casos; tabela e contadores
+  sobre a fila filtrada; nenhum envelope escrito ou transicionado).
+  Testes novos em `test/task-envelope.test.ts` (projeção pura:
+  nenhum/workspace/sem casamento/vazio, inválidos fail-closed, entrada
+  inalterada) e em `test/cli.test.ts` (integração: vazio filtrado e sem
+  filtro read-only sem criar `.gubern`, sem filtro, por workspace com
+  elegíveis/bloqueadas e `blocked_by` preservados, sem casamento,
+  persistidos inalterados, workspace inválido/fora do registry, opção
+  repetida e desconhecida falham fechados, e ciclo no workspace **fora**
+  do filtro continua bloqueando a leitura filtrada — decisão fixada em
+  teste). Ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25`
+  (GUB-004), `README.md` e ajuda da CLI. Nenhum contrato em
+  `contracts/`, perfil, semântica da fila/elegibilidade, scheduler de
+  fila ou autoridade foi alterado; `task list`/`show` e as transições
+  permanecem como estavam.
+- Validação: baseline sobre `85e8f61` com `npm run check` verde (210
+  testes: 208 pass, 2 skips de probe registrados); pós-implementação
+  com `npm run check` verde (212 testes: execuções com 209 pass + 3
+  skips e 211 pass + 1 skip de probe registrados, 0 fail), typecheck e
+  build incluídos; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O
+  `package-lock.json` do `npm install` local não é versionado e é
+  removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `manageTasks`, `src/task-scheduler.ts`
+  `getSchedulerQueue`/`filterTaskPlans`, `test/cli.test.ts`,
+  `test/task-envelope.test.ts`, `docs/20`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime continuam pendentes; o
+  filtro não altera a validação do grafo (um grafo inválido continua
+  bloqueando a leitura antes do filtro, inclusive fora do workspace
+  filtrado) nem autoriza dispatch ou transição, e `task scheduler`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se
+  a `plan list`/`task list`/`plan dag` (as demais operações de `task`
+  preservam a preparação existente). **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados):** fase 2 P1–P10 (só após
+  aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — o
+  filtro lê somente o próprio estado local já legível por
+  `task scheduler` sem filtro, com workspace exigido no registry
+  configurado e tarefas de outros workspaces excluídas da fila
+  projetada; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita fora do worktree da frente.
+
+### Registro da Frente 38 (leitura somente leitura em `runner profiles` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runner-profiles-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-runner-profiles-readonly`, a partir de
+  `origin/main` `e80280e` (merge da PR #61, Frente 37).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 37: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (GUB-013 desenho docs-only) com `claimed_paths`
+  `docs/44`, `docs/adr/ADR-0035-*`, `docs/08` e
+  `scripts/validate-blueprint.sh` — nenhum tocado; hot files ajustados no
+  fechamento após `git fetch origin && git rebase origin/main` e merge
+  sob `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado
+  em `.Codex/coord/claim-sprint.md`.
+- Entrega: `loadRunnerProfiles` em `src/sandbox-runner.ts` retorna `[]`
+  quando o diretório de estado ainda não existe (`ENOENT` do `realpath`),
+  sem criar estado — os demais chamadores (`runner run`, `gate check`,
+  `review run`, adapter/supervisor de runtime) preparam o estado antes e
+  não dependem desse `ENOENT`; um estado existente sem
+  `runner-profiles.yaml` continua falhando fechado com o erro de registry
+  não encontrado. `gubern runner profiles` em `src/cli.ts` (ramo
+  `profiles` de `runnerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`; leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** —
+  `doctor`/`run`/`runs` mantêm a preparação/filtros existentes; perfis
+  runner não têm `workspace_id`, portanto sem filtro `--workspace` nesta
+  fatia; mensagem de vazio preservada; tabela de saída inalterada; nenhum
+  registry, registro ou ledger escrito). Testes novos em
+  `test/sandbox-runner.test.ts` (leitura vazia sem estado declinado,
+  estado existente sem registry fail-closed) e em `test/cli.test.ts`
+  (integração: vazio sem filtro read-only sem criar `.gubern`, opção
+  estranha `--workspace` e `--config` repetido falham fechados, estado
+  sem `runner-profiles.yaml` fail-closed, registry vazio e com perfil
+  listados com persistidos inalterados e nenhum artefato criado).
+  Ponteiros em `docs/21`, `docs/11` (GUB-017), `docs/25` (GUB-017) e
+  ajuda da CLI (sintaxe inalterada). Nenhum contrato em `contracts/`,
+  perfil, probe/sandbox ou autoridade foi alterado.
+- Validação: baseline sobre `e80280e` com `npm run check` observando o
+  flake já registrado do supervisor (`created` vs `failed-closed`);
+  pós-implementação com `npm run check` verde (214 testes: 211 pass,
+  3 skips de probe registrados, 0 fail), typecheck e build incluídos;
+  testes focados `sandbox-runner` + `cli` verdes (78/78);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `runnerCommand`, `src/sandbox-runner.ts` `loadRunnerProfiles`,
+  `test/cli.test.ts`, `test/sandbox-runner.test.ts`, `docs/21`,
+  `docs/11`, `docs/25`); agente principal implementou sequencialmente e
+  executou os gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a validação do registry (um registry inválido ou ausente com
+  estado existente continua bloqueando a leitura) e `runner profiles`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se a
+  `runner runs`/`review list`/`gate list` (as demais operações de
+  `runner` preservam a preparação existente). **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados):** fase 2 P1–P10
+  (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000), Portão P8 (`automatic_retry` em
+  perfil real), GUB-013, GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — a leitura
+  acessa somente o próprio registry local já legível por
+  `runner profiles` sem esta fatia; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+### Registro da frente Trilha B — desenho do gateway de autorização (GUB-013)
+
+- Branch: `docs/human-gub013-authz-gateway-design`; worktree:
+  `.Codex/worktrees/human-gub013-authz-gateway-design`, a partir de
+  `origin/main` `e80280e` (merge da PR #61, Frente 37). PR #62 desta
+  frente contra a `main`; merge autorizado expressamente pelo operador
+  nesta sessão supervisionada.
+- Definição: sessões paralelas com a Trilha A sob `.Codex/coord/`
+  (claim-sprint da Frente 37 lido antes de qualquer escrita; nenhum
+  `claimed_paths` da Trilha A tocado; write set próprio registrado em
+  `claim-human.md` como `active`; aviso em `inbox-sprint.md` para a
+  Trilha A não mexer em `docs/08`, `docs/44`, ADR-0035 nem
+  `validate-blueprint.sh`). Escolha confirmada com o operador antes de
+  escrever: GUB-013 desenho docs-only — sem código, grants, vault,
+  provider, rede/egress, segredos ou efeito externo; sem novas flags
+  de CLI (`src/cli.ts` intocado).
+- Entrega: `docs/44-authorization-gateway-design.md` (ponto único de
+  decisão fail-closed, três domínios não intercambiáveis, confirmação
+  humana vinculada a hash/recurso/identidade/validade/idempotência,
+  matriz mínima de negação cruzada X1–X12, Definition of Ready da
+  implementação futura) e `docs/adr/ADR-0035-authorization-gateway.md`
+  (accepted somente como critérios de desenho); ponteiros em `docs/08`
+  (sem mudança de sentido), `docs/adr/README.md`,
+  `scripts/validate-blueprint.sh` (novos obrigatórios),
+  `docs/11` (linha GUB-013, status inalterado) e `README.md` (mapa).
+  `docs/25` não tem linha GUB-013 e não foi alterado. `docs/44` ocupa
+  o número antes citado só como possibilidade para o documento de
+  execução da fase 2 — esse documento, quando aprovado, deve usar
+  `docs/45` ou superior.
+- Validação: `npm run check` verde (212 testes: 210 pass, 2 skips de
+  probe preexistentes), `bash ./scripts/validate-blueprint.sh` verde,
+  `git diff --check` verde; `package-lock.json` removido sem commit.
+  Checks remotos da PR #62 verdes (`validate` 22/24/26, GitGuardian).
+- Limites e riscos residuais: desenho somente — nenhuma implementação,
+  grant, vault, provider, auth/egress ou mudança de autoridade passa a
+  existir; GUB-013 permanece parcial; fase 2 (P1–P10), Portão P8,
+  GUB-008, GUB-012 e GUB-016 seguem PENDENTES DE APROVAÇÃO HUMANA.
+  Impacto de segurança/autorização e multi-workspace: nenhum — frente
+  exclusivamente documental, sem leitura de segredos.
+
+### Registro da Frente 39 (leitura somente leitura em `runner doctor` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runner-doctor-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-runner-doctor-readonly`, a partir de
+  `origin/main` `8e21bb1` (merge da PR #63, Frente 38).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 38: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (GUB-013 desenho docs-only) com `claimed_paths`
+  `docs/44`, `docs/adr/ADR-0035-*`, `docs/08` e
+  `scripts/validate-blueprint.sh` — nenhum tocado; hot files ajustados no
+  fechamento após `git fetch origin && git rebase origin/main` e merge
+  sob `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado
+  em `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern runner doctor` em `src/cli.ts` (ramo `doctor` de
+  `runnerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`, cada opção no
+  máximo uma vez via `option()` existente; leitura da localização do
+  estado com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**
+  em projeto vazio — o probe `probeSandboxTools` não depende do estado
+  local; `run` mantém a preparação de estado existente e
+  `profiles`/`runs` mantêm preparação/filtros existentes; mensagens e
+  falha fechada do probe inalteradas; nenhum registry, registro ou
+  ledger escrito). Teste novo em `test/cli.test.ts` (integração: projeto
+  vazio sem criar `.gubern` sob qualquer desfecho do probe, opção
+  estranha `--workspace` e `--config` repetido falham fechados sem criar
+  estado, estado existente com registry inalterado e nenhum artefato
+  criado). Ponteiros em `docs/21`, `docs/11` (GUB-017), `docs/25`
+  (GUB-017) e este handoff (sintaxe/ajuda da CLI inalteradas). Nenhum
+  contrato em `contracts/`, perfil, probe/sandbox ou autoridade foi
+  alterado.
+- Validação: baseline sobre `8e21bb1` com `npm run check` verde (214
+  testes: 211 pass, 3 skips de probe registrados); pós-implementação com
+  `npm run check` verde (215 testes: 212 pass, 3 skips de probe
+  registrados, 0 fail), typecheck e build incluídos — execuções completas
+  desta frente reobservaram os flakes já registrados nas Frentes 22–38
+  (B11/E12 fechados no probe sob carga paralela do mesmo UID e supervisor
+  `created` vs `failed-closed`), confirmados verdes isolados
+  (`runtime-real-bridge.test.ts` 11 testes sem fail; `runner doctor` na
+  CLI 1/1) e na reexecução completa sem alegação além da evidência;
+  o desfecho do probe é dependente do host/carga e o teste fixa os
+  invariantes de estado sob qualquer desfecho; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao fechar
+  a frente. O `package-lock.json` do `npm install` local não é
+  versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `runnerCommand`, `test/cli.test.ts`, `docs/21`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates.
+  Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera o probe nem a validação da localização do estado (um
+  `state_dir` que escape do projeto continua bloqueando a leitura) e
+  `runner doctor` deixa de criar o diretório de estado em projeto vazio,
+  alinhando-se a `runner profiles`/`runner runs` (as demais operações de
+  `runner` preservam a preparação existente); nenhum suporte de sandbox
+  é alegado além da evidência do probe registrado em cada execução.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 (só após aprovação exata, exclusivamente
+  no contêiner persistente `gubern-qual-front21` como UID 2000), Portão
+  P8 (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum
+  novo acesso — o diagnóstico acessa somente a validação somente leitura
+  da localização do próprio estado local e o probe de ferramentas já
+  alcançável por `runner doctor`; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 40 (leitura somente leitura em `ledger verify` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-verify-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-verify-readonly`, a partir de
+  `origin/main` `fa3524f` (merge da PR #64, Frente 39).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada:
+  a Frente 21 concluiu não qualificado, logo a aprovação prévia de sprint
+  para a fase 2 não se aplica (a qualificação da Frente 23 vale somente
+  no arranjo do contêiner persistente). Aplicado o desvio seguro de fila,
+  na sugestão exata deixada pela Frente 39: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` em `idle` sem `claimed_paths` e nenhuma mensagem
+  `[ABERTA]` em `inbox-sprint.md` no início da frente; claim da Trilha A
+  registrado em `.Codex/coord/claim-sprint.md`; hot files ajustados no
+  fechamento após `git fetch origin && git rebase origin/main` e merge
+  sob `./.Codex/coord/with-merge-lock.sh`.
+- Entrega: `gubern ledger verify` em `src/cli.ts` (ramo `verify` de
+  `ledgerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`; leitura da
+  localização do estado com `assertStateInsideProjectReadOnly`, **sem
+  criar `.gubern`** em projeto vazio — `list`/`summary`/`freshness`
+  mantêm a preparação de estado existente; mensagens e saída inalteradas;
+  nenhum evento, registry ou ledger escrito) e `readLedgerContent` em
+  `src/event-ledger.ts` retorna `''` quando o diretório de estado ainda
+  não existe (`ENOENT` do `realpath`), sem criar estado — mesmo padrão
+  já usado para diretório `events/` ou arquivo do ledger ausentes; os
+  chamadores que escrevem preparam o estado antes (`appendLedgerEvent`
+  resolve o `realpath` do estado antes de ler) e não dependem desse
+  `ENOENT`; um ledger existente inválido continua falhando fechado na
+  verificação da cadeia. Testes novos em `test/event-ledger.test.ts`
+  (leitura/verificação sem estado: ledger vazio válido, nenhum diretório
+  criado) e em `test/cli.test.ts` (integração: projeto vazio sem criar
+  `.gubern` com saída de ledger vazio, opção estranha `--workspace` e
+  `--config` repetido falham fechados sem criar estado, estado existente
+  verificado com ledger e diretório inalterados; adulteração continua
+  detectada pelo teste pré-existente). Ponteiros em `docs/18`, `docs/11`
+  (GUB-017), `docs/25` (GUB-017), ajuda da CLI (`read-only`) e este
+  handoff (sintaxe inalterada). Nenhum contrato em `contracts/`, perfil,
+  cadeia de hash ou autoridade foi alterado.
+- Validação: baseline sobre `fa3524f` com `npm run check` verde (215
+  testes: 212 pass, 3 skips de probe registrados); pós-implementação com
+  `npm run check` verde (217 testes: 214 pass, 3 skips de probe
+  registrados, 0 fail), typecheck e build incluídos — a execução de
+  fechamento reobservou o flake B11 já registrado nas Frentes 22–39
+  (probe fechado sob carga paralela do mesmo UID), confirmado verde
+  isolado (`runtime-real-bridge.test.ts` 11/11 com o sandbox real) e na
+  reexecução completa (216 pass, 1 skip, 0 fail), sem alegação além da
+  evidência; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes ao fechar a frente. O `package-lock.json` do `npm install` local
+  não é versionado e é removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `ledgerCommand`, `src/event-ledger.ts` `readLedgerContent`,
+  `test/cli.test.ts`, `test/event-ledger.test.ts`, `docs/18`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a verificação da cadeia (um ledger inválido continua falhando
+  fechado) e `ledger verify` deixa de criar o diretório de estado em
+  projeto vazio, alinhando-se a `runner doctor`/`runner profiles`
+  (`list`/`summary`/`freshness` preservam a preparação existente); um
+  `state_dir` que escape do projeto continua bloqueando a leitura pela
+  assertiva somente leitura. **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados):** fase 2 P1–P10 (só após aprovação exata,
+  exclusivamente no contêiner persistente `gubern-qual-front21` como UID
+  2000), Portão P8 (`automatic_retry` em perfil real), GUB-013, GUB-012,
+  GUB-008 e GUB-016. Impacto de segurança/autorização e multi-workspace:
+  nenhum novo acesso — a verificação lê somente a própria cadeia local já
+  verificável por `ledger verify`; nenhuma autoridade, grant, credencial,
+  rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 41 (leitura somente leitura em `ledger summary` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-summary-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-summary-readonly`, a partir de
+  `origin/main` `8702890` (merge da PR #65, Frente 40).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Frente 21 concluiu não qualificado, logo a aprovação
+  prévia de sprint para a fase 2 não se aplica (a qualificação da Frente 23
+  vale somente no arranjo do contêiner persistente), e a Trilha B executa a
+  fase 2 em frente própria supervisionada — nenhum `claimed_paths` dela
+  (`docs/42`, `docs/43`, `docs/45`, `scripts/validate-blueprint.sh`) foi
+  tocado. Aplicado o desvio seguro de fila, na sugestão exata deixada pela
+  Frente 40: fatia 100% local e independente do GUB-017
+  (observabilidade/auditoria), sem tracing distribuído, sem
+  produtor/consulta externa, sem rede/provider/credenciais/grants e sem
+  autoridade nova. Coordenação com a Trilha B: `claim-human.md` ativo
+  (Fase 2 GUB-005 no contêiner `gubern-qual-front21`, aprovação exata do
+  operador em sessão supervisionada) com os `claimed_paths` acima —
+  nenhum tocado; mensagem `[ABERTA]` de 2026-12-15 21:40 marcada `[LIDA]`
+  em `inbox-sprint.md` com resposta em `inbox-human.md`; hot files
+  ajustados no fechamento após `git fetch origin && git rebase
+  origin/main` e merge sob `./.Codex/coord/with-merge-lock.sh`; claim da
+  Trilha A registrado em `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern ledger summary` em `src/cli.ts` (ramo `summary` de
+  `ledgerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config` e `--workspace`,
+  cada um no máximo uma vez via `option()` existente e rejeição explícita
+  de qualquer outra opção; workspace validado sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) e contra o registry configurado como hoje,
+  falhando fechado antes da leitura do ledger; leitura da localização do
+  estado com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**
+  em projeto vazio — `readEventLedger` sem estado já retorna vazio desde a
+  Frente 40, sem mudança em `src/event-ledger.ts`; `list`/`freshness`
+  mantêm a preparação de estado existente; saída de ledger vazio e do
+  resumo inalteradas; nenhum evento, registry ou ledger escrito; ajuda da
+  CLI marcada `(read-only)`). Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` com resumo de ledger
+  vazio sem filtro e com `--workspace firmvs`, opção estranha
+  `--event-type`/`--limit`, workspace sintaticamente inválido, workspace
+  fora do registry e opções repetidas falham fechados sem criar estado,
+  estado existente resumido por workspace e sem filtro com ledger e
+  diretório inalterados). Ponteiros em `docs/18`, `docs/11` (GUB-017),
+  `docs/25` (GUB-017) e este handoff (sintaxe inalterada). Nenhum contrato
+  em `contracts/`, perfil, cadeia de hash ou autoridade foi alterado.
+- Validação: baseline sobre `8702890` com `npm run check` verde (217
+  testes: 215 pass, 2 skips de probe registrados); pós-implementação com
+  `npm run check` verde (218 testes: 215 pass, 3 skips de probe
+  registrados, 0 fail), typecheck e build incluídos — a primeira execução
+  completa pós-implementação reobservou o flake do supervisor
+  `created` vs `failed-closed` já registrado nas Frentes 22–40,
+  confirmado verde isolado (`runtime-backoff-supervisor.test.ts` 14/14;
+  `ledger summary` na CLI 1/1) e na reexecução completa sem alegação além
+  da evidência; `bash ./scripts/validate-blueprint.sh` e `git diff
+  --check` verdes ao fechar a frente. O `package-lock.json` do `npm
+  install` local não é versionado e é removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `ledgerCommand`, `src/event-ledger.ts` `readLedgerContent`/
+  `summarizeEventRecords`, `test/cli.test.ts`, `docs/18`, `docs/11`,
+  `docs/25`); agente principal implementou sequencialmente e executou os
+  gates. Nenhum segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a verificação da cadeia nem o resumo (um ledger inválido
+  continua falhando fechado na leitura) e `ledger summary` deixa de criar
+  o diretório de estado em projeto vazio, alinhando-se a `ledger verify`
+  (`list`/`freshness` preservam a preparação existente); um `state_dir`
+  que escape do projeto continua bloqueando a leitura pela assertiva
+  somente leitura. **PENDENTE DE APROVAÇÃO HUMANA (preservados, não
+  aprovados nem executados pela Trilha A):** fase 2 P1–P10 (só após
+  aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000 — executada pela Trilha B em frente
+  própria supervisionada, fora desta frente), Portão P8
+  (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso
+  — o resumo lê somente a própria cadeia local já resumível por
+  `ledger summary`, com workspace exigido no registry configurado e
+  eventos não escopados excluídos do resumo filtrado; nenhuma autoridade,
+  grant, credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da frente Trilha B — fase 2: matriz P1–P10 executada no contêiner persistente (GUB-005)
+
+- Branch: `docs/human-gub005-phase2-p1-p10-proof`; worktree:
+  `.Codex/worktrees/human-gub005-phase2-proof`, a partir de `origin/main`
+  `fa3524f` (merge da PR #64, Frente 39). Rebase final sobre `b571a18`
+  (Frente 41). Aprovação humana explícita e exata do operador para
+  executar a fase 2 P1–P10 somente no contêiner persistente
+  `gubern-qual-front21`, concedida nesta sessão (2026-12-15); o Portão
+  P8 **não** foi aprovado nem executado (apropriado somente com esta
+  evidência, em decisão separada).
+- Entrega: `docs/45-phase2-p1-p10-execution.md` (pré-condições,
+  contadores por cenário, vereditos P1–P10, ressalvas e limites),
+  ponteiro/execução em `docs/42` §12, registro em `docs/43` §16 e
+  cabeçalho, `docs/11`/`docs/25` (GUB-005), `README.md`,
+  `scripts/validate-blueprint.sh` (docs/45 obrigatório) e este handoff.
+  Nenhum arquivo de `src/`, `test/`, `contracts/` ou `config/` alterado
+  (nenhum gap de código demonstrado; nenhuma ADR de código necessária).
+- Execução (somente no contêiner, UID 2000, restart limpo, build
+  `fa3524f` copiado por `docker cp`): probe verde pelo código real no
+  início e no fim (import `available:true`; `runner doctor` exit 0);
+  digest `fdb11cb6…c5b`/versão `0.1.0` idênticos antes e depois (P10).
+  **P1–P7 e P10 PASS** com contadores independentes por arquivo:
+  reconciliação `completed` sem reexecução, `failed` com exatamente uma
+  reexecução e segunda tentativa na ponta terminal rejeitada, `unknown`
+  bloqueado sem confirmação e reconciliado sem novo efeito; seis vetores
+  de frames inválidos em `protocol_error` sem efeito/journal/planos e
+  sessão terminal não reutilizável; replay de `run` e de `retry` em
+  processos Node separados com `replayed=true` e contadores idênticos;
+  divergência em chave `runtime:v4:start:*` rejeitada com ledger
+  inalterado; ciclo v4 com `attempt_id`/`attempt_number=2`/
+  `retry_of_session_id`, attestation `none`→`contract worker` e
+  varredura metadata-only sem texto de objetivo nem path de host.
+  **P9 não demonstrável** (nenhum worker real v1 instalado existe;
+  wire v1 segue coberto no host sobre o fake; sessão v1 rejeitou campos
+  v2 no P4). **P8 não executado**: nenhum `automatic_retry` em perfil
+  real, nenhum supervisor/auto-retry sobre worker real.
+- Ressalvas: P4 usou fixture negativa rotulada `gubern-phase2-rogue`
+  atrás do sandbox real (o bridge auditado não emite frames malformados
+  de saída), instalada só no contêiner e removida ao final; prova vale
+  somente para o bridge 0.1.0 neste arranjo; journal é cooperação, não
+  prova isolada. Harness/fixtures somente dentro do contêiner; contêiner
+  mantido UP com o digest do bridge reconferido e a fixture removida.
+- Coordenação: Trilha A em Frentes 40/41 durante a execução — nenhum
+  `claimed_paths` dela tocado (`docs/43`, `docs/45`, `docs/42`,
+  `validate-blueprint.sh` só da Trilha B); aviso em `inbox-sprint.md`;
+  hot files (`docs/11`, `docs/25`, `docs/34`, `README.md`) ajustados no
+  fechamento após `git fetch origin && git rebase origin/main`; merge
+  sob `./.Codex/coord/with-merge-lock.sh` e `claim-human.md` restaurado
+  para `idle` ao final.
+- Limites e riscos residuais: GUB-005 permanece parcial; nenhuma
+  promoção do v2, nenhum provider/rede/credencial/egress, nenhum
+  reconnect/resume. **PENDENTE DE APROVAÇÃO HUMANA (preservados):**
+  Portão P8 (agora com a evidência de `docs/45` disponível para a
+  decisão), GUB-013 (implementação), GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum — prova
+  somente em fixtures dentro do contêiner nomeado; nenhum `.gubern`
+  real do host, nenhum segredo lido ou delegado.
+
+### Registro da Frente 42 (leitura somente leitura em `ledger freshness` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-freshness-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-freshness-readonly`, a partir de
+  `origin/main` `b571a18` (merge da PR #66, Frente 41).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" anterior (fase 2 P1–P10)
+  está bloqueada por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Frente 21 concluiu não qualificado, logo a aprovação
+  prévia de sprint para a fase 2 não se aplica (a qualificação da Frente 23
+  vale somente no arranjo do contêiner persistente), e a Trilha B executa a
+  fase 2 em frente própria supervisionada — nenhum `claimed_paths` dela
+  (`docs/42`, `docs/43`, `docs/45`, `scripts/validate-blueprint.sh`) foi
+  tocado. Aplicado o desvio seguro de fila, na sugestão exata deixada pela
+  Frente 41: fatia 100% local e independente do GUB-017
+  (observabilidade/auditoria), sem tracing distribuído, sem
+  produtor/consulta externa, sem rede/provider/credenciais/grants e sem
+  autoridade nova. Coordenação com a Trilha B: `claim-human.md` ativo
+  (Fase 2 GUB-005 no contêiner `gubern-qual-front21`, aprovação exata do
+  operador em sessão supervisionada) com os `claimed_paths` acima —
+  nenhum tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início
+  da frente; hot files ajustados no fechamento após `git fetch origin`
+  (`origin/main` avançou no fechamento com o merge da fase 2 da Trilha B, PR #67 em `ad0da8d`; rebase sobre ela resolveu `docs/25`/`docs/34` preservando os dois registros, com gates reexecutados) e merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern ledger freshness` em `src/cli.ts` (ramo `freshness` de
+  `ledgerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`: aceita somente `--config`, `--stale-after` e
+  `--workspace`, cada um no máximo uma vez; `--stale-after` validado como
+  inteiro entre 1 e 31536000 e workspace validado sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) antes de qualquer leitura; leitura da
+  localização do estado com `assertStateInsideProjectReadOnly` e workspace
+  exigido no registry configurado, **sem criar `.gubern`** em projeto vazio
+  — `readEventLedger` sem estado já retorna vazio desde a Frente 40, sem
+  mudança em `src/event-ledger.ts`; `list` mantém a preparação de estado
+  existente; saída inalterada (`sources` vazio e `stale_after_seconds`
+  ecoado em ledger vazio); nenhum evento, registry ou ledger escrito; ajuda
+  da CLI marcada `(read-only)`). Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` sem filtro e com
+  `--workspace firmvs`, limiar ausente/fora do intervalo, opção estranha
+  `--event-type`/`--limit`, workspace sintaticamente inválido, workspace
+  fora do registry e opções repetidas falham fechados sem criar estado,
+  estado existente indicado com ledger e diretório inalterados). Ponteiros
+  em `docs/18`, `docs/11` (GUB-017), `docs/25` (GUB-017) e este handoff
+  (sintaxe inalterada). Nenhum contrato em `contracts/`, perfil,
+  cadeia de hash ou autoridade foi alterado.
+- Validação: baseline sobre `b571a18` com `npm run check` verde (218
+  testes: 216 pass, 2 skips de probe registrados); pós-implementação com
+  `npm run check` verde (219 testes: 216 pass, 3 skips de probe
+  registrados, 0 fail), typecheck e build incluídos, sem alegação além da
+  evidência; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes. Checks remotos da PR #68 (commit de implementação `7d8298e` e, após o
+  rebase sobre `ad0da8d`, o novo head): `validate (22/24/26)` e
+  GitGuardian verdes. O
+  `package-lock.json` do `npm install` local não é versionado e foi removido
+  sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `ledgerCommand`, `src/event-ledger.ts` `summarizeSourceFreshness`,
+  `test/cli.test.ts`, `docs/18`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi lido
+  ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a verificação da cadeia nem o cálculo de frescor (um ledger
+  inválido continua falhando fechado na leitura) e `ledger freshness`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se a
+  `ledger verify`/`ledger summary` (`list` preserva a preparação
+  existente); um `state_dir` que escape do projeto continua bloqueando a
+  leitura pela assertiva somente leitura. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 (só após aprovação exata, exclusivamente no contêiner persistente
+  `gubern-qual-front21` como UID 2000 — executada pela Trilha B em frente
+  própria supervisionada, fora desta frente), Portão P8
+  (`automatic_retry` em perfil real), GUB-013, GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso
+  — a indicação lê somente a própria cadeia local já indicável por
+  `ledger freshness`, com workspace exigido no registry configurado e
+  eventos não escopados excluídos da indicação filtrada; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
+### Registro da Frente 43 (leitura somente leitura em `ledger list` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-ledger-list-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-list-readonly`, a partir de
+  `origin/main` `b2a38a2` (merge da PR #68, Frente 42).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  por aprovação humana e **não** foi aprovada nem executada; a fase 2
+  P1–P10 já foi executada pela Trilha B em frente própria supervisionada
+  (PR #67). Aplicado o desvio seguro de fila, na sugestão exata deixada pela
+  Frente 42: fatia 100% local e independente do GUB-017
+  (observabilidade/auditoria), sem tracing distribuído, sem
+  produtor/consulta externa, sem rede/provider/credenciais/grants e sem
+  autoridade nova. Coordenação com a Trilha B: `claim-human.md` em `idle`
+  sem `claimed_paths` e nenhuma mensagem `[ABERTA]` em `inbox-sprint.md`
+  no início da frente; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`; hot files ajustados no fechamento após
+  `git fetch origin && git rebase origin/main` e merge sob
+  `./.Codex/coord/with-merge-lock.sh`.
+- Entrega: `gubern ledger list` em `src/cli.ts` (ramo `list` de
+  `ledgerCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`, que deixou de ser chamada em `ledgerCommand`
+  — os quatro ramos são somente leitura e uma operação inválida também não
+  cria estado): aceita somente `--config`, `--limit`, `--workspace` e
+  `--event-type`, cada um no máximo uma vez; `--limit` validado como inteiro
+  entre 1 e 200, workspace sintaticamente
+  (`^[a-z0-9][a-z0-9-]{0,62}$`) e `--event-type` no formato `domínio.acao`
+  gravável, todos **antes** de qualquer leitura; leitura da localização do
+  estado com `assertStateInsideProjectReadOnly` e workspace exigido no
+  registry configurado antes de ler o ledger, **sem criar `.gubern`** em
+  projeto vazio — `readEventLedger` sem estado já retorna vazio desde a
+  Frente 40, sem mudança em `src/event-ledger.ts`; `--limit` aplicado
+  **depois** do filtro exato por workspace/tipo (os mais recentes que
+  casam); saída inalterada (`total_events: 0`, `filtered_events: 0`,
+  `returned: 0`, `records: []` em ledger vazio); nenhum evento, registry ou
+  ledger escrito; ajuda da CLI já marcava `ledger list` como `(read-only)`
+  desde a Frente 26 (sintaxe inalterada). Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` sem filtro, com
+  `--limit`, `--workspace`, `--event-type` e combinados, conferindo a saída
+  de ledger vazio inalterada; limite 0/201, opção estranha `--status`,
+  workspace sintaticamente inválido, workspace fora do registry, tipo fora
+  do formato e opções repetidas `--limit`/`--workspace`/`--event-type`/
+  `--config` falham fechados sem criar estado; estado existente listado por
+  workspace com ledger e diretório inalterados). Ponteiros em `docs/18`,
+  `docs/11` (GUB-017), `docs/25` (GUB-017) e este handoff (sintaxe
+  inalterada). Nenhum contrato em `contracts/`, perfil, cadeia de hash ou
+  autoridade foi alterado.
+- Validação: baseline sobre `b2a38a2` com `npm run check` observando o
+  flake S12 do supervisor já registrado nas Frentes 22–42 (`created` vs
+  `failed-closed`), confirmado verde isolado
+  (`runtime-backoff-supervisor.test.ts` 14/14 com o sandbox real);
+  pós-implementação com `npm run check` verde (220 testes: 218 pass,
+  2 skips de probe registrados, 0 fail), typecheck e build incluídos;
+  teste focado `cli` verde (66/66); `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `ledgerCommand`, `src/event-ledger.ts` `filterEventRecords`/
+  `readEventLedger`, `test/cli.test.ts`, `docs/18`, `docs/11`, `docs/25`);
+  agente principal implementou sequencialmente e executou os gates. Nenhum
+  segredo foi lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a verificação da cadeia nem o filtro (um ledger inválido continua
+  falhando fechado na leitura) e `ledger list` deixa de criar o diretório
+  de estado em projeto vazio, alinhando-se aos demais ramos de `ledger`
+  (todos agora somente leitura); um `state_dir` que escape do projeto
+  continua bloqueando a leitura pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (implementação), GUB-012, GUB-008 e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum novo acesso — a listagem
+  lê somente a própria cadeia local já listável por `ledger list`, com
+  workspace exigido no registry configurado e eventos não escopados
+  excluídos da listagem filtrada; nenhuma autoridade, grant, credencial,
+  rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 44 (leitura somente leitura em `report show` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-report-show-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-report-show-readonly`, a partir de
+  `origin/main` `6433c1b` (merge da PR #69, Frente 43).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 43: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (Portão P8) com os `claimed_paths` acima —
+  nenhum tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início
+  da frente; hot files ajustados no fechamento após `git fetch origin`
+  (`origin/main` inalterado em `6433c1b`, sem rebase necessário) e merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern report show <report-id>` em `src/cli.ts` (ramo `show` de
+  `reportCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`, que passou a ser chamado apenas no ramo de
+  criação, após a validação de opções): aceita somente `--config`, no máximo
+  uma vez; Report ID UUID validado antes de qualquer leitura; leitura da
+  localização do estado com `assertStateInsideProjectReadOnly`, **sem criar
+  `.gubern`** em projeto vazio — estado ausente, diretório `reports/` ausente
+  ou relatório ausente (`ENOENT` de `readExecutionReport`) falham fechado com
+  `Relatório não encontrado: <id>.`, sem criar artefato; um relatório
+  existente inválido continua falhando fechado na validação de
+  `readExecutionReport`; saída inalterada (JSON do relatório persistido);
+  `report <task-id>` (criação) mantém a preparação de estado existente;
+  ajuda da CLI marcada `(read-only)`). Sem mudança em
+  `src/execution-report.ts`: a conversão de ENOENT para erro limpo é só da
+  fronteira CLI do ramo `show`, preservando os demais chamadores.
+  Teste novo em `test/cli.test.ts` (integração: projeto vazio sem criar
+  `.gubern` com relatório ausente falhando fechado, ID inválido/opção
+  estranha/opções repetidas/uso inválido falham fechados sem criar estado,
+  estado sem `reports/` falha fechado sem criá-lo, estado existente exibe o
+  relatório persistido sem escrever artefato e relatório ausente no mesmo
+  estado falha fechado; o teste pré-existente de criação+`show` continua
+  cobrindo o caminho feliz completo). Ponteiros em `docs/24`, `docs/11`
+  (GUB-017), `docs/25` (GUB-017 e linha do Relatório), `README.md`, ajuda da
+  CLI e este handoff (sintaxe inalterada). Nenhum contrato em `contracts/`,
+  perfil, validação do relatório ou autoridade foi alterado.
+- Validação: baseline sobre `6433c1b` com `npm run check` verde (220
+  testes: 217 pass, 3 skips de probe registrados); testes focados
+  `report show` + inventário verdes (2/2); pós-implementação com
+  `npm run check` verde (221 testes: 219 pass, 2 skips de probe registrados,
+  0 fail), typecheck e build incluídos — a execução de fechamento reobservou
+  o flake do supervisor `created` vs `failed-closed` já registrado nas
+  Frentes 22–43, confirmado verde isolado
+  (`runtime-backoff-supervisor.test.ts` 14/14) e na reexecução completa
+  (218 pass, 3 skips de probe, 0 fail); `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `reportCommand`, `src/execution-report.ts` `readExecutionReport`,
+  `test/cli.test.ts`, `docs/24`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi lido
+  ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não altera
+  a validação do relatório nem a leitura do `review run` (que continua
+  chamando `readExecutionReport` com a preparação existente) e
+  `report show` deixa de criar o diretório de estado em projeto vazio,
+  alinhando-se aos demais ramos `show`/`list` somente leitura (a criação de
+  relatório preserva a preparação existente); um `state_dir` que escape do
+  projeto continua bloqueando a leitura pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** Portão P8 (`automatic_retry` em perfil real — executado
+  pela Trilha B em frente própria supervisionada com aprovação exata, fora
+  desta frente), GUB-013 (implementação), GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso —
+  a exibição lê somente o próprio relatório local já exibível por
+  `report show`; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita fora do worktree da frente.
+
+### Registro da Frente 45 (leitura somente leitura em `review show` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-review-show-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-review-show-readonly`, a partir de
+  `origin/main` `7853b25` (merge da PR #70, Frente 44).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 44: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (Portão P8) com os `claimed_paths` acima —
+  nenhum tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início
+  da frente; hot files ajustados no fechamento após `git fetch origin`
+  (`origin/main` inalterado em `7853b25`, sem rebase necessário) e merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern review show <review-id>` em `src/cli.ts` (ramo `show` de
+  `reviewCommand` somente leitura, movido para antes de
+  `ensureStateInsideProject`, que passou a ser chamado apenas no ramo `run`,
+  após a validação de opções): aceita somente `--config`, no máximo uma vez;
+  Review ID UUID validado antes de qualquer leitura; leitura da localização
+  do estado com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`**
+  em projeto vazio — estado ausente, diretório `reviews/` ausente ou revisão
+  ausente (`ENOENT` de `readReviewRecord`) falham fechado com
+  `Revisão não encontrada: <id>.`, sem criar artefato; uma revisão existente
+  inválida continua falhando fechada na validação de `readReviewRecord`;
+  saída inalterada (JSON do registro persistido); `review run` mantém a
+  preparação de estado existente; ajuda da CLI marcada `(read-only)` e
+  comentários de `list`/`history` alinhados (só `run` prepara estado). Sem
+  mudança em `src/review-adapter.ts`: a conversão de ENOENT para erro limpo é
+  só da fronteira CLI do ramo `show`, preservando os demais chamadores.
+  Teste novo em `test/cli.test.ts` (integração: projeto vazio sem criar
+  `.gubern` com revisão ausente falhando fechado, ID inválido/opção
+  estranha/opções repetidas/uso inválido falham fechados sem criar estado,
+  estado sem `reviews/` falha fechado sem criá-lo, estado existente exibe a
+  revisão persistida sem escrever artefato e revisão ausente no mesmo estado
+  falha fechada; a criação+exibição via `review run`/`history` segue coberta
+  pelos testes pré-existentes). Ponteiros em `docs/26`, `docs/11` (GUB-017),
+  `docs/25` (GUB-010 e GUB-017), `README.md`, ajuda da CLI e este handoff
+  (sintaxe inalterada). Nenhum contrato em `contracts/`, perfil, validação da
+  revisão ou autoridade foi alterado.
+- Validação: baseline sobre `7853b25` com `npm run check` verde (221
+  testes: 219 pass, 2 skips de probe registrados); testes focados
+  `review show` + `report show` verdes (2/2); pós-implementação com
+  `npm run check` verde (222 testes: 219 pass, 3 skips de probe registrados,
+  0 fail), typecheck e build incluídos — variação de skips de probe já
+  registrada nas Frentes 22–44 sob carga paralela do mesmo UID, sem alegação
+  além da evidência; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no padrão
+  anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `reviewCommand`, `src/review-adapter.ts` `readReviewRecord`,
+  `test/cli.test.ts`, `docs/26`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi lido
+  ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não altera
+  a validação da revisão nem a leitura do `review run` (que continua
+  chamando `readReviewRecord` com a preparação existente) e `review show`
+  deixa de criar o diretório de estado em projeto vazio, alinhando-se aos
+  demais ramos `show`/`list` somente leitura (a execução preserva a
+  preparação existente); um `state_dir` que escape do projeto continua
+  bloqueando a leitura pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** Portão P8 (`automatic_retry` em perfil real — executado
+  pela Trilha B em frente própria supervisionada com aprovação exata, fora
+  desta frente), GUB-013 (implementação), GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso —
+  a exibição lê somente a própria revisão local já exibível por
+  `review show`; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita fora do worktree da frente.
+
+### Registro da Frente 46 (leitura somente leitura em `task show` sem criar estado — fatia local do GUB-004)
+
+- Branch: `feat/gub-004-task-show-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-show-readonly`, a partir de
+  `origin/main` `f9ffb17` (merge da PR #72, Frente 45).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 45: fatia 100% local e
+  independente do GUB-004 (planner), sem decomposição automática, sem
+  proposta de runtime, sem dispatch, sem rede/provider/credenciais/grants
+  e sem autoridade nova. Coordenação com a Trilha B: `claim-human.md`
+  ativo (Portão P8) com os `claimed_paths` acima — nenhum tocado; nenhuma
+  mensagem `[ABERTA]` em `inbox-sprint.md` no início da frente; hot files
+  ajustados no fechamento após `git fetch origin` e merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern task show <task-id>` em `src/cli.ts` (ramo `show` de
+  `manageTasks` somente leitura, movido para antes de
+  `ensureStateInsideProject`, que passou a ser chamado apenas para as
+  transições `ready`/`queue`/`cancel` e demais usos inválidos restantes):
+  aceita somente `--config`, no máximo uma vez (via `loadProject`/`option`);
+  Task ID validado com `TASK_ID_PATTERN` antes de qualquer leitura e antes
+  da assertiva de estado; leitura da localização do estado com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em projeto
+  vazio — estado ausente, diretório `plans/` ausente ou plano ausente
+  falham fechado com a mensagem já limpa `Plano não encontrado: <id>.` de
+  `readPlanFile`/`getTaskPlan` (que não cria diretório com `create=false`),
+  sem criar artefato; uso inválido de `show` (aridade diferente de 2) falha
+  fechado com o `Uso inválido` existente antes da preparação de estado; um
+  plano existente inválido continua falhando fechado na validação do
+  envelope; saída inalterada (projeção JSON de
+  `task_id`/`workspace_id`/`status`/`dependencies`/`created_at`/
+  `updated_at`/`risk_level`/`acceptance_count`); transições mantêm a
+  preparação de estado existente; ajuda da CLI marcada `(read-only)`. Sem
+  mudança em `src/task-scheduler.ts`: `getTaskPlan` já não cria estado e já
+  produz a mensagem limpa de ausência. Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` com plano ausente falhando
+  fechado, ID inválido/opção estranha/opções repetidas/uso inválido falham
+  fechados sem criar estado, estado sem `plans/` falha fechado sem criá-lo,
+  estado existente exibe a projeção do plano criado pelo fluxo normal de
+  `plan` sem escrever artefato nem transicionar e plano ausente no mesmo
+  estado falha fechado; transições seguem cobertas pelos testes
+  pré-existentes). Ponteiros em `docs/20`, `docs/11` (GUB-004), `docs/25`
+  (GUB-004), `README.md`, ajuda da CLI e este handoff (sintaxe inalterada).
+  Nenhum contrato em `contracts/`, perfil, validação do envelope ou
+  autoridade foi alterado.
+- Validação: baseline sobre `f9ffb17` com `npm run check` observando o
+  flake já registrado do supervisor S12 (`created` vs `failed-closed` sob
+  carga paralela do mesmo UID, Frentes 22–45), confirmado verde isolado
+  (`runtime-backoff-supervisor.test.ts` 14/14); teste focado `task show`
+  verde (1/1); pós-implementação com `npm run check` verde (223 testes:
+  220 pass, 3 skips de probe registrados, 0 fail), typecheck e build
+  incluídos — variação de skips de probe já registrada nas Frentes 22–45
+  sob carga paralela do mesmo UID, sem alegação além da evidência;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao
+  fechar a frente. O `package-lock.json` do `npm install` local não é
+  versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `manageTasks`, `src/task-scheduler.ts` `getTaskPlan`/`readPlanFile`,
+  `test/cli.test.ts`, `docs/20`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi lido
+  ou delegado.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos e proposta de runtime seguem pendentes; esta
+  fatia não altera a validação do envelope nem a leitura do `plan show`
+  (que já era somente leitura) e `task show` deixa de criar o diretório de
+  estado em projeto vazio, alinhando-se aos demais ramos `show`/`list`
+  somente leitura (as transições preservam a preparação existente); um
+  `state_dir` que escape do projeto continua bloqueando a leitura pela
+  assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** Portão P8 (`automatic_retry` em perfil real — executado
+  pela Trilha B em frente própria supervisionada com aprovação exata, fora
+  desta frente), GUB-013 (implementação), GUB-012, GUB-008 e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso —
+  a exibição lê somente o próprio plano local já exibível por `task show`;
+  nenhuma autoridade, grant, credencial, rede, provider ou escrita fora do
+  worktree da frente.
+
+### Registro da Frente 47 (leitura somente leitura em `runtime status` sem criar estado — fatia local do GUB-017)
+
+- Branch: `feat/gub-017-runtime-status-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-017-runtime-status-readonly`, a partir de
+  `origin/main` `9a13672` (merge da PR #73, Frente 46).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 46: fatia 100% local e
+  independente do GUB-017 (observabilidade/auditoria), sem tracing
+  distribuído, sem produtor/consulta externa, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (Portão P8) com os `claimed_paths` acima — nenhum
+  tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início da
+  frente; hot files ajustados no fechamento após `git fetch origin` e
+  merge sob `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A
+  registrado em `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern runtime status <session-id>` em `src/cli.ts` (ramo
+  `status` de `runtimeCommand`, movido para antes de
+  `ensureStateInsideProject`, que passou a ser chamado apenas para
+  `run`/`recover`/`retry`/`auto-retry`/`supervisor` e demais usos inválidos
+  restantes): aceita somente `--config`, no máximo uma vez (via
+  `loadProject`/`option`); aridade diferente de 2 falha fechado com o
+  `Uso inválido` existente antes da preparação de estado; Session ID
+  validado com o padrão UUID `[1-5]` de `src/runtime-session.ts`
+  (`SESSION_ID_PATTERN`) antes de qualquer leitura e antes da assertiva
+  de estado, com a mensagem já existente `Session ID inválido.`; leitura
+  com `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em
+  projeto vazio — estado ausente (`ENOENT` do `realpath` em
+  `readRuntimeSessionRecord`), diretório `runtime-sessions/` ausente ou
+  sessão ausente falham fechado com a mensagem já limpa `Runtime Session
+  não encontrada: <id>.`, sem criar artefato (no ramo CLI, `ENOENT` de
+  estado/arquivo ausente é convertido para essa mesma mensagem limpa,
+  preservando os demais erros); saída inalterada (JSON do registro
+  persistido); `run`/`recover`/`retry`/`auto-retry`/`supervisor` mantêm
+  a preparação de estado existente; ajuda da CLI marcada `(read-only)`.
+  Sem mudança em `src/runtime-session.ts` ou `src/runtime-adapter.ts`:
+  `readRuntimeSessionRecord` já valida o padrão e já produz a mensagem
+  limpa de ausência do diretório. Teste novo em `test/cli.test.ts`
+  (integração: projeto vazio sem criar `.gubern` com sessão ausente
+  falhando fechado, ID inválido/opção estranha/opções repetidas/uso
+  inválido falham fechados sem criar estado, estado sem
+  `runtime-sessions/` falha fechado sem criá-lo, estado existente exibe
+  o JSON da sessão persistida sem escrever artefato e sessão ausente no
+  mesmo estado falha fechado com a mesma mensagem limpa; demais
+  operações seguem cobertas pelos testes pré-existentes). Ponteiros em
+  `docs/22`, `docs/11` (GUB-017), `docs/25` (GUB-017), `README.md`, ajuda
+  da CLI e este handoff (sintaxe inalterada). Nenhum contrato em
+  `contracts/`, perfil, validação do registro ou autoridade foi alterado.
+- Validação: baseline sobre `9a13672` com `npm run check` verde (223
+  testes: 221 pass, 2 skips de probe registrados); teste focado
+  `runtime status` verde (1/1); pós-implementação com `npm run check`
+  verde em reexecução (224 testes: 222 pass, 2 skips de probe
+  registrados, 0 fail; uma execução completa anterior observou o flake
+  B11 já registrado nas Frentes 22–46, confirmado verde isolado,
+  `runtime-real-bridge.test.ts` 11/11 com o sandbox real),
+  typecheck e build incluídos — variação de skips de probe já registrada
+  nas Frentes 22–46 sob carga paralela do mesmo UID, sem alegação além
+  da evidência; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes ao fechar a frente. O `package-lock.json` do
+  `npm install` local não é versionado e foi removido sem commit, no
+  padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `runtimeCommand`, `src/runtime-session.ts` `readRuntimeSessionRecord`,
+  `test/cli.test.ts`, `docs/22`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi
+  lido ou delegado.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído e produtores externos seguem pendentes; esta fatia não
+  altera a validação do registro de sessão nem a leitura do adapter
+  interno e `runtime status` deixa de criar o diretório de estado em
+  projeto vazio, alinhando-se aos demais ramos `show`/`list` somente
+  leitura (as operações de escrita preservam a preparação existente);
+  um `state_dir` que escape do projeto continua bloqueando a leitura
+  pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** Portão P8 (`automatic_retry` em perfil
+  real — executado pela Trilha B em frente própria supervisionada com
+  aprovação exata, fora desta frente), GUB-013 (implementação), GUB-012,
+  GUB-008 e GUB-016. Impacto de segurança/autorização e multi-workspace:
+  nenhum novo acesso — a exibição lê somente a própria sessão local já
+  exibível por `runtime status`; nenhuma autoridade, grant, credencial,
+  rede, provider ou escrita fora do worktree da frente.
+
+### Registro da frente Trilha B — Portão P8: retry automático em perfil real (GUB-005)
+
+- Branch: `docs/human-gub005-gate-p8`; worktree:
+  `.Codex/worktrees/human-gub005-gate-p8`, a partir de `origin/main`
+  `b2a38a2` (merge da PR #68, Frente 42). Rebase final sobre `6433c1b`
+  (Frente 43). **Aprovação humana explícita e exata do operador para o
+  Portão P8** com base na evidência de `docs/45` (PR #67), concedida
+  nesta sessão (2026-12-15): habilitar e validar `automatic_retry` em
+  perfil real **exclusivamente** no arranjo provado. Não aprovados e não
+  executados: promoção do v2, GUB-013, GUB-012, GUB-008, GUB-016,
+  `firmvs`, `dialogix-vps`, `/usr` do host local.
+- Entrega: `docs/46-p8-real-automatic-retry.md` (arranjo, cenários,
+  contadores, limites), ponteiros em `docs/45` §5 e `docs/42` §12,
+  `docs/11`/`docs/25` (GUB-005), `README.md`,
+  `scripts/validate-blueprint.sh` (docs/46 obrigatório) e este handoff.
+  Nenhum arquivo de `src/`, `test/`, `contracts/` ou `config/` alterado
+  (nenhum gap de código; nenhum perfil versionado ganhou bloco
+  `automatic_retry`).
+- Execução (somente no contêiner, UID 2000, restart limpo, build
+  `b2a38a2` copiado por `docker cp`; probe verde no início e no fim;
+  digest `fdb11cb6…c5b`/versão `0.1.0` idênticos antes e depois):
+  **4/4 cenários PASS** com contadores independentes por arquivo —
+  (A) `not-due` imediato com `delay_seconds=30` e contadores inalterados;
+  após o vencimento real, tentativa v4 `retry_trigger=automatic`
+  (ordinal 1, budget 2, `attempt_number=2`) com exatamente uma
+  reexecução do efeito `failed`, attestation `contract worker`,
+  `succeeded`; (B) portão `unknown`: tentativa automática abortada em
+  `protocol_error` antes dos efeitos (efeitos=0, journal inalterado),
+  nova automática rejeitada na ponta — cadeia terminada; (C) orçamento
+  `max=1`: tentativa automática real persistida (zero spawn provado),
+  `recover` e nova `autoRetry` → `exhausted` sem sessão/spawn/efeito;
+  (D) supervisor real em processo filho (`runSupervisorLoop`, delegate
+  real): 57 ticks `not-due` antes do vencimento, 1 `created` no
+  vencimento com a automática `succeeded`, status `running=true`,
+  parada graciosa por SIGTERM de outro processo (`requestSupervisorStop`
+  → exit 0, `running=false`), log metadata-only fora do Event Ledger.
+- Coordenação: Trilha A ociosa no início (Frente 42 entregue) e depois
+  na Frente 43 — nenhum `claimed_paths` dela tocado; aviso em
+  `inbox-sprint.md`; hot files no fechamento após `git fetch origin &&
+  git rebase origin/main`; merge sob `./.Codex/coord/with-merge-lock.sh`
+  e `claim-human.md` restaurado para `idle` ao final.
+- Limites e riscos residuais: a habilitação/prova vale **somente para o
+  bridge 0.1.0 neste arranjo**; perfis reais fora do contêiner seguem
+  somente-manuais; v2 **não** promovido; GUB-005 permanece parcial;
+  journal é cooperação, não prova isolada. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados):** GUB-013 (implementação do desenho de
+  `docs/44`), GUB-012, GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório. Impacto de segurança/autorização
+  e multi-workspace: nenhum — prova somente em fixtures dentro do
+  contêiner nomeado; nenhum segredo lido ou delegado.
+
+### Registro da Frente 48 (leitura somente leitura em `skill validate` sem criar estado — fatia local do GUB-011)
+
+- Branch: `feat/gub-011-skill-validate-readonly`; worktree:
+  `.Codex/worktrees/feat-gub-011-skill-validate-readonly`, a partir de
+  `origin/main` `3bc5a58` (merge da PR #74, Frente 47).
+- Definição/decisões: sessão autônoma de sprint (operador ausente) sob as
+  regras do sprint. A "Próxima workstream exata" (Portão P8) está bloqueada
+  para a Trilha A por aprovação humana e **não** foi aprovada nem executada
+  pela Trilha A: a Trilha B executa o P8 em frente própria supervisionada
+  com aprovação humana exata (2026-12-15, somente no contêiner persistente
+  `gubern-qual-front21`) — nenhum `claimed_paths` dela
+  (`docs/46-p8-real-automatic-retry.md`, `docs/45`, `docs/42`,
+  `scripts/validate-blueprint.sh`) foi tocado. Aplicado o desvio seguro de
+  fila, na sugestão exata deixada pela Frente 47: fatia 100% local e
+  independente do GUB-011 (registry de skills), sem instalar/carregar/
+  executar skill, sem proveniência/revisão semântica, sem rede/provider/
+  credenciais/grants e sem autoridade nova. Coordenação com a Trilha B:
+  `claim-human.md` ativo (Portão P8) com os `claimed_paths` acima — nenhum
+  tocado; nenhuma mensagem `[ABERTA]` em `inbox-sprint.md` no início da
+  frente; hot files ajustados no fechamento após `git fetch origin` e
+  rebase sobre a `main` então vigente, com merge sob
+  `./.Codex/coord/with-merge-lock.sh`; claim da Trilha A registrado em
+  `.Codex/coord/claim-sprint.md`.
+- Entrega: `gubern skill validate` em `src/cli.ts` (ramo `validate` de
+  `skillCommand`, movido para antes de `ensureStateInsideProject`, que
+  passou a ser chamado apenas para `verify` e demais usos inválidos
+  restantes): aceita somente `--config`, no máximo uma vez (via
+  `loadProject`/`option`); aridade diferente de 1 falha fechado com o
+  `Uso inválido` existente antes da preparação de estado; opção estranha
+  falha fechado com `skill validate aceita somente --config.` (mensagem
+  específica do ramo, substituindo o uso genérico anterior para opções
+  como `--workspace` neste ramo); leitura com
+  `assertStateInsideProjectReadOnly`, **sem criar `.gubern`** em projeto
+  vazio — `loadSkillRegistry` já retorna vazio sem estado (precedente de
+  `skill list`, `ENOENT` do `realpath` do diretório de estado) e o
+  registry é validado com 0 entradas, com a saída inalterada `Registry de
+  skills válido: 0 entrada(s). Nenhuma skill foi instalada ou executada.`;
+  estado existente sem `skills.yaml` continua falhando fechado
+  (`Registry de skills não encontrado...`) sem criar artefato; preservada
+  a recusa de skill com workspace não configurado e a saída existente
+  para registry válido; `verify` mantém a preparação de estado existente
+  e o registro do evento de integridade no ledger; ajuda da CLI marcada
+  `(read-only)`. Sem mudança em `src/skill-registry.ts`: `loadSkillRegistry`
+  já retorna vazio sem estado e já falha fechado sem `skills.yaml` em
+  estado existente. Teste novo em `test/cli.test.ts` (integração: projeto
+  vazio valida 0 entradas sem criar `.gubern`, opção estranha/opções
+  repetidas/uso inválido falham fechados sem criar estado, estado sem
+  `skills.yaml` falha fechado sem criar artefato, estado existente valida
+  1 entrada sem escrever o registry nem criar ledger e skill com
+  workspace não configurado falha fechado; asserção pré-existente de
+  `skill validate --workspace` atualizada para a mensagem específica do
+  ramo; `verify` segue coberto pelos testes pré-existentes). Ponteiros em
+  `docs/27`, `docs/11` (GUB-011), `docs/25` (GUB-011), `README.md`, ajuda
+  da CLI e este handoff (sintaxe inalterada). Nenhum contrato em
+  `contracts/`, schema do registry ou autoridade foi alterado.
+- Validação: baseline sobre `3bc5a58` com `npm run check` observando o
+  flake já registrado do supervisor S12 (`created` vs `failed-closed` sob
+  carga paralela do mesmo UID, Frentes 22–47), confirmado verde isolado
+  (`runtime-backoff-supervisor.test.ts` 14/14); testes focados de skill
+  verdes (4/4: `skill list and validate`, `skill list filters`, novo
+  `skill validate is read-only...`, `skill verify`); pós-implementação
+  com `npm run check` verde (225 testes: 222 pass, 3 skips de probe
+  registrados, 0 fail — variação de skips de probe já registrada nas
+  Frentes 22–47 sob carga paralela do mesmo UID, sem alegação além da
+  evidência), typecheck e build incluídos; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes ao fechar a
+  frente. O `package-lock.json` do `npm install` local não é versionado e
+  foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, coordenação da
+  Trilha B, backlog e somente os arquivos-alvo (`src/cli.ts`
+  `skillCommand`, `src/skill-registry.ts` `loadSkillRegistry`,
+  `test/cli.test.ts`, `docs/27`, `docs/11`, `docs/25`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi
+  lido ou delegado.
+- Limites e riscos residuais: GUB-011 permanece com proveniência assinada,
+  revisão semântica e instalação pendentes; esta fatia não altera o
+  schema/validação do registry nem a leitura de `skill list` (que já era
+  somente leitura) e `skill validate` deixa de criar o diretório de estado
+  em projeto vazio, alinhando-se aos demais ramos somente leitura (as
+  operações de escrita, em especial `verify`, preservam a preparação
+  existente); um `state_dir` que escape do projeto continua bloqueando a
+  leitura pela assertiva somente leitura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** Portão P8 (`automatic_retry` em perfil
+  real — executado pela Trilha B em frente própria supervisionada com
+  aprovação exata, fora desta frente), GUB-013 (implementação), GUB-012,
+  GUB-008 e GUB-016. Impacto de segurança/autorização e multi-workspace:
+  nenhum novo acesso — a validação lê somente o próprio registry local de
+  skills já validável por `skill validate`; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 49 (avaliação local de evidência para integração — fatias locais do GUB-009/GUB-010)
+
+- Branch: `feat/gub-009-gub-010-integration-evaluation`; worktree:
+  `.Codex/worktrees/feat-gub-009-gub-010-integration-evaluation`, a partir de
+  `origin/main` `6c38ea0` (merge da PR #75, Frente 48).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, com a fila profunda de alto impacto substituindo a fatia micro
+  somente-leitura sugerida pela Frente 48 (`runtime supervisor status`):
+  nenhuma PR dedicada a flag/suboperação trivial foi aberta. A próxima
+  workstream exata definida no handoff (implementação do GUB-013) segue
+  **PENDENTE DE APROVAÇÃO HUMANA (L4)** e não foi aprovada nem executada.
+  Escolhida a Camada 1 (d) do sprint: enforcement local do GUB-009/GUB-010 —
+  a flag `required` de gates e a flag `blocking` de findings já existiam nos
+  registros, mas nenhum ponto local as combinava (`docs/26` registrava o
+  enforcement como decisão futura). Coordenação com a Trilha B:
+  `claim-human.md` idle no início (nenhum `claimed_paths` a respeitar),
+  nenhuma mensagem `[ABERTA]` em `inbox-sprint.md`; claim da Trilha A
+  registrado em `.Codex/coord/claim-sprint.md` durante a frente. Sem
+  subagentes pagos e sem reexploração ampla — leitura direta do handoff,
+  backlog, gestão de projeto e somente os arquivos-alvo (`src/cli.ts`
+  gate/review/task/route, `src/gate-registry.ts`, `src/review-adapter.ts`,
+  `src/execution-report.ts`, `src/model-routing.ts`, `docs/23`, `docs/26`,
+  `docs/29`, `docs/06`, `docs/10`).
+- Entrega: novo módulo puro `src/integration-evaluation.ts`
+  (`evaluateIntegrationEvidence`: seleção determinística do gate check, da
+  review e do relatório mais novos por tarefa — desempate por ID máximo,
+  independente da ordem de entrada — com vereditos `blocked`/`incomplete`/
+  `no_impeding_evidence`, códigos de motivo ordenados, agregação de gates
+  obrigatórios recalculada dos itens, findings impeditivas da review mais
+  nova, correlação tarefa/workspace/relatório, regra temporal
+  gate-check-posterior-ao-relatório-revisado e relatório revisado ainda o
+  mais novo; `gate_snapshot_binding: "unavailable"` e
+  `integration_authorized: false` sempre); `listExecutionReports` em
+  `src/execution-report.ts` (mesmos limites privados de inspeção dos demais
+  históricos, sem criar estado); comando somente-leitura
+  `gubern integration evaluate <task-id> [--config] [--output json]` em
+  `src/cli.ts` (valida Task ID/opções antes de ler, usa a assertiva somente
+  leitura, falha fechado sem criar `.gubern` em projeto vazio e sai
+  não-zero salvo em `no_impeding_evidence`, no padrão de `gate check`
+  falho). Documentação: novo `docs/47-integration-evaluation.md` e
+  ADR-0036 (avaliação somente-bloqueante; nenhuma autoridade ampliada),
+  ponteiros em `docs/23`, `docs/26`, `docs/11` (GUB-009/GUB-010),
+  `docs/25`, `README.md`, índice de ADRs, `scripts/validate-blueprint.sh` e
+  este handoff. Nenhum contrato em `contracts/`, schema de registro, Task
+  Envelope, lifecycle, sandbox ou ledger foi alterado.
+- Validação: baseline sobre `6c38ea0` com `npm run check` verde (225
+  testes); testes puros novos 9/9 (`test/integration-evaluation.test.ts`:
+  veredito limpo, gate obrigatório falho vs. opcional, inconsistência
+  status/itens e `finished_at`, evidência ausente/`running`/vazia, tarefa
+  não-`queued`, findings impeditivas vs. informativas, mismatch de
+  workspace, relatório superado/anterior/posterior, seleção determinística
+  com empate e review impeditiva superada) e teste de CLI novo verde
+  (`integration evaluate is read-only...`: projeto vazio sem criar estado,
+  inválidos antes de ler, JSON parseável, incompleto sem evidência e
+  bloqueado com gate obrigatório falho, registros inalterados);
+  pós-implementação `npm run check` com 235 testes observando os flakes de
+  probe já registrados nas Frentes 22–48 sob carga paralela do mesmo UID
+  (S12 `created` vs. `failed-closed` na primeira execução completa e B11 na
+  seguinte), ambos confirmados verdes isolados
+  (`runtime-backoff-supervisor.test.ts` 14/14,
+  `runtime-real-bridge.test.ts` 11/11), sem alegação além da evidência;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e foi
+  removido sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-009 permanece sem reviewer/integração
+  reais e GUB-010 sem worker auditado/identidade autenticada — esta fatia
+  não altera execução de gates/reviews, `reviewer_id` continua identidade
+  configurada localmente e o vínculo gate↔snapshot permanece
+  `unavailable` por desenho dos registros atuais (a regra temporal é
+  conservadora, não prova de vínculo; vincular gate checks a
+  relatório/`head_commit` exigiria mudança de schema em frente própria);
+  o veredito positivo é apenas ausência de evidência impeditiva, nunca
+  aprovação ou autorização de integração, e aprovação humana/política por
+  risco continua exigida para qualquer decisão futura.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** implementação do GUB-013 (L4), GUB-012,
+  GUB-008, GUB-016 e a promoção do `gubern.runtime.v2` a obrigatório.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso novo —
+  a avaliação lê somente registros locais já persistidos da própria tarefa
+  e falha fechado em qualquer divergência de workspace; nenhuma autoridade,
+  grant, credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 50 (resolução local de capabilities e orçamento — fatia do GUB-014)
+
+- Branch: `feat/gub-014-route-resolve`; worktree:
+  `.Codex/worktrees/feat-gub-014-route-resolve`, a partir de `origin/main`
+  `9896d80` (merge da PR #76, Frente 49).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 49
+  (Frente 50 — GUB-014 local, Camada 1c). Nenhuma micro-PR de flag trivial.
+  Decisões de entrada registradas antes do código e em `docs/29`:
+  (1) candidate refs opacas são exibidas somente com `--output json` ao
+  operador local (`safeReference` já rejeita padrões de credencial); a forma
+  texto mostra só contadores/posição ordinal e `route list` continua
+  omitindo os valores; (2) forma `gubern route resolve <perfil-logico>
+  [--task <task-id>] [--config] [--output json]`, somente leitura quanto ao
+  estado, sem selecionar provider/modelo concreto nem despachar;
+  (3) sem `--task` o orçamento é declarado ausente (nunca inferido); com
+  `--task`, o teto do envelope é validado e ecoado somente como teto
+  declarado, com custo `unverified` e reserva `none`. Coordenação com a
+  Trilha B: `claim-human.md` ativo na Fatia 1 do GUB-013 (aprovação L4 do
+  operador, paths exclusivos `contracts/authorization-gateway.schema.json`,
+  `src/authorization-gateway.ts`, `test/authorization-gateway.test.ts`,
+  `docs/44`, ADR-0035) — nenhum desses paths foi tocado, nem
+  `scripts/validate-blueprint.sh` além da validação de fechamento; arquivos
+  quentes (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`) reconciliados via
+  fetch/rebase sob merge lock no fechamento. Claim da Trilha A registrado e
+  encerrado em `.Codex/coord/claim-sprint.md`; nenhuma mensagem `[ABERTA]`
+  pendente em `inbox-sprint.md`. Sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, backlog, gestão de projeto e somente
+  os arquivos-alvo (`src/model-routing.ts`, `src/cli.ts` route/integration,
+  `src/task-scheduler.ts`, `src/integration-evaluation.ts`,
+  `config/model-routing.yaml`, `docs/29`, `docs/20`).
+- Entrega: novo módulo puro `src/route-resolution.ts`
+  (`resolveLogicalRoute`: perfil lógico resolve deterministicamente para a
+  capability do catálogo; candidates na ordem do catálogo como referências
+  opacas — selecionado = primeiro, fallbacks = seguintes; revalidação
+  defensiva de candidates/risco/budget com motivos ordenados
+  `invalid_candidate_set`, `invalid_task_risk_level`, `invalid_task_budget`,
+  `high_risk_unknown_provider_quota`, `no_candidates`; capability support,
+  habilitação do provider, quota e custo sempre `unverified`;
+  `dispatch_authorized: false` e `reservation_persisted: false` constantes);
+  comando somente leitura `gubern route resolve` em `src/cli.ts` (opções
+  fechadas `--config`/`--task`/`--output json`, validadas antes de ler;
+  perfil não catalogado e catálogo inválido falham fechados na carga; sem
+  `--task` não cria estado; com `--task` usa a assertiva somente leitura;
+  exit `0` somente em `resolved_unverified`, no padrão de
+  `integration evaluate`). Documentação: `docs/29` (semântica completa e as
+  três decisões), ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md`,
+  ajuda da CLI e este handoff. Nenhum contrato em `contracts/`, schema do
+  catálogo/envelope, regra obrigatória do catálogo, lifecycle, sandbox ou
+  ledger foi alterado.
+- Validação: testes puros novos 7/7 (`test/route-resolution.test.ts`:
+  resolução sem tarefa com orçamento ausente, teto declarado com tarefa L2,
+  `unresolved` sem candidates, bloqueio L3/L4 por quota desconhecida com
+  precedência sobre `unresolved`, budget/risco inválidos nunca ecoados como
+  teto nem reserva, candidate set inválido, flags copiadas sem mutar
+  entradas) e teste de CLI novo verde (`route resolve is read-only...`:
+  sem estado não cria `.gubern`, refs somente no JSON, inválidos antes de
+  ler, L4 bloqueado em JSON parseável com exit não-zero, planos
+  byte-idênticos, catálogo inválido falha fechado); `npm run check` com
+  243 testes (240 pass, 3 skipped registrados de probe E12/S12/B11 sob
+  carga paralela do mesmo UID — flakes já registrados nas Frentes 22–49,
+  sem alegação além da evidência), typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+  O `package-lock.json` do `npm install` local não é versionado e foi
+  removido sem commit, no padrão anterior. Checks remotos da PR verdes
+  (validate 22/24/26 + GitGuardian) confirmados antes do merge.
+- Limites e riscos residuais: GUB-014 permanece parcial — quota oficial,
+  reserva persistida, teto efetivo com tabela de preços, validação de
+  capability no dispatch e fallback executado continuam pendentes e não
+  foram simulados; a resolução é somente local e `unverified` quanto a
+  suporte/habilitação/quota/custo, e o veredito positivo nunca autoriza
+  dispatch. **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** GUB-012, GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; a implementação do GUB-013 está em
+  execução na Trilha B com aprovação L4 explícita em paths exclusivos
+  reivindicados, fora desta frente. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso novo — a resolução lê somente o catálogo
+  local já carregável por `route list/validate` e, com `--task`, o próprio
+  envelope persistido já legível pelas consultas existentes; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do worktree
+  da frente.
+
+### Registro da Frente 51 (proposta estruturada de decomposição do plano — fatia local do GUB-004)
+
+- Branch: `feat/gub-004-plan-decomposition`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-decomposition`, a partir de
+  `origin/main` `f3d013a` (merge da PR #77, Frente 50). PR:
+  [#79](https://github.com/maurilio-vilela/gubern/pull/79).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 50
+  (Frente 51 — GUB-004 decomposição estruturada, Camada 1a). Nenhuma micro-PR
+  de flag trivial. Decisões de entrada registradas antes do código e em
+  `docs/20`: (1) a decomposição é estruturada e fornecida pelo operador
+  (chaves estáveis, objetivo, dependências por chave, risco, critérios e
+  budget por passo; topo com `version: 1`, `objective` e `workspace_id`) —
+  decomposição automática a partir de texto livre continua pendente e nunca
+  é simulada; (2) a proposta não persiste nada e não cunha Task IDs: passos
+  mantêm chaves simbólicas e a criação posterior continua pelo fluxo
+  existente `gubern plan` por passo, com revisão humana antes de
+  `ready`/`queue`; (3) o perfil lógico por passo é opcional e, quando
+  presente, validado contra o catálogo local, com capability sempre
+  `unverified` e flags copiadas sem efeito (sem selecionar provider/modelo
+  concreto). Coordenação com a Trilha B: `claim-human.md` ativo na Fatia 1
+  do GUB-013 (aprovação L4 do operador, paths exclusivos
+  `contracts/authorization-gateway.schema.json`,
+  `src/authorization-gateway.ts`, `test/authorization-gateway.test.ts`,
+  `docs/44`, ADR-0035) — nenhum desses paths foi tocado, nem
+  `scripts/validate-blueprint.sh` além da validação local; arquivos quentes
+  (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`) reconciliados via
+  fetch/rebase sob merge lock no fechamento. Claim da Trilha A registrado e
+  encerrado em `.Codex/coord/claim-sprint.md`; nenhuma mensagem `[ABERTA]`
+  pendente em `inbox-sprint.md`. Sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, backlog, gestão e somente os
+  arquivos-alvo (`src/task-scheduler.ts`, `src/model-routing.ts`,
+  `src/route-resolution.ts`, `src/cli.ts` plan/route, `docs/20`, `docs/29`,
+  `contracts/task-envelope.schema.json`).
+- Entrega: novo módulo puro `src/plan-decomposition.ts`
+  (`parsePlanDecompositionProposal` fail-closed de forma fechada: chave
+  única, objetivo/critérios não vazios, risco/budget pelo mesmo contrato do
+  envelope, dependências por chave conhecida sem autorreferência;
+  `evaluatePlanDecomposition` com níveis topológicos determinísticos —
+  ordem de entrada dentro do nível —, ciclo fail-closed, risco geral =
+  máximo dos passos, capability/flags do catálogo copiadas com
+  `capability_support: unverified|absent` e `dispatch_authorized: false`,
+  `envelope_persisted: false`, `task_ids_minted: false` constantes;
+  `loadPlanDecompositionProposal` lê somente arquivo regular não-symlink
+  dentro do projeto, ≤256 KiB, `O_NOFOLLOW` com identidade revalidada e
+  JSON estrito); comando somente leitura `gubern plan decompose --file
+  <path> [--config] [--output json]` em `src/cli.ts` (opções fechadas
+  validadas antes de ler; `workspace_id` no registry; nunca cria
+  `.gubern`, nunca persiste envelope, nunca transiciona/despacha; exit
+  não-zero em proposta inválida). Documentação: `docs/20` (seção completa e
+  as três decisões), `config/plan-decomposition.example.json`, ponteiros em
+  `docs/11` (GUB-004), `docs/25`, `README.md`, ajuda da CLI e este handoff.
+  Nenhum contrato em `contracts/`, schema do envelope/catálogo, lifecycle,
+  sandbox ou ledger foi alterado.
+- Validação: testes puros novos 7/7 (`test/plan-decomposition.test.ts`:
+  níveis/risco geral/capability por passo, sem mutar entradas, fail-closed
+  em objetivo/critérios ausentes, chave duplicada, dependência desconhecida/
+  de si mesmo, ciclo, risco/budget inválidos, campos desconhecidos, perfil
+  não catalogado; loader somente dentro do projeto — fora, symlink, JSON
+  inválido e diretório falham sem criar estado) e teste de CLI novo verde
+  (`plan decompose is read-only...`: sem `.gubern` criado, arquivo
+  byte-idêntico, JSON com constantes de não-dispatch/não-persistência,
+  inválidos antes/depois de ler falham fechados); `npm run check` com 251
+  testes (248 pass, 3 skipped registrados de probe E12/S12/B11 sob carga do
+  mesmo UID — flakes já registrados, sem alegação além da evidência; na
+  primeira rodada local o E12 falhou e o rerun isolado voltou ao skip
+  honesto), typecheck e build incluídos; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes. O
+  `package-lock.json` do `npm install` local não é versionado e foi removido
+  sem commit, no padrão anterior. Checks remotos da PR verdes
+  (validate 22/24/26 + GitGuardian; validate 26 inicial falhou no B11 de
+  probe real e o rerun do job ficou verde na mesma árvore) confirmados
+  antes do merge.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática a partir de texto livre, persistência/cunhagem de envelopes a
+  partir da proposta, edição de planos existentes e qualquer dispatch
+  continuam pendentes e não foram simulados; a proposta é somente local e
+  o veredito positivo nunca autoriza criação, transição ou dispatch.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** GUB-012, GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; a implementação do GUB-013 está em
+  execução na Trilha B com aprovação L4 explícita em paths exclusivos
+  reivindicados, fora desta frente. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso novo — a avaliação lê somente a proposta
+  dentro do projeto, o registry e o catálogo local já carregáveis; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do worktree
+  da frente.
+
+### Registro da Frente 52 (diagnóstico local de lacunas legadas auditáveis — fatia do GUB-017)
+
+- Branch: `feat/gub-017-audit-gaps`; worktree:
+  `.Codex/worktrees/feat-gub-017-audit-gaps`, a partir de `origin/main`
+  `cac2a8c` (merge da PR #79, Frente 51). PR:
+  [#80](https://github.com/maurilio-vilela/gubern/pull/80).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 51
+  (Frente 52 — GUB-017 lacunas legadas auditáveis, Camada 1b). Nenhuma
+  micro-PR de flag trivial. Decisões de entrada registradas antes do código e
+  em `docs/18`: (1) somente leitura quanto ao estado — o diagnóstico nunca
+  cria `.gubern`, nunca grava evento de reparo, nunca preenche lacuna
+  retroativa (sem retrofabricação de evidência/timestamps) e nunca
+  transiciona tarefa/sessão; projeto sem estado relata zero lacunas no padrão
+  de `ledger verify/summary`; (2) cada lacuna carrega código estável, os
+  identificadores já persistidos envolvidos e as duas fontes comparadas, sem
+  copiar payload, objetivo ou conteúdo de plano para a saída; custo/uso não
+  é mencionado (nada a rotular `unverified` nesta fatia — nenhum dado de
+  billing é exibido); (3) o filtro `--workspace` é exato, validado no
+  registry antes de ler e aplicado depois da validação completa das três
+  fontes — fonte inválida fora do filtro continua falhando fechada (exit
+  não-zero), no padrão de `plan dag --workspace`; lacuna encontrada é achado
+  relatado com exit 0. Vínculos fixados a partir dos produtores reais:
+  plano↔criação pelo `correlation_id` do evento `task.plan.created`
+  (`makePlan` em `src/cli.ts`; o payload não carrega `task_id`) e
+  sessão↔início pelo `session_id` do payload do evento
+  `task.runtime.session.started` (`startedEvent` em
+  `src/runtime-session.ts`); sessões v1 não são auditadas no ledger por
+  desenho (ADR-0027/`auditRuntimeSessionReplay` retorna cedo), portanto a
+  ausência do início não é lacuna para elas. Coordenação com a Trilha B:
+  `claim-human.md` idle no início (Fatia 1 do GUB-013 já integrada na PR #78,
+  `ee86428`); nenhum `claimed_path` dela foi tocado (sem
+  `contracts/authorization-gateway.schema.json`, `src/authorization-gateway.ts`,
+  `test/authorization-gateway.test.ts`, `docs/44` nem ADR-0035); a mensagem
+  `[ABERTA]` de 23:01 em `inbox-sprint.md` foi marcada `[LIDA]` e respondida
+  em `inbox-human.md`. Arquivos quentes (`docs/11`/`25`/`34`, `README.md`,
+  `src/cli.ts`) reconciliados via fetch/rebase sob merge lock no fechamento.
+  Claim da Trilha A registrado e encerrado em `.Codex/coord/claim-sprint.md`.
+  Sem subagentes pagos — leitura direta do handoff/backlog/gestão e dos
+  arquivos-alvo, com um `explore` free (`opencode/deepseek-v4.1-flash-free`,
+  após o padrão Go bater o limite de 5h) produzindo o mapa de APIs
+  ledger/planos/sessões; implementação direta do agente principal no worktree
+  dedicado. Nenhum segredo foi lido ou delegado.
+- Entrega: novo módulo puro `src/audit-gaps.ts` (`evaluateAuditGaps` sobre
+  `TaskPlan[]` de `listTaskPlans`, `LedgerRecord[]` já verificado por
+  `readEventLedger` e `RuntimeSessionRecord[]` de
+  `listRuntimeSessionRecords`: códigos `plan_missing_creation_event`,
+  `creation_event_without_plan` e `creation_event_workspace_mismatch` no par
+  plano↔ledger, `session_missing_start_event` (somente `schema_version>=2`),
+  `start_event_without_session`, `session_without_plan` e
+  `session_workspace_mismatch` no par sessão↔ledger/plano; duplicatas do
+  mesmo vínculo são um único achado; ordenação determinística por
+  código/workspace/task/session; contadores por código e por workspace;
+  relatório com `read_only: true` e `evidence_backfilled: false` constantes,
+  sem payload/objetivo na saída) e comando somente leitura
+  `gubern ledger gaps [--config] [--workspace <id>] [--output json]` em
+  `src/cli.ts` (opções fechadas e `--output` validados antes de ler; carrega
+  e valida integralmente as três fontes antes do filtro; formato humano
+  metadata-only e JSON com o relatório). Documentação: contrato completo e
+  decisões em `docs/18` (comando e parágrafo do `ledger gaps`) e seção nova
+  em `docs/30`; ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md`,
+  ajuda da CLI e este handoff. Nenhum contrato em `contracts/`, lifecycle,
+  sandbox ou formato do ledger foi alterado; `scripts/validate-blueprint.sh`
+  não precisou de alteração (nenhum documento/contrato novo exigido).
+- Validação: testes puros novos 5/5 (`test/audit-gaps.test.ts`: projeto
+  vazio e trio consistente com zero lacunas, par plano↔criação com dedup,
+  mismatches de workspace nos dois pares, sessão v2 sem início com isenção
+  v1 e órfãos inversos `start_event_without_session`/`session_without_plan`,
+  filtro exato pós-comparação com contadores pré-filtro, ordem determinística
+  independente da entrada e não-mutação das entradas, saída sem objetivo/
+  payload) e teste de CLI novo verde (`ledger gaps is read-only...`: vazio
+  human/JSON sem criar `.gubern`; opções estranhas, `--output` não-json,
+  workspace inválido/fora do registry e repetidas falham fechadas sem
+  escrita; estado consistente com zero lacunas; estado legado simulado —
+  plano persistido com ledger esvaziado — relatado como
+  `plan_missing_creation_event` sem o objetivo na saída; referência inversa
+  via `appendLedgerEvent` relatada como `creation_event_without_plan`;
+  artefatos byte-idênticos após o diagnóstico); `npm run check` com 281
+  testes (280 pass, 0 fail, 1 skip registrado de probe E12/S12/B11 na rodada
+  limpa; a primeira rodada local e as primeiras rodadas de CI 22/24 exibiram
+  os flakes já documentados de probe real sob carga do mesmo UID —
+  `failed-closed` vs `created` em S12, spawn recusado em E12/B11 — com
+  reruns dos jobs falhos verdes na mesma árvore, sem alegação além da
+  evidência); `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes. O `package-lock.json` do `npm install` local não é versionado e
+  foi removido sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído, produtores externos, gateway autenticado e alertas externos
+  seguem pendentes; as lacunas relatadas exigem reconciliação manual pelo
+  operador (nenhum reparo/backfill é oferecido); sessões v1 e eventos
+  legados sem `correlation_id`/`session_id` são relatados apenas pelo vínculo
+  que carregam (criação sem vínculo vira `creation_event_without_plan` sem
+  `task_id`). **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** integração CLI/vault do GUB-013 (Fatia 1 já
+  integrada pela Trilha B), GUB-012, GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso novo — o diagnóstico lê somente os
+  artefatos locais já carregáveis pelas consultas existentes, com filtro
+  exato por workspace validado no registry; nenhuma autoridade, grant,
+  credencial, rede, provider ou escrita fora do worktree da frente.
+
+### Registro da Frente 53 (brief local somente leitura do Context Bridge — fatia do GUB-015)
+
+- Branch: `feat/gub-015-bridge-brief`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-brief`, a partir de `origin/main`
+  `2d48cde` (merge da PR #80, Frente 52).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 52
+  (Frente 53 — GUB-015 brief local, Camada 1e). Nenhuma micro-PR de flag
+  trivial. Decisões de entrada registradas antes do código e em `docs/33`/
+  `docs/36`: (1) fail-closed simétrico — os dois grants exatos
+  `project.capabilities.read` e `project.metrics.read` são exigidos antes de
+  ler qualquer artefato; qualquer negação (grant ausente/`revoked`, outro par
+  consumer/producer, workspace fora do registry/desabilitado) nega o brief
+  inteiro com mensagem genérica, sem saída parcial e sem criar estado;
+  nenhum grant novo, implícito ou cruzado é criado ou aceito; (2) composição
+  sem fabricação — cada seção mantém a proveniência do seu próprio artefato
+  validado pelos parsers existentes (proveniências divergentes são exibidas
+  separadamente, nunca mescladas); artefato ausente/malformado falha fechado
+  antes de saída/auditoria; forma padrão texto revisável, `--output json`
+  com seções `capabilities`/`metrics` e
+  `reported_data_verification: "unverified"` (métricas/custo reportado pelo
+  produtor, com `status` preservado, nunca billing oficial); (3) um único
+  evento metadata-only `contextbridge.brief.read` (contagens e proveniência
+  dos dois artefatos, sem IDs/valores de métrica nem caminhos), gravado após
+  a leitura dos dois artefatos e antes de exibir o brief; nenhuma escrita no
+  workspace produtor. Coordenação com a Trilha B: `claim-human.md` ativo na
+  Fatia 1 do GUB-012 (aprovação do operador; `claimed_paths`:
+  `contracts/connector-grant.schema.json`, `src/connector-grants.ts`,
+  `test/connector-grants.test.ts`, `docs/48-connector-grants-design.md`,
+  `docs/adr/ADR-0037-connector-grants.md`,
+  `scripts/validate-blueprint.sh`) — nenhum desses paths foi tocado
+  (`scripts/validate-blueprint.sh` intacto; nenhum documento/contrato novo
+  exigido pelo blueprint); a mensagem `[ABERTA]` de 23:20 em
+  `inbox-sprint.md` foi marcada `[LIDA]` e respondida em `inbox-human.md`.
+  Arquivos quentes (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`)
+  reconciliados via fetch/rebase sob merge lock no fechamento. Claim da
+  Trilha A registrado e encerrado em `.Codex/coord/claim-sprint.md`. Sem
+  subagentes pagos e sem reexploração ampla — leitura direta do handoff,
+  backlog, gestão, coordenação e somente os arquivos-alvo
+  (`src/context-bridge.ts`, `src/context-bridge-access.ts`, `src/cli.ts`
+  bridge, `test/cli.test.ts`/`test/context-bridge.test.ts`, `docs/33`,
+  `docs/36`). Nenhum segredo foi lido ou delegado.
+- Entrega: comando somente leitura quanto aos artefatos
+  `gubern bridge brief <producer> --workspace <consumer> [--config]
+  [--output json]` em `src/cli.ts` (opções fechadas e `--output` validados
+  antes de ler; assertiva somente leitura do estado; workspaces exigidos
+  habilitados no registry; os dois `authorizeContextBridgeRead` antes de
+  `resolveWorkspace`/leitores; `readPublishedCapabilities`+
+  `readPublishedMetrics` existentes sem duplicar parsers; ajuda da CLI).
+  Documentação: seção “Brief local composto” em `docs/33` (contrato
+  completo e as três decisões) e ponteiro em `docs/36`; ponteiros em
+  `docs/11` (GUB-015), `docs/25`, `README.md` e este handoff. Nenhum
+  contrato em `contracts/`, schema de publicação/policy, parser, lifecycle,
+  sandbox ou formato do ledger foi alterado; `bridge capabilities`/`metrics`
+  e seus eventos permanecem intactos.
+- Validação: baseline sobre `2d48cde` com `npm run check` verde (281
+  testes: 278 pass, 3 skips registrados de probe); novo teste de CLI verde
+  (`Context Bridge brief composes...`: sem grants/só capabilities/só
+  metrics/par invertido/revoked/workspace fora do registry negam sem saída;
+  texto padrão e JSON com proveniências separadas — inclusive divergência
+  `published_at` entre artefatos preservada por seção —, refs/caminhos fora
+  da saída e do ledger; artefato de métricas ausente falha sem saída parcial
+  nem novo evento; `--output` não-json, opção estranha, repetida, ausência
+  de `--workspace` e IDs inválidos falham fechados; evento
+  `contextbridge.brief.read` conferido metadata-only e cadeia verificada);
+  `npm run check` pós-implementação com 282 testes (280 pass, 2 skips
+  registrados de probe E12/S12/B11 sob carga do mesmo UID — variação de
+  skips já registrada nas Frentes 22–52, sem alegação além da evidência);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes. O
+  `package-lock.json` do `npm install` local não é versionado e foi removido
+  sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-015 permanece parcial — gateway
+  autenticado/multiusuário, work requests, publicação de novos artefatos,
+  produtores externos e briefs distribuídos/agendados seguem pendentes e
+  nenhum foi simulado; este brief só compõe os dois artefatos locais já
+  publicados sob grants do operador (não é consentimento OAuth nem fronteira
+  para usuários hostis no mesmo filesystem, como em `docs/33`/`docs/36`).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** integração CLI/vault do GUB-013 (Fatia 1 já integrada
+  pela Trilha B), GUB-012 (em execução na Trilha B com aprovação própria em
+  paths exclusivos reivindicados), GUB-008, GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; fase 2 P1–P10 e Portão P8 foram
+  executados pela Trilha B com aprovações exatas próprias (`docs/45`/`46`),
+  somente no contêiner persistente nomeado. Impacto de
+  segurança/autorização e multi-workspace: nenhum acesso novo — o brief lê
+  somente os dois artefatos fixos já legíveis separadamente, sob os dois
+  grants exatos já existentes, e grava apenas o evento de auditoria local
+  do consumidor; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita no produtor foi criada.
+
+### Registro da Frente 54 (tracing local por `correlation_id` — fatia do GUB-017)
+
+- Branch: `feat/gub-017-ledger-trace`; worktree:
+  `.Codex/worktrees/sprint-gub017-ledger-trace`, a partir de `origin/main`
+  `80d2c46` (merge da PR #81, Frente 53).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 53
+  (Frente 54 — GUB-017 tracing local por `correlation_id`, Camada 1b). Nenhuma
+  micro-PR de flag trivial. Decisões de entrada registradas antes do código e
+  em `docs/18`/`docs/30`: (1) somente leitura quanto ao estado — o trace nunca
+  cria `.gubern`, nunca grava evento e nunca transiciona tarefa/sessão;
+  projeto sem estado ou correlação sem eventos relata zero eventos com exit 0,
+  no padrão de `ledger gaps`; (2) identificação exata e fail-closed —
+  `--correlation` obrigatório, validado pelas mesmas regras de identificador
+  do ledger (não vazio, sem espaços nas bordas, até 128 caracteres, sem
+  controles) e opções fechadas (`--config`/`--correlation`/`--output json`,
+  cada uma no máximo uma vez) antes de ler; o ledger é verificado inteiro
+  pela cadeia antes do trace e eventos sem `correlation_id` nunca são
+  incluídos por inferência; (3) saída metadata-only — por evento:
+  `sequence`, `event_type`, `occurred_at`, `recorded_at`, `workspace_id`
+  quando persistido e ator (`type`/`id`); contadores por tipo/workspace
+  (sem workspace: `unscoped`)/ator, workspaces envolvidos e primeiro/último
+  `recorded_at` derivados só dos registros verificados; a duração é derivada
+  dos `recorded_at` persistidos do primeiro e do último evento correspondente
+  (em ordem de sequência), nunca medida de relógio, e é `null` sem dois
+  timestamps válidos e não decrescentes; nenhum payload, objetivo ou conteúdo
+  é copiado. Coordenação com a Trilha B: `claim-human.md` ativo na Fatia 1 do
+  GUB-012 com aprovação própria (`claimed_paths`:
+  `contracts/connector-grant.schema.json`, `src/connector-grants.ts`,
+  `test/connector-grants.test.ts`, `docs/48-connector-grants-design.md`,
+  `docs/adr/ADR-0037-connector-grants.md`,
+  `scripts/validate-blueprint.sh`) — nenhum desses paths foi tocado
+  (`scripts/validate-blueprint.sh` intacto; o blueprint verde não exige
+  listar os módulos novos desta frente). Claim da Trilha A registrado e
+  encerrado em `.Codex/coord/claim-sprint.md`. Sem subagentes pagos e sem
+  reexploração ampla — leitura direta do handoff, estado git/PRs, backlog,
+  coordenação e somente os arquivos-alvo (`src/event-ledger.ts`,
+  `src/audit-gaps.ts` como padrão, `src/cli.ts` ramo `ledger`,
+  `test/audit-gaps.test.ts`/`test/cli.test.ts`, `docs/18`, `docs/30`).
+  Nenhum segredo foi lido ou delegado.
+- Entrega: módulo puro novo `src/ledger-trace.ts`
+  (`evaluateLedgerCorrelationTrace` sobre `LedgerRecord[]` já verificado e
+  `validateLedgerCorrelationId`, sem duplicar leitura/verificação do ledger)
+  e comando somente leitura `gubern ledger trace --correlation <id>
+  [--config] [--output json]` em `src/cli.ts` (opção `correlation` no
+  conjunto de opções permitidas, assertiva somente leitura, forma texto
+  revisável ou JSON com `correlation_id`, `events_checked`, `total_events`,
+  primeiro/último `recorded_at`, `duration_seconds`, `workspaces`, contadores
+  e `events` metadata-only; ajuda da CLI). Testes: `test/ledger-trace.test.ts`
+  (5 puros: seleção exata em ordem com contadores e duração derivada de 150s,
+  desconhecido/vazio com zero válido, `unscoped` e evento único com duração
+  0, timestamps inválidos/decrescentes com duração `null`, validação
+  fail-closed do identificador) e teste de CLI novo (sem estado sem criar
+  `.gubern` nos dois formatos; opções ausentes/estranhas/repetidas e
+  correlation inválido falham fechados sem saída; estado com plano real e
+  eventos anexados devolve só a correlação exata em sequência `[1,2,4]` com
+  contadores conferentes e sem o marcador de payload; ledger byte-idêntico
+  após o trace; ledger corrompido falha fechado sem saída). Documentação:
+  seção do trace em `docs/18` (contrato completo e comandos) e seção em
+  `docs/30`; ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md` e este
+  handoff. Nenhum contrato em `contracts/`, schema, parser, lifecycle,
+  sandbox ou formato do ledger foi alterado; `ledger list/summary/freshness/
+  verify/gaps` permanecem intactos.
+- Validação: baseline sobre `80d2c46` com `npm run check` verde (282 testes:
+  279 pass, 3 skips registrados de probe); testes focados
+  `ledger-trace`+`cli` verdes (82/82); `npm run check` pós-implementação em
+  reexecução com **288 testes (286 pass, 0 fail, 2 skips registrados de
+  probe)**, typecheck e build incluídos — a primeira execução completa
+  pós-implementação observou o flake S12 do supervisor (`created` vs
+  `failed-closed`) já registrado nas Frentes 22–53, confirmado verde isolado
+  (14/14 com o sandbox real), e a segunda o flake E12 fechado no probe sob
+  carga do mesmo UID, confirmado verde isolado (15/15), sem alegação além da
+  evidência; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes. O `package-lock.json` do `npm install` local não é versionado e foi
+  removido sem commit, no padrão anterior.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing distribuído,
+  produtores externos, gateway autenticado, alertas externos/agendados e
+  custo/billing verificado seguem pendentes e nenhum foi simulado; a duração
+  é derivada somente dos `recorded_at` persistidos dos eventos daquela
+  correlação (não mede tempo de execução entre sistemas) e vira `null` quando
+  esses timestamps não sustentam derivação. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados pela Trilha A):** integração
+  CLI/vault do GUB-013 (Fatia 1 já integrada pela Trilha B), GUB-012 (em
+  execução na Trilha B com aprovação própria em paths exclusivos
+  reivindicados), GUB-008, GUB-016 e a promoção do `gubern.runtime.v2` a
+  obrigatório; fase 2 P1–P10 e Portão P8 foram executados pela Trilha B com
+  aprovações exatas próprias (`docs/45`/`46`), somente no contêiner
+  persistente nomeado. Impacto de segurança/autorização e multi-workspace:
+  nenhum acesso novo — o trace lê somente o ledger local já verificável por
+  `ledger verify`/`list` e projeta metadados dos eventos da correlação
+  solicitada; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita foi criada.
+
+### Registro da Frente 55 (alertas operacionais locais — fatia do GUB-017)
+
+- Branch: `feat/gub-017-operational-alerts`; worktree:
+  `.Codex/worktrees/sprint-gub017-operational-alerts`, a partir de
+  `origin/main` `c1d0558` (merge da PR #83, Frente 54).
+- Definição/decisões: sessão autônoma de sprint (Trilha A) sob as regras do
+  sprint, executando a "Próxima workstream exata" deixada pela Frente 54
+  (Frente 55 — alertas operacionais locais, Camada 1b). Nenhuma micro-PR de
+  flag trivial. Decisões de entrada registradas antes do código e em
+  `docs/35`/`docs/30`: (1) somente leitura quanto ao estado — o comando
+  nunca cria `.gubern`, grava evento, transiciona, remove locks ou sinaliza
+  processos; projeto sem estado relata zero alertas com exit 0 e fontes
+  vazias declaradas; (2) limiar/opções fail-closed — `--stale-after`
+  obrigatório inteiro 1..31536000 e opções fechadas
+  (`--config`/`--stale-after`/`--output json`, no máximo uma vez) antes de
+  ler; qualquer fonte inválida (inspeção de recuperação, grafo de planos,
+  cadeia do ledger, registros de sessão) falha fechado antes dos alertas;
+  (3) relógio explícito — o avaliador puro recebe `now` injetável (a CLI
+  passa o relógio atual só neste comando, precedente de `ledger freshness`),
+  toda idade deriva de timestamps persistidos, timestamp ilegível não gera
+  stale por idade (lock segue presente) e nenhum PID é carregado nem usado
+  para alegar vida. Coordenação com a Trilha B: `claim-human.md` ativo na
+  Fatia 1 do GUB-008 (`claimed_paths`:
+  `contracts/egress-policy.schema.json`, `src/egress-policy.ts`,
+  `test/egress-policy.test.ts`, `docs/49-provider-worker-egress-design.md`,
+  `docs/adr/ADR-0038-provider-worker-egress-policy.md`,
+  `docs/adr/README.md`, `scripts/validate-blueprint.sh`) — nenhum desses
+  paths foi tocado (`scripts/validate-blueprint.sh` intacto; o blueprint
+  verde não exige listar os módulos novos desta frente). Sem subagentes
+  pagos — leitura direta do handoff, estado git/PRs, coordenação e somente
+  os arquivos-alvo (`src/recovery-inspection.ts`, `src/audit-gaps.ts`,
+  `src/event-ledger.ts` frescor, `src/cli.ts` ramos `ledger`/`recovery`,
+  `test/audit-gaps.test.ts`, `test/cli.test.ts` gaps/trace). Claim da
+  Trilha A registrado e encerrado em `.Codex/coord/claim-sprint.md`.
+  Arquivos quentes (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`)
+  reconciliados via fetch/rebase sob merge lock no fechamento.
+- Entrega: módulo puro novo `src/operational-alerts.ts`
+  (`evaluateOperationalAlerts` sobre `RecoveryInspection`, o relatório de
+  `evaluateAuditGaps` e as entradas de `summarizeSourceFreshness`, com
+  `now`/limiar injetados; códigos `runtime_session_stale`,
+  `runner_run_stale`, `local_lock_present`, `local_lock_stale`,
+  `audit_gaps_present` agregado com total e contadores por código,
+  `source_stale`/`source_future_dated`; ordenação determinística por código
+  e identificadores; contadores por código e das fontes verificadas;
+  `read_only: true`; saída sem payload/objetivo/PID) e comando somente
+  leitura `gubern alerts --stale-after <s> [--config] [--output json]` em
+  `src/cli.ts` (opções fechadas e limiar validados antes de ler; carrega e
+  valida integralmente inspeção, planos, ledger verificado e sessões antes
+  de compor; forma texto revisável ou JSON; ajuda da CLI; nenhuma escrita,
+  remoção de lock ou sinalização). Documentação: seção completa e decisões
+  em `docs/35`, ponteiro em `docs/30`; ponteiros em `docs/11` (GUB-017),
+  `docs/25`, `README.md` e este handoff. Nenhum contrato em `contracts/`,
+  schema, parser, lifecycle, sandbox ou formato do ledger foi alterado;
+  `doctor`/`recovery plan`/`ledger gaps|trace|freshness` intactos.
+- Validação: baseline sobre `c1d0558` com `npm run check` observando apenas
+  o flake de probe já documentado (B11 `Sandbox indisponível ou user
+  namespaces bloqueados` sob carga do mesmo UID); testes puros novos 6/6
+  (`test/operational-alerts.test.ts`: vazio com contadores declarados;
+  sessão/runner stale além do limiar e dentro dele ignorados, terminal
+  ignorado; lock presente sempre e stale só com `started_at` legível/opcional
+  ausente, sem PID na saída; gaps agregado sem objetivo e fontes
+  stale/future-dated/`unscoped`; ordenação determinística independente da
+  entrada e não-mutação; relógio/limiar inválidos fail-closed e fronteiras
+  1/31536000 aceitas) e teste de CLI novo verde (`alerts is read-only...`:
+  sem estado zero nos dois formatos sem criar `.gubern`; ausente/inválido/
+  antigão/repetido/opção estranha/`--output` não-json/positional falham
+  fechados sem saída; estado legado simulado — plano com ledger esvaziado
+  mais fonte externa antiga — relata `audit_gaps_present` agregado e
+  `source_stale` sem objetivo/marcador de payload e sem escrita; ledger
+  corrompido falha fechado sem saída); `npm run check` pós-implementação
+  verde com **312 testes (309 pass, 0 fail, 3 skips registrados de probe)**;
+  após o rebase de fechamento sobre `01b67ea` (PR #84 da Trilha B, sem
+  conflitos), a reexecução completa ficou verde com **323 testes (320 pass,
+  0 fail, 3 skips de probe)** — a primeira reexecução pós-rebase observou o
+  flake B11 já documentado, verde na seguinte; `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes, sem
+  `package-lock.json` versionado. No CI da PR #85, a primeira rodada
+  exibiu os flakes S12/E12 de probe sob carga já documentados nas
+  Frentes 22–54 (`failed-closed` vs `created`; spawn recusado), com rerun
+  dos jobs falhos verde na mesma árvore (validate 22/24/26 +
+  GitGuardian).
+- Limites e riscos residuais: GUB-017 permanece parcial — notificações
+  externas, agendamento/daemon, escrita/reparo, remoção de locks,
+  auto-retry a partir de alertas, tracing distribuído, produtores externos,
+  gateway autenticado e custo/billing verificado seguem pendentes e nenhum
+  foi simulado; alerta presente é achado diagnóstico (exit 0), não gate, e
+  idade de lock/sessão não prova processo morto ou vivo. **PENDENTE DE
+  APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha
+  A):** integração CLI/vault do GUB-013 (Fatia 1 já integrada pela Trilha B),
+  GUB-012 e GUB-008 (em execução na Trilha B com aprovações próprias em
+  paths exclusivos reivindicados), GUB-016 e a promoção do
+  `gubern.runtime.v2` a obrigatório; fase 2 P1–P10 e Portão P8 foram
+  executados pela Trilha B com aprovações exatas próprias (`docs/45`/`46`),
+  somente no contêiner persistente nomeado. Impacto de
+  segurança/autorização e multi-workspace: nenhum acesso novo — os alertas
+  leem somente diagnósticos locais já legíveis separadamente pelas consultas
+  existentes e não escrevem em nenhum workspace; nenhuma autoridade, grant,
+  credencial, rede ou provider foi criada.
+
+### Registro da Frente 56 (materialização validada da decomposição em planos draft — GUB-004)
+
+- Branch: `feat/gub-004-plan-materialization`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-materialization`, a partir de
+  `origin/main` `ea7a32e` (merge da PR #85, Frente 55). PR
+  [#87](https://github.com/maurilio-vilela/gubern/pull/87).
+- Definição/decisões de entrada (registradas antes de escrever código, as
+  mesmas fixadas na definição da frente): (1) validação completa antes de
+  qualquer escrita — a proposta inteira (parser estrito, ciclo, dependências,
+  risco/orçamento pelo contrato do envelope, perfil lógico contra o catálogo
+  local, `workspace_id` no registry) é avaliada pela avaliação pura existente
+  e **todos** os envelopes são construídos e validados por
+  `buildPlanDecompositionDrafts`/`validateTaskEnvelope` antes do primeiro
+  Task ID ser persistido; proposta inválida não cria estado nem envelope
+  parcial conferível; (2) fronteira de escrita mínima e auditável — cada
+  envelope nasce `draft` no mesmo workspace com dependências remapeadas por
+  chave simbólica (ordem declarada preservada), `context_refs`/`constraints`
+  vazios, pelo mesmo formato, persistência por arquivo e evento
+  `task.plan.created` (mesma chave `plan:<task-id>`, mesmo payload
+  metadata-only) de `gubern plan`, sem sobrescrever arquivo existente e sem
+  alegar transação ACID entre planos e ledger — falha de I/O no meio é
+  relatada com a contagem já persistida e o parcial segue visível em
+  `ledger gaps`/`alerts`; (3) confirmação explícita e irreversível por flag
+  — sem `--apply` nada é persistido nem cunhado e a saída de leitura fica
+  byte-compatível; a flag é aceita somente sem valor, `--apply=yes` ou
+  `--apply yes`, exatamente uma vez (parser ganhou o suporte mínimo a flag
+  booleana `BOOLEAN_OPTIONS` apenas para `apply`); valor estranho, repetição
+  ou opção desconhecida falham fechados. O grafo de planos já existente é
+  revalidado sem criar estado (`listTaskPlans`) antes da preparação de
+  escrita; reaplicar a proposta cunha IDs novos (idempotência de reaplicação
+  fora de escopo, sempre sem dispatch).
+- Entrega: `buildPlanDecompositionDrafts` em `src/plan-decomposition.ts`
+  (construtor puro e fail-closed: confere workspace/avaliação contra a
+  proposta, cunha IDs únicos validados, remapeia dependências por chave,
+  valida cada envelope `draft` e devolve `task_ids_by_key` + planos em ordem
+  topológica; o `logical_profile` avaliado **não** é persistido como
+  `runtime_profile` nem seleciona provider/modelo); `saveNewTaskPlan` em
+  `src/task-scheduler.ts` (revalida o envelope, cria/valida o diretório de
+  planos pelo mesmo portão das transições e nunca sobrescreve arquivo
+  existente); fiação `--apply` em `src/cli.ts` no ramo `plan decompose`
+  reusando `loadPlanDecompositionProposal`, `evaluatePlanDecomposition`, a
+  avaliação de workspace no registry já existente, a preparação de estado
+  (`ensureStateInsideProject`) e `recordLocalEvent`, com ajuda/example
+  atualizados — texto lista o mapa chave→Task ID por nível e o JSON traz
+  `materialized`/`envelope_persisted`/`task_ids_minted: true`,
+  `dispatch_authorized: false`, `atomic: false`, `task_ids_by_key` e `steps`
+  com `status: "draft"` e orçamento `unverified`/`reservation: none`.
+  Registro completo em `docs/20` (subseção “Materialização validada”,
+  comandos e critérios de aceite) e ponteiros em `docs/11` (GUB-004),
+  `docs/25` (GUB-004), `README.md` e este handoff. Nenhum contrato em
+  `contracts/`, schema, scheduler de fila, transição ou autoridade foi
+  alterado; `scripts/validate-blueprint.sh` ficou intencionalmente intacto
+  (reivindicado pela Trilha B e nenhum arquivo novo exigiu listagem).
+- Validação: testes puros novos em `test/plan-decomposition.test.ts`
+  (remapeamento por chave em ordem topológica, envelopes `draft` validados
+  com orçamento sem chaves de verificação, `runtime_profile` ausente,
+  não-mutação, e fail-closed para ID cunhado duplicado/inválido, avaliação
+  divergente de workspace/dependências e `created_at` inválido) e integração
+  em `test/cli.test.ts` (texto e JSON com `--apply`: envelopes persistidos
+  com dependências remapeadas no mesmo workspace, dois eventos
+  `task.plan.created` conferidos no ledger filtrado, `plan dag` enxergando
+  o grafo; ciclo e workspace fora do registry com `--apply` falham sem
+  arquivo novo; `--apply` repetido, `--apply=maybe` e opção desconhecida
+  falham fechados; raiz limpa com proposta inválida não cria `.gubern`).
+  `npm run check` verde com **326 testes (324 pass, 0 fail, 2 skips
+  registrados de probe)**; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes, sem `package-lock.json` versionado. No CI da
+  PR #87, a primeira rodada falhou só no validate (22) pelo flake B11 de
+  probe já documentado em `docs/43` §14.3 (`Sandbox indisponível` na
+  execução do bridge atrás de `bwrap`/`prlimit`), com rerun do job falho
+  verde na mesma árvore (validate 22/24/26 + GitGuardian).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta apenas do handoff, do estado git/PRs, do claim da
+  Trilha B e dos arquivos-alvo (`src/plan-decomposition.ts`, `src/cli.ts`,
+  `src/task-scheduler.ts`, testes correspondentes, `docs/20`, `docs/11`,
+  `docs/25`, `README.md`); nenhum subagente pago e nenhum segredo lido ou
+  delegado. Nenhum `claimed_path` vigente da Trilha B foi tocado
+  (`docs/50`-`51`, ADRs, `docs/02`, `docs/49`, `scripts/validate-blueprint.sh`
+  intactos); hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática a partir de texto livre segue pendente; a materialização não
+  transiciona para `ready`/`queue`, não reserva orçamento, não seleciona
+  runtime/provider/modelo (o perfil lógico continua só avaliado
+  `unverified`) e não despacha nada; reaplicação não é idempotente por
+  desenho declarado (IDs novos, sempre sem dispatch) e a persistência
+  multi-plano não é transacional (parcial de I/O relatado e inspecionável).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** integração CLI/vault do GUB-013, GUB-012 e GUB-008
+  (em execução na Trilha B com aprovações próprias em paths exclusivos
+  reivindicados), GUB-016 e a promoção do `gubern.runtime.v2` a obrigatório;
+  fase 2 P1–P10 e Portão P8 foram executados pela Trilha B com aprovações
+  exatas próprias (`docs/45`/`46`), somente no contêiner persistente nomeado.
+  Impacto de segurança/autorização e multi-workspace: a escrita fica no
+  estado local do próprio projeto, na fronteira de workspace já validada do
+  `decompose` (registry configurado), com dependências somente dentro do
+  mesmo workspace; nenhuma autoridade, grant, credencial, rede ou provider
+  foi criada.
+
+### Registro da Frente 57 (reserva local persistida de orçamento do roteador — GUB-014)
+
+- Branch: `feat/gub-014-route-budget-reservation`; worktree:
+  `.Codex/worktrees/sprint-gub014-route-reservation`, a partir de
+  `origin/main` `5a6b604` (merge da PR #87, Frente 56).
+- Definição/decisões de entrada (registradas antes de escrever código, as
+  mesmas fixadas na definição da frente): (1) validação completa antes de
+  qualquer escrita — opções fechadas, perfil catalogado, envelope lido pelo
+  caminho validado em modo somente leitura e resolução pura
+  `resolved_unverified` são pré-condições; sem `--task` nada se reserva
+  (nunca inferir) e resolução `blocked`/`unresolved` (L3/L4 por quota
+  desconhecida, orçamento inválido, perfil sem candidates) falha fechada
+  sem registro, sem evento e sem criar o diretório de reservas; (2)
+  semântica honesta — o registro guarda somente metadados (perfil,
+  capability, workspace/`task_id`, risco, teto declarado
+  custo/moeda/segundos/chamadas, `cost_verification: unverified`,
+  `quota_state: unverified`, `declared_ceiling_is_not_official_quota:
+  true`); teto declarado não é quota oficial, fatura nem garantia de preço
+  e nenhuma referência opaca de candidate é persistida (somente
+  `candidate_count`); (3) idempotência auditável — o ID é o SHA-256
+  determinístico de `gubern.route-reservation.v1|<task_id>|<perfil>`,
+  publicar é exclusivo (temporário `0600` + hard link, nunca sobrescreve),
+  repetir a mesma reserva devolve o registro existente sem duplicar
+  arquivo nem evento, e divergência de fingerprint canônico para a mesma
+  chave falha fechada; a leitura recalcula o fingerprint dos campos
+  persistidos, detectando adulteração manual; (4) nenhuma liberação ou
+  consumo nesta fatia — sem release, expiração, baixa por uso, fallback
+  executado ou dispatch; reservar não autoriza executar.
+- Entrega: módulo novo `src/route-budget-reservation.ts` (projeção pura
+  `buildRouteBudgetReservation` fail-closed sobre a resolução já validada,
+  `routeBudgetReservationFingerprint`/`routeBudgetReservationId`
+  determinísticos, validação estrita de leitura com recomputação do
+  fingerprint, store privado `route-reservations/` `0700`/`0600` no padrão
+  de `local-records`/gate checks com publicação exclusiva por link) e
+  comando `gubern route reserve <perfil> --task <task-id> [--output json]`
+  em `src/cli.ts` (verbo explícito distinto do `route resolve` somente
+  leitura intacto; persiste o registro e o evento metadata-only
+  `route.budget_reserved` com chave
+  `route-reservation:<reservation_id>` via `recordLocalEvent`; texto ou
+  JSON com `reservation_created`/`reservation_replayed`; ajuda da CLI).
+  Testes novos em `test/route-budget-reservation.test.ts` (6 puros/store:
+  metadados honestos sem candidate refs, recusa de
+  blocked/unresolved/sem-tarefa/sem-teto, fingerprint/ID estável e
+  divergente por campo, store privado com replay idempotente e recusa de
+  divergência, adulteração detectada na leitura, listagem vazia sem estado)
+  e integração em `test/cli.test.ts` (inválidos/bloqueados falham antes de
+  qualquer escrita sem criar `route-reservations/`; reserva válida persiste
+  um único registro `0600` com o evento conferido no ledger; replay
+  idêntico sem novo arquivo/evento; divergência por teto alterado falha
+  fechada; `route resolve` segue somente leitura). Registro completo em
+  `docs/29` (seção “Reserva local persistida do teto declarado”) e
+  ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md` e ajuda da CLI.
+  Nenhum contrato em `contracts/`, schema, catálogo, scheduler, perfil,
+  sandbox ou autoridade foi alterado; `scripts/validate-blueprint.sh`
+  ficou intacto (nenhum arquivo novo exigiu listagem e a suíte de blueprint
+  verde o confirma).
+- Validação: baseline registrada na definição da frente; testes focados
+  `route-budget-reservation` + `route-resolution` verdes (13/13) e
+  `route reserve`/`route resolve` na CLI verdes (2/2); `npm run check`
+  verde com **333 testes (331 pass, 0 fail, 2 skips registrados de probe)**,
+  typecheck e build incluídos; `bash ./scripts/validate-blueprint.sh`
+  verde e `git diff --check` verde, sem `package-lock.json` versionado.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta apenas do handoff, do estado git/PRs, do claim da
+  Trilha B (idle, nenhum `claimed_path` vigente) e dos arquivos-alvo
+  (`src/route-resolution.ts`, `src/local-records.ts`, `src/gate-registry.ts`,
+  `src/task-scheduler.ts`, `src/cli.ts`, testes correspondentes, `docs/29`,
+  `docs/11`, `docs/25`, `README.md`); nenhum subagente pago e nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-014 permanece `[x]` como catálogo/resolução
+  local, agora com a reserva persistida do teto **declarado**; quota
+  oficial, preços, teto efetivo, seleção de provider/modelo concreto,
+  fallback executado, release/expiração/baixa da reserva e dispatch seguem
+  fora de escopo e não foram simulados. Como na materialização da Frente
+  56, não há transação ACID entre o arquivo da reserva e o Event Ledger:
+  uma falha de I/O entre os dois pode deixar o registro sem o evento
+  correspondente (ou o aviso de `recordLocalEvent`), sempre inspecionável
+  por `ledger gaps`/`alerts`. **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados pela Trilha A):** integração CLI/vault do
+  GUB-013, GUB-012 e GUB-008 (fatia 1 e redesenho já integrados pela Trilha
+  B com aprovações próprias; classe B segue bloqueada), GUB-016 e a
+  promoção do `gubern.runtime.v2` a obrigatório; fase 2 P1–P10 e Portão P8
+  foram executados pela Trilha B com aprovações exatas próprias
+  (`docs/45`/`46`), somente no contêiner persistente nomeado. Impacto de
+  segurança/autorização e multi-workspace: a escrita fica no estado local
+  do próprio projeto (`route-reservations/` privado), vinculada a um
+  envelope do próprio workspace já validado; nenhuma autoridade, grant,
+  credencial, rede ou provider foi criada e nenhum acesso cross-workspace
+  foi aberto.
+
+### Registro da Frente 58 (revisão/edição validada de plano draft — GUB-004)
+
+- Branch: `feat/gub-004-plan-revise`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-revise`, a partir de `origin/main`
+  `33ba7f4` (merge da PR #89, Frente 57).
+- Definição/decisões: sessão autônoma de sprint (Trilha A, operador
+  ausente) executando exatamente a "Próxima workstream exata" deixada
+  pela Frente 57. Decisões de entrada fixadas antes do código e registradas
+  em `docs/20` (nova seção de revisão): (1) somente `draft` é editável,
+  sem transição, dispatch nem reserva — plano ausente, outro estado,
+  opção fora do conjunto fechado ou revisão sem campo editável falham
+  fechados sem escrita nem evento; (2) validação completa antes da
+  escrita — envelope resultante por `validateTaskEnvelope` e grafo inteiro
+  com o envelope revisado aplicado em memória, com dependência cancelada
+  recusada como na criação; (3) escrita única atômica sob o lock por tarefa
+  (`savePlanAtomically`), preservando `task_id`, `workspace_id`, `status:
+  draft`, `created_at` e os campos não editados (inclusive
+  `runtime_profile`, `requested_by`, `deadline` e
+  `budget.max_model_calls`), com `updated_at` novo, e um único evento
+  metadata-only `task.plan.revised` (somente nomes de campos alterados e
+  contadores; chave de idempotência vinculada ao `updated_at`, para que
+  revisões sucessivas do mesmo plano gerem eventos distintos); sem
+  transação ACID entre plano e ledger; (4) nenhuma seleção de
+  runtime/provider/modelo nem inferência. Semântica fixada: campos
+  editáveis nomeados pelas opções de criação (`--objective`, `--risk`,
+  `--accept`, `--constraint`, `--context-ref`, `--depends-on`,
+  `--max-cost`, `--currency`, `--timeout`); opções simples no máximo uma
+  vez; listas presentes substituem o campo inteiro e ausentes o preservam
+  (esvaziar lista não é expressível por estas opções — limitação
+  explícita); revisão sem alteração efetiva é recusada sem escrita.
+- Entrega: projeção pura `buildRevisedTaskPlan` e persistência
+  `reviseDraftTaskPlan` em `src/task-scheduler.ts` (pré-checagem de plano
+  ausente sem criar estado/lock, lock exclusivo por tarefa, grafo validado
+  em memória, única escrita atômica); comando distinto
+  `gubern plan revise <task-id>` em `src/cli.ts` (conjunto fechado de
+  opções, `--output json` = envelope persistido, ajuda atualizada; a forma
+  exata de dois posicionais é o subcomando e qualquer outra forma
+  começando por "revise" continua criando plano); testes puros em
+  `test/task-envelope.test.ts` (cada campo editável, preservação de
+  identidade/workspace/`draft`/`created_at`/`max_model_calls`, entrada
+  nunca mutada, recusas por estado, campo inválido, campo não editável,
+  duplicidade/autorreferência e no-op) e de integração em
+  `test/cli.test.ts` (revisão válida completa persistida com evento
+  conferido sem objetivo/critérios no payload, segunda revisão com segundo
+  evento, `plan dag` enxergando o grafo, ciclo/dependência ausente/
+  cancelada/autorreferência recusados sem escrita, estado ausente sem
+  criar `.gubern`, plano não-`draft` recusado, objetivo começando por
+  "revise" ainda criando plano); registro em `docs/20` e ponteiros em
+  `docs/11` (GUB-004), `docs/25` (GUB-004), `README.md` e este handoff.
+  Nenhum arquivo de `contracts/`, `config/` ou
+  `scripts/validate-blueprint.sh` foi alterado (este último reivindicado
+  pela Trilha B; nenhum documento novo foi criado); nenhum comando além de
+  `plan revise`/`plan dag`/`ledger list`/`task ready`/`task cancel` de
+  fixture foi executado sobre estado real do usuário.
+- Validação: baseline sobre `33ba7f4` com `npm run check` verde (333
+  testes: 331 pass, 2 skips registrados); pós-implementação com
+  `npm run check` verde (336 testes: 335 pass, 1 skip registrado),
+  typecheck incluído; `bash ./scripts/validate-blueprint.sh` verde e
+  `git diff --check` limpo. O `package-lock.json` do `npm install` local
+  não é versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, claims de
+  `.Codex/coord/` e somente os arquivos-alvo (`src/task-scheduler.ts`,
+  `src/cli.ts`, `test/task-envelope.test.ts`, `test/cli.test.ts`,
+  `docs/20`, `docs/11`, `docs/25`, `README.md`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi
+  lido ou delegado. A Trilha B seguiu ativa na Fatia 2 do GUB-008
+  (PR #90 aberta); nenhum `claimed_path` dela foi tocado, e os arquivos
+  quentes compartilhados foram reconciliados no fechamento sob rebase +
+  `with-merge-lock.sh`.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos a partir de texto livre continua pendente; a
+  revisão não transiciona para `ready` (a transição continua exigindo o
+  fluxo existente), não reserva orçamento (a Frente 57 exige resolução
+  fresca sobre o envelope revisado) e não pode esvaziar listas por CLI;
+  sem transação ACID entre plano e ledger, falha ao registrar o evento
+  após a escrita do plano é relatada e visível em `ledger gaps`/`alerts`.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso
+  — a revisão lê e escreve somente o arquivo do próprio plano `draft`
+  dentro do estado local, com workspace imutável e dependências validadas
+  na mesma fronteira de workspace (cross-workspace continua recusado);
+  nenhuma autoridade, grant, credencial, rede, provider ou escrita fora
+  do worktree da frente.
+
+### Registro da Frente 59 (baixa/release local auditável da reserva — GUB-014)
+
+- Branch: `feat/gub-014-route-release`; worktree:
+  `.Codex/worktrees/sprint-gub014-route-release`, a partir de `origin/main`
+  `8c5115d` (merge da PR #91, Frente 58).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição da Frente 58): (1) compatibilidade de replay da Frente 57
+  inviolável — a baixa é um **registro separado** no mesmo diretório privado
+  `route-reservations/` (`release-<release_id>.json`, `0600`), vinculado por
+  `reservation_id`+fingerprint `gubern.route-reservation.v1`; campo aditivo
+  no mesmo registro foi descartado porque mudaria o replay byte-idêntico da
+  reserva antiga, e o prefixo `release-` nunca casa o padrão de ID da reserva,
+  de modo que as duas listagens se ignoram mutuamente; (2) baixa explícita e
+  singular — somente a reserva persistida do mesmo par tarefa+perfil, sem
+  resolução fresca, sem exigir envelope atual nem presença no catálogo (o
+  vínculo é o fingerprint persistido; envelope revisado/catálogo alterado não
+  bloqueiam liberar o teto antigo), sem criar estado quando não há reserva e
+  sem TTL/expiração nesta fatia; (3) escrita única auditável no padrão da
+  reserva (temporário `0600` + hard link + fsync, um único evento
+  metadata-only `route.budget_released` com chave
+  `route-release:<release_id>`, `cost_verification`/`quota_state`
+  `unverified`, sem candidate refs nem seleção de provider/modelo, sem ACID
+  entre registro e ledger); (4) nenhuma inferência — a baixa não consome,
+  transfere ou reaproveita teto de outra reserva, não altera envelopes nem a
+  resolução, e o replay da reserva antiga continua byte-idêntico depois da
+  baixa sem desfazê-la (nova reserva do par somente por invocação nova e
+  explícita de `route reserve`).
+- Entrega: seção de baixa em `src/route-budget-reservation.ts`
+  (`buildRouteBudgetRelease` puro fail-closed com revalidação integral da
+  reserva e recomputação do fingerprint, sem mutar a entrada;
+  `routeBudgetReleaseId` = SHA-256 de
+  `gubern.route-release.v1|<reservation_id>|<fingerprint>`;
+  `parseStoredRelease` estrito com recomputação dos dois vínculos —
+  reserva por tarefa+perfil e baixa por reserva+fingerprint;
+  `listRouteBudgetReleases` e `releaseRouteBudget` com publicação exclusiva
+  no mesmo diretório, recusa de reserva ausente/divergente antes de criar
+  qualquer diretório e replay idempotente sem duplicar arquivo) e comando
+  `gubern route release <perfil> --task <task-id> [--output json]` em
+  `src/cli.ts` (opções fechadas `--config`/`--task`/`--output json`, cada uma
+  no máximo uma vez; lookup somente leitura pela reserva persistida antes de
+  qualquer escrita; evento `route.budget_released` somente na criação;
+  texto ou JSON com `release_created`/`release_replayed`; ajuda da CLI; o
+  texto de `route reserve` passa a apontar para o verbo de liberação).
+  Testes novos em `test/route-budget-reservation.test.ts` (5 puros/store:
+  projeção vinculada ao fingerprint sem mutar a reserva, recusas por
+  adulteração/estado/timestamp, store privado com reserva byte-idêntica e
+  replay mútuo intactos, recusas de ausente/divergente sem criar estado,
+  adulteração de baixa detectada sem afetar a listagem de reservas) e
+  integração em `test/cli.test.ts` (inválidos e baixa sem reserva em projeto
+  vazio falham fechados sem criar `.gubern`; baixa válida persiste um único
+  registro `0600` com o evento conferido e a reserva byte-idêntica; replay
+  da baixa e da reserva antiga sem novo arquivo/evento; baixa de outra
+  tarefa/perfil e reserva adulterada recusadas sem escrita). Registro
+  completo em `docs/29` (seção “Baixa local auditável da reserva”) e
+  ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md` e ajuda da CLI.
+  Nenhum contrato em `contracts/`, schema, catálogo, scheduler, perfil,
+  sandbox ou autoridade foi alterado; `scripts/validate-blueprint.sh` ficou
+  intacto (nenhum arquivo novo exigiu listagem).
+- Validação: `npm run check` verde com **368 testes (366 pass, 0 fail,
+  2 skips registrados de probe)**, typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff, estado git/PRs, claims de
+  `.Codex/coord/` (Trilha B `idle`, PR #92 integrada; mensagens `[ABERTA]`
+  da Fatia 3 marcadas `[LIDA]` e respondidas no inbox) e somente os
+  arquivos-alvo (`src/route-budget-reservation.ts`, `src/cli.ts`, testes
+  correspondentes, `docs/29`, `docs/11`, `docs/25`, `README.md`); nenhum
+  subagente pago e nenhum segredo lido ou delegado. Hot files somente neste
+  fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-014 permanece `[x]` como catálogo/resolução
+  local, agora com o ciclo reserva→baixa fechado localmente; quota oficial,
+  teto efetivo com preços, consumo/baixa parcial, expiração/TTL, seleção de
+  provider/modelo concreto, fallback executado e dispatch seguem fora de
+  escopo e não foram simulados. Como nas frentes anteriores, não há
+  transação ACID entre o arquivo da baixa e o Event Ledger: falha de I/O
+  entre os dois pode deixar o registro sem o evento (ou o aviso de
+  `recordLocalEvent`), sempre inspecionável por `ledger gaps`/`alerts`.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: a escrita fica no
+  estado local do próprio projeto (`route-reservations/` privado), vinculada
+  a uma reserva já persistida do próprio workspace; nenhuma autoridade,
+  grant, credencial, rede ou provider foi criada e nenhum acesso
+  cross-workspace foi aberto.
+
+### Registro da Frente 60 (relatório local agregado de custo reportado — GUB-017)
+
+- Branch: `feat/gub-017-runtime-cost-report`; worktree:
+  `.Codex/worktrees/sprint-gub017-runtime-cost-report`, a partir de
+  `origin/main` `9e183af` (merge da PR #93, Frente 59).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição da Frente 59): (1) nome exato fixado `gubern runtime cost
+  [--workspace <id>] [--output json]`, irmão somente leitura do `runtime
+  list`; proveniência honesta única — a única fonte é o uso **reportado pelo
+  worker** já persistido nas sessões validadas pelo mesmo carregador
+  (`listRuntimeSessionRecords`), sem consultar preço, reexecutar sessão ou
+  estimar valor; (2) rotulagem rigorosa — todo agregado monetário carrega
+  `cost_verification: "unverified"`, `cost_source: "worker_reported"` e
+  `official_billing: false`; totais monetários só existem dentro do mesmo
+  workspace **e** da mesma moeda, `estimated_cost` sem `currency` é somente
+  contado (`estimated_cost_without_currency`) e nunca somado, `currency` sem
+  custo é contada à parte, e moeda sozinha não é uso (sessão só com moeda
+  conta como `usage_unknown`); (3) sinais honestos por campo — tokens e
+  `runtime_seconds` só somam sessões que reportaram cada campo, sempre com o
+  contador de reportantes ao lado, e sessão sem nenhum campo de uso é
+  `usage_unknown`, nunca custo zero; `complete` só é verdadeiro quando toda
+  sessão no escopo reportou o conjunto completo de uso (tokens, custo com
+  moeda e `runtime_seconds`) — qualquer ausência, total ou parcial, declara
+  `complete: false` (escopo vazio é vacuamente completo); (4) somente leitura
+  fail-closed — opções fechadas e workspace exato no registry validados antes
+  de ler, sessão inválida falha fechado antes de qualquer saída parcial, sem
+  escrita, evento, transição nem criação de estado; projeto sem estado ou
+  workspace sem sessões relatam zeros com exit `0`.
+- Entrega: módulo puro novo `src/runtime-cost-report.ts`
+  (`buildRuntimeCostReport` sobre `RuntimeSessionRecord[]`: validação
+  fail-closed de workspace/uso/moeda de todas as sessões carregadas antes da
+  agregação, grupos por workspace e por moeda em ordem determinística,
+  somas somente intra-moeda/intra-campo com denominadores, sem mutar a
+  entrada) e comando somente leitura `gubern runtime cost` em `src/cli.ts`
+  (opções fechadas `--config`/`--workspace`/`--output json`, cada uma no
+  máximo uma vez; assertiva somente leitura de `state_dir` antes de ler;
+  texto ou JSON com o relatório; ajuda da CLI). Testes novos em
+  `test/runtime-cost-report.test.ts` (5 puros: agregação workspace/moeda com
+  rotulagem, desconhecido/parcial nunca como zero, filtro exato com
+  completude relativa ao escopo, vazio honesto/não-mutação/determinismo,
+  inválidos fail-closed) e integração em `test/cli.test.ts` (vazio sem criar
+  `.gubern` em texto e JSON, texto/JSON com duas moedas e workspace
+  dialogix, filtro exato e workspace sem sessões, persistidos inalterados
+  sem evento novo, inválidos/opção estranha/repetida/workspace fora do
+  registry e sessão inválida persistida falham fechados sem saída parcial).
+  Registro em `docs/22` e ponteiros em `docs/11` (GUB-017), `docs/25`,
+  `README.md` e ajuda da CLI. Nenhum contrato em `contracts/` ou registro
+  persistido novo foi criado (o relatório é projeção, não registro);
+  `scripts/validate-blueprint.sh` ficou intacto (nenhum documento obrigatório
+  novo e arquivo reivindicado pela Trilha B).
+- Validação: baseline sobre `9e183af` com `npm run check` verde (368 testes:
+  367 pass, 1 skip de probe); após a implementação, `npm run check` verde
+  com **374 testes (373 pass, 0 fail, 1 skip registrado de probe)**,
+  typecheck e build incluídos; testes focados do módulo + CLI verdes
+  (88/88); `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes no worktree dedicado, sem `package-lock.json` versionado.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff, estado git/PRs, claims de
+  `.Codex/coord/` (Trilha B ativa estabilizando os probes de sandbox em
+  `human-sandbox-probe-serial`; mensagem `[ABERTA]` de 03:00 marcada
+  `[LIDA]` e respondida no inbox) e somente os arquivos-alvo
+  (`src/runtime-cost-report.ts` novo, `src/cli.ts`, testes correspondentes,
+  `docs/22`, `docs/11`, `docs/25`, `README.md`); nenhum subagente pago e
+  nenhum segredo lido ou delegado. Nenhum `claimed_path` da Trilha B foi
+  tocado (`package.json`, `scripts/run-tests.mjs`, `CONTRIBUTING.md`,
+  `docs/43`, `scripts/validate-blueprint.sh` intactos); hot files somente
+  neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-017 permanece parcial — tracing
+  distribuído, produtores externos autenticados e verificação de
+  preço/fatura seguem pendentes/gated, e nenhum valor deste relatório é
+  billing oficial. As somas monetárias são aritmética crua dos valores
+  reportados, na ordem de entrada dentro de cada grupo (sem arredondamento
+  inventado por moeda). Importar automaticamente este relatório como
+  consumo de uma reserva (`route consume`) **não** foi feito: é decisão de
+  frente própria (Frente 61 definida abaixo). **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum — projeção somente
+  leitura sobre o próprio estado local já legível por `runtime list`, com
+  workspace exigido no registry configurado quando filtrado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita fora do worktree
+  da frente.
+
+### Registro da Frente 61 (consumo parcial local auditável da reserva — GUB-014)
+
+- Branch: `feat/gub-014-route-consume`; worktree:
+  `.Codex/worktrees/sprint-gub014-route-consume`, a partir de
+  `origin/main` `2c2d58e` (merge da PR #95, Frente 60, já sobre a
+  estabilização serial dos probes da PR #94).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição da Frente 60): (1) registro separado append-only por invocação
+  — um `consumption-<consumption_id>.json` `0600` no mesmo diretório
+  privado `route-reservations/`, vinculado por `reservation_id`+
+  fingerprint `gubern.route-reservation.v1` e encadeado por
+  `sequence`/`accumulated_before`/`accumulated_after`; reserva e baixa
+  nunca são reescritas e as três listagens se ignoram pelos padrões de
+  arquivo; repetir o mesmo valor é consumo novo (sequência seguinte),
+  nunca replay; (2) teto declarado como limite local fail-closed —
+  vínculo somente com a reserva persistida do mesmo par tarefa+perfil (sem
+  resolução fresca, catálogo ou envelope), moeda normalizada igual à
+  declarada, valor finito positivo, acumulado validado + novo valor nunca
+  excede `max_estimated_cost` (exatamente no teto permitido), reserva já
+  liberada recusada e reserva ausente sem criar estado; (3) escrita
+  append-only auditável — ID determinístico
+  `gubern.route-consumption.v1|<reservation_id>|<fingerprint>|<sequence>|<accumulated_before>|<amount>|<currency>`,
+  publicação exclusiva (temporário `0600` + hard link + fsync; colisão pelo
+  mesmo ID falha fechada sem escrita parcial nem retry automático),
+  consumo que não continua exatamente a sequência/acumulado persistidos
+  recusado como divergente, cadeia inteira relida e recalculada antes de
+  qualquer novo consumo, e um único evento metadata-only
+  `route.budget_consumed` (chave `route-consumption:<consumption_id>`,
+  `cost_verification`/`quota_state` `unverified`, sem candidate refs);
+  (4) nenhuma inferência — consumir não altera reserva/teto/envelope/baixa,
+  não libera o restante (`route release` continua o verbo, permitido após
+  parciais), não importa `runtime cost` nem uso de worker e não alega
+  quota oficial, teto efetivo ou preço verificado.
+- Entrega: funções puras/store de consumo em
+  `src/route-budget-reservation.ts` (`buildRouteBudgetConsumption` com
+  revalidação integral da reserva e da cadeia existente,
+  `listRouteBudgetConsumptions` com recomputação de vínculos/sequência/
+  acumulado/moeda, `consumeRouteBudget` com recusa de ausente/liberada/
+  divergente/stale-chain e publicação exclusiva) e comando
+  `gubern route consume <perfil> --task <id> --amount <n> --currency <ISO> [--output json]`
+  em `src/cli.ts` (opções fechadas `--config`/`--task`/`--amount`/
+  `--currency`/`--output json`, cada uma no máximo uma vez e validadas
+  antes de ler; `--amount` em `ALLOWED_OPTIONS`; texto ou JSON com o
+  consumo novo, `accumulated_amount`, `remaining_amount` e
+  `declared_ceiling`, sempre `unverified`; ajuda da CLI). Testes novos em
+  `test/route-budget-reservation.test.ts` (6 puros/store: projeção
+  encadeada com normalização de moeda, recusas de valor/moeda/teto/
+  timestamp/cadeia adulterada, store com dois consumos + teto exato e
+  restante zero, ausente/liberada/divergente/stale-chain sem escrita,
+  adulteração de consumo e de reserva detectadas sem afetar as demais
+  listagens, listagem vazia sem criar estado; suíte do módulo com 17/17) e
+  integração em `test/cli.test.ts` (inválidos em projeto vazio sem criar
+  estado, divergente/excedente sem arquivo nem evento, texto/JSON com
+  acumulado e restante, reserva byte-idêntica, eventos conferidos, baixa
+  após parciais permitida e consumo pós-baixa recusado; suíte CLI com
+  84/84). Registro em `docs/29` (seção nova do consumo) e ponteiros em
+  `docs/11` (GUB-014), `docs/25`, `README.md` e ajuda da CLI. Nenhum
+  contrato em `contracts/` foi criado (consumo é registro interno
+  versionado em código, como reserva/baixa) e
+  `scripts/validate-blueprint.sh` ficou intacto (nenhum documento
+  obrigatório novo; arquivo quente só no fechamento sob merge lock).
+- Validação: após a implementação, `npm run check` verde com **381 testes
+  (341 paralelos + 40 seriais de sandbox real pelo novo
+  `scripts/run-tests.mjs`, 381 pass, 0 fail, 0 skips)**, typecheck e build
+  incluídos; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes no worktree dedicado, sem `package-lock.json` versionado.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 61 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em idle após a
+  PR #94; mensagem `[ABERTA]` de 03:30 marcada `[LIDA]` e respondida no
+  inbox, com registro de que os testes novos não sobem bwrap/prlimit
+  reais) e somente os arquivos-alvo (`src/route-budget-reservation.ts`,
+  `src/cli.ts`, testes correspondentes, `docs/29`, `docs/11`, `docs/25`,
+  `README.md`); nenhum subagente pago e nenhum segredo lido ou delegado.
+  Nenhum `claimed_path` da Trilha B foi tocado (claim-human em idle de
+  qualquer forma); hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-014 permanece parcial — quota oficial,
+  teto efetivo com preços, fallback executado, seleção de provider/modelo
+  e dispatch seguem pendentes/gated, e nenhum valor consumido é quota
+  oficial. As somas são aritmética crua dos valores explícitos na ordem da
+  cadeia (sem arredondamento inventado por moeda). Dois consumos
+  concorrentes de valores distintos continuando o mesmo predecessor podem
+  ambos publicar, deixando sequência duplicada que a releitura integral
+  detecta e recusa nas operações seguintes (falha fechada, nunca
+  silenciosa) — registrado em `docs/29`. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum — consumo explícito do
+  operador local contra a própria reserva já persistida do mesmo
+  workspace da tarefa registrada; nenhuma autoridade, grant, credencial,
+  rede, provider ou escrita fora do worktree da frente foi criada.
+
+### Registro da Frente 62 (registro local de work request via Context Bridge — GUB-015)
+
+- Branch: `feat/gub-015-bridge-work-request`; worktree:
+  `.Codex/worktrees/sprint-gub015-bridge-work-request`, a partir de
+  `origin/main` `d89603d` (merge da PR #96, Frente 61).
+- Definição/decisões de entrada (registradas antes do código, em `docs/33`
+  seção “Work request local”, conforme a definição da Frente 61): (1)
+  permissão nova e exata `project.work_request.create` (nome já listado em
+  `docs/03` §6), separada das permissões de leitura, exigida antes de
+  qualquer escrita/registro/evento — grants de leitura, ausentes, revogados,
+  par invertido ou workspace fora do registry/desabilitado negam com a mesma
+  mensagem genérica, sem criar estado; schema de acesso estendido e grants
+  vazios por padrão; (2) persistência somente no estado local do consumidor
+  (operador), em `bridge-work-requests/<request_id>.json` privado
+  `0700`/`0600` com publicação exclusiva (temporário + hard link + fsync),
+  sem resolver nem escrever a raiz do produtor — a leitura posterior pelo
+  produtor sob grant exato é a Frente 63 definida abaixo; (3) conteúdo
+  metadata-only limitado: par consumidor/produtor, título de 1–160
+  caracteres sem espaços nas bordas nem controles, `title_length`, estado
+  inicial `pending_local_review`, `dispatch_authorized: false`,
+  `plan_created: false`, `created_at` e `fingerprint_sha256` recalculado na
+  releitura — sem payload livre além do título, segredo, candidate ref ou
+  instrução executável; (4) idempotência determinística: `request_id` =
+  SHA-256 de `gubern.context-bridge-work-request.v1|<consumer>|<producer>|<title>`,
+  replay do mesmo par+título devolve o registro existente sem novo arquivo
+  nem evento (`request_replayed: true`), colisão divergente/adulteração
+  falha fechada, e a criação grava um único evento metadata-only
+  `contextbridge.work_request.created` **sem o texto do título** (limitação
+  explícita: pedidos distintos com o mesmo título exato colidem nesta
+  fatia); (5) nenhuma inferência — abrir o pedido não concede grant, não
+  publica artefato novo, não cria plano/tarefa, não reserva orçamento e não
+  despacha. Sem transação ACID entre registro e ledger, como nas frentes
+  anteriores.
+- Entrega: módulo novo `src/context-bridge-work-request.ts` (projeção pura
+  `buildContextBridgeWorkRequest`/`validateContextBridgeWorkRequestTitle`
+  fail-closed, `contextBridgeWorkRequestId`/`...Fingerprint` determinísticos,
+  `parseStoredRecord` estrito com recomputação de vínculo e fingerprint,
+  store privado com publicação exclusiva e replay);
+  `authorizeContextBridgeWorkRequestCreate` em
+  `src/context-bridge-access.ts` e permissão nova no tipo/parser;
+  contrato `contracts/context-bridge-work-request.schema.json`, exemplo
+  seguro `config/bridge-work-request.example.json` (validado como projeção
+  exata do construtor puro) e enum estendido em
+  `contracts/context-bridge-access.schema.json`; comando
+  `gubern bridge request <producer> --workspace <consumer> --title <texto> [--config] [--output json]`
+  em `src/cli.ts` (opções fechadas validadas antes de ler/escrever; negação
+  antes de `ensureStateInsideProject`, sem criar `.gubern` em projeto
+  vazio; texto ou JSON com `request_created`/`request_replayed`; ajuda e
+  `--title` no parser). Testes novos: `test/context-bridge-work-request.test.ts`
+  (5 puros/store: projeção determinística igual ao exemplo versionado,
+  título/par/timestamp inválidos, store privado com replay idempotente e
+  segundo título, adulteração/divergência detectadas sem escrita, listagem
+  vazia sem estado), exatidão da permissão em `test/context-bridge.test.ts`
+  (leitura nunca autoriza create; create nunca autoriza leituras; invertido/
+  revogado negam) e integração em `test/cli.test.ts` (`Context Bridge request
+  opens...`: vazio sem criar estado, grants de leitura/revogado/invertido/
+  fantasma negados sem registro nem evento, inválidos de título/opções antes
+  de escrever, válido persiste um único `0600` no consumidor com o evento
+  conferido sem o título no ledger e nada na raiz do produtor, replay sem
+  novo arquivo/evento, título distinto cria segundo registro, cadeia
+  verificada). Registro completo em `docs/33`, ponteiro em `docs/36` e
+  ponteiros em `docs/11` (GUB-015), `docs/25`, `README.md`, ajuda da CLI,
+  `scripts/validate-blueprint.sh` (arquivos obrigatórios novos) e este
+  handoff. `bridge capabilities`/`metrics`/`brief` permanecem intactos.
+- Validação: baseline registrada na definição da frente; testes focados
+  puros/access verdes (14/14 com o novo módulo) e `Context Bridge` na CLI
+  verdes (4/4); `npm run check` verde em duas execuções com **388 testes
+  (348 paralelos + 40 seriais de sandbox real pelo
+  `scripts/run-tests.mjs`, 388 pass, 0 fail, 0 skips)**, typecheck e build
+  incluídos; `bash ./scripts/validate-blueprint.sh` verde (incluindo o
+  schema novo) e `git diff --check` verde, sem `package-lock.json`
+  versionado (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 62 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, nenhum
+  `claimed_path` vigente; nenhuma mensagem `[ABERTA]` pendente) e somente
+  os arquivos-alvo (`src/context-bridge-access.ts`, módulo novo, `src/cli.ts`,
+  testes correspondentes, `contracts/`/`config/` do Bridge, `docs/33`,
+  `docs/36`, `docs/11`, `docs/25`, `README.md`,
+  `scripts/validate-blueprint.sh`); nenhum subagente pago e nenhum segredo
+  lido ou delegado. Hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial — a leitura do
+  pedido pelo produtor, gateway autenticado/multiusuário, transformação em
+  plano local do líder (GUB-004), comentários/status do produtor,
+  expiração/TTL e produtores externos seguem pendentes/gated e nenhum foi
+  simulado; o registro não é entregue nem alega entrega. Como nas frentes
+  anteriores, não há transação ACID entre o arquivo do pedido e o Event
+  Ledger: falha de I/O entre os dois pode deixar o registro sem o evento
+  correspondente (ou o aviso), inspecionável nas consultas locais.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso novo
+  além do verbo explícito — a escrita fica no estado local do próprio
+  operador, vinculada ao par exato consumidor→produtor já validado no
+  registry e sob o grant `approved` correspondente; nenhuma autoridade,
+  grant, credencial, rede, provider ou escrita no produtor foi criada e
+  nenhum acesso cross-workspace foi aberto além do registro endereçado.
+
+### Registro da Frente 63 (leitura local do work request pelo produtor endereçado — GUB-015)
+
+- Branch: `feat/gub-015-bridge-work-requests-read`; worktree:
+  `.Codex/worktrees/sprint-gub015-bridge-work-requests-read`, a partir de
+  `origin/main` `7542e83` (merge da PR #97, Frente 62).
+- Definição/decisões de entrada (registradas antes do código, em `docs/33`
+  seção “Leitura local pelo produtor endereçado”, conforme a definição da
+  Frente 62): (1) permissão nova e exata `project.work_request.read`, separada
+  de `project.work_request.create` e das permissões de leitura existentes —
+  o grant de create nunca autoriza a leitura e vice-versa; enum do schema de
+  acesso estendido, grants vazios por padrão, e grant ausente/`revoked`, par
+  invertido, outro par ou workspace fora do registry/desabilitado negando com
+  a mesma mensagem genérica antes de ler qualquer registro; (2) isolamento por
+  par exato — seleção pura `selectContextBridgeWorkRequestsForPair` sobre
+  `listContextBridgeWorkRequests` já existente (sem duplicar parser/store):
+  somente registros cujo par persistido casa exatamente são listados, outros
+  pares ficam invisíveis, e como a listagem valida todos os registros antes da
+  seleção, um registro adulterado de qualquer par falha fechado antes de
+  qualquer saída; (3) somente leitura sem escrita alguma — nunca cria
+  `.gubern` em projeto vazio, nunca escreve registro/evento/transição e nunca
+  resolve nem lê a raiz do produtor (produtor validado somente no registry);
+  com grant aprovado e sem pedidos do par, zero honesto com exit `0` e sem
+  criar o diretório de registros; (4) nenhum evento de auditoria da leitura
+  (decisão explícita): diferente de capabilities/metrics/brief, que leem
+  artefatos externos do produtor, esta listagem lê somente registros locais já
+  validados e já auditados na criação — gravar um evento exigiria escrita no
+  ledger e quebraria a garantia somente-leitura com persistidos byte-idênticos;
+  (5) nenhuma inferência — listar não aceita, comenta, transforma em
+  plano/tarefa, reserva orçamento nem despacha; o estado permanece
+  `pending_local_review` e o título é exibido somente ao operador local.
+- Entrega: permissão `project.work_request.read` em
+  `src/context-bridge-access.ts` (`authorizeContextBridgeWorkRequestRead`) e
+  no enum de `contracts/context-bridge-access.schema.json`; projeção pura
+  `selectContextBridgeWorkRequestsForPair` em
+  `src/context-bridge-work-request.ts` (par inválido/igual fail-closed, ordem
+  determinística preservada, entrada nunca mutada); comando
+  `gubern bridge requests <producer> --workspace <consumer> [--config] [--output json]`
+  em `src/cli.ts` (opções fechadas validadas antes de ler, grant exato antes
+  de qualquer leitura de registros, `assertStateInsideProjectReadOnly`, nenhum
+  `ensureStateInsideProject`, nenhuma resolução da raiz do produtor; texto ou
+  JSON `{consumer_workspace_id, producer_workspace_id, request_count, requests}`;
+  ajuda e erro de uso atualizados). Testes novos: exatidão da permissão de
+  leitura em `test/context-bridge.test.ts` (create nunca autoriza read e
+  vice-versa; read nunca implica capabilities/metrics; invertido/`revoked`
+  negam), seleção pura em `test/context-bridge-work-request.test.ts` (par exato
+  listado em ordem, pares invertido/outro consumidor invisíveis, entrada não
+  mutada, par inválido/igual fail-closed, vazio honesto) e integração em
+  `test/cli.test.ts` (`Context Bridge requests lists...`: projeto vazio nega
+  sem criar `.gubern`; create-only/`revoked`/invertido/fantasma/par igual
+  negados sem saída; inválidos de opção/output/repetição/missing `--workspace`
+  fail-closed; grant aprovado sem pedidos relata zero sem criar o diretório;
+  texto/JSON com dois pedidos do par e o invertido invisível; persistidos
+  byte-idênticos após as leituras com o produtor intocado; registro adulterado
+  do par invertido falha fechado antes de qualquer saída). Registro em
+  `docs/33`, ponteiro em `docs/36` e ponteiros em `docs/11` (GUB-015),
+  `docs/25`, `README.md` e ajuda da CLI. Nenhum arquivo novo foi criado
+  (`scripts/validate-blueprint.sh` intacto, fora dos `claimed_paths` da
+  Trilha B); `bridge capabilities`/`metrics`/`brief`/`request` inalterados.
+- Validação: testes focados verdes (módulos do Bridge 16/16; suíte
+  `Context Bridge` da CLI 5/5); `npm run check` verde com **391 testes
+  (351 paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  391 pass, 0 fail, 0 skips)**, typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem commit,
+  no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 63 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, nenhum
+  `claimed_path` vigente; nenhuma mensagem `[ABERTA]` pendente) e somente os
+  arquivos-alvo (`src/context-bridge-access.ts`,
+  `src/context-bridge-work-request.ts`, `src/cli.ts`, testes correspondentes,
+  `contracts/context-bridge-access.schema.json`, `docs/33`, `docs/36`,
+  `docs/11`, `docs/25`, `README.md`); nenhum subagente pago e nenhum segredo
+  lido ou delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial — aceitação/rejeição/
+  comentários do produtor, transformação do pedido em plano local do líder
+  (GUB-004), gateway autenticado/multiusuário, expiração/TTL e produtores
+  externos seguem pendentes/gated e nenhum foi simulado; a listagem não marca
+  leitura no sentido de negócio e o pedido permanece `pending_local_review`.
+  A ausência de evento de leitura é a decisão registrada no item (4): quem
+  precisa auditar a abertura já tem `contextbridge.work_request.created`.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso novo além
+  do verbo explícito — a leitura fica no estado local do próprio operador,
+  filtrada pelo par exato já validado no registry e sob o grant `approved`
+  correspondente; nenhuma autoridade, grant, credencial, rede, provider ou
+  escrita no produtor foi criada e nenhum acesso cross-workspace foi aberto
+  além do registro endereçado.
+
+### Registro da Frente 64 (análise de risco estruturada de plano persistido — GUB-004)
+
+- Branch: `feat/gub-004-plan-risk`; worktree:
+  `.Codex/worktrees/sprint-gub004-plan-risk`, a partir de
+  `origin/main` `412d400` (merge da PR #98, Frente 63).
+- Definição/decisões de entrada (registradas antes do código, em `docs/20`
+  seção “Análise de risco estruturada de plano persistido (`plan risk`,
+  Frente 64)”, conforme a definição da Frente 63): (1) somente leitura
+  fail-closed — nunca cria `.gubern` em projeto vazio, nunca transiciona,
+  despacha ou reserva; Task ID validado antes de ler e plano ausente falha
+  fechado sem artefato (precedente `plan show`); (2) fonte e determinismo —
+  achados somente de campos do envelope validado e do grafo validado
+  (`risk_level` frente ao teto declarado `budget.max_estimated_cost`,
+  `deadline` frente ao instante de referência, `dependencies`/estados pela
+  semântica `blocked_by`, presença de `runtime_profile`), sem peso, limiar,
+  probabilidade ou score inventado, com relógio injetável no núcleo puro;
+  limiar fixado: `deadline` estritamente anterior à referência está vencido,
+  igual à referência ainda não venceu; (3) conjunto fechado de achados com
+  severidade local explícita — `dependency_not_completed` (`blocking`, uma
+  por dependência não `completed`, na ordem declarada),
+  `high_risk_zero_budget_ceiling` (`blocking`, L3/L4 com teto declarado zero
+  ou ausente), `high_risk_without_runtime_profile` (`warning`, L3/L4 sem
+  perfil ou vazio após trim) e `deadline_overdue` (`warning`; sempre como
+  projeção `{task_id, findings, counts}`, nunca autorização, score ou
+  alegação de quota/custo — teto declarado `unverified`,
+  `dispatch_authorized: false`); (4) grafo/envelope inválido falha fechado
+  antes de qualquer saída, inclusive dependência fora do workspace ou
+  ausente; (5) nenhuma inferência — diagnosticar não transiciona para
+  `ready`, não cria plano, não reserva (`route reserve` continua o verbo
+  próprio) e não seleciona runtime/provider/modelo.
+- Entrega: projeção pura `buildTaskPlanRisk(plans, taskId, reference)` em
+  `src/task-scheduler.ts` (valida Task ID e instante; revalida o grafo via
+  `buildTaskPlanDag`, inclusive fora do alvo; ordem fixa dependências →
+  teto → perfil → deadline; entrada nunca mutada nem reordenada); comando
+  `gubern plan risk <task-id> [--config] [--output json]` em `src/cli.ts`
+  (opções fechadas validadas antes de ler, Task ID validado antes de
+  `loadProject`, `assertStateInsideProjectReadOnly` + `listTaskPlans` sem
+  escrita, relógio atual da CLI projetado como `reference_at`; texto lista
+  severidade/código/mensagem por achado; ajuda e erro de uso atualizados);
+  roteamento exato de dois posicionais `risk <task-id>` (demais formas
+  seguem criando plano). Testes novos: puros em
+  `test/task-envelope.test.ts` (plano limpo com lista vazia, determinismo e
+  não-mutação; cada achado isolado com severidade e campos, dependência
+  `completed`/`failed`, teto positivo em L3 e zero em L2 sem achado, perfil
+  presente/branco/ausente, deadline vencido/igual/futuro/nulo; combinação
+  com contadores `by_code`; fail-closed para identidade, instante, alvo
+  ausente/desconhecido, duplicidade, dependência ausente/cross-workspace,
+  ciclo e deadline inválido) e CLI em `test/cli.test.ts`
+  (`plan risk diagnoses...`: projeto vazio nega ausente/inválido sem criar
+  `.gubern`; plano limpo relata zero honesto; filho L4 com dependência
+  draft, teto zero e sem perfil reporta os três achados em texto e JSON;
+  deadline passado vira `deadline_overdue` e futuro o remove; opção
+  desconhecida/`--output` inválido/repetido e plano ausente com estado
+  falham fechados; persistidos byte-idênticos após as leituras; envelope
+  adulterado falha fechado). Registro em `docs/20` (seção nova, comandos e
+  critérios), ponteiros em `docs/11` (GUB-004), `docs/25`, `README.md` e
+  ajuda da CLI. Nenhum arquivo novo foi criado
+  (`scripts/validate-blueprint.sh` intacto, fora dos `claimed_paths` da
+  Trilha B); `plan dag`/`task ready`/`plan revise` inalterados.
+- Validação: testes focados verdes (arquivo puro de envelope 16/16; CLI
+  `plan risk` 1/1); `npm run check` verde com **396 testes (356 paralelos +
+  40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 396 pass,
+  0 fail, 0 skips)**, typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem
+  commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 64 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, nenhum
+  `claimed_path` vigente; nenhuma mensagem `[ABERTA]` pendente) e somente
+  os arquivos-alvo (`src/task-scheduler.ts`, `src/cli.ts`, testes
+  correspondentes, `docs/20`, `docs/11`, `docs/25`, `README.md`); nenhum
+  subagente pago ou fallback `opencode-go/*` e nenhum segredo lido ou
+  delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos a partir de texto livre, scores probabilísticos
+  de risco e qualquer transição/reserva/dispatch a partir do diagnóstico
+  seguem pendentes/gated e nenhum foi simulado; a projeção é estrutural e
+  não suprime achados por estado do próprio plano. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum — o
+  diagnóstico lê somente planos já validados no estado local do próprio
+  operador; dependência cross-workspace continua falhando fechado; nenhuma
+  autoridade, grant, credencial, rede, provider ou escrita foi criada e
+  nenhum acesso cross-workspace foi aberto.
+
+### Registro da Frente 65 (decisão local do produtor sobre work request — GUB-015)
+
+- Branch: `feat/gub-015-bridge-request-review`; worktree:
+  `.Codex/worktrees/sprint-gub015-bridge-request-review`, a partir de
+  `origin/main` `c675a35` (merge da PR #99, Frente 64).
+- Definição/decisões de entrada (registradas antes do código, em `docs/33`
+  seção “Decisão local do produtor sobre o pedido (`bridge request-review`,
+  Frente 65)”, conforme a definição da Frente 64): (1) permissão nova e
+  exata `project.work_request.review`, separada de create/read e das
+  leituras de capabilities/métricas — nenhuma implica outra; enum de
+  `contracts/context-bridge-access.schema.json` estendido, grants vazios
+  por padrão e autorização exigida **antes** de ler ou decidir, com a mesma
+  mensagem genérica para grant ausente/`revoked`, par invertido, outro par
+  ou workspace fora do registry/desabilitado; (2) registro append-only
+  separado em `bridge-work-request-reviews/<request_id>.json` privado
+  (`0700`/`0600`, temporário + hard link + fsync), vinculado por
+  `request_id` e `request_fingerprint_sha256` recalculado do pedido do par
+  exato, com `decision`, `decided_at`, `dispatch_authorized: false` e
+  `plan_created: false` — o pedido original nunca é reescrito e permanece
+  `pending_local_review` byte-idêntico; (3) alvo validado na listagem do
+  par exato (todos os registros validados antes da seleção): id
+  desconhecido, de outro par ou do par invertido e qualquer registro
+  adulterado falham fechados antes de qualquer escrita; (4) singularidade:
+  só a primeira decisão persiste, repetir a mesma decisão é replay sem
+  novo arquivo/evento e decisão divergente falha fechado preservando os
+  originais; (5) um único evento metadata-only
+  `contextbridge.work_request.reviewed` na primeira decisão, sem o título
+  e sem promessa de transação ACID registro↔ledger; (6) nenhuma
+  inferência — aceitar/rejeitar não cria plano/tarefa, não reserva, não
+  despacha, não concede grant e não resolve nem escreve a raiz do produtor.
+  Forma fixada contra a CLI vigente: `gubern bridge request-review
+  <producer> --workspace <consumer> --request <id> --decision
+  accepted|rejected [--config] [--output json]`, com `--request`/`--decision`
+  acrescidos ao conjunto global de opções da CLI.
+- Entrega: permissão, enum e `authorizeContextBridgeWorkRequestReview` em
+  `src/context-bridge-access.ts` + contrato de acesso; construtor,
+  validador, fingerprint, store singular e `reviewContextBridgeWorkRequest`
+  (reusa listagem/seleção por par existentes) em
+  `src/context-bridge-work-request.ts`, com diretório privado irmão via
+  helper compartilhado sem alterar o comportamento de
+  `bridge-work-requests/`; comando `bridge request-review` em `src/cli.ts`
+  (opções fechadas validadas antes de ler, autorização antes de decidir,
+  JSON com `review_created`/`review_replayed`, roteamento exato e ajuda).
+  Testes novos: exatidão da permissão em `test/context-bridge.test.ts`
+  (create/read/capabilities/metrics nunca implicam review e vice-versa);
+  puros/de store em `test/context-bridge-work-request.test.ts`
+  (vínculo por fingerprint, persistência privada separada com o original
+  byte-idêntico, replay idempotente, divergente fail-closed, alvo ausente/
+  de outro par/invertido e pedido ou decisão adulterados fail-closed antes
+  de escrever, vazio sem criar estado); CLI em `test/cli.test.ts`
+  (create-only/read-only/`revoked`/invertido/fantasma negados, inválidos e
+  repetidos fechados, aceite e rejeição persistidos, replay JSON, divergente
+  preservando registro/evento, adulterado fechando antes de escrever, evento
+  único sem o título). Registro em `docs/33` (seção nova e limites),
+  ponteiros em `docs/36`, `docs/11` (GUB-015), `docs/25`, `README.md` e ajuda
+  da CLI. Nenhum arquivo novo obrigatório foi criado
+  (`scripts/validate-blueprint.sh` intacto, fora dos `claimed_paths` da
+  Trilha B); `bridge request`/`bridge requests` inalterados.
+- Validação: testes focados verdes (context-bridge + work-request 22/22;
+  CLI `request-review` 1/1); `npm run check` verde com **403 testes (363
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 403
+  pass, 0 fail, 0 skips)**, typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem
+  commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 65 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, nenhum
+  `claimed_path` vigente; nenhuma mensagem `[ABERTA]` pendente) e somente
+  os arquivos-alvo (`src/context-bridge-access.ts`,
+  `src/context-bridge-work-request.ts`, `src/cli.ts`, contrato de acesso,
+  testes correspondentes, `docs/33`/`36`/`11`/`25`, `README.md`); nenhum
+  subagente pago ou fallback `opencode-go/*` e nenhum segredo lido ou
+  delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial — transformar o
+  pedido aceito em plano local do líder segue pendente (Frente 66 abaixo);
+  comentários em texto livre, expiração/TTL, gateway autenticado/
+  multiusuário e produtores externos seguem fora; a decisão não muda o
+  estado do pedido (`pending_local_review` persistido) nem autoriza
+  trabalho. **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: a única
+  autoridade nova é a permissão exata acima, negando por padrão e sem
+  implicar nenhuma outra; decisão e pedido moram somente no estado local
+  do consumidor, com produtor validado apenas no registry — nenhum acesso
+  cross-workspace, grant, credencial, rede, provider ou escrita em raiz de
+  produtor foi criado.
+
+### Registro da Frente 66 (transformação de pedido aceito em plano draft do líder — GUB-015/GUB-004)
+
+- Branch: `feat/gub-015-bridge-request-plan`; worktree:
+  `.Codex/worktrees/sprint-gub015-bridge-request-plan`, a partir de
+  `origin/main` `24baa79` (merge da PR #100, Frente 65).
+- Definição/decisões de entrada (registradas antes do código, em `docs/33`
+  seção “Transformação em plano local do líder (`bridge request-plan`,
+  Frente 66)”, conforme a definição da Frente 65): (1) permissão nova e
+  exata `project.work_request.plan`, separada de create/read/review e das
+  leituras — decidir não é planejar, nenhuma implica outra; enum de
+  `contracts/context-bridge-access.schema.json` estendido, grants vazios
+  por padrão e autorização exigida **antes** de ler ou escrever, com a
+  mesma mensagem genérica para grant ausente/`revoked`, par invertido,
+  outro par ou workspace fora do registry/desabilitado; (2) o plano nasce
+  `draft` no workspace **produtor**, `objective` igual ao título delimitado
+  do pedido (sem texto livre novo), sem dependências e sem
+  `runtime_profile`; risco/aceite são opções explícitas obrigatórias e
+  `--max-cost 0`/`--currency BRL`/`--timeout 1800` são apenas os defaults
+  já existentes do criador de `gubern plan`; (3) pré-condição verificável:
+  pedido e decisão das listagens persistidas (todos os registros validados
+  antes da seleção), `accepted` obrigatório do par exato com
+  `request_fingerprint_sha256` recalculado igual ao vínculo — rejeitado,
+  sem decisão, outro par/invertido ou adulteração de qualquer par falham
+  fechados antes de qualquer escrita, pedido+decisão byte-idênticos;
+  (4) singularidade e vínculo: registro append-only privado e singular
+  `bridge-work-request-plans/<request_id>.json` (`0700`/`0600`, temporário
+  + hard link + fsync) com `request_id`, `task_id` e fingerprints do
+  pedido e da decisão; plano pelo mesmo formato/persistência exclusiva de
+  `gubern plan` (`saveNewTaskPlan`, revalidado) e evento
+  `task.plan.created`, mais evento metadata-only único
+  `contextbridge.work_request.plan_created` sem o título; repetir com as
+  mesmas opções devolve plano+vínculo existentes sem novo arquivo/evento
+  e opções divergentes ou fingerprint divergente falham fechados — nunca
+  um segundo plano; sem transação ACID plano↔vínculo↔ledger (falha no
+  meio relatada como interrupção com parcial inspecionável, no padrão de
+  `plan decompose --apply`); (5) nenhuma inferência — sem `ready`/`queue`,
+  transição, reserva (teto declarado continua `unverified`), seleção de
+  provider/modelo ou dispatch; nenhuma escrita na raiz do produtor.
+  Forma fixada: `gubern bridge request-plan <producer> --workspace
+  <consumer> --request <id> --risk <L0-L4> --accept <texto> [--constraint
+  <texto>] [--max-cost <n>] [--currency <ISO>] [--timeout <s>]
+  [--config] [--output json]`.
+- Entrega: permissão, enum e `authorizeContextBridgeWorkRequestPlan` em
+  `src/context-bridge-access.ts` + contrato de acesso; construtor,
+  validador, fingerprint, store singular do vínculo,
+  `selectAcceptedContextBridgeWorkRequest` e
+  `assertContextBridgeWorkRequestPlanLinkMatches` em
+  `src/context-bridge-work-request.ts`; comando `bridge request-plan` em
+  `src/cli.ts` (opções fechadas validadas antes de ler, autorização antes
+  de ler/escrever, grafo de planos validado antes da escrita, plano antes
+  do vínculo, JSON com `plan`+`plan_created`/`plan_replayed`, roteamento
+  exato e ajuda). Testes novos: exatidão da permissão em
+  `test/context-bridge.test.ts` (create/read/review/capabilities/metrics
+  nunca implicam plan e vice-versa); puros/de store em
+  `test/context-bridge-work-request.test.ts` (vínculo por fingerprints,
+  precondição accepted/par exato/divergência, persistência privada
+  singular, replay, tamper fail-closed, vazio sem criar estado); CLI em
+  `test/cli.test.ts` (create/read/review-only/`revoked`/invertido/fantasma
+  negados sem criar estado, inválidos fechados, pendente/rejeitado/
+  desconhecido negados, aceito vira um `draft` no produtor visível em
+  `plan show`/`plan dag` com pedido+decisão byte-idênticos e eventos
+  únicos sem o título, replay JSON sem duplicar, divergente e adulterado
+  fail-closed). Registro em `docs/33` (seção nova e limites), ponteiros em
+  `docs/36`, `docs/11` (GUB-015/GUB-004), `docs/25`, `README.md` e ajuda
+  da CLI. Nenhum arquivo novo obrigatório foi criado
+  (`scripts/validate-blueprint.sh` intacto, fora dos `claimed_paths` da
+  Trilha B); `bridge request`/`requests`/`request-review` inalterados.
+- Validação: testes focados verdes (context-bridge + work-request 27/27;
+  CLI `request-plan` 1/1); `npm run check` verde com **409 testes (369
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 409
+  pass, 0 fail, 0 skips)**, typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem
+  commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 66 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B ativa na Fatia 4 do
+  GUB-008 em `src/sandbox-runner.ts`; mensagem `[ABERTA]` de 03:40 marcada
+  `[LIDA]` e respondida em `inbox-human.md`) e somente os arquivos-alvo;
+  nenhum subagente pago ou fallback `opencode-go/*` e nenhum segredo lido
+  ou delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial — comentários em
+  texto livre, expiração/TTL, gateway autenticado/multiusuário e
+  produtores externos seguem fora; a transformação não muda o estado do
+  pedido (`pending_local_review`) nem o da decisão (`accepted`) e não
+  autoriza trabalho: o `draft` criado é somente revisável pelo fluxo
+  existente. Replay exige as mesmas opções persistidas no plano: plano
+  entretanto revisado pelo fluxo existente diverge e falha fechado.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: a única
+  autoridade nova é a permissão exata acima, negando por padrão e sem
+  implicar nenhuma outra; plano e vínculo moram somente no estado local do
+  operador, com `workspace_id` do produtor apenas no envelope — nenhum
+  acesso cross-workspace novo, grant, credencial, rede, provider ou escrita
+  em raiz de produtor foi criado.
+
+### Registro da Frente 67 (projeção local somente leitura do teto efetivo da reserva — GUB-014)
+
+- Branch: `feat/gub-014-route-budget-status`; worktree:
+  `.Codex/worktrees/sprint-gub014-route-budget-status`, a partir de
+  `origin/main` `01573cf` (merge da PR #102, Frente 66).
+- Definição/decisões de entrada (registradas antes do código, em `docs/29`
+  seção “Projeção local somente leitura do teto efetivo (`route budget`,
+  Frente 67)”, conforme a definição da Frente 66): (1) somente leitura real
+  — o verbo compõe somente as listagens já existentes
+  (`listRouteBudgetReservations`/`listRouteBudgetReleases`/
+  `listRouteBudgetConsumptions`, que validam todos os registros persistidos
+  antes da seleção), nunca cria `.gubern` em projeto vazio, nunca escreve
+  registro/evento/transição e nunca chama resolução fresca de
+  catálogo/envelope; (2) seleção determinística por
+  `routeBudgetReservationId(task, perfil)` do par exato informado — reserva
+  ausente falha fechado com erro estável sem criar estado e registros de
+  outro perfil/tarefa são analisados mas nunca somados ao escopo;
+  (3) cadeia de consumos revalidada na projeção (sequência contígua desde 1,
+  acumulados coerentes, moeda igual à declarada, vínculo
+  `reservation_id`+fingerprint igual ao da reserva, teto nunca excedido) e
+  nenhum consumo posterior à baixa (`consumed_at` estritamente após
+  `released_at`), com no máximo uma baixa vinculada (fingerprint e ecos
+  iguais à reserva): qualquer divergência falha fechado antes da saída;
+  (4) projeção sempre rotulada `unverified` com
+  `declared_ceiling_is_not_official_quota: true` — teto declarado, acumulado
+  local, restante (= teto − acumulado) e estado derivado `reserved`,
+  `partially_consumed`, `fully_consumed` ou `released` (restante do momento
+  da baixa); (5) nenhuma autoridade nova — sem permissão nova, seleção de
+  provider/modelo/candidate, reserva/baixa/consumo novo, importação de uso
+  de worker ou dispatch. Forma fixada: `gubern route budget <perfil>
+  --task <id> [--config] [--output json]` (opções fechadas validadas antes
+  de ler; perfil é referência opaca do par, nunca resolvido contra preços).
+- Entrega: projeção pura `buildRouteBudgetStatus` e tipo
+  `RouteBudgetStatusProjection` em `src/route-budget-reservation.ts`
+  (reparse estrito de reserva/baixas/consumos, reuso de
+  `validateConsumptionChain`, seletor por `reservation_id`); comando
+  `route budget` em `src/cli.ts` (somente leitura via
+  `assertStateInsideProjectReadOnly`, nunca `ensureStateInsideProject`;
+  listagens validadas antes da seleção; JSON com a projeção ou texto
+  revisável; ajuda e erro de uso atualizados). Testes novos: puros em
+  `test/route-budget-reservation.test.ts` (quatro estados, gap de sequência,
+  quantia/moeda adulteradas, baixa duplicada/adulterada, reserva adulterada,
+  consumo posterior à baixa e invisibilidade de outro par tarefa+perfil) e
+  CLI em `test/cli.test.ts` (inválidos e sem reserva em projeto vazio sem
+  criar estado; `reserved`/`partially_consumed`/`fully_consumed`/`released`
+  com diretório e ledger byte-idênticos após cada leitura; consumo
+  adulterado e consumo com timestamp posterior à baixa falham fechados sem
+  saída). Registro em `docs/29` (seção nova, lista de comandos e limites),
+  ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md` e ajuda da CLI.
+  Nenhum arquivo novo obrigatório foi criado
+  (`scripts/validate-blueprint.sh` intacto).
+- Validação: testes focados verdes (projeção pura e CLI `route budget`);
+  `npm run check` verde com **416 testes (376 paralelos + 40 seriais de
+  sandbox real pelo `scripts/run-tests.mjs`, 416 pass, 0 fail, 0 skips)** em
+  reexecução final — uma rodada intermediária observou 1 falha na fase
+  serial (probe de sandbox preexistente, `docs/43` §14.3), verde isolado e
+  nas reexecuções completas, sem alegação além da evidência;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem
+  commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 67 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, sem
+  `[ABERTA]` pendente e sem `claimed_paths`) e somente os arquivos-alvo;
+  nenhum subagente pago ou fallback `opencode-go/*` e nenhum segredo lido
+  ou delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-014 permanece parcial como
+  catálogo/resolução/reserva/baixa/consumo/projeção locais — quota oficial,
+  teto efetivo com preços reais, TTL/expiração, estorno, seleção de
+  provider/modelo, fallback executado e importação de uso de worker seguem
+  fora. A projeção é derivada somente dos registros locais explícitos: um
+  gasto real não registrado por `route consume` não aparece, e o rótulo
+  `unverified` é permanente nesta fatia. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum acesso cross-workspace
+  novo, nenhuma permissão/grant/credencial/rede/provider; o comando lê
+  somente o estado local já legível pelos verbos `reserve`/`release`/
+  `consume` e nunca escreve fora dele.
+
+### Registro da Frente 68 (comentário local do produtor endereçado sobre work request — GUB-015)
+
+- Branch: `feat/gub-015-bridge-request-comment`; worktree:
+  `.Codex/worktrees/sprint-gub015-bridge-request-comment`, a partir de
+  `origin/main` `b867f23` (merge da PR #103, Frente 67).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição da Frente 67): (1) permissão nova e exata
+  `project.work_request.comment`, separada de create/read/review/plan e das
+  leituras — comentar não implica nenhuma outra; enum de
+  `contracts/context-bridge-access.schema.json` estendido, grants vazios por
+  padrão e autorização exigida **antes** de ler ou escrever, com a mesma
+  mensagem genérica para grant ausente/`revoked`, par invertido, outro par ou
+  workspace fora do registry/desabilitado; (2) pré-condição verificável:
+  pedido das listagens persistidas (todos os registros validados antes da
+  seleção) endereçado exatamente ao par informado — desconhecido, de outro
+  par, invertido ou adulterado falha fechado antes de qualquer escrita, com
+  pedido e decisão (se houver) byte-idênticos; comentário permitido com o
+  pedido `pending_local_review` ou já decidido, sem nunca alterar esse estado;
+  (3) texto delimitado e limitado: valor único de `--comment`, após trim de
+  1 a 500 caracteres, sem caracteres de controle nem quebra de linha,
+  persistido somente no campo `comment` do registro (nunca no evento);
+  (4) registro append-only privado por invocação (repetir o texto é registro
+  novo, nunca replay), encadeado por sequência a partir de 1 por pedido e
+  vinculado por `request_id` + `request_fingerprint_sha256` recalculado
+  (`bridge-work-request-comments/comment-<comment_id>.json`, `0700`/`0600`,
+  temporário + hard link + fsync), mais evento metadata-only
+  `contextbridge.work_request.commented` sem o texto; (5) nenhuma inferência —
+  sem transição do pedido/decisão, sem plano, sem TTL/expiração, sem gateway
+  autenticado e sem escrita na raiz do produtor. Forma fixada:
+  `gubern bridge request-comment <producer> --workspace <consumer> --request
+  <id> --comment <texto> [--config] [--output json]` (opções fechadas
+  validadas antes de ler; `--comment` registrado no conjunto global de opções
+  da CLI).
+- Entrega: permissão e autorizador exato em `src/context-bridge-access.ts` +
+  enum em `contracts/context-bridge-access.schema.json`; construtor,
+  validador de texto, fingerprint/id determinísticos, store append-only
+  encadeado, seletor de cadeia e `commentContextBridgeWorkRequest` (valida
+  todas as listagens antes da seleção e antes de escrever) em
+  `src/context-bridge-work-request.ts`; comando `bridge request-comment` em
+  `src/cli.ts` (autorização antes de ler/escrever; pré-condição do pedido do
+  par exato resolvida antes de qualquer escrita, sem criar estado em projeto
+  vazio; JSON com o registro acrescido de `comment_created: true` ou texto
+  revisável; ajuda e erro de uso atualizados). Testes novos: puros/de store
+  em `test/context-bridge-work-request.test.ts` (build/vínculo/limites do
+  texto, sequência 1→2 com o mesmo texto sem replay, comentário após decisão
+  sem alterar pedido/decisão, alvo fora do par/desconhecido sem escrever,
+  lacuna de sequência e adulteração fail-closed, sem estado sem criar nada),
+  exatidão da permissão em `test/context-bridge.test.ts` (create/read/
+  review/plan/read-refresh nunca implicam comentar e vice-versa) e CLI em
+  `test/cli.test.ts` (sem grant/sem estado, inválidos e desconhecido sem
+  escrita, primeiro comentário privado com pedido byte-idêntico e evento
+  único sem texto/título, repetição como sequência 2, comentário pós-decisão,
+  registro adulterado fechando a próxima escrita). Registro em `docs/33`
+  (seção nova, item 5 da decisão e limites), ponteiro em `docs/36` e
+  ponteiros em `docs/11` (GUB-015), `docs/25`, `README.md` e ajuda da CLI.
+  Nenhum arquivo novo obrigatório foi criado
+  (`scripts/validate-blueprint.sh` intacto).
+- Validação: testes focados verdes (store puro, exatidão de permissão e CLI
+  `request-comment`); `npm run check` verde com **423 testes (383 paralelos
+  + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 423 pass, 0
+  fail, 0 skips)**; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+  versionado (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 68 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, sem
+  `[ABERTA]` pendente e sem `claimed_paths`) e somente os arquivos-alvo;
+  nenhum subagente pago ou fallback `opencode-go/*` e nenhum segredo lido
+  ou delegado. Um desvio operacional foi detectado e corrigido no início:
+  as primeiras edições caíram no checkout principal por caminho relativo;
+  o diff foi transferido ao worktree dedicado e o checkout principal foi
+  restaurado e conferido limpo antes da implementação seguir. Nenhum
+  `claimed_path` da Trilha B foi tocado; hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como
+  capabilities/métricas/brief/request/requests/review/plan/comment locais —
+  leitura dos comentários pelo par, expiração/TTL, edição/remoção de
+  comentário, notificações e gateway autenticado/multiusuário seguem fora.
+  O texto do comentário é dado do operador persistido somente no registro
+  privado local: quem tem acesso ao filesystem lê o arquivo diretamente,
+  como nas demais fatias locais; o ledger nunca carrega o texto.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhuma permissão além da exata
+  `project.work_request.comment` (vazia por padrão), nenhuma
+  credencial/rede/provider; o comando escreve somente no estado local já
+  existente sob o grant exato e nunca na raiz do produtor.
+
+### Registro da Frente 69 (leitura local dos comentários do pedido pelo par exato — GUB-015)
+
+- Branch: `feat/gub-015-bridge-request-comments`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-request-comments`, a partir de
+  `origin/main` `45d42db` (merge da PR #104, Frente 68).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição deixada pela Frente 68): (1) permissão nova e exata
+  `project.work_request.comment.read` como candidata fixada, separada de
+  create/read/review/plan/comment — ler comentários não implica comentar nem
+  ser autorizado por nenhuma delas; enum de
+  `contracts/context-bridge-access.schema.json` estendido, grants vazios por
+  padrão e autorização exigida **antes** de ler qualquer registro, com a mesma
+  mensagem genérica para grant ausente/`revoked`, par invertido, outro par ou
+  workspace fora do registry/desabilitado; (2) pré-condição verificável:
+  pedido das listagens persistidas (todos os registros validados antes da
+  seleção) endereçado exatamente ao par informado — pedido de outro par,
+  invertido, desconhecido ou adulterado falha fechado antes de qualquer
+  saída, e nenhum comentário de outro pedido/par é exposto (seleção pura por
+  `request_id`+par sobre os registros já validados, no padrão de
+  `bridge requests`); a cadeia de comentários do pedido é revalidada como um
+  todo (sequências contíguas desde 1, par e fingerprint únicos, adulteração
+  de qualquer comentário — do pedido ou de outro pedido já validado na
+  listagem — falha fechado antes da saída); (3) somente leitura real: nunca
+  cria `.gubern` em projeto vazio, nunca escreve registro/evento/transição,
+  nunca resolve a raiz do produtor e não comenta, decide, planeja nem
+  despacha; pedido existente sem comentários relata zero com exit 0;
+  (4) nenhuma inferência — sem transição do pedido/decisão/comentários, sem
+  plano (isso é `request-plan`, Frente 66), sem gateway autenticado.
+  Forma fixada: `gubern bridge request-comments <producer> --workspace
+  <consumer> --request <id> [--config] [--output json]` (opções fechadas
+  validadas antes de ler; `--request` já registrado no conjunto global de
+  opções da CLI).
+- Entrega: permissão e autorizador exato em `src/context-bridge-access.ts` +
+  enum em `contracts/context-bridge-access.schema.json`; seletor puro
+  `selectContextBridgeWorkRequestCommentsForPair` em
+  `src/context-bridge-work-request.ts` (pedido do par exato nas listagens já
+  validadas como pré-condição; qualquer comentário com o mesmo `request_id`
+  sob outro par ou com `request_fingerprint_sha256` divergente do recalculado
+  do pedido persistido falha fechado em vez de ser ocultado; cadeia
+  revalidada inteira via `validateCommentChain` e retornada em cópia ordenada
+  por sequência, sem mutar as entradas); comando `bridge request-comments`
+  em `src/cli.ts` (autorização antes de ler; as duas listagens — pedidos e
+  comentários — validam todos os registros antes da seleção; somente leitura
+  via `assertStateInsideProjectReadOnly`, sem resolver a raiz do produtor;
+  JSON com par/`request_id`/`comment_count`/comentários ou texto revisável;
+  ajuda e erro de uso atualizados). Testes novos: exatidão da permissão em
+  `test/context-bridge.test.ts` (create/read/review/plan/comment nunca
+  implicam ler comentários e vice-versa), puros/de store em
+  `test/context-bridge-work-request.test.ts` (somente a cadeia do pedido do
+  par exato em ordem sem mutar a entrada, outro pedido/par invisível, pedido
+  sem comentários vazio honesto, vínculo divergente e lacuna/duplicidade
+  fail-closed, composição pelas listagens persistidas com adulteração de
+  outro pedido fechando a listagem) e CLI em `test/cli.test.ts` (sem
+  grant/sem estado, create/read/review/plan/comment/revogado/invertido/
+  fantasma negados, inválidos sem saída, pedido desconhecido fail-closed,
+  leitura em texto e JSON sem escrever nada — ledger, pedido e policy
+  byte-idênticos, raiz do produtor vazia —, pedido sem comentários zero com
+  exit 0, adulteração de outro pedido fechando a leitura). Registro em
+  `docs/33` (seção nova e limites), ponteiro em `docs/36` e ponteiros em
+  `docs/11` (GUB-015), `docs/25`, `README.md` e ajuda da CLI. Nenhum arquivo
+  novo obrigatório foi criado (`scripts/validate-blueprint.sh` intacto).
+- Validação: testes focados verdes (permissão, seletor puro/store e CLI
+  `request-comments`); `npm run check` verde com **428 testes (388 paralelos
+  + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 428 pass, 0
+  fail, 0 skips)**; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+  versionado (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 69 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, sem
+  `[ABERTA]` pendente e sem `claimed_paths`) e somente os arquivos-alvo;
+  nenhum subagente pago ou fallback `opencode-go/*` e nenhum segredo lido
+  ou delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como
+  capabilities/métricas/brief/request/requests/review/plan/comment/
+  comments-read locais — leitura da decisão/plano pelo consumidor,
+  expiração/TTL, edição/remoção de comentário, notificações e gateway
+  autenticado/multiusuário seguem fora. O texto dos comentários é dado do
+  operador somente exibido ao par exato autorizado nesta leitura local:
+  quem tem acesso ao filesystem lê os arquivos diretamente, como nas demais
+  fatias locais; esta leitura nunca grava evento. **PENDENTE DE APROVAÇÃO
+  HUMANA (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhuma permissão além da exata
+  `project.work_request.comment.read` (vazia por padrão), nenhuma
+  credencial/rede/provider; o comando somente lê o estado local já
+  existente sob o grant exato e nunca resolve nem escreve na raiz do
+  produtor.
+
+### Registro da Frente 70 (leitura local da decisão do pedido pelo par exato — GUB-015)
+
+- Branch: `feat/gub-015-bridge-request-decision`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-request-decision`, a partir de
+  `origin/main` `897d9e5` (merge da PR #105, Frente 69).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição deixada pela Frente 69): (1) permissão nova e exata
+  `project.work_request.review.read` fixada, separada de
+  create/read/review/plan/comment/comment.read — ler a decisão não implica
+  decidir, comentar nem ser autorizado por nenhuma delas; enum de
+  `contracts/context-bridge-access.schema.json` estendido, grants vazios por
+  padrão e autorização exigida **antes** de ler qualquer registro, com a mesma
+  mensagem genérica para grant ausente/`revoked`, par invertido, outro par ou
+  workspace fora do registry/desabilitado; (2) pré-condição verificável:
+  pedido das listagens persistidas (todos os registros validados antes da
+  seleção) endereçado exatamente ao par informado e decisão desse mesmo par
+  vinculada por `request_id`+fingerprint recalculado do pedido persistido —
+  pedido/decisão de outro par, invertido, desconhecido, divergente ou
+  adulterado falha fechado antes de qualquer saída, com seleção pura sobre os
+  registros já validados no padrão de `bridge requests`/`request-comments`;
+  decisão com o mesmo `request_id` sob outro par, com vínculo divergente ou
+  duplicada falha fechado em vez de ser ocultada ou escolhida; `accepted` **e**
+  `rejected` são decisões legíveis (esta leitura não exige `accepted`);
+  (3) somente leitura real: nunca cria `.gubern` em projeto vazio, nunca
+  escreve registro/evento/transição, nunca resolve a raiz do produtor e não
+  decide, comenta, planeja nem despacha; pedido existente do par exato ainda
+  sem decisão relata honestamente a ausência (`decision_count: 0`,
+  `decision: null`) com exit 0, sem inferir estado a partir do pedido
+  `pending_local_review`, que nunca é reescrito; (4) nenhuma inferência — sem
+  transição do pedido/decisão, sem plano (isso é `request-plan`, Frente 66),
+  sem gateway autenticado. Forma fixada:
+  `gubern bridge request-decision <producer> --workspace <consumer> --request
+  <id> [--config] [--output json]` (nome distinguível do verbo de escrita
+  `request-review`; opções fechadas validadas antes de ler).
+- Entrega: permissão e autorizador exato em `src/context-bridge-access.ts` +
+  enum em `contracts/context-bridge-access.schema.json`; seletor puro
+  `selectContextBridgeWorkRequestDecisionForPair` em
+  `src/context-bridge-work-request.ts` (pedido do par exato nas listagens já
+  validadas como pré-condição; qualquer decisão com o mesmo `request_id` sob
+  outro par, com `request_fingerprint_sha256` divergente do recalculado do
+  pedido persistido ou duplicada falha fechado em vez de ser ocultada/escolhida;
+  sem decisão devolve `review: null` honesto; entradas nunca mutadas);
+  comando `bridge request-decision` em `src/cli.ts` (autorização antes de ler;
+  as duas listagens — pedidos e decisões — validam todos os registros antes da
+  seleção; somente leitura via `assertStateInsideProjectReadOnly`, sem resolver
+  a raiz do produtor e sem gravar evento — a decisão já foi auditada na escrita,
+  Frente 65; JSON com par/`request_id`/`decision_count`/`decision` (registro ou
+  `null`) ou texto revisável sem o título; ajuda e erro de uso atualizados).
+  Testes novos: exatidão da permissão em `test/context-bridge.test.ts`
+  (create/read/review/plan/comment/comment.read e capabilities/metrics nunca
+  implicam ler a decisão e vice-versa), puros/de store em
+  `test/context-bridge-work-request.test.ts` (somente a decisão do par exato,
+  `accepted` e `rejected` legíveis, outro pedido/par invisível, sem decisão
+  `null` honesto sem mutar a entrada, vínculo divergente/outro par/duplicidade
+  fail-closed, composição pelas listagens persistidas com adulteração de outro
+  pedido fechando a listagem) e CLI em `test/cli.test.ts` (sem
+  grant/sem estado, create/read/review/plan/comment/comment.read/revogado/
+  invertido/fantasma negados, inválidos sem saída, pedido desconhecido
+  fail-closed, leitura em texto e JSON sem escrever nada — ledger, pedido,
+  policy e diretório de decisões byte-idênticos, raiz do produtor vazia e
+  título ausente da saída —, `rejected` legível, pedido sem decisão zero/`null`
+  com exit 0, adulteração de outro pedido fechando a leitura). Registro em
+  `docs/33` (seção nova e limites), ponteiro em `docs/36` e ponteiros em
+  `docs/11` (GUB-015), `docs/25`, `README.md` e ajuda da CLI. Nenhum arquivo
+  novo obrigatório foi criado (`scripts/validate-blueprint.sh` intacto).
+- Validação: testes focados verdes (permissão, seletor puro/store e CLI
+  `request-decision`); `npm run check` verde com **433 testes (393 paralelos
+  + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 433 pass, 0
+  fail, 0 skips)** — uma rodada intermediária falhou somente no probe E12
+  preexistente de sandbox real e a repetição imediata passou em tudo;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem commit,
+  no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 70 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, sem
+  `[ABERTA]` pendente e sem `claimed_paths`) e somente os arquivos-alvo;
+  a delegação ao `explore` free falhou pelo limite da janela do Go e, sem
+  fallback pago permitido neste sprint, a leitura foi refeita diretamente
+  pelo agente principal, sem nenhum segredo lido ou delegado. Nenhum
+  `claimed_path` da Trilha B foi tocado; hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como
+  capabilities/métricas/brief/request/requests/review/decision-read/plan/
+  comment/comments-read locais — leitura do vínculo de plano pelo par exato,
+  expiração/TTL, edição/remoção de comentário, notificações e gateway
+  autenticado/multiusuário seguem fora. Os metadados da decisão (decisão,
+  timestamps, fingerprints) são exibidos somente ao par exato autorizado nesta
+  leitura local: quem tem acesso ao filesystem lê os arquivos diretamente,
+  como nas demais fatias locais; esta leitura nunca grava evento.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhuma permissão além da exata
+  `project.work_request.review.read` (vazia por padrão), nenhuma
+  credencial/rede/provider; o comando somente lê o estado local já existente
+  sob o grant exato e nunca resolve nem escreve na raiz do produtor.
+
+### Registro da Frente 71 (leitura local do vínculo de plano do pedido pelo par exato — GUB-015)
+
+- Branch: `feat/gub-015-bridge-request-plan-link`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-request-plan-link`, a partir de
+  `origin/main` `dba25ea` (merge da PR #106, Frente 70).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição deixada pela Frente 70): (1) permissão nova e exata
+  `project.work_request.plan.read` fixada, separada de
+  create/read/review/plan/comment/comment.read/review.read — ler o vínculo
+  não implica planejar, decidir, comentar nem ser autorizado por nenhuma
+  delas; enum de `contracts/context-bridge-access.schema.json` estendido,
+  grants vazios por padrão e autorização exigida **antes** de ler qualquer
+  registro, com a mesma mensagem genérica para grant ausente/`revoked`, par
+  invertido, outro par ou workspace fora do registry/desabilitado; (2)
+  pré-condição verificável: pedido das listagens persistidas (todos os
+  registros validados antes da seleção) endereçado exatamente ao par
+  informado, com decisão desse mesmo par vinculada por
+  `request_id`+fingerprint recalculado do pedido persistido (reuso de
+  `selectContextBridgeWorkRequestDecisionForPair` da Frente 70) e, quando um
+  vínculo está presente, decisão `accepted` rechecada por
+  `assertContextBridgeWorkRequestPlanLinkMatches` — pedido/decisão/vínculo de
+  outro par, invertido, desconhecido, divergente ou adulterado falha fechado
+  antes de qualquer saída; pedido ainda sem decisão, rejeitado ou aceito
+  ainda não transformado relata honestamente a ausência do vínculo
+  (`plan_link_count: 0`, `plan_link: null`) com exit 0, sem inferir plano;
+  vínculo duplicado/divergente ou presente sem decisão `accepted` falha
+  fechado em vez de ser ocultado ou escolhido; (3) somente leitura real:
+  nunca cria `.gubern` em projeto vazio, nunca escreve registro/evento/
+  transição, nunca resolve a raiz do produtor e não planeja, decide, comenta
+  nem despacha; esta leitura emite somente o registro do vínculo (ou
+  `null`), nunca o envelope do plano — o `task_id` permite a leitura
+  existente `plan show`; (4) nenhuma inferência — sem transição do
+  pedido/decisão/vínculo, sem criar plano (isso é `request-plan`, Frente 66),
+  sem gateway autenticado. Forma fixada:
+  `gubern bridge request-plan-link <producer> --workspace <consumer>
+  --request <id> [--config] [--output json]` (nome distinguível do verbo de
+  escrita `request-plan`; opções fechadas validadas antes de ler).
+- Entrega: permissão e autorizador exato em `src/context-bridge-access.ts` +
+  enum em `contracts/context-bridge-access.schema.json`; seletor puro
+  `selectContextBridgeWorkRequestPlanLinkForPair` em
+  `src/context-bridge-work-request.ts` (reusa
+  `selectContextBridgeWorkRequestDecisionForPair` para pedido↔decisão e
+  `assertContextBridgeWorkRequestPlanLinkMatches` para vínculo↔pedido/decisão
+  sobre as três listagens já validadas; sem vínculo devolve `plan: null`
+  honesto nos três estados sem decisão/rejeitado/aceito-não-transformado;
+  entradas nunca mutadas); comando `bridge request-plan-link` em
+  `src/cli.ts` (autorização antes de ler; as três listagens — pedidos,
+  decisões e vínculos — validam todos os registros antes da seleção; somente
+  leitura via `assertStateInsideProjectReadOnly`, sem resolver a raiz do
+  produtor e sem gravar evento — o vínculo já foi auditado na escrita,
+  Frente 66; JSON com par/`request_id`/`plan_link_count`/`plan_link`
+  (registro ou `null`) ou texto revisável sem o título; ajuda e erro de uso
+  atualizados). Testes novos: exatidão da permissão em
+  `test/context-bridge.test.ts` (create/read/review/plan/comment/
+  comment.read/review.read e capabilities/metrics nunca implicam ler o
+  vínculo e vice-versa), puros/de listagem em
+  `test/context-bridge-work-request.test.ts` (somente o vínculo do par exato,
+  ausência honesta sem decisão/rejeitado/aceito-não-transformado sem mutar a
+  entrada, vínculo divergente/outro par/duplicado/sem decisão aceita
+  fail-closed, composição pelas listagens persistidas com adulteração do
+  vínculo de outro pedido fechando a leitura) e CLI em `test/cli.test.ts`
+  (sem grant/sem estado, create/read/review/plan/comment/comment.read/
+  review.read/revogado/invertido/fantasma negados, inválidos sem saída,
+  pedido desconhecido fail-closed, leitura em texto e JSON sem escrever
+  nada — ledger, pedido, vínculo, policy e diretório de vínculos
+  byte-idênticos, raiz do produtor vazia, título ausente da saída e envelope
+  do plano nunca emitido —, rejeitado e aceito-não-transformado relatando
+  ausência com exit 0, adulteração de outro vínculo fechando a leitura).
+  Registro em `docs/33` (seção nova e limites), ponteiro em `docs/36` e
+  ponteiros em `docs/11` (GUB-015), `docs/25`, `README.md` e ajuda da CLI.
+  Nenhum arquivo novo obrigatório foi criado
+  (`scripts/validate-blueprint.sh` intacto).
+- Validação: testes focados verdes (permissão, seletor puro/store e CLI
+  `request-plan-link`); `npm run check` verde com **438 testes (398
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 438
+  pass, 0 fail, 0 skips)**; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+  versionado (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 71 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em `idle`, sem
+  `[ABERTA]` pendente e sem `claimed_paths`) e somente os arquivos-alvo;
+  executada diretamente pelo agente principal, sem delegar escritas,
+  sem modelo pago e sem nenhum segredo lido ou delegado. Nenhum
+  `claimed_path` da Trilha B foi tocado; hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como
+  capabilities/métricas/brief/request/requests/review/decision-read/plan/
+  comment/comments-read/plan-link-read locais — expiração/TTL, edição/remoção
+  de comentário, notificações e gateway autenticado/multiusuário seguem fora.
+  Os metadados do vínculo (task_id, timestamps, fingerprints) são exibidos
+  somente ao par exato autorizado nesta leitura local: quem tem acesso ao
+  filesystem lê os arquivos diretamente, como nas demais fatias locais; esta
+  leitura nunca grava evento e nunca emite o envelope do plano.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhuma permissão além da exata
+  `project.work_request.plan.read` (vazia por padrão), nenhuma
+  credencial/rede/provider; o comando somente lê o estado local já existente
+  sob o grant exato e nunca resolve nem escreve na raiz do produtor.
+
+### Registro da Frente 72 (caos/recuperação offline das listagens do Context Bridge — GUB-015/GUB-017, Camada 2 item f)
+
+- Branch: `feat/gub-015-bridge-chaos-recovery`; worktree:
+  `.Codex/worktrees/feat-gub-015-bridge-chaos-recovery`, a partir de `origin/main`
+  (`2adbb3f`, Frente 71/PR #107). Nenhum `claimed_path` da Trilha B (`claim-human` em
+  `idle`, sem `[ABERTA]` pendente) foi tocado; `scripts/validate-blueprint.sh` intacto.
+- Entrega: suíte nova `test/context-bridge-chaos.test.ts` (32 testes) sobre os quatro
+  diretórios privados persistidos (pedidos, decisões, vínculos de plano e comentários) e os
+  seletores puros, sem comando, permissão ou capacidade novos. Cada vetor corrompido prova o
+  fechamento honesto das leituras existentes (`bridge requests`/`request-comments`/
+  `request-decision`/`request-plan-link`): exit não-zero, `stdout` vazio, estado local
+  (ledger, registros e policy) byte-idêntico ao anterior à leitura, nenhum registro de outro
+  par/pedido na saída; restaurados os bytes, o caminho íntegro volta a responder com exit 0.
+  Matriz: JSON truncado/vazio/não-objeto, fingerprint adulterado, campo obrigatório removido,
+  campo extra, título adulterado sem recalcular o vínculo, nomes de arquivo trocados entre
+  pedidos, symlink no lugar do registro, permissões amplas de arquivo/diretório, hardlink para
+  o mesmo inode, lacuna na cadeia de comentários, adulteração de registro de outro pedido/par
+  (a listagem inteira fecha antes da saída), comentário cruzado pedido↔fingerprint, decisão
+  divergente ou sob o par invertido, vínculo de pedido rejeitado e vínculo com fingerprint de
+  outra decisão; arquivo temporário residual (`.tmp`) e arquivo fora do esquema `<id>.json`
+  nunca são expostos como registro válido. Nos seletores puros: decisão/vínculo/comentário
+  singular duplicado e vínculo cruzado pedido↔decisão↔plano↔comentário falham fechados.
+- Único fail-open encontrado e corrigido: `selectAcceptedContextBridgeWorkRequest` escolhia a
+  primeira decisão do par exato (`find`), ignorando silenciosamente segunda decisão divergente
+  ou duplicada do mesmo pedido e decisão do mesmo pedido sob outro par. Correção mínima no
+  mesmo módulo espelhando o seletor da Frente 70: qualquer decisão com o `request_id` sob outro
+  par, com fingerprint divergente ou duplicada falha fechado como divergente antes da seleção;
+  ausência/rejeição seguem com a mensagem `sem decisão aceita` existente. Nenhum outro vetor
+  falhou aberto; `src/cli.ts` não foi alterado.
+- Validação: testes focados verdes (caos + `context-bridge-work-request` +
+  `context-bridge`, 77/77); `npm run check` verde com **471 testes (431 paralelos + 40 seriais
+  de sandbox real pelo `scripts/run-tests.mjs`, 471 pass, 0 fail, 0 skips)** na rodada final
+  sobre a árvore rebasada (a Frente 72 partiu de `2adbb3f` e o rebase final incorporou a
+  PR #108 da Trilha B sem conflitos; antes do rebase, 470/470 na mesma árvore-predecessora) —
+  uma rodada intermediária falhou 1 teste da fase serial de sandbox real
+  sob carga e a rerun imediata passou completa (flake pré-existente de `docs/43` §14.3; nenhum
+  caminho de sandbox foi tocado nesta frente); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint — leitura direta
+  do handoff (Frente 72 já exatamente definida), estado git/PRs e claims de `.Codex/coord/`
+  e somente os arquivos-alvo; executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot files somente neste
+  fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial como capabilities/métricas/brief/
+  request/requests/review/decision-read/plan/comment/comments-read/plan-link-read locais —
+  expiração/TTL, edição/remoção de comentário, notificações e gateway autenticado/multiusuário
+  seguem fora. O leitor reconhece somente registros privados `<id>.json` e ignora outros nomes
+  no diretório (fronteira registrada em `docs/33`): renomear um registro para nome válido do
+  esquema falha na conferência nome↔id, mas um nome fora do esquema apenas deixa de ser lido,
+  sem diagnóstico — endurecer esse ponto exigiria redesenhar o leitor compartilhado de registros
+  locais, fora do escopo mínimo desta frente. Caos de journals/sandbox de runtime segue coberto
+  pelas suítes S/E/B existentes.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace
+  novo, nenhuma permissão nova (grants vazios por padrão), nenhuma credencial/rede/provider; a
+  única mudança de código endurece um seletor puro já existente sem ampliar autoridade.
+
+### Registro da Frente 73 (conformidade estrita contracts/docs/src — GUB-017, Camada 2 item g)
+
+- Branch: `feat/gub-017-contract-conformance`; worktree:
+  `.Codex/worktrees/sprint-gub017-contract-conformance`, a partir de `origin/main`
+  (`e121c97`, Frente 72/PR #109), com rebase de fechamento limpo sobre a Fatia 6 da
+  Trilha B (`6339961`, PR #110) sem conflitos. Nenhum `claimed_path` vigente da Trilha B
+  foi tocado (Fatia 7 reivindica `workers/gubern-claude-worker/`, `src/owner-runtime-host.ts`,
+  `src/owner-runtime-home.ts`, `docs/51`, `scripts/validate-blueprint.sh` e
+  `scripts/run-tests.mjs`; esta frente não toca nenhum deles, e `src/cli.ts` ficou intacto).
+- Inventário (decisão de entrada 1): os 17 schemas de `contracts/` foram pareados com seus
+  parsers runtime em tabela fechada dentro de `test/contract-conformance.test.ts` (schema novo
+  sem par falha fechado): `agent-result`↔`runtime-adapter`, `authorization-gateway`,
+  `connector-grant(s)`, `connector-registry`, `context-bridge-access`, `context-bridge`
+  (capabilities/metrics/publication), `context-bridge-work-request`, `egress-policy`,
+  `model-routing`, `owner-runtime-profile`, `review-result`↔`review-adapter`,
+  `runtime-protocol`↔`runtime-adapter`+`runtime-session`, `runtime-session`, `skill-registry` e
+  `task-envelope`↔`task-scheduler`. Cruzamentos: todo `enum`/`const` string e nome de
+  `property` de cada schema presente como literal no parser correspondente, `$refs` internas
+  (JSON Pointer, inclusive profundas) resolvíveis, `$id` únicos, `required` ⊆ `properties`,
+  sem duplicado em `enum`; os 5 exemplos JSON de `config/` conformam em chaves e `consts`.
+  Padrões equivalentes a menos da flag `/i` (IDs/SHA-256) foram conferidos e não são drift.
+  Única exceção documentada no teste: a property `audit_event` de `connector-grant` é rótulo
+  de schema (`$ref` para def homônima); as properties do próprio def são verificadas.
+- Único drift de código corrigido (mínimo): `contracts/agent-result.schema.json` deixava os
+  objetos aninhados `checks.items`, `artifacts.items` e `usage` abertos a chaves extras,
+  enquanto `validateAgentResult`/`validateUsage` (`src/runtime-adapter.ts`) as recusam com
+  `hasOnlyKeys`; adicionado `additionalProperties: false` aos três, sem tocar `src/`.
+  Drift documental corrigido: o vocabulário do `README.md` listava `gubern audit` sem
+  marcá-lo como planejado (só `run`/`wave` eram marcados); a frase passou a declarar
+  `run`, `wave` e `audit` como planejados/não implementados, e o teste fixa exatamente
+  esse conjunto planejado. Demais comandos documentados existem no HELP/dispatch; o HELP
+  cobre exatamente os 19 top-level despachados (+`help`).
+- Comportamento da CLI provado por vetores somente leitura em diretório temporário: erro é
+  exit 1 com `stdout` vazio e `Erro: ...` em stderr (comando desconhecido, `ledger trace` sem
+  `--correlation`, `alerts` sem `--stale-after`, opção desconhecida e `ledger summary --output
+  json` recusado — `summary` aceita somente `--config`/`--workspace` e o HELP não anuncia JSON
+  para ele); `--help`/`--version` exit 0; `--output json` documentado retorna JSON parseável
+  com marcadores (`alerts.read_only`, `ledger gaps.evidence_backfilled: false`,
+  `runtime cost` `unverified`/`official_billing: false`, `plan dag`, `plan list` = `[]`).
+- Limite conhecido registrado (sem correção nesta frente): a lista `required` de
+  `scripts/validate-blueprint.sh` omite `agent-result`, `review-result`, `runtime-session` e
+  `task-envelope`, mas o blueprint valida por glob todo `contracts/*.schema.json` (JSON) e a
+  suíte nova inventaria os 17 com parsers; incluir os quatro na lista exige editar o script,
+  reivindicado pela Trilha B — fica para quando o arquivo estiver livre.
+- Validação pós-rebase sobre `6339961`: testes focados 10/10; `npm run check` verde com
+  **486 testes (446 paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  485 pass, 0 fail, 1 skip honesto de probe serial)**; `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes, sem `package-lock.json` versionado (removido sem commit).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint — leitura direta
+  do handoff (Frente 73 já exatamente definida), estado git/PRs e claims de `.Codex/coord/`
+  e somente os arquivos-alvo; inventário executado por scripts determinísticos locais e
+  executada diretamente pelo agente principal, sem delegar escritas, sem modelo pago e sem
+  nenhum segredo lido ou delegado. Hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock.
+- Limites e riscos residuais: conformidade estrutural e por literais/contratos observáveis —
+  não substitui validador JSON Schema genérico nem prova equivalência semântica campo a campo
+  além de enums/consts/propriedades; parsers podem ser mais estritos que o schema em regras
+  contextuais (ex.: `review-result` exige path entre os alterados e IDs únicos), o que é
+  fail-closed e não drift. GUB-017 permanece parcial (tracing distribuído e produtores
+  externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace
+  novo, nenhuma permissão/comando novo, nenhuma credencial/rede/provider; o schema ficou mais
+  estrito e alinhado ao parser já existente, sem ampliar autoridade.
+
+### Registro da Frente 74 (ergonomia/observabilidade da CLI — `--output json` em doctor e ledger summary/freshness/list, GUB-017, Camada 2 item h)
+
+- Branch: `feat/gub-017-ledger-doctor-json`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-doctor-json`, a partir de `origin/main`
+  (`ec0ed5c`, Frente 73/PR #111, já sobre a Fatia 7 da Trilha B, PR #112). Nenhum
+  `claimed_path` vigente da Trilha B foi tocado (`workers/gubern-claude-worker/`,
+  `src/owner-runtime-host.ts`, `src/owner-runtime-home.ts`, seus testes,
+  `config/owner-runtime-profiles.example.yaml`, `docs/51`,
+  `scripts/validate-blueprint.sh` e `scripts/run-tests.mjs` intactos).
+- Inventário (decisão de entrada 1): `doctor` aceitava somente `--config` e só
+  tinha texto; `ledger summary|freshness|list` aceitavam somente suas opções
+  próprias, mas já emitiam JSON por padrão (a saída padrão é esse JSON).
+  `gaps`/`trace`/`alerts`/`runtime cost`/`plan`/`route` já aceitavam
+  `--output json`. Nenhum dos quatro estava fora do escopo por já aceitar JSON
+  explícito — o trio aceita agora sem mudar nenhuma chave.
+- Entrega mínima em `src/cli.ts`: (i) `doctor [--config] [--output json]` projeta
+  os mesmos valores já computados para o texto, sem segunda leitura de estado —
+  `node_version`, `configuration_valid: true`, `registry_workspaces`, `workspaces`
+  (somente habilitados, com o mesmo `workspaceStatus`), `recovery` com
+  `inspected`/`state_present`, `pending_counts`, `pending_total`/`pending`
+  (teto de exibição de 30, o mesmo do texto), `locks_total`/`locks` (teto de 20,
+  o mesmo do texto; entradas com `kind`/`name`/`task_id`/`workspace_id`/`pid`/
+  `metadata` já persistidos/inspecionados) e `near_capacity`, mais
+  `read_only: true`; a inspeção de recuperação foi extraída para
+  `collectDoctorRecovery` e o texto padrão é impresso a partir do mesmo
+  relatório, byte-idêntico (inclui o ramo `WARN` de inspeção impossível, que no
+  JSON vira `inspected: false` com contadores zero honestos); (ii) o trio
+  `ledger summary|freshness|list` aceita `--output json` validado e imprime
+  exatamente o mesmo JSON da saída padrão — nenhuma chave nova, nenhum campo
+  derivado (os testes existentes fazem `deepEqual` da saída padrão); (iii) valor
+  diferente de `json` falha fechado antes de qualquer leitura/impressão
+  (exit 1, `stdout` vazio, `Erro:` em stderr), no padrão da Frente 73.
+- HELP/`README.md`: exemplos dos quatro comandos com `[--output json]` e
+  `ledger summary`/`ledger freshness` acrescentados ao vocabulário inicial do
+  README (ambos já constam do HELP; o conjunto planejado fixado na Frente 73
+  permanece `audit`/`run`/`wave status`). Vetor da Frente 73 que fixava a recusa
+  de JSON em `ledger summary` substituído por vetores de recusa de valor
+  `yaml` nos quatro comandos e por JSON parseável dos quatro na suíte de
+  conformidade.
+- Validação no worktree: testes focados `cli` + `contract-conformance`
+  (105/105); `npm run check` verde com **496 testes (456 paralelos + 40 seriais
+  de sandbox real pelo `scripts/run-tests.mjs`, 496 pass, 0 fail, 0 skips)**;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes, sem
+  `package-lock.json` versionado (removido sem commit, no padrão anterior).
+  Cobertura nova: `doctor --output json` sem estado (relatório completo,
+  `.gubern` não criado) e com estado (contadores 1/1/1/1, 4 pendentes, 3 locks
+  com pid/tarefas conferidos), inválidos de `doctor` sem stdout; equivalência
+  byte-idêntica default×explícito e vetor `yaml` nos três comandos ledger.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint —
+  leitura direta do handoff (Frente 74 já exatamente definida), estado git/PRs e
+  claims de `.Codex/coord/` e somente os arquivos-alvo; executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com fetch/rebase
+  e merge/pull sob merge lock.
+- Limites e riscos residuais: `doctor --output json` espelha os tetos de
+  exibição do texto (30 pendentes/20 locks) com os totais ao lado — quem
+  precisar da lista completa usa os históricos filtrados existentes; o trio
+  ledger não ganha o marcador `read_only` para não mudar nenhuma chave da saída
+  padrão (a honestidade está na projeção sem payload já existente). GUB-017
+  permanece parcial (tracing distribuído e produtores externos pendentes).
+  Demais comandos somente leitura ainda só têm texto — inventário e agrupamento
+  são a definição da Frente 75 abaixo.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada,
+  Fatias 1–7 integradas pela Trilha B) e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso cross-workspace novo, nenhum comando/permissão/escrita
+  novos (grants vazios por padrão), nenhuma credencial/rede/provider; `doctor` continua
+  somente leitura sem criar estado e sem executar agente/comando externo.
+
+### Registro da Frente 75 (ergonomia/observabilidade da CLI — `--output json` agrupado nos diagnósticos read-only restantes, GUB-017, Camada 2 item h)
+
+- Branch: `feat/gub-017-readonly-json-diagnostics`; worktree:
+  `.Codex/worktrees/feat-gub-017-readonly-json-diagnostics`, a partir de `origin/main`
+  (`4f91c5a`, Frente 74/PR #113). Nenhum `claimed_path` vigente da Trilha B foi tocado
+  (Fatia 8 do GUB-008 reivindica `scripts/owner-runtime-task.mjs`,
+  `config/owner-runtime-profiles.example.yaml`, `config/owner-runtime-home/`,
+  `docs/51`, `docs/52`, `docs/53`, ADR-0039, `docs/02`,
+  `scripts/validate-blueprint.sh` e `test/owner-runtime-*.test.ts`; todos intactos).
+- Inventário (decisão de entrada 1): grupo (a) projeção pura — 20 comandos somente
+  leitura que só tinham texto: `workspace list`, `workspace validate <id>`,
+  `ledger verify`, `recovery plan`, `runner doctor`, `runner profiles`,
+  `runner runs`, `gate list`, `gate checks`, `review list`, `review history`,
+  `skill list`, `skill validate`, `route list`, `route validate`, `runtime list`,
+  `runtime supervisor status`, `task list`, `task scheduler` e `worktree list`.
+  Grupo (b) fora, com motivo: `workspace inspect` (escreve manifesto de descoberta
+  e evento), `workspace context` (já emite JSON com conteúdo de arquivos e grava
+  evento), `connector list|validate` (prepara estado via
+  `ensureStateInsideProject`; não é somente leitura) e `bridge capabilities|metrics`
+  (já emitem JSON por padrão e gravam evento no ledger; não são somente leitura).
+  Já emitiam JSON por padrão sem aceitar a flag explícita — `plan list`, `plan show`,
+  `task show`, `report show`, `review show` e `runtime status` — e saem do escopo
+  pelo critério registrado (flag explícita seria cosmética); já aceitavam
+  `--output json` e não mudaram: `doctor`, trio `ledger` da Frente 74 e demais
+  comandos com JSON documentado (`alerts`, `ledger gaps|trace|summary|freshness|list`,
+  `plan dag|decompose|revise|risk`, `route resolve|reserve|release|consume|budget`,
+  `bridge brief|request*`, `runtime cost`, `integration evaluate`).
+- Entrega mínima em `src/cli.ts`: helper `jsonOutputOption` (valor diferente de
+  `json` falha fechado antes de qualquer saída) e `parseHistoryFilters` aceitando
+  `--output`; cada comando do grupo (a) projeta os mesmos valores já computados
+  para o texto (sem segunda leitura de estado): coleções com as chaves dos campos
+  exibidos no texto (`read_only: true`, `matching` nos históricos como o total do
+  texto), `workspace validate` espelha as cinco verificações, `ledger verify`
+  reporta `event_count`/`head_hash` (`null` no ledger vazio), `recovery plan`
+  espelha pendentes (teto de 30) e locks (teto de 20) com a guidance já calculada
+  por tipo, `runner doctor` projeta `available`/`detail` do probe já executado,
+  `route list` mantém candidates só como contagem (refs seguem somente no
+  `route resolve`) e `runtime list` expõe o uso apenas como
+  `worker_reported_usage` quando presente. Saída texto padrão byte-idêntica
+  (provada pelos testes existentes e por igualdade exata nos testes novos).
+- Correção mínima de honestidade read-only descoberta pelo inventário:
+  `runtime supervisor status` preparava estado (`ensureStateInsideProject`) só
+  para ler; passou à assertiva somente leitura, e `readSupervisorStatus`
+  (`src/runtime-backoff-supervisor.ts`) devolve zeros quando o diretório de
+  estado ainda não existe (era mascarado pela preparação; a docstring já
+  prometia zeros para arquivo ausente). `start`/`stop`/`run` mantêm a
+  preparação de estado existente.
+- HELP/`README.md`: `[--output json]` nos exemplos/help dos 20 comandos e linha
+  `runtime supervisor status` acrescentada ao vocabulário do README.
+- Validação no worktree: `npm run check` verde com **498 testes (458 paralelos +
+  40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 498 pass, 0 fail,
+  0 skips)**; `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes,
+  sem `package-lock.json` versionado (removido sem commit, no padrão anterior).
+  Cobertura nova: dois testes da Frente 75 em `test/cli.test.ts` (vazio sem
+  criar `.gubern` com deepEqual das 17 projeções + recusa de `yaml` nos 20
+  comandos; populado com plano/sessões/run/gate/review/route e chaves exatas),
+  dez regex de mensagem atualizadas nos testes existentes e vetores
+  correspondentes em `test/contract-conformance.test.ts` (recusa de `yaml` nos
+  20 comandos e JSON parseável vazio com marcadores).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint —
+  leitura direta do handoff (Frente 75 já exatamente definida), estado git/PRs e
+  claims de `.Codex/coord/` e somente os arquivos-alvo; executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: os cinco comandos que já emitiam JSON por padrão
+  (`plan list|show`, `task show`, `report show`, `review show`, `runtime status`)
+  continuam sem aceitar `--output` explícito por decisão registrada (sem
+  substituto cosmético); JSON novo espelha os tetos de exibição do texto nos
+  históricos (`--limit` validado) e em `recovery plan` (30/20 com totais ao
+  lado). GUB-017 permanece parcial (tracing distribuído e produtores externos
+  pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada,
+  Fatias 1–7 integradas pela Trilha B; Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace
+  novo, nenhum comando/permissão/escrita novos (grants vazios por padrão), nenhuma
+  credencial/rede/provider; cada projeção lê somente o que o texto já lia e
+  `runtime supervisor status` ficou estritamente mais somente leitura.
+
+### Registro da Frente 76 (caos offline sobre as reservas de orçamento)
+
+- Branch: `feat/gub-014-route-budget-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-014-route-budget-chaos`, a partir da `main`
+  integrada então vigente (`e2604dc`, Frente 75). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisão de entrada 1 cumprida antes de escrever a suíte):
+  os registros persistidos vivem em `route-reservations/` sob o estado
+  local — reservas (`<reservation_id>.json`), baixas (`release-<id>.json`)
+  e consumos encadeados (`consumption-<id>.json`), todos privados `0600`
+  em diretório `0700` e lidos por `readPrivateJsonRecords`
+  (`src/local-records.ts`: padrão por tipo, tamanho, symlink, `nlink`,
+  permissões e JSON cabem ou fecham a listagem inteira). Os leitores são
+  `listRouteBudgetReservations/Releases/Consumptions`
+  (`src/route-budget-reservation.ts`, parsers estritos com recomputação de
+  `reservation_id`, fingerprint v1, `release_id` e `consumption_id` e
+  aritmética da cadeia de consumos por reserva) e o comando somente leitura
+  `route budget` (`src/cli.ts`, Frente 67), que compõe a projeção por
+  `buildRouteBudgetStatus` revalidando ecos, moeda, teto e a proibição de
+  consumo posterior à baixa. Os verbos `route reserve|release|consume`
+  (escrita) não foram exercitados sobre estado adulterado: o caos prova as
+  leituras existentes, como na Frente 72.
+- Entrega: suíte nova determinística e offline
+  `test/route-budget-chaos.test.ts` (40 testes), no padrão da Frente 72,
+  semeando três pares saudáveis pelos próprios store APIs em diretório
+  temporário de teste (nunca sobre `.gubern/` real): A com teto 10 e dois
+  consumos parciais, B com teto 20 e um consumo (par alheio), C com consumo
+  seguido de baixa explícita. Cada vetor prova o caminho íntegro, aplica a
+  corrupção e exige exit não-zero, `stdout` vazio, estado byte-idêntico ao
+  estado corrompido (nenhum arquivo/evento criado, nenhum registro de
+  outro par vazado) e, após restaurar os bytes originais, o caminho íntegro
+  de novo. Vetores: truncamento, arquivo vazio, JSON não-objeto, campo
+  obrigatório removido e campo extra em reserva; teto adulterado sem
+  recalcular o fingerprint; fingerprint e `reservation_id` divergentes;
+  `task_id` trocado pelo de outro par; troca dos nomes de arquivo das
+  reservas A/B; fingerprint adulterado na reserva de outro par fechando a
+  leitura de A (as listagens validam tudo antes de selecionar); consumo
+  truncado, com campo extra, com quantia adulterada sem recalcular o
+  vínculo e consumo de outro par adulterado fechando a listagem inteira;
+  elo removido (lacuna de sequência), consumo rival duplicando a sequência
+  1, consumo vinculado ao fingerprint de outra reserva com `consumption_id`
+  recalculado, workspace ecoado divergente, moeda divergente do teto com
+  vínculo recalculado, cadeia coerente acima do teto declarado e troca dos
+  arquivos de consumo de A/B; baixa truncada, fingerprint e
+  `reservation_id` da baixa adulterados, workspace ecoado divergente na
+  baixa, segunda baixa divergente para a mesma reserva e consumo com
+  timestamp posterior à baixa; symlink, permissões amplas no arquivo e no
+  diretório e hardlink para a mesma reserva; e, como controle, arquivos
+  temporários residuais e lixo (`rascunho.json`) ignorados sem exposição
+  nem escrita. **Nenhum fail-open foi demonstrado**: todos os vetores
+  fecharam fail-closed nos leitores/projeção já existentes, portanto
+  nenhum arquivo de `src/` foi alterado — nenhum formato persistido,
+  fingerprint, semântica de replay/divergência nem seleção de
+  provider/modelo mudou (decisões de entrada 3 e 4 cumpridas; quota
+  oficial, preços, TTL/expiração e fallback executado seguem fora, gated
+  pelo GUB-008).
+- Validação no worktree: `npm run check` verde com **538 testes (498
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 538
+  pass, 0 fail, 0 skips)** — a suíte nova entra na fase paralela porque não
+  sobe `bwrap`/`prlimit` reais, logo `scripts/run-tests.mjs` não foi
+  alterado; `bash ./scripts/validate-blueprint.sh` (executado, não
+  editado) e `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 76 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário, suíte da Frente 72 como padrão e o teste de `route budget`
+  da Frente 67); executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot
+  files somente neste fechamento, com fetch/rebase e merge/pull sob merge
+  lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma cadeia integralmente re-forjada com
+  fingerprint e vínculos recalculados de forma coerente é indistinguível
+  de estado legítimo para qualquer leitor local — o modelo de ameaça desta
+  suíte é adulteração/corrupção pontual detectável, não um atacante com os
+  builders e a chave de derivação; timestamps iguais ao da baixa não são
+  tratados como consumo posterior (semântica da Frente 67, preservada).
+  GUB-014 permanece `[x]` no escopo local já entregue (quota oficial,
+  preços e fallback executado pendentes, gated) e GUB-017 permanece
+  parcial (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um par não expõe outro), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
+### Registro da Frente 77 (caos offline sobre os planos persistidos)
+
+- Branch: `feat/gub-004-task-plan-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-plan-chaos`, a partir da `main`
+  integrada então vigente (`6ebfbc1`, Frente 76). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisão de entrada 1 cumprida antes de escrever a suíte):
+  os envelopes persistidos vivem em `plans/` sob o estado local — um
+  arquivo `<task_id>.json` por plano (diretório `0700`, arquivo `0600`,
+  não-symlink, ≤ 1 MiB), lidos por `listTaskPlans`
+  (`src/task-scheduler.ts`: cada nome `task_*.json` vira o `task_id`
+  esperado de `readPlanFile`/`validateTaskEnvelope` — identidade,
+  workspace, estado, risco, orçamento, dependências e metadado de
+  transição estritos — e `validateDependencyGraph` fecha grafo inteiro:
+  referência ausente, dependência cross-workspace ou ciclo) e pelo leitor
+  de envelope único `getTaskPlan` (só o arquivo endereçado).
+  `plan list`, `task list`, `plan dag` e `task scheduler` compõem suas
+  projeções (inclusive filtradas por `--workspace`/`--status`) somente
+  depois da listagem inteira validada; `plan risk` já seguia o mesmo
+  padrão. Os verbos de escrita (`plan`, `plan revise`, transições) não
+  foram exercitados sobre estado adulterado: o caos prova as leituras
+  somente leitura existentes, como nas Frentes 72 e 76.
+- Entrega: suíte nova determinística e offline
+  `test/task-plan-chaos.test.ts` (43 testes contando controles e
+  subtestes), no padrão das Frentes 72 e 76, semeando dois pares saudáveis
+  pelo próprio store API (`saveNewTaskPlan`) em diretório temporário de
+  teste (nunca sobre `.gubern/` real): firmvs com raiz `draft` e filho
+  `queued` dependente, e dialogix com cadeia própria alheia. Cada vetor
+  prova o caminho íntegro, aplica a corrupção e exige exit não-zero,
+  `stdout` vazio, estado byte-idêntico ao estado corrompido (nenhum
+  arquivo/evento criado, nenhum plano do outro workspace vazado em
+  `stdout`/`stderr`) e, após restaurar os bytes originais, o caminho
+  íntegro de novo — para as sete leituras firmvs (`plan list`
+  por workspace e por status, `task list`, `plan dag`,
+  `task scheduler`, `plan show`, `task show`). Vetores: envelope truncado,
+  vazio, não-objeto, acima de 1 MiB, campo obrigatório removido, campo
+  extra, status/risco/objetivo/critérios/`context_refs`/`workspace_id`
+  inválidos, `task_id` divergente do nome do arquivo, dependência
+  duplicada/autorreferência/formato inválido, `created_at` inválido,
+  orçamento com moeda/teto/tempo/campo extra/`max_model_calls` inválidos
+  e `last_transition` inconsistente; dependência para tarefa inexistente
+  ou removida, dependência cross-workspace, workspace da raiz adulterado
+  e ciclo no outro workspace quebrando o grafo; plano do outro workspace
+  com campo extra ou truncado e troca dos arquivos firmvs/dialogix
+  fechando inclusive as leituras filtradas; symlink, permissões amplas no
+  arquivo e no diretório, hardlink divergente, nome `task_*` inválido e
+  diretório com nome de plano; e, como controle, arquivos alheios
+  (`rascunho.json`, temporário, `notes.txt`) ignorados sem exposição nem
+  escrita.
+- Fail-open demonstrado e corrigido (decisão de entrada 3): com o grafo
+  quebrado (5 vetores) ou com plano do outro workspace adulterado
+  (2 vetores), as quatro listagens já fechavam fail-closed, mas
+  `plan show`/`task show` — leitores do envelope único via `getTaskPlan`
+  — emitiam o envelope endereçado com saída normal. Correção mínima na
+  borda CLI dos dois comandos (`src/cli.ts`, caminho reivindicado no
+  claim da Trilha A ao demonstrar o vetor): validar a listagem inteira
+  (`listTaskPlans`: envelopes + grafo) antes de emitir o envelope
+  endereçado, espelhando `plan risk`; plano ausente continua
+  `Plano não encontrado: <id>.` e a saída saudável é byte-idêntica à de
+  antes (provada pelo controle e pelos testes existentes de
+  `cli.test.ts`). Nenhum formato de envelope, semântica de
+  grafo/filtros/lifecycle nem `getTaskPlan` dos caminhos de escrita foi
+  alterado; decomposição automática de texto livre segue fora.
+- Validação no worktree: `npm run check` verde com **581 testes (541
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  581 pass, 0 fail, 0 skips)** — a suíte nova (43 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `test/cli.test.ts` focado
+  verde (97 testes) após a correção de borda; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 77 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/task-scheduler.ts`/`src/cli.ts`, suítes das
+  Frentes 72 e 76 como padrão); executada diretamente pelo agente
+  principal, sem delegar escritas, sem modelo pago e sem nenhum segredo
+  lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma cadeia integralmente re-forjada com
+  envelope e grafo coerentes é indistinguível de estado legítimo para
+  qualquer leitor local — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os
+  builders; `plan show`/`task show` de um plano saudável agora também
+  falham quando outro plano persistido está corrupto ou o grafo está
+  quebrado (mesma postura já adotada por `plan risk`): prefere-se não
+  emitir envelope algum a emitir um destacado de um grafo inválido.
+  GUB-004 permanece `[parcial]` no escopo local já entregue
+  (decomposição automática de texto livre pendente) e GUB-017 permanece
+  parcial (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler um envelope não ignora mais grafo quebrado), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
+### Registro da Frente 78 (caos offline sobre as sessões de runtime persistidas)
+
+- Branch: `feat/gub-005-runtime-session-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-runtime-session-chaos`, a partir da `main`
+  integrada então vigente (`227ab75`, Frente 77). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `runtime-sessions/` (um arquivo
+  `<session_id>.json` por sessão v1–v4, diretório `0700`, arquivo `0600`,
+  não-symlink, ≤ 64 KiB), lidos por `listRuntimeSessionRecords`
+  (registro a registro via `sessionRecordFromUnknown`: identidade,
+  workspace, fingerprint, limites, métricas/custo reportado e coerência
+  terminal/interrupted estritos por versão) e pelo leitor único
+  `readRuntimeSessionRecord` (só o arquivo endereçado). Os leitores
+  somente leitura existentes são `runtime list` (inclusive filtrado por
+  `--workspace`/`--task`/`--status`), `runtime cost`, `runtime status`,
+  `ledger gaps`, `alerts` (inspeção de recuperação + listagens) e
+  `doctor` (inspeção degradante). A validação de cadeia
+  (`resolveRuntimeAttemptChain`) só era exercitada pelos caminhos de
+  escrita (`retry`/`auto-retry`, supervisor por dispatch isolado, replay
+  do adapter) — nenhum leitor somente leitura validava cadeias. Sonda
+  descartável pré-correção demonstrou os dois fail-opens abaixo; os verbos
+  de escrita sobre estado adulterado não foram exercitados (o caos prova
+  as leituras, como nas Frentes 72/76/77).
+- Entrega: suíte nova determinística e offline
+  `test/runtime-session-chaos.test.ts` (43 testes contando controles e
+  subtestes), no padrão das Frentes 72/76/77, semeando duas cadeias
+  saudáveis pelo próprio store API (`saveRuntimeSessionRecord`) em
+  diretório temporário de teste (nunca sobre `.gubern/` real): firmvs com
+  base v2 `interrupted` recuperada e retry v3 `succeeded` com uso/custo
+  reportado, e dialogix com base v2 `succeeded` própria. Cada vetor prova
+  o caminho íntegro, aplica a corrupção e exige exit não-zero, `stdout`
+  vazio, estado byte-idêntico ao estado corrompido (nenhum
+  arquivo/evento criado, nenhum conteúdo da outra sessão exposto em
+  `stdout`/`stderr` — o erro pode nomear o arquivo corrompido) e, após
+  restaurar os bytes originais, o caminho íntegro de novo — para dez
+  leitores (`runtime list` puro/por workspace/por tarefa+status,
+  `runtime cost` puro/por workspace, `runtime status` da tentativa e da
+  sessão alheia, `ledger gaps` puro/por workspace e `alerts`). Vetores:
+  JSON truncado, vazio, não-objeto, registro acima de 64 KiB, campo
+  obrigatório removido, campo extra, `session_id` divergente do nome,
+  `request_sha256` fora do formato, status/workspace inválidos, limites
+  fora das faixas ou com campo extra, custo/moeda/tokens reportados
+  adulterados, timestamps contraditórios, terminal incompleto e
+  `interrupted` com campos terminais; cadeia quebrada individualmente
+  parseável (`attempt_number` saltado, `attempt_id` adulterado,
+  `retry_of` para sessão alheia, fingerprint/workspace/tarefa da
+  tentativa divergentes, elo anterior não-`interrupted`, tentativa
+  anterior ao elo, base duplicada do mesmo dispatch e base removida
+  deixando tentativa órfã); sessão do outro workspace corrompida ou com
+  arquivos trocados; symlink, permissões amplas no arquivo e no
+  diretório, hardlink e diretório com nome de sessão; e, como controle,
+  arquivos alheios ignorados sem exposição nem escrita. `doctor` é a
+  exceção deliberada: corrompida a fonte, degrada para
+  `recovery.inspected: false` com exit 0 sem emitir nenhuma sessão
+  (provado na suíte).
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3): (a) com a
+  tentativa firmvs individualmente corrompida, `runtime status` da sessão
+  dialogix saudável emitia normalmente — correção mínima na borda CLI de
+  `runtime status` (`src/cli.ts`, caminho reivindicado no claim ao
+  demonstrar o vetor): validar a listagem inteira (registros + cadeias)
+  antes de emitir a sessão endereçada, espelhando `plan show` da Frente
+  77; sessão ausente continua não-encontrada e a saída saudável é
+  byte-idêntica (provada pelo controle). (b) Com a cadeia quebrada mas
+  cada registro parseável, **todos** os leitores emitiam a linhagem
+  adulterada — novo `validateRuntimeAttemptChains` em
+  `src/runtime-session.ts` (reexportado pelo adapter) chamado por
+  `runtime list`, `runtime cost`, `ledger gaps` e na inspeção de
+  recuperação (`src/recovery-inspection.ts`): `alerts` falha fechado e
+  `doctor` degrada sem emitir pendentes. O supervisor mantém seu
+  isolamento por dispatch e os caminhos de escrita (`run`/`recover`/
+  `retry`/`auto-retry`, replay) seguem resolvendo apenas o próprio
+  dispatch; nenhum formato de sessão v1–v4, semântica de
+  replay/cadeia/`blocked_by` nem lifecycle foi alterado.
+- Validação no worktree: `npm run check` verde com **624 testes (584
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  624 pass, 0 fail, 0 skips)** — a suíte nova (43 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 78 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/runtime-session.ts`/`src/runtime-adapter.ts`/
+  `src/recovery-inspection.ts`/`src/cli.ts`, suíte da Frente 77 como
+  padrão); executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot
+  files somente neste fechamento, com fetch/rebase e merge/pull sob
+  merge lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma cadeia integralmente re-forjada com
+  registro e fingerprint coerentes é indistinguível de estado legítimo
+  para qualquer leitor local — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os
+  builders; `runtime status` de uma sessão saudável agora também falha
+  quando outra sessão persistida está corrupta ou qualquer cadeia está
+  quebrada (mesma postura já adotada por `plan show`/`task show`):
+  prefere-se não emitir sessão alguma a emitir uma destacada de um
+  conjunto inválido; os custos seguem `unverified` mesmo quando legíveis
+  (a suíte não promove nenhum valor reportado a verificado). GUB-005
+  permanece `[parcial]` no escopo local já entregue (reconnect/resume,
+  promoção do v2 e prova por worker real seguem pendentes) e GUB-017
+  permanece parcial (tracing distribuído e produtores externos
+  pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler uma sessão não ignora mais cadeia quebrada), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
+### Registro da Frente 79 (caos offline sobre gate checks e reviews persistidos)
+
+- Branch: `feat/gub-009-gate-review-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-009-gate-review-chaos`, a partir da `main`
+  integrada então vigente (`a464e88`, Frente 78). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `gate-checks/` (um arquivo
+  `<check_id>.json` por check, lido pela listagem
+  `listGateCheckRecords`) e em `reviews/` (um arquivo `<review_id>.json`
+  por revisão, lido pela listagem `listReviewRecords` e pelo leitor único
+  `readReviewRecord`). Os leitores somente leitura existentes são
+  `gate checks` (inclusive `--workspace`/`--task`/`--status`),
+  `review history` (idem), `review show`, `integration evaluate` (gate
+  checks + reviews + reports mais novos por tarefa, sem escrever,
+  transicionar nem autorizar — confirmado somente leitura no inventário)
+  e os diagnósticos `alerts` (falha fechado) / `doctor` (degrada) via
+  inspeção de recuperação. `listReviewRecords` e `validateReviewRecord`
+  já eram estritos em forma/findings, mas sem vínculo com o nome do
+  arquivo; `listGateCheckRecords` validava apenas poucos campos do topo e
+  nenhum item. Sonda descartável pré-correção demonstrou os fail-opens
+  abaixo (16/16 vetores de gate aceitos pelo loader; review com
+  `review_id` divergente, `finished_at` anterior ao início, conteúdos
+  trocados entre workspaces e `show` saudável com irmão truncado todos
+  emitidos); os verbos de escrita sobre estado adulterado não foram
+  exercitados (o caos prova as leituras, como nas Frentes 72/76/77/78).
+- Entrega: suíte nova determinística e offline
+  `test/gate-review-chaos.test.ts` (56 testes), no padrão das Frentes
+  72/76/77/78, semeando evidência saudável pelos próprios store APIs
+  (`saveGateCheckRecord`/`saveReviewRecord`) em diretório temporário de
+  teste (nunca sobre `.gubern/` real): firmvs com plano `queued`,
+  relatório, review `completed` com finding informativa não impeditiva e
+  gate `passed` posterior (obrigatório completo, opcional falho) — o par
+  endereçado — e dialogix com gate/review próprios. Cada vetor prova o
+  caminho íntegro, aplica a corrupção e exige exit não-zero, `stdout`
+  vazio, estado byte-idêntico ao estado corrompido (nenhum
+  arquivo/evento criado, nenhum registro/sentinela do outro workspace
+  exposto) e, após restaurar os bytes originais, o caminho íntegro de
+  novo — para os leitores do grupo afetado (`gate checks` puro/por
+  workspace/por tarefa+status, `integration evaluate`, `alerts` para
+  gates; `review history` puro/por workspace/por tarefa+status, `review`
+  `show` dos dois lados, `integration evaluate`, `alerts` para reviews).
+  Vetores de gate: JSON truncado/vazio/não-objeto/acima de 256 KiB,
+  campo obrigatório removido ou extra, `check_id` divergente do nome,
+  workspace/task/status inválidos, item com status/`required`/sha
+  inválidos, campo extra, `gate_id` duplicado, durações/contadores
+  negativos, `exit_code` string, `signal` não-string, `passed` com
+  obrigatório falho, `failed` sem obrigatório falho, obrigatório
+  rebaixado a opcional num check `failed`, terminal sem itens ou sem
+  `finished_at`, `finished_at` anterior ao início, `running` com
+  `finished_at`, arquivos trocados entre workspaces, symlink, hardlink e
+  diretório disfarçado. Vetores de review: truncado/vazio/não-objeto,
+  campo removido/extra, `review_id` divergente ou fora do formato,
+  workspace/sha inválidos, estado×runner inconsistente, findings em
+  review não-`completed`, `finished_at` ausente ou anterior ao início,
+  findings com severidade/título/campo extra/`blocking`/duplicata/
+  caminho com travessia/resumo com padrão de credencial, conteúdos
+  trocados, permissões amplas. Como controles: arquivos alheios com nome
+  fora dos padrões são ignorados sem exposição nem escrita, e a
+  adulteração semanticamente válida (workspace/task trocados para valores
+  válidos, finding promovida a impeditiva) bloqueia `integration
+  evaluate` sem nunca liberar (`integration_authorized: false`).
+  `doctor` é a exceção deliberada: corrompida qualquer uma das fontes,
+  degrada para não-inspecionado com exit 0 sem emitir nenhum registro
+  (provado na suíte).
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3):
+  (a) `listGateCheckRecords` (`src/gate-registry.ts`) aceitava qualquer
+  item de gate e qualquer coerência terminal — novo
+  `validateGateCheckRecord` com forma fechada do registro e de cada item
+  (campos exatos, enums, sha, inteiros não negativos, `gate_id` único),
+  vínculo `check_id`×arquivo e coerência que o writer sempre produz
+  (`running` sem `finished_at`; terminal com `finished_at >= started_at`,
+  ao menos um item, `passed` sem obrigatório falho e `failed` com algum).
+  Três fixtures pré-existentes em `test/cli.test.ts` que semeavam
+  `passed` sem `finished_at` e sem itens foram atualizadas para a forma
+  que o writer produz (nenhum registro legítimo do writer é afetado).
+  (b) Reviews: `listReviewRecords` e `readReviewRecord`
+  (`src/review-adapter.ts`) não conferiam `review_id`×arquivo — conteúdo
+  trocado era emitido sob o ID errado, inclusive do outro workspace —
+  e `validateReviewRecord` aceitava `finished_at` anterior a
+  `started_at`; ambos corrigidos no validador/leitor. (c) `review show`
+  emitia a revisão endereçada mesmo com irmão corrompido — a borda CLI
+  (`src/cli.ts`, caminho reivindicado no claim ao demonstrar o vetor)
+  valida a listagem inteira antes de emitir, espelhando `plan show` da
+  Frente 77 e `runtime status` da Frente 78; revisão ausente com
+  listagem válida continua não-encontrada e a saída saudável é
+  byte-idêntica. Nenhum formato de registro, semântica de bloqueio
+  (`required`/`blocking`), lifecycle nem o avaliador puro de integração
+  foram alterados: `gate_check_inconsistent`/`review_inconsistent`
+  seguem como defesa em profundidade no núcleo puro, inalcançáveis via
+  CLI para registros que o loader agora rejeita.
+- Validação no worktree: `npm run check` verde com **680 testes (640
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  680 pass, 0 fail, 0 skips)** — a suíte nova (56 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 79 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/gate-registry.ts`/`src/review-adapter.ts`/
+  `src/integration-evaluation.ts`/`src/recovery-inspection.ts`/
+  `src/cli.ts`, suítes das Frentes 77/78 como padrão); executada
+  diretamente pelo agente principal, sem delegar escritas, sem modelo
+  pago e sem nenhum segredo lido ou delegado. Hot files somente neste
+  fechamento, com fetch/rebase e merge/pull sob merge lock, respeitando
+  os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um registro integralmente re-forjado com
+  forma e coerência válidas (inclusive relabel com workspace/task válidos
+  trocados) é indistinguível de estado legítimo para qualquer leitor
+  local de forma — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os
+  builders; para relabels semanticamente válidas, a fronteira que fecha
+  é a semântica: `integration evaluate` bloqueia por divergência de
+  workspace/tarefa/finding impeditiva e nunca autoriza integração, como
+  provado na suíte. Leitores de uma espécie (`gate checks` diante de
+  review corrompida e vice-versa) não são fechados pela corrupção da
+  outra espécie fora de `integration evaluate`/`alerts`/`doctor`, que
+  compõem as duas — mesmo desenho das frentes anteriores por fonte.
+  GUB-009/GUB-010 permanecem nos escopos locais já entregues (worker
+  reviewer auditado, identidade autenticada e enforcement real de
+  integração seguem pendentes) e GUB-017 permanece parcial (tracing
+  distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler um registro não ignora mais registro malformado/incoerente,
+  trocado ou destacado de listagem inválida), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
+### Registro da Frente 80 (caos offline sobre execution reports persistidos)
+
+- Branch: `feat/gub-010-execution-report-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-010-execution-report-chaos`, a partir da `main`
+  integrada então vigente (`daa76e1`, Frente 79). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `reports/` (um arquivo
+  `<report_id>.json` por relatório). O parser de forma
+  `parseExecutionReport` (`src/execution-report.ts`) já era fechado
+  (campos exatos, formatos, coerência contadores×lista e total×soma,
+  kind/hash/tamanho por arquivo, duplicatas e travessia de path). A
+  listagem `listExecutionReports` já validava a listagem inteira com
+  vínculo `report_id`×arquivo via `readPrivateJsonRecords` (arquivo regular
+  único, `nlink=1`, `0600`, ≤16 MiB). Os leitores somente leitura são
+  `report show` (leitor único `readExecutionReport`) e `integration
+  evaluate` (via listagem); `doctor`/`alerts` **não** carregam reports —
+  confirmado no inventário (`recovery-inspection.ts` não tem fonte de
+  reports) e provado na suíte como controle. O outro uso de
+  `readExecutionReport` é o caminho de escrita `review run`, que já confere
+  `report_id`×tarefa/workspace na borda CLI e não foi exercitado sobre
+  estado adulterado (decisão de entrada 2). Sonda pré-correção (a suíte
+  antes das correções) demonstrou os fail-opens abaixo: `report show`
+  emitiu o conteúdo dialogix sob o ID firmvs após troca de conteúdos,
+  emitiu relatório saudável destacado de irmão corrompido e aceitou
+  `generated_at` não-canônico e path com segmento `.`; por inspeção, o
+  leitor único também não conferia `nlink=1` (a listagem conferia).
+- Entrega: suíte nova determinística e offline
+  `test/execution-report-chaos.test.ts` (46 testes), no padrão das Frentes
+  72/76/77/78/79, semeando evidência saudável pelos próprios store APIs
+  (`saveExecutionReport`/`saveGateCheckRecord`/`saveReviewRecord`) em
+  diretório temporário de teste (nunca sobre `.gubern/` real): firmvs com
+  plano `queued`, relatório (10:00, um arquivo inventariado), review
+  `completed` (10:10) e gate `passed` posterior (10:20) — o trio
+  endereçado — e dialogix com plano/report próprios. Cada vetor prova o
+  caminho íntegro, aplica a corrupção e exige exit não-zero, `stdout`
+  vazio, estado byte-idêntico ao estado corrompido (nenhum
+  arquivo/evento criado, nenhum registro/sentinela do outro workspace
+  exposto) e, após restaurar os bytes originais, o caminho íntegro de
+  novo — para os leitores do grupo (`report show` dos dois lados e
+  `integration evaluate`). Vetores: truncado/vazio/não-objeto
+  (array/string)/acima de 16 MiB, campo removido/extra, `schema_version`
+  divergente, `report_id` divergente ou fora do formato, workspace/task
+  fora do formato, branch vazia/acima de 200, commits fora do formato,
+  `generated_at` inválido/não-canônico (sem milissegundos, só a data) ou
+  numérico, contadores divergentes/negativos/string, total divergente/
+  negativo, path traversal/absoluto/com segmento `.`, arquivo duplicado
+  com contadores coerentes, `git_status`/`kind` inválidos, file sem sha ou
+  com sha fora do formato, directory com sha, tamanho adulterado sem
+  recalcular o total, item com campo extra/sem path, conteúdos trocados
+  entre arquivos, symlink, permissões amplas, hardlink, diretório
+  disfarçado e diretório `reports/` amplo. Como controles: `report show`
+  de ID válido ausente falha fechado sem escrita; arquivos alheios com
+  nome fora do padrão são ignorados sem exposição nem escrita; `doctor`/
+  `alerts` seguem saudáveis com report corrompido (não carregam a espécie);
+  e a adulteração semanticamente válida (workspace/task trocados para
+  valores válidos, `generated_at` movido para depois do gate) bloqueia
+  `integration evaluate` sem nunca liberar (`integration_authorized:
+  false`).
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3):
+  (a) `readExecutionReport` (`src/execution-report.ts`) não conferia
+  `report_id`×arquivo nem `nlink=1` — conteúdo trocado era emitido sob o
+  ID pedido, inclusive do outro workspace; ambos corrigidos no leitor
+  (o vínculo também protege o `review run`, defesa em profundidade sobre
+  a conferência já existente na borda). (b) `report show` emitia o
+  relatório endereçado mesmo com irmão corrompido/trocado — a borda CLI
+  (`src/cli.ts`, caminho reivindicado no claim ao demonstrar o vetor)
+  valida a listagem inteira antes de emitir, espelhando `review show` da
+  Frente 79, `plan show` da Frente 77 e `runtime status` da Frente 78;
+  relatório ausente com listagem válida continua não-encontrado e a saída
+  saudável é byte-idêntica. (c) `parseExecutionReport` aceitava
+  `generated_at` em qualquer formato que `Date.parse` entendesse e path
+  com segmento `.` — o writer sempre produz ISO canônico via
+  `toISOString()` (cuja ordem lexical é a usada por `integration
+  evaluate`) e paths do Git sem segmentos `.`; ambos passaram a ser
+  exigidos no parser (nenhum registro legítimo do writer é afetado).
+  Nenhum formato de registro, fingerprint
+  (`executionReportFingerprint`/snapshot), lifecycle nem o avaliador puro
+  de integração foram alterados.
+- Validação no worktree: `npm run check` verde com **726 testes (686
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  726 pass, 0 fail, 0 skips)** — a suíte nova (46 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 80 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/execution-report.ts`/`src/local-records.ts`/
+  `src/integration-evaluation.ts`/`src/recovery-inspection.ts`/
+  `src/cli.ts`, suíte da Frente 79 como padrão); executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem
+  nenhum segredo lido ou delegado. Hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um registro integralmente re-forjado com
+  forma e coerência válidas (inclusive relabel com workspace/task válidos
+  trocados e hash bem-formado porém errado) é indistinguível de estado
+  legítimo para qualquer leitor local de forma — o modelo de ameaça desta
+  suíte é adulteração/corrupção pontual detectável, não um atacante com
+  os builders; o hash de arquivo não é re-verificável localmente (o
+  relatório é um snapshot de worktree que pode legitimamente ter mudado),
+  apenas seu formato e a coerência kind/tamanho/hash são conferidos;
+  para relabels semanticamente válidas, a fronteira que fecha é a
+  semântica: `integration evaluate` bloqueia por divergência de
+  workspace/tarefa e por `generated_at` posterior ao gate avaliado e
+  nunca autoriza integração, como provado na suíte. Leitores de outras
+  espécies (`doctor`/`alerts`) não são fechados pela corrupção de reports
+  porque não os carregam — desenho confirmado no inventário, mesmo padrão
+  das frentes anteriores por fonte. GUB-010 permanece nos escopos locais
+  já entregues (worker reviewer auditado, identidade autenticada e
+  enforcement real de integração seguem pendentes) e GUB-017 permanece
+  parcial (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler um registro não ignora mais registro malformado/incoerente,
+  trocado, com hardlink ou destacado de listagem inválida), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
+### Registro da Frente 81 (caos offline sobre runner runs persistidos)
+
+- Branch: `feat/gub-005-runner-runs-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-runner-runs-chaos`, a partir da `main`
+  integrada então vigente (`4f1243a`, Frente 80). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `runs/` (um arquivo
+  `<run_id>.json` por execução do runner sandboxed), escritos por
+  `saveRunnerRunRecord` a partir de `runner run` (`src/cli.ts`): o registro
+  `running` não carrega nenhum campo de resultado e todo registro terminal
+  carrega `finished_at`, `duration_ms`, `exit_code`, `signal`,
+  `stdout_bytes` e `stderr_bytes`. A leitura `listRunnerRunRecords`
+  (`src/sandbox-runner.ts`) já era limitada por `readPrivateJsonRecords`
+  (arquivo regular único, `nlink=1`, `0600`, ≤64 KiB, vínculo
+  `run_id`×arquivo) e conferia um subconjunto de campos. Os leitores
+  somente leitura são `runner runs` (puro, por workspace, por
+  tarefa+status e `--output json`) e, via inspeção de recuperação
+  (`inspectRecoveryState`), `alerts` e `recovery plan` (falham fechados),
+  além de `doctor`, que degrada para não-inspecionado sem emitir registros.
+  Nenhum caminho de escrita (`runner run`) foi exercitado sobre estado
+  adulterado (decisão de entrada 2). Sonda pré-correção (a suíte antes da
+  correção) demonstrou os fail-opens abaixo: 24 vetores de 52 passavam —
+  campo extra, timestamps não-canônicos, `running` com campos de resultado,
+  terminais sem `finished_at`/resultado, `finished_at` anterior ao início e
+  opcionais mal tipados/incoerentes (`exit_code` string ou ≠0 em `completed`,
+  `signal` com dado, bytes negativos/string) eram emitidos como saudáveis;
+  os 28 controles restantes (truncamento, vínculo, filesystem, junk, relabel,
+  caminhos íntegros) já fechavam.
+- Entrega: suíte nova determinística e offline
+  `test/runner-runs-chaos.test.ts` (52 testes), no padrão das Frentes
+  72/76/77/78/79/80, semeando evidência saudável pelos próprios store APIs
+  (`saveRunnerRunRecord`/`saveNewTaskPlan`) em diretório temporário de teste
+  (nunca sobre `.gubern/` real): firmvs com `running` (10:00) e dialogix com
+  `completed` (09:00→09:01, resultado limpo completo) — os dois lados
+  endereçados. Cada vetor prova o caminho íntegro, aplica a corrupção e
+  exige, para `runner runs` puro/workspace/tarefa+status/json, `alerts` e
+  `recovery plan`: exit não-zero, `stdout` vazio, estado byte-idêntico ao
+  estado corrompido (nenhum arquivo/evento criado, nenhum registro do outro
+  workspace exposto); `doctor` degrada (exit 0, aviso explícito de
+  não-inspecionado, nenhum pendente/tarefa dos registros adulterados); após
+  restaurar os bytes originais, o caminho íntegro de novo. Vetores:
+  truncado/vazio/não-objeto (array/string)/acima de 64 KiB, campo
+  removido/extra, `schema_version` divergente, `run_id` divergente ou fora
+  do formato, workspace/task/profile fora do formato ou vazios,
+  `command_sha256` e `status` inválidos, `started_at` inválido/não-canônico
+  (sem milissegundos, só a data) ou numérico, `running` com cada campo de
+  resultado, terminal sem cada campo de resultado, `finished_at` anterior,
+  não-canônico ou inválido, `duration_ms` negativo/string/fracionário,
+  `exit_code` string, `completed` com exit≠0 ou com signal, `signal`
+  numérico/minúsculo, `stdout_bytes` negativo, `stderr_bytes` string,
+  registro do outro workspace corrompido, conteúdos trocados entre arquivos,
+  symlink, permissões amplas, hardlink, diretório disfarçado e diretório
+  `runs/` amplo. Como controles: `runner runs` filtrado por tarefa ausente
+  responde sem casamento sem escrita; arquivos alheios com nome fora do
+  padrão são ignorados sem exposição nem escrita; e o relabel
+  semanticamente válido (workspace/task trocados para valores válidos) é
+  resíduo documentado — sem avaliador semântico para runner runs, os filtros
+  exatos passam a seguir os campos persistidos (provado na suíte), sem
+  exigir rejeição de forma além do formato.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3):
+  `listRunnerRunRecords` valida agora por `validateRunnerRunRecord`
+  (`src/sandbox-runner.ts`, espelhando o validador de gate checks da Frente
+  79 e o timestamp canônico da Frente 80): conjunto fechado de campos com
+  os oito obrigatórios presentes, timestamps ISO canônicos (igualdade com
+  `toISOString()`), `running` sem nenhum campo de resultado, terminais com
+  todos os campos de resultado tipados (`duration_ms`/bytes inteiros ≥0,
+  `exit_code` inteiro ou nulo, `signal` nulo ou nome em caixa alta),
+  `finished_at >= started_at` e `completed` somente com `exit_code === 0` e
+  `signal` nulo. As fixtures legadas de `completed` mínimo em
+  `test/cli.test.ts` (três pontos, caminho reivindicado no claim ao
+  demonstrar o vetor) foram alinhadas ao formato que o writer produz.
+  Nenhum formato de registro, lifecycle, writer (`saveRunnerRunRecord`
+  segue sem validar na escrita; seus chamadores internos produzem a forma
+  válida e o leitor fecha) nem a execução sandboxed foram alterados.
+- Validação no worktree: `npm run check` verde com **778 testes (738
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  778 pass, 0 fail, 0 skips)** — a suíte nova (52 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 81 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/sandbox-runner.ts`/`src/local-records.ts`/
+  `src/recovery-inspection.ts`/`src/operational-alerts.ts`/`src/cli.ts`,
+  suíte da Frente 80 como padrão); executada diretamente pelo agente
+  principal, sem delegar escritas, sem modelo pago e sem nenhum segredo
+  lido ou delegado. Hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um registro integralmente re-forjado com
+  forma e coerência válidas (inclusive relabel com workspace/task válidos
+  trocados de forma coerente) é indistinguível de estado legítimo para
+  qualquer leitor local de forma — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os builders;
+  não há avaliador semântico de composição para runner runs como o
+  `integration evaluate` dos reports, de modo que para relabels
+  semanticamente válidas a fronteira demonstrável é apenas a dos filtros
+  exatos seguindo os campos persistidos, como provado na suíte. `doctor`
+  degrada em vez de falhar por desenho (diagnóstico de recuperação), e os
+  provadores de snapshot de worktree que consomem `listManagedWorktrees`
+  nos caminhos de escrita não são fechados por esta frente — desenho
+  confirmado no inventário. GUB-005 permanece nos escopos locais já
+  entregues (retry automático/portão valem somente sobre o fake contratual
+  e no arranjo qualificado da Trilha B) e GUB-017 permanece parcial
+  (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler a listagem não ignora mais registro com campo extra, timestamp
+  não-canônico ou coerência status×resultado quebrada), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
+### Registro da Frente 82 (caos offline sobre metadados de worktree gerenciado)
+
+- Branch: `feat/gub-006-worktree-metadata-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-006-worktree-metadata-chaos`, a partir da `main`
+  integrada então vigente (`6cc426a`, Frente 81). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `worktree-metadata/`
+  (`<workspace_id>-<task_id>.json` por worktree gerenciado), escritos por
+  `writeMetadata` a partir de `createManagedWorktree`
+  (`src/worktree-manager.ts`) com exatamente oito campos (`task_id`,
+  `workspace_id`, `repository_root`, `worktree_path` absoluto no caminho
+  gerenciado `<state>/worktrees/<workspace>/<task>`, `branch` derivada
+  `gubern/<workspace>/<task>`, `base_branch`, `base_commit` hex minúsculo
+  do Git e `created_at` canônico de `toISOString()`). A leitura
+  (`listManagedWorktrees`/`readMetadataFile`) já era limitada (diretório
+  `0700` não-simbólico dentro do estado, arquivo regular não-simbólico,
+  `0600`, ≤32 KiB, corrida dev/ino conferida, vínculo nome×conteúdo e
+  `worktree_path`×caminho gerenciado esperado conferidos na listagem) e
+  validava identidade, formatos, branches e revisão/data. O único leitor
+  somente leitura é `worktree list` puro/por workspace/JSON; `doctor`,
+  `alerts` e `recovery plan` não consomem estes metadados. Os consumidores
+  de escrita (`runner run`, gate checks, geração de relatório, review,
+  dispatch de runtime) não foram exercitados sobre estado adulterado
+  (decisão de entrada 2), embora compartilhem o mesmo validador. Sonda
+  pré-correção (a suíte antes da correção) demonstrou os fail-opens abaixo:
+  7 vetores de 41 passavam — campo extra (no registro endereçado e no do
+  outro workspace), `branch` válida mas divergente de workspace×tarefa,
+  `base_commit` maiúsculo, `created_at` não-canônico (sem milissegundos e
+  só a data, aceitos via `Date.parse`) e registro com hardlink (`nlink≠1`
+  sob nome não-`.json` ignorado pela listagem) eram emitidos como
+  saudáveis; os 34 controles restantes (truncamento, vínculo, filesystem,
+  junk não-`.json`, relabel, caminhos íntegros) já fechavam.
+- Entrega: suíte nova determinística e offline
+  `test/worktree-metadata-chaos.test.ts` (41 testes), no padrão das Frentes
+  72/76/77/78/79/80/81, semeando evidência saudável por escrita direta
+  `0600` no formato exato do writer (`writeMetadata` não é exportado)
+  em diretório temporário de teste (nunca sobre `.gubern/` real):
+  firmvs com TASK_A (10:00) e dialogix com TASK_B (09:00) — os dois lados
+  endereçados. Cada vetor prova o caminho íntegro, aplica a corrupção e
+  exige, para `worktree list` puro/por workspace (firmvs e dialogix) e
+  JSON puro/filtrado: exit não-zero, `stdout` vazio, estado byte-idêntico
+  ao estado corrompido (nenhum arquivo/evento criado, nenhum registro do
+  outro workspace exposto); após restaurar os bytes originais, o caminho
+  íntegro de novo. Vetores: truncado/vazio/não-objeto
+  (array/string)/acima de 32 KiB, campo removido (workspace/branch/
+  repository_root/created_at), campo extra, workspace/task divergentes do
+  nome do arquivo, workspace/task fora do formato ou numérico,
+  `worktree_path` divergente/relativo/com segmento `.`,
+  `repository_root` relativo/vazio, branch/base_branch inválidas, branch
+  divergente da identidade, `base_commit` fora do formato/curto/
+  maiúsculo, `created_at` inválido/não-canônico (sem milissegundos, só a
+  data) ou numérico, registro do outro workspace truncado ou com campo
+  extra, conteúdos trocados entre arquivos, symlink, permissões amplas,
+  hardlink, diretório disfarçado e diretório `worktree-metadata/` amplo.
+  Como controles: arquivos não-`.json` (incluindo o temporário do writer)
+  são ignorados sem exposição nem escrita; registro renomeado para
+  `.json.bak` deixa de ser lido sem escrita; e o relabel coerente
+  (workspace/task trocados junto com nome do arquivo, `worktree_path` e
+  `branch`) e o `repository_root` absoluto qualquer são resíduos
+  documentados (decisão de entrada 4) — sem avaliador semântico para
+  metadados de worktree, os filtros exatos passam a seguir os campos
+  persistidos (provado na suíte), sem exigir rejeição de forma além do
+  formato.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3):
+  `readMetadataFile` valida agora conjunto fechado com exatamente os oito
+  campos do writer, `nlink=1` no arquivo (lstat, handle aberto e
+  pós-leitura, espelhando `local-records.ts`), `created_at` canônico
+  (igualdade com `toISOString()`, espelhando as Frentes 80/81),
+  `base_commit` hex minúsculo (somente no leitor; o writer do Git já
+  produz minúsculo) e `branch` igual à derivada `gubern/<workspace>/<task>`
+  que `createManagedWorktree` sempre produz. Nenhum formato de registro,
+  lifecycle nem writer foi alterado (`writeMetadata` segue produzindo a
+  forma válida e o leitor fecha); `src/cli.ts` não foi tocado — a correção
+  ficou no ponto mínimo do validador, que também endurece os consumidores
+  de escrita que compartilham `listManagedWorktrees` sem exercitar nenhum
+  deles sobre adulteração.
+- Validação no worktree: `npm run check` verde com **819 testes (779
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  819 pass, 0 fail, 0 skips)** — a suíte nova (41 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 82 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/worktree-manager.ts`/`src/cli.ts` e nas fixtures que
+  semeiam metadados, suíte da Frente 81 como padrão); executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock, respeitando os `claimed_paths`
+  da Trilha B.
+- Limites e riscos residuais: um registro integralmente re-forjado com
+  forma e coerência válidas (inclusive relabel com workspace/task/nome/
+  `worktree_path`/`branch` trocados de forma coerente e `repository_root`
+  absoluto qualquer) é indistinguível de estado legítimo para qualquer
+  leitor local de forma — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os builders;
+  não há avaliador semântico de composição para metadados de worktree como
+  o `integration evaluate` dos reports, de modo que para relabels
+  semanticamente válidas a fronteira demonstrável é apenas a dos filtros
+  exatos seguindo os campos persistidos, como provado na suíte. Os
+  consumidores de escrita que compartilham `listManagedWorktrees` herdam o
+  validador apertado, mas não foram exercitados sobre adulteração nesta
+  frente — desenho confirmado no inventário. GUB-006 permanece parcial
+  (criar/remover reais e isolamento de checkout seguem os escopos locais já
+  entregues) e GUB-017 permanece parcial (tracing distribuído e produtores
+  externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler a listagem não ignora mais registro com campo extra, timestamp
+  não-canônico, branch divergente, commit maiúsculo ou hardlink), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
+### Registro da Frente 83 (caos offline sobre o Event Ledger persistido)
+
+- Branch: `feat/gub-017-event-ledger-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-017-event-ledger-chaos`, a partir da `main`
+  integrada então vigente (`246bb4f`, Frente 82). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os eventos vivem em `events/ledger.ndjson` (uma linha JSON por registro,
+  escrita por `appendLedgerEvent` em `src/event-ledger.ts`): `LedgerRecord`
+  com `sequence` 1..n, `previous_hash` encadeado e
+  `record_hash = sha256(JSON.stringify({sequence, previous_hash, event}))`;
+  o `event` do writer tem `event_id` UUID v4, `event_type` no formato
+  `domínio.acao`, `occurred_at` repassado (só exige parse finito),
+  `recorded_at`/`source_received_at` gerados canônicos, `source:
+  'gubern-cli'`, proveniência de fonte completa ou ausente (cinco campos),
+  `workspace_id`/`correlation_id`/`idempotency_key` validados, `actor`
+  `{type, id}` e `payload` escalar limitado (`normalizePayload`: ≤64 chaves
+  em formato fechado sem chaves sensíveis, escalares/listas ≤64, strings
+  ≤1024 sem padrão suspeito, números finitos). O leitor já limitava o
+  arquivo (diretório `events/` `0700` não-simbólico dentro do estado,
+  arquivo regular não-simbólico `0600`, ≤16 MiB, corrida dev/ino conferida)
+  e verificava JSON, sequência, cadeia e hash. Leitores somente leitura do
+  ledger: `ledger verify|list|summary|freshness|gaps|trace` e `alerts`,
+  todos via `readEventLedger`/`verifyEventLedger`; `doctor` não lê o ledger
+  (consome sessões/runner/gates/reviews/locks da inspeção de recuperação),
+  por isso ficou fora da suíte. Os caminhos de escrita
+  (`appendLedgerEvent`/`recordLocalEvent`, dispatch de runtime) não foram
+  exercitados sobre estado adulterado (decisão de entrada 2). Sonda
+  pré-correção (a suíte antes da correção): 28 dos 64 testes passavam
+  saudáveis — CRLF, chave JSON duplicada, espaçamento não-canônico e escape
+  unicode na linha bruta; campo extra no topo do registro; e, com a cadeia
+  integralmente recomputada pelo atacante, evento com campo extra ou
+  obrigatório removido, `event_id` malformado, `event_type` fora do formato,
+  `workspace_id` malformado/numérico, `actor` com tipo desconhecido, sem id
+  ou com campo extra, payload com chave proibida/maiúscula, valor objeto,
+  lista de objetos, string >1024 ou número não-finito (`1e999`),
+  `recorded_at` não-canônico, `occurred_at` inválido, `source` estrangeira
+  e `correlation_id`/`idempotency_key` numéricos eram emitidos como
+  saudáveis; registro com hardlink (`nlink≠1`) também. Os demais controles
+  (truncamento, JSON inválido/não-objeto, adulteração com hash antigo,
+  sequência duplicada/em lacuna/reordenada, linha removida/duplicada,
+  `previous_hash`/`record_hash` adulterados, proveniência parcial/numérica/
+  inválida, symlink, permissões amplas, `events/` como link/arquivo) já
+  fechavam.
+- Entrega: suíte nova determinística e offline
+  `test/event-ledger-chaos.test.ts` (64 testes), no padrão das Frentes
+  72/76/77/78/79/80/81/82, semeando evidência saudável pela própria store
+  API (`appendLedgerEvent`) em diretório temporário de teste (nunca sobre
+  `.gubern/` real): seq1 firmvs `task.plan.created` com correlação, seq2
+  dialogix `task.plan.created`, seq3 firmvs `task.plan.accepted` com
+  proveniência de fonte e a mesma correlação, seq4 dialogix
+  `review.completed` — os dois lados endereçados. Cada vetor prova, para
+  os 12 leitores (`ledger verify` texto/JSON, `list` puro/por
+  workspace/JSON/tipo, `summary` puro/por workspace, `freshness` por
+  workspace, `gaps` por workspace, `trace` por correlação e `alerts`):
+  exit não-zero, `stdout` vazio, estado byte-idêntico ao corrompido
+  (nenhum arquivo/evento criado, nenhum evento do outro workspace exposto);
+  após restaurar os bytes originais, o caminho íntegro de novo. Vetores:
+  linha final truncada/vazia, JSON inválido/não-objeto (array/string) no
+  meio, linha gigante acima de 16 MiB, CRLF, BOM, chave duplicada,
+  espaçamento e escape unicode não-canônicos; adulteração pontual com o
+  hash antigo (payload do outro workspace e do endereçado, ator,
+  correlação, `recorded_at`, tipo da última linha); sequência
+  duplicada/em lacuna/reordenada, linha removida/duplicada,
+  `previous_hash`/`record_hash` adulterados, `record_hash` removido;
+  campo extra no topo ou no evento já com o hash antigo; forma inválida
+  com a cadeia recomputada de forma coerente (campo extra/removido,
+  `event_id`, `event_type`, `workspace_id`, `actor`, payload proibido/
+  aninhado/lista de objetos/maiúsculo/longo/não-finito, timestamps,
+  `source`, proveniência parcial/numérica/inválida, identificadores
+  numéricos); symlink do ledger, hardlink, permissões amplas do arquivo e
+  do diretório `events/`, `events/` como symlink ou arquivo regular e
+  ledger como diretório. Como controles: ledger ausente e ledger vazio
+  leem como ledger vazio saudável, arquivo alheio em `events/` é ignorado
+  sem exposição nem escrita, e a reescrita integral e coerente da cadeia
+  com eventos de forma válida é resíduo documentado (decisão de entrada
+  4) — sem assinatura externa ao estado local, é indistinguível de estado
+  legítimo para qualquer leitor local.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente no
+  leitor (`validateAndVerifyRecords`/`readLedgerContent` em
+  `src/event-ledger.ts`; nenhum formato de registro, cadeia/hash, writer
+  nem `src/cli.ts` alterado — `appendLedgerEvent` segue produzindo a forma
+  válida e o leitor fecha, o que também endurece os consumidores de
+  escrita que compartilham `readEventLedger` sem exercitar nenhum deles
+  sobre adulteração): (1) ida-e-volta canônica da linha bruta — a linha
+  parseada deve re-serializar exatamente (`JSON.stringify(parsed)` igual à
+  linha), fechando CRLF, espaços, chaves duplicadas, escapes e números
+  não-canônicos/não-finitos mesmo com o hash recomputado; (2) conjunto
+  fechado de quatro campos no topo do registro; (3) `validateLedgerEventShape`
+  independente do hash, espelhando os invariantes do writer: conjunto
+  fechado de campos obrigatórios/opcionais do evento, `event_id` UUID v4,
+  `event_type` e `workspace_id` nos formatos do writer, `source` igual a
+  `gubern-cli`, `actor` exatamente `{type, id}` com tipo no enum e id
+  identificador válido, `correlation_id`/`idempotency_key` identificadores
+  válidos quando presentes, payload espelhando `normalizePayload` (≤64
+  chaves no formato fechado sem chaves sensíveis, valores escalares ou
+  listas simples ≤64, strings ≤1024 sem padrão suspeito, números finitos),
+  `recorded_at`/`source_received_at` canônicos de `toISOString()` e
+  proveniência de fonte completa (cinco campos) ou ausente, com tipos e
+  formatos conferidos sem coerção de `undefined`; `occurred_at` e
+  `source_observed_at` seguem exigindo apenas parse finito, como no
+  writer que os repassa; (4) `nlink=1` no arquivo do ledger (lstat, handle
+  aberto e pós-leitura, espelhando `local-records.ts`).
+- Validação no worktree: `npm run check` verde com **883 testes (843
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  883 pass, 0 fail, 0 skips)** — a suíte nova (64 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 83 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/event-ledger.ts`/`src/cli.ts`, suíte da Frente 82
+  como padrão); executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot
+  files somente neste fechamento, com fetch/rebase e merge/pull sob merge
+  lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma reescrita integral e coerente da cadeia
+  (recomputar `sequence`/`previous_hash`/`record_hash` de todas as linhas)
+  com eventos de forma válida é indistinguível de estado legítimo para
+  qualquer leitor local — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os
+  builders; não há assinatura externa ao estado local. Os consumidores de
+  escrita que compartilham `readEventLedger` herdam o validador apertado,
+  mas não foram exercitados sobre adulteração nesta frente — desenho
+  confirmado no inventário. GUB-017 permanece parcial (tracing distribuído
+  e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler o ledger não ignora mais forma inválida com hash recomputado,
+  linha não-canônica ou hardlink), nenhuma credencial/rede/provider; o
+  caos rodou somente sobre cópias em diretório temporário de teste.
+
+### Registro da Frente 84 (caos offline sobre os locks persistidos da inspeção de recuperação)
+
+- Branch: `feat/gub-005-recovery-locks-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-recovery-locks-chaos`, a partir da `main`
+  integrada então vigente (`d6b811e`, Frente 83). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os locks persistidos lidos por `inspectRecoveryState`
+  (`src/recovery-inspection.ts`) vivem em três diretórios: `runner-locks/`
+  com locks de execução `<workspace>-<task>.lock` (escritor
+  `acquireRunnerLock` em `src/sandbox-runner.ts`: JSON compacto
+  `{workspace_id, task_id, pid, started_at}` + `\n`, arquivo `0600`),
+  `runtime-locks/` com locks de mutação de sessão `<session_id>.lock`
+  (escritor em `src/runtime-session.ts`: sete campos
+  `RuntimeSessionMutationLock`, `schema_version: 1`, operação
+  `finish|recover`) e locks de transição de plano em `plans/`
+  (`.<task>.lock`, escritor em `src/task-scheduler.ts`: arquivo **vazio**
+  `open(wx, 0o600)`, sem conteúdo). Leitores somente leitura sobre estado
+  adulterado: `recovery plan` (texto/JSON), `alerts` (texto/JSON, com
+  `--stale-after`) e `doctor` (texto/JSON). Semânticas confirmadas pelo
+  inventário, sem presumir: dano estrutural (diretório de locks
+  amplo/symlink/arquivo, arquivo symlink/hardlink/permissões amplas,
+  tamanho >16 KiB, agregado >16 MiB, contagem >10000) faz a inspeção
+  lançar — `recovery plan` e `alerts` falham fechados e `doctor` degrada
+  para não-inspecionado (exit 0, `inspected: false`, zero locks) sem
+  emitir diagnóstico; dano de conteúdo classificado `invalid`/`empty` é
+  emitido somente como diagnóstico degradado por nome, sem campos — é o
+  desenho confirmado (`alerts` relata o lock com `lock_metadata` e nunca
+  gera stale sem `started_at`). Os caminhos de escrita que
+  adquirem/removem locks (`sandbox-runner`, `runtime-session`,
+  `task-scheduler`, supervisor) não foram exercitados sobre adulteração
+  (decisão de entrada 2). Sonda pré-correção (a suíte antes da correção):
+  37 dos 50 testes passavam saudáveis — truncamento, não-objeto, campos
+  removidos, pid inválido (zero/negativo/fracionário/string/nulo),
+  `started_at` inválido, schema/operação/sessão divergente do lock de
+  runtime, conteúdo não-objeto/truncado no lock de plano, todos os vetores
+  estruturais e os controles; 13 eram fail-opens emitidos como
+  `available`: lock de execução com campo extra ou campo `operation`
+  estranho ao escritor, `workspace_id` ou `task_id` divergentes do nome do
+  arquivo (inclusive atribuindo o lock firmvs ao dialogix), `started_at`
+  não-canônico (só a data, sem milissegundos) em lock de execução e de
+  runtime, chave JSON duplicada, espaçamento e escape unicode
+  não-canônicos, campo extra no lock do outro workspace e lock de plano
+  com conteúdo JSON forjado completo.
+- Entrega: suíte nova determinística e offline
+  `test/recovery-locks-chaos.test.ts` (50 testes), no padrão das Frentes
+  72/76–83, semeando locks saudáveis por escrita direta `0600` no formato
+  exato dos escritores em diretório temporário de teste (nunca sobre
+  `.gubern/` real): firmvs execução (pid 12345) endereçado, dialogix
+  execução (pid 23456) do outro lado, lock de mutação firmvs e lock de
+  plano vazio. Leitores exercitados sobre adulteração: `recovery plan`
+  texto/JSON, `alerts` texto/JSON e `doctor` texto/JSON. Vetores
+  estruturais (10) provam falha fechada em `recovery plan`/`alerts` (exit
+  não-zero, `stdout` vazio) e degradação explícita do `doctor` (exit 0,
+  não-inspecionado, zero locks, nenhum marcador forjado), com estado
+  byte-idêntico ao corrompido e caminho íntegro de novo após restaurar:
+  symlink e hardlink do lock de execução, permissões amplas do arquivo e
+  do diretório, arquivo >16 KiB, agregado >16 MiB (arquivos esparsos),
+  contagem >10000 entradas, `runtime-locks/` como symlink, `plans/` como
+  arquivo regular e lock substituído por diretório. Vetores de conteúdo
+  (36) provam degradação por nome sem nenhum campo forjado
+  (`task_id`/`workspace_id`/`pid`/`started_at` ausentes no diagnóstico,
+  sem alerta stale forjado, sentinelas nunca expostas, locks íntegros dos
+  dois workspaces intactos): truncamento, não-objeto (array/string/número),
+  vazio/espaços, campo removido (pid/workspace/`started_at`/
+  `operation_id`), campo extra e `operation` estranha, divergência
+  workspace/task do nome do arquivo, pid zero/negativo/fracionário/string/
+  nulo, `started_at` só a data/sem milissegundos/inválido, chave duplicada,
+  espaçamento e escape não-canônicos, schema/operação/`session_id`
+  divergentes no lock de runtime e conteúdo JSON forjado no lock de plano.
+  Controles: arquivos alheios nos três diretórios são ignorados sem
+  exposição, diretórios de lock ausentes leem zero locks saudáveis e lock
+  integralmente re-forjado no formato do escritor para o próprio nome é
+  indistinguível (resíduo documentado, decisão de entrada 4).
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente no
+  leitor (`readLockFile` em `src/recovery-inspection.ts`; nenhum formato
+  de lock, nome nem lifecycle alterado; `parseMutationLock` dos caminhos
+  de escrita não foi tocado): (1) ida-e-volta canônica do conteúdo com
+  parse do conteúdo original — o objeto parseado deve re-serializar
+  exatamente (`JSON.stringify(value)` igual ao conteúdo aparado), fechando
+  chaves duplicadas, espaçamento e escapes não-canônicos; (2) lock de
+  plano somente vazio — qualquer conteúdo não-vazio degrada para `invalid`
+  por nome, pois o escritor só cria arquivo vazio; (3) `started_at` só na
+  forma canônica de `toISOString()` nos locks de execução e de runtime;
+  (4) lock de execução com conjunto exato de quatro campos **e** vínculo
+  nome×conteúdo (`workspace_id`/`task_id` iguais aos capturados do nome
+  `<workspace>-<task>.lock`) — divergência degrada sem emitir campos,
+  inclusive a atribuição cruzada de workspace. O lock de runtime já exigia
+  conjunto exato, `schema_version`, operação e nome×`session_id` (controles
+  verdes na sonda).
+- Validação no worktree: `npm run check` verde com **933 testes (893
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  933 pass, 0 fail, 0 skips)** — a suíte nova (50 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 84 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/recovery-inspection.ts` e nos escritores de
+  `sandbox-runner.ts`/`runtime-session.ts`/`task-scheduler.ts`, suíte da
+  Frente 82 como padrão); executada diretamente pelo agente principal, sem
+  delegar escritas, sem modelo pago e sem nenhum segredo lido ou delegado.
+  Hot files somente neste fechamento, com fetch/rebase e merge/pull sob
+  merge lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um lock integralmente re-forjado com forma
+  exata, vínculo nome×conteúdo e conteúdo canônico é indistinguível de
+  estado legítimo para qualquer leitor local — o modelo de ameaça desta
+  suíte é adulteração/corrupção pontual detectável, não um atacante com os
+  builders; não há assinatura externa ao estado local. `pid` segue apenas
+  inteiro seguro positivo (o `doctor` declara por desenho que não verifica
+  vida do processo; teto de kernel não é invariante do formato). Os
+  consumidores de escrita que compartilham os leitores herdam o validador
+  apertado, mas não foram exercitados sobre adulteração nesta frente —
+  desenho confirmado no inventário. GUB-005 permanece parcial.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar o conteúdo de um lock não o
+  atribui mais ao outro workspace e que nenhum campo forjado vaza como
+  diagnóstico saudável), nenhuma credencial/rede/provider; o caos rodou
+  somente sobre cópias em diretório temporário de teste.
+
+### Registro da Frente 85 (caos offline sobre o estado persistido do supervisor local de backoff)
+
+- Branch: `feat/gub-005-supervisor-state-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-supervisor-state-chaos`, a partir da `main`
+  integrada então vigente (`5955005`, Frente 84). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os arquivos de estado do supervisor na raiz do estado são três:
+  `runtime-backoff-supervisor.lock` (lock de vida; escritor
+  `acquireSupervisorLifeLock`: JSON compacto `{pid, started_at}` + `\n`,
+  arquivo `0600`), `runtime-backoff-supervisor.json` (status; escritor
+  `writeSupervisorStatus`: JSON pretty de 2 espaços + `\n` via temp+rename,
+  `0600`) e `runtime-backoff-supervisor.log` + `.1` (log metadata-only;
+  escritor `appendEntry`, rotação em `.1` ao exceder 1 MiB). O único leitor
+  somente leitura é `runtime supervisor status` (texto/JSON) via
+  `readSupervisorStatus`, que lê **status + lock** e devolve zeros sem
+  diretório de estado (Frente 75); por inventário, **nenhum leitor consome
+  o log ou a rotação** — são write-only como os snapshots de `discovery/`
+  excluídos na Frente 84, e entram na suíte apenas como controles de
+  não-consumo. Semânticas confirmadas pelo inventário, sem presumir: o
+  `status` nunca lança; status ausente/inválido cai para o fallback do lock
+  vivo (running com o pid do lock, contadores zerados) ou zeros; status
+  válido com lock ausente/inválido/morto/divergente reporta `running:
+  false` e `pid: null` mas preserva contadores/timestamps históricos do
+  arquivo (desenho confirmado: é a exibição de último tick após parada).
+  Os caminhos de escrita (`start`/`stop`/`run`, aquisição/remoção do lock,
+  escrita/rotação do log, sinalização) não foram exercitados sobre
+  adulteração (decisão de entrada 2). Sonda pré-correção (a suíte antes da
+  correção): 52 dos 68 testes passavam saudáveis — truncamento,
+  não-objeto, vazio, campos removidos, pid/contadores inválidos como
+  tipo/valor, outcomes incompleto/extra, timestamps inválidos como texto,
+  symlink do status e do lock, tetos de tamanho, diretório no lugar do
+  arquivo, controles de ausência e os controles de não-consumo do log;
+  16 eram fail-opens: no status, coerência `running`×`pid` frouxa
+  (`running: true` com `pid: null` e contadores forjados emitidos;
+  `running: false` com pid não-nulo idem), `started_at`/`last_tick_at`
+  não-canônicos aceitos (`Date.parse` frouxo: só a data, sem
+  milissegundos), chave duplicada, formatação compacta em vez da pretty
+  do escritor, escape unicode e número `7.0` não-canônicos, arquivo com
+  hardlink (`nlink` não conferido) e permissões amplas (modo não
+  conferido); no lock, `started_at` só a data/sem milissegundos com pid
+  vivo fabricando `running: true`, chave `pid` duplicada terminando no
+  pid vivo, espaçamento pretty em vez do compacto e escape unicode.
+- Entrega: suíte nova determinística e offline
+  `test/supervisor-state-chaos.test.ts` (68 testes), no padrão das Frentes
+  72/76–84, semeando o estado saudável por escrita direta nos formatos
+  exatos dos escritores em diretório temporário de teste (nunca sobre
+  `.gubern/` real): status pretty `0600` (pid = pid vivo do processo de
+  teste, ticks/contadores fixos), lock compacto `0600` do mesmo pid e
+  linhas de log/rotação no formato de `appendEntry`. Leitor exercitado
+  sobre adulteração: `runtime supervisor status` texto/JSON. Vetores de
+  conteúdo do status (32) provam degradação explícita para o fallback do
+  lock vivo (running com o pid real do lock, timestamps nulos, contadores
+  zerados, sentinelas forjadas ausentes, estado byte-idêntico e caminho
+  íntegro de novo após restaurar): truncamento, não-objeto, vazio, campo
+  removido, campo extra, `running` não-booleano, pid zero/negativo/
+  fracionário/string/nulo com `running: true`, `running: false` com pid
+  não-nulo, contadores negativos/fracionários/string, outcomes
+  incompleto/com chave extra/contador inválido/não-objeto, timestamps
+  só-a-data/sem-milissegundos/inválidos/numéricos, chave duplicada,
+  formatação compacta, escape unicode e número não-canônico. Vetores
+  estruturais do status (5): symlink, hardlink, permissões amplas,
+  arquivo acima do teto de 16 KiB e caminho como diretório degradam para
+  o mesmo fallback. Vetores do lock de vida (18 de conteúdo + 5
+  estruturais) provam que dano nunca fabrica `running: true`: com o
+  status saudável, o leitor reporta não-execução com `pid: null`
+  preservando só os contadores históricos do arquivo íntegro — truncamento,
+  não-objeto, vazio, campos removidos/extra, pid inválido/divergente,
+  timestamps não-canônicos com pid vivo, chave duplicada, espaçamento
+  pretty, escape unicode, symlink, hardlink, permissões amplas, arquivo
+  acima do teto de 4 KiB e caminho como diretório. Controles de
+  não-consumo do log (2): linhas forjadas no log e na rotação, log como
+  symlink para fora e log esparso de 2 MiB nunca aparecem no status, que
+  segue lendo o estado íntegro. Controles de ausência (4): status ausente
+  cai para o lock vivo zerado, lock ausente reporta não-execução com os
+  contadores históricos, ambos ausentes leem zeros e diretório de estado
+  inexistente lê zeros na fronteira do leitor. Resíduo documentado
+  (decisão de entrada 4): status+lock integralmente re-forjados nos
+  formatos exatos dos escritores com o pid vivo são indistinguíveis de
+  estado legítimo — pinado como controle de comportamento exato do
+  leitor.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente nos
+  leitores de `src/runtime-backoff-supervisor.ts` (nenhum formato de
+  lock/status/log, nome nem lifecycle alterado; caminhos de escrita que
+  compartilham `readSupervisorLifeLock` herdam o validador apertado, mas
+  não foram exercitados sobre adulteração nesta frente): (1) timestamps
+  somente na forma canônica de `toISOString()` em `started_at`/
+  `last_tick_at` do status e em `started_at` do lock (helper
+  `isCanonicalTimestamp`: parse finito + ida-e-volta exata); (2)
+  ida-e-volta canônica do conteúdo com o parse do conteúdo original —
+  lock: `JSON.stringify(parsed)` igual ao conteúdo aparado (formato
+  compacto do escritor); status: `JSON.stringify(parsed, null, 2)` igual
+  ao conteúdo sem o `\n` final (formato pretty do escritor) — fechando
+  chaves duplicadas, espaçamento/formatação divergente, escapes unicode
+  e números não-canônicos nos dois arquivos; (3) coerência `running`×`pid`
+  no parser do status — `running: true` exige pid não-nulo e
+  `running: false` exige pid nulo, únicos combos que o escritor produz
+  (`getSnapshot` com pid real ao rodar e `pid: null` no encerramento);
+  (4) rigor estrutural do arquivo de status no leitor, espelhando o lock
+  de vida: `nlink=1`, permissões sem grupo/outros (`0600` do escritor),
+  teto de tamanho e reconferência dev/ino/modo/tamanho no handle aberto
+  com `O_NOFOLLOW`. O `doctor`/`alerts` não leem esses arquivos e não
+  foram afetados.
+- Validação no worktree: `npm run check` verde com **1001 testes (961
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  1001 pass, 0 fail, 0 skips)** — a suíte nova (68 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais nem inicia
+  processo supervisor, logo `scripts/run-tests.mjs` não foi alterado;
+  `bash ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 85 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/runtime-backoff-supervisor.ts`, na fiação
+  `runtime supervisor status` de `src/cli.ts` e nos usos existentes em
+  `test/runtime-backoff-supervisor.test.ts`); executada diretamente pelo
+  agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um estado status+lock integralmente
+  re-forjado com forma exata, coerência `running`×`pid` e pid vivo é
+  indistinguível de estado legítimo para qualquer leitor local — o modelo
+  de ameaça desta suíte é adulteração/corrupção pontual detectável, não um
+  atacante com os builders; não há assinatura externa ao estado local.
+  `pid` segue apenas inteiro seguro positivo confirmado vivo por
+  `kill(pid, 0)`; reutilização de pid por processo alheio não é
+  detectável localmente e o desenho já declara que o status fala só do
+  supervisor.
+  A preservação dos contadores históricos do status íntegro quando o lock
+  está ausente/inválido é o desenho confirmado pelo inventário (exibição
+  de último tick), não um fail-open: o que se provou é que nenhum valor
+  do arquivo adulterado vaza. O log e a rotação seguem write-only — um
+  futuro leitor deles exigirá frente própria com este inventário.
+  GUB-005 permanece parcial.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (o estado do supervisor é por diretório de estado e a suíte prova que
+  adulterar status/lock não fabrica execução nem vaza valores forjados),
+  nenhuma credencial/rede/provider; o caos rodou somente sobre cópias em
+  diretório temporário de teste.
+
+### Registro da Frente 86 (caos offline sobre os catálogos locais YAML da raiz do estado)
+
+- Branch: `feat/gub-009-catalogs-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-009-catalogs-chaos`, a partir da `main`
+  integrada então vigente (`d0cad94`, Frente 85). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os quatro catálogos da raiz do estado e seus leitores somente leitura
+  são `gates.yaml` → `gate list` (`loadQualityGates`/`parseQualityGates`,
+  teto 128 KiB, até 256 gates), `reviewers.yaml` → `review list`
+  (`loadReviewerProfiles`/`parseReviewerProfiles`, 128 KiB, 128 reviewers),
+  `skills.yaml` → `skill list`/`skill validate`
+  (`loadSkillRegistry`/`parseSkillRegistry`, 256 KiB, 512 skills; o
+  `validate` compartilha o mesmo loader) e `runner-profiles.yaml` →
+  `runner profiles` (`loadRunnerProfiles`/`parseRunnerProfiles` em
+  `src/sandbox-runner.ts`, 256 KiB, 64 perfis; o loader também exige que o
+  executável de cada perfil resolva dentro de `/usr`/`/bin`/`/sbin` e seja
+  executável). Semântica comum confirmada: nenhum dos quatro degrada —
+  todos falham fechados (exit não-zero, `stdout` vazio) sobre catálogo
+  inválido; diretório de estado ausente lê coleção vazia sem criar estado
+  e arquivo ausente em estado existente falha fechado. Os parsers já eram
+  estritos por conjunto fechado de campos por item, enums, ids, unicidade
+  (gate por workspace×id, reviewer global, skill por workspace×nome com
+  grafo de dependências acíclico e intra-workspace, perfil runner global
+  com limites/protocol_version/automatic_retry validados) e chaves YAML
+  duplicadas lançam via `uniqueKeys: true` — hipótese da Frente 85
+  parcialmente refutada no nível superior e no rigor estrutural:
+  (a) os quatro parsers toleravam chave **top-level extra** (`version` +
+  lista era o mínimo, não o conjunto exato), e (b) `gates.yaml` e
+  `runner-profiles.yaml` não conferiam `nlink=1` nem reconferiam
+  tamanho/modo no handle aberto, ao contrário de reviewers/skills.
+  Tolerâncias benignas confirmadas e não apertadas: `version: 01`/`1.0`
+  parseiam como o número 1, escape unicode em string YAML produz a mesma
+  string, `sha256` de skill em maiúsculas é normalizado para minúsculas e
+  `approved_at` de skill é texto de autoria manual do operador
+  (`Date.parse` frouxo, sem escritor `toISOString()` que imponha forma
+  canônica). Caminhos de escrita que regravam catálogos (`init`,
+  `skill verify`, execuções de gate/review/runtime) não foram
+  exercitados sobre adulteração. Sonda pré-correção (a suíte antes das
+  correções): 99 dos 108 testes passavam saudáveis — truncamento,
+  vazio/não-objeto/escalar, version divergente/ausente/como-string,
+  campos removidos/extras por item, ids duplicados, enums/valores
+  inválidos (skill risk/status/sha/sem-pin/aprovado sem aprovador/
+  dependencies ausentes/circulares/cross-workspace/auto-dependência,
+  runner timeout/cpu/memória/protocol_version/automatic_retry/args/
+  executáveis), workspace de skill fora do registry (rejeitado na CLI),
+  symlink, permissões amplas, tetos de tamanho, diretório no lugar do
+  arquivo, controles de ausência e de estado ausente; 6 eram fail-opens:
+  hardlink aceito em `gates.yaml` e em `runner-profiles.yaml`, e chave
+  top-level extra ignorada nos quatro catálogos (o item saudável era
+  emitido normalmente sob o arquivo adulterado).
+- Entrega: suíte nova determinística e offline
+  `test/catalogs-chaos.test.ts` (108 testes), no padrão das Frentes
+  72/76–85, semeando os quatro catálogos saudáveis por escrita direta nos
+  formatos dos exemplos versionados (`config/*.example.yaml`, `0600`) em
+  diretório temporário de teste (nunca sobre `.gubern/` real). Leitores
+  exercitados sobre adulteração: `gate list`, `review list`,
+  `skill list` e `runner profiles`, em texto e `--output json`.
+  Vetores de conteúdo por família (18 gates + 11 reviewers + 18+5 skills
+  + 22+1 runner): truncamento, vazio, documento não-objeto/escalar,
+  version divergente/ausente/como-string, chave top-level extra com
+  sentinela, campo removido/extra por item, id duplicado (gate no mesmo
+  workspace; reviewer global inclusive em outro workspace; skill no
+  mesmo workspace; perfil runner), valores/enums inválidos (required
+  string/numérico, ids/workspace com maiúsculas, risk/status fora do
+  enum, sha256 curto, version+commit nulos, pinned sem aprovação,
+  approved_at inválido, scripts como string, runtimes vazio, source com
+  credencial embutida, timeout como string/zerado, cpu>timeout, memória
+  abaixo do piso, protocol_version 3, automatic_retry acima do teto
+  [1,3] ou com campo extra, args com interpolação `${...}` ou
+  não-string, executável relativo/de shell bloqueado/inexistente/fora
+  dos roots de sistema), grafo de skills (dependência ausente, de si
+  mesma, circular, cross-workspace, dependência que também é conflito),
+  chave YAML duplicada e indentação com tab. Vetores estruturais por
+  família (5): symlink para fora do estado, hardlink, permissões `0644`,
+  arquivo acima do teto do loader (128 KiB gates/reviewers, 256 KiB
+  skills/runner) e diretório no lugar do arquivo — todos fecham a
+  leitura (exit não-zero, `stdout` vazio, estado byte-idêntico) e o
+  caminho íntegro lê de novo após restaurar. Controles de ausência por
+  família (2): arquivo ausente em estado existente fecha; diretório de
+  estado ausente lê a coleção vazia honesta sem criar estado. Controles
+  de comportamento exato (3): mesmo id de gate em workspaces distintos,
+  perfil runner v2 com `automatic_retry` válido e sha256 de skill em
+  maiúsculas leem normalmente. Resíduo documentado (decisão de entrada
+  4): catálogo coerentemente re-forjado em forma válida (ex.: gate com
+  id forjado bem-formado) é configuração do operador e indistinguível
+  de estado legítimo para o leitor local — pinado como controle.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente
+  nos parsers/loaders dos quatro catálogos (nenhum formato, nome nem
+  lifecycle alterado; caminhos de escrita que compartilham os loaders
+  herdam o rigor, mas não foram exercitados sobre adulteração nesta
+  frente): (1) conjunto fechado **também no nível superior** nos quatro
+  parsers — exatamente `{version, gates|reviewers|skills|profiles}`
+  como os exemplos versionados; chave extra (inclusive variante de
+  caixa como `Version:`) fecha a leitura em vez de ser ignorada;
+  (2) `nlink=1` conferido no `lstat` inicial e reconferência completa
+  no handle aberto (`nlink`, tamanho, modo `0600`, dev/ino) em
+  `loadQualityGates` e `loadRunnerProfiles`, espelhando o rigor que
+  reviewers/skills já aplicavam — hardlink do catálogo passa a fechar
+  a leitura nos quatro. O `doctor`/`alerts` não leem os catálogos como
+  fonte primária destes vetores e não foram afetados.
+- Validação no worktree: `npm run check` verde com **1109 testes (1069
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  1109 pass, 0 fail, 0 skips)** — a suíte nova (108 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais nem inicia
+  processo, logo `scripts/run-tests.mjs` não foi alterado;
+  `bash ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 86 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário nos quatro loaders/parsers, na fiação somente leitura de
+  `src/cli.ts` e nos usos existentes em `test/gate-registry.test.ts`,
+  `test/review-registry.test.ts`, `test/skill-registry.test.ts` e
+  `test/sandbox-runner.test.ts`); executada diretamente pelo agente
+  principal, sem delegar escritas, sem modelo pago e sem nenhum segredo
+  lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: catálogo integralmente re-forjado com
+  forma, coerência e unicidade válidas é indistinguível de configuração
+  legítima do operador para qualquer leitor local — o modelo de ameaça
+  desta suíte é corrupção/adulteração pontual detectável, não um
+  atacante com os parsers; não há assinatura externa aos catálogos
+  locais. `approved_at` de skill segue texto manual validado por
+  `Date.parse` (sem escritor canônico); apertar para `toISOString()`
+  quebraria registros legítimos já pinados em teste e não fecha nenhum
+  vetor de forja além do formato. O `gate list` não exige que o
+  `profile_id` referenciado exista em `runner-profiles.yaml` (a
+  resolução do perfil é do `gate check`, que carrega os dois catálogos
+  e falha fechado lá) — semântica confirmada por inventário, fora do
+  escopo desta suíte. Os snapshots write-only de `discovery/` e o
+  log/rotação do supervisor seguem excluídos (sem leitor, já registrados
+  nas Frentes 84/85). GUB-009/GUB-010/GUB-011 permanecem como registrados
+  nos ponteiros de `docs/11`/`docs/25` (enforcement/integração e
+  proveniência/instalação seguem frentes próprias).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (o rigor novo fecha adulteração pontual dos catálogos sem emitir item
+  forjado, inclusive a chave top-level extra antes ignorada),
+  nenhuma credencial/rede/provider; o caos rodou somente sobre cópias em
+  diretório temporário de teste.
+
+### Registro da Frente 87 (caos offline sobre a config raiz e o registry de workspaces)
+
+- Branch: `feat/gub-017-workspace-config-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-017-workspace-config-chaos`, a partir da `main`
+  integrada então vigente (`495f219`, Frente 86). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os dois arquivos e seus leitores são `gubern.yaml` (raiz do projeto,
+  `validateConfig` em `src/cli.ts`, escrito pelo `init` com
+  `workspace_registry`/`state_dir`/`default_workspace: null` em `0600`) e
+  `config/workspaces.yaml` (registry, `validateRegistry`/`loadWorkspaces`;
+  o `init` escreve `0600`, mas o arquivo versionado do repositório é
+  `100644` no git). Leitores somente leitura exercitados:
+  `workspace list` e `workspace validate <id>`, texto e `--output json`
+  (o `validate` saudável usa um workspace `business_operations`, sem
+  inspeção git); ambos carregam config+registry e falham fechados por
+  desenho — nenhuma degradação parcial faz parte da semântica confirmada.
+  Os parsers já eram estritos em ids únicos/enums, campos obrigatórios,
+  `enabled` booleano, referências de `connected_workspaces` existentes e
+  únicas, `workspace_registry`/`state_dir` absolutos ou com segmento
+  `..`, e chaves YAML duplicadas via `uniqueKeys: true` — hipótese da
+  Frente 86 refutada nesses pontos, confirmada nas bordas: (a) o leitor
+  `readYaml` era um `readFile` simples, sem teto de tamanho, sem recusa
+  de symlink/hardlink e sem reconferência; (b) os dois parsers toleravam
+  chave top-level extra e o registry tolerava campo extra por item;
+  (c) `root_path_env` era validado só pelo padrão, sem o vínculo com o
+  `id` que todas as entradas versionadas e seeds seguem;
+  (d) `default_workspace` órfão, vazio ou com espaços era aceito no
+  carregamento e só falhava no ponto de uso; (e) `state_dir: .` era
+  aceito pelo `list` (o `validate` já recusava pela asserção de estado);
+  (f) `connected_workspaces` aceitava auto-referência e
+  `context_sources` aceitava entradas vazias/duplicadas;
+  (g) `context_bridge_scopes`, presente no registry versionado, era
+  ignorado sem validação. Modo de arquivo NÃO é contrato do leitor:
+  impor `0600` quebraria o registry versionado `100644` e os seeds
+  legítimos, e nenhum dos dois arquivos carrega valor de credencial
+  (nomes de variáveis de ambiente e caminhos relativos) — `0644` pinado
+  como controle saudável. Drift adicional demonstrado por sonda: a
+  entrada `office` do registry versionado não tinha `default_branch`,
+  campo que o parser exige de todas as entradas — o arquivo shipped não
+  carregava (`default_branch deve ser um texto não vazio`); corrigido
+  adicionando `default_branch: main` àquela entrada, única edição em
+  exemplo versionado desta frente (autorizada pela definição quando o
+  inventário demonstra drift). Sonda pré-correção (a suíte antes das
+  correções): 82 testes, 61 passavam saudáveis; 21 eram fail-opens —
+  symlink, hardlink e arquivo >256 KiB aceitos nos dois arquivos; chave
+  top-level extra nos dois; variante de caixa `Version:`; `state_dir`
+  raiz; `default_workspace` órfão/vazio/com espaços; campo extra no
+  item; `root_path_env` divergente ou de outro workspace;
+  `context_sources` vazia/duplicada; `connected_workspaces`
+  auto-referente; `context_bridge_scopes` como string ou com entrada
+  vazia. Caminhos de escrita que regravam config/registry (`init`,
+  criação de tarefas/worktrees) não foram exercitados sobre
+  adulteração.
+- Entrega: suíte nova determinística e offline
+  `test/workspace-config-chaos.test.ts` (82 testes), no padrão das
+  Frentes 72/76–86, semeando um projeto saudável em formato exato dos
+  arquivos versionados (`0600` do `init` não imposto; seeds `0644`)
+  em diretório temporário de teste (nunca sobre config real).
+  Leitores exercitados sobre adulteração: `workspace list` e
+  `workspace validate ops`, em texto e `--output json`. Vetores de
+  conteúdo `gubern.yaml` (25): truncamento, vazio, não-objeto/escalar,
+  version divergente/como-string/ausente, chave top-level extra/caixa,
+  `workspace_registry` removido/número/absoluto/`..`/apontando para a
+  própria config, `state_dir` removido/absoluto/`..`/raiz/número,
+  `default_workspace` numérico/órfão/vazio/com espaços, chave YAML
+  duplicada, tab. Vetores de conteúdo registry (43): análogos +
+  `platform` divergente/ausente, `workspaces` não-lista/removido, item
+  não-objeto, id duplicado/maiúsculas/com underscore, cada campo
+  obrigatório removido, campo extra no item, enums inválidos,
+  `enabled` string/numérico, `root_path_env` divergente/de outro
+  workspace/fora do padrão, `context_sources` string/vazia/duplicada/
+  não-texto, `connected_workspaces` inexistente/duplicado/auto-referente,
+  `context_bridge_scopes` string/vazia. Vetores estruturais por arquivo
+  (5×2): symlink para cópia saudável, hardlink, >256 KiB, diretório no
+  lugar do arquivo, arquivo ausente — todos fecham as duas leituras
+  (exit não-zero, `stdout` vazio, árvore byte-idêntica) e o caminho
+  íntegro lê de novo após restaurar. Controles de comportamento exato
+  (4): `0644` lê normalmente nos dois arquivos; `default_workspace`
+  presente no registry lê normalmente; workspace desabilitado não é
+  emitido no `list` e o `validate` dele falha fechado; config
+  coerentemente re-forjada em forma válida é configuração do operador
+  e indistinguível de estado legítimo — pinada como resíduo.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente
+  nos parsers/leitor da config e do registry em `src/cli.ts` (nenhum
+  formato, nome, lifecycle nem comando novo; caminhos de escrita que
+  compartilham os loaders herdam o rigor, mas não foram exercitados
+  sobre adulteração nesta frente): (1) `readYaml` endurecido — arquivo
+  regular com `nlink=1`, sem symlink, aberto com `O_NOFOLLOW` e
+  reconferido no handle (dev/ino/`nlink`/teto de 256 KiB), espelhando
+  os loaders de estado sem a regra `0600` (ver inventário);
+  (2) conjuntos fechados nos dois níveis — config exatamente
+  `{version, workspace_registry, state_dir, default_workspace}`,
+  registry exatamente `{version, platform, workspaces}` e item de
+  workspace exatamente os 9 campos obrigatórios mais os opcionais
+  conhecidos `connected_workspaces`/`context_bridge_scopes` (este
+  último agora validado quanto à forma e carregado no tipo);
+  (3) `root_path_env` derivado do `id`
+  (`GUBERN_WORKSPACE_` + maiúsculas com `-`→`_`); (4)
+  `default_workspace` presente no registry (ou `null`/ausente) exigido
+  já em `loadWorkspaces`, com string vazia recusada no parser;
+  (5) `state_dir`/`workspace_registry` reduzidos só a segmentos `.`
+  recusados (raiz do projeto não é diretório dedicado nem registry);
+  (6) `connected_workspaces` auto-referente e `context_sources`/
+  `context_bridge_scopes` com entrada vazia ou duplicada recusados;
+  (7) drift do exemplo versionado: `default_branch: main` na entrada
+  `office` de `config/workspaces.yaml`, que passa a carregar (sonda:
+  os 6 workspaces listam normalmente).
+- Validação no worktree: `npm run check` verde com **1191 testes (1151
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  1191 pass, 0 fail, 0 skips)** — a suíte nova (82 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais nem inicia
+  processo (o `validate` exercitado é o de workspace
+  `business_operations`, sem inspeção git), logo
+  `scripts/run-tests.mjs` não foi alterado;
+  `bash ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 87 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `validateConfig`/`validateRegistry`/`readYaml` e na
+  fiação somente leitura de `src/cli.ts`, nos seeds existentes de
+  `test/cli.test.ts` e das suítes de caos, e no registry versionado);
+  a sonda pré-correção e a implementação foram executadas diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem
+  nenhum segredo lido ou delegado. Hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: config integralmente re-forjada com
+  forma e coerência válidas é indistinguível de configuração legítima
+  do operador para qualquer leitor local — o modelo de ameaça desta
+  suíte é corrupção/adulteração pontual detectável, não um atacante
+  com os parsers; não há assinatura externa à config local.
+  `0644` (e, por desenho do leitor, modos mais amplos) segue legível:
+  os arquivos não carregam valores de credencial e o registry é
+  distribuído versionado `100644`; apertar modo aqui seria falso
+  positivo sem ganho contra adulteração local, que symlink/hardlink/
+  teto/conjuntos fechados já fecham onde são detectáveis. O `validate`
+  de workspace `software` (com inspeção git real) não é exercitado
+  nesta suíte — segue coberto em `test/cli.test.ts`; aqui ele só é
+  provado fechado nos vetores de parse, antes de qualquer inspeção.
+  `default_workspace` apontando para workspace presente porém
+  desabilitado continua aceito no carregamento e falha no ponto de
+  uso com "não encontrado ou desabilitado", por desenho confirmado.
+  Os snapshots write-only de `discovery/` e o log/rotação do
+  supervisor seguem excluídos (sem leitor, já registrados nas Frentes
+  84/85). GUB-017 permanece parcial como registrado nos ponteiros de
+  `docs/11`/`docs/25`.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace
+  novo — o rigor novo fecha adulteração pontual dos dois arquivos que
+  todo comando carrega, inclusive o caso em que um `root_path_env`
+  divergente apontava status/resolução para a variável de outro
+  workspace e um `default_workspace` órfão era emitido como válido;
+  nenhuma credencial/rede/provider; o caos rodou somente sobre cópias
+  em diretório temporário de teste.
+

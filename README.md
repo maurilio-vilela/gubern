@@ -164,6 +164,7 @@ Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `p
 - [Project management](docs/25-project-management.md)
 - [Contribution guide](CONTRIBUTING.md)
 - [Cross-tool agent handoff](docs/34-agent-handoff.md)
+- [Agent handoff archive](docs/34-agent-handoff-archive.md)
 - [Local recovery and retention](docs/35-local-recovery-and-retention.md)
 - [Durable local dispatch recovery — design and Definition of Ready](docs/37-durable-local-dispatch-recovery.md)
 - [Explicit retry after interrupted — ADR-0028 design, Definition of Ready and implementation](docs/38-runtime-retry-after-interrupted.md)
