@@ -1,6 +1,6 @@
 # 57 — Rotinas e agentes persistentes governados (GUB-018/GUB-022 Fatia 1)
 
-Status: desenho aceito (ADR-0044) com núcleo puro entregue (§4 e §5). Integração com o scheduler de
+Status: desenho aceito (ADR-0044); núcleo puro (§4, §5), registro durável e motor de disparo (§9) entregues. Integração com o scheduler de
 tarefas, o ledger e a CLI fica para as fatias seguintes (§8).
 
 ## 1. Problema
@@ -78,8 +78,28 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
 
 ## 8. Fatias seguintes
 
-1. Registro durável de rotinas no ledger e motor de disparo (tick) que cria tarefas idempotentes e
-   aplica as guardas.
+1. ~~Registro durável de rotinas no ledger e motor de disparo (tick)~~ — entregue (§9).
 2. Gatilho por webhook assinado.
 3. CLI `gubern routine ...` (Trilha A, depende de `src/cli.ts`).
 4. Agentes persistentes CEO/gestor (GUB-018/019) sobre as rotinas.
+
+## 9. Registro durável e motor de disparo (Fatia 2, entregue)
+
+- `DurableRoutineRegistry` (`src/routine-registry.ts`): eventos `routine.created`, `approved`,
+  `paused`, `resumed`, `fired`, `skipped`, `run_finished` no Event Ledger; estado por replay com
+  validação de cada transição. Evento inválido ou forjado (disparo fora da agenda, ator errado,
+  aprovação pelo próprio criador, pausa de operador por agente) vira rejeição de auditoria e não muda
+  o estado.
+- Definição imutável e validada antes de gravar: cron, fuso IANA e o template como envelope de
+  tarefa (docs/20). Rotina de agente nasce `pending_approval`, só um dono diferente do criador ativa,
+  e o intervalo mínimo é bloqueante.
+- `RoutineEngine.tick(now)` (`src/routine-engine.ts`): para cada rotina ativa lê o desfecho das
+  tarefas em aberto (`completed`/`failed`/`cancelled`, tarefa sumida conta como falha, 30 min sem fim
+  vira `timed_out`), pausa após 3 falhas seguidas, e dispara o horário devido — o mais recente dentro
+  de 5 min, senão a recuperação limitada da §5. Horário com a execução anterior aberta é pulado.
+- Sem retroativo: só horários depois da criação (dono), aprovação (agente) ou retomada disparam.
+- Idempotência e concorrência: Task ID derivado da run key, `saveNewTaskPlan` nunca sobrescreve e os
+  eventos do motor têm chave e payload determinísticos. A tarefa é gravada antes do evento; se o
+  processo cair entre os dois, o próximo tick adota a tarefa da mesma rotina e completa o evento.
+- O motor só cria tarefas `queued` com `requested_by: routine:<id>`; execução, quota, aprovação L3/L4
+  e auditoria seguem o caminho normal. Pendente: o laço de tick no supervisor e a CLI (Trilha A).
