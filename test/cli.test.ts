@@ -429,7 +429,7 @@ test('runtime list filters by workspace read-only and fails closed on invalid fi
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['runtime', 'list', '--risk', 'low'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /runtime list aceita somente --config, --task, --status, --limit e --workspace/);
+  assert.match(badOption.output().stderr, /runtime list aceita somente --config, --task, --status, --limit, --output e --workspace/);
   const badStatus = capture(root, env);
   assert.equal(await runCli(['runtime', 'list', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para runtime list/);
@@ -661,7 +661,7 @@ test('runner runs filters by workspace read-only and fails closed on invalid fil
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['runner', 'runs', '--risk', 'low'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /runner runs aceita somente --config, --task, --status, --limit e --workspace/);
+  assert.match(badOption.output().stderr, /runner runs aceita somente --config, --task, --status, --limit, --output e --workspace/);
   const badStatus = capture(root, env);
   assert.equal(await runCli(['runner', 'runs', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para runner runs/);
@@ -870,7 +870,7 @@ test('gate checks filters by workspace read-only and fails closed on invalid fil
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['gate', 'checks', '--risk', 'low'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /gate checks aceita somente --config, --task, --status, --limit e --workspace/);
+  assert.match(badOption.output().stderr, /gate checks aceita somente --config, --task, --status, --limit, --output e --workspace/);
   const badStatus = capture(root, env);
   assert.equal(await runCli(['gate', 'checks', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para gate checks/);
@@ -981,7 +981,7 @@ test('review history filters by workspace read-only and fails closed on invalid 
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['review', 'history', '--risk', 'low'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /review history aceita somente --config, --task, --status, --limit e --workspace/);
+  assert.match(badOption.output().stderr, /review history aceita somente --config, --task, --status, --limit, --output e --workspace/);
   const badStatus = capture(root, env);
   assert.equal(await runCli(['review', 'history', '--workspace', 'firmvs', '--status', 'unknown'], badStatus.io), 1);
   assert.match(badStatus.output().stderr, /--status inválido para review history/);
@@ -3765,7 +3765,7 @@ test('worktree list filters by workspace read-only and fails closed on invalid f
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['worktree', 'list', '--risk', 'L1'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /worktree list aceita somente --config e --workspace/);
+  assert.match(badOption.output().stderr, /worktree list aceita somente --config, --workspace e --output json/);
 });
 
 test('report inventories managed worktree changes with hashes without persisting source contents', async (t) => {
@@ -5841,7 +5841,7 @@ test('gate list filters by workspace read-only and fails closed on invalid filte
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['gate', 'list', '--risk', 'L1'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /gate list aceita somente --config e --workspace/);
+  assert.match(badOption.output().stderr, /gate list aceita somente --config, --workspace e --output json/);
   const checkWithWorkspace = capture(root, env);
   assert.equal(await runCli(['gate', 'check', 'task_123', '--workspace', 'firmvs'], checkWithWorkspace.io), 1);
   assert.match(checkWithWorkspace.output().stderr, /gate check aceita somente --config/);
@@ -5963,7 +5963,7 @@ test('review list filters by workspace read-only and fails closed on invalid fil
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['review', 'list', '--risk', 'L1'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /review list aceita somente --config e --workspace/);
+  assert.match(badOption.output().stderr, /review list aceita somente --config, --workspace e --output json/);
   const runWithWorkspace = capture(root, env);
   assert.equal(await runCli(['review', 'run', 'task_123', '--reviewer', 'reviewer-a', '--report', '123e4567-e89b-42d3-a456-426614174111', '--workspace', 'firmvs'], runWithWorkspace.io), 1);
   assert.match(runWithWorkspace.output().stderr, /review run aceita --config, --reviewer e --report/);
@@ -6086,7 +6086,7 @@ test('skill list filters by workspace read-only and fails closed on invalid filt
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['skill', 'list', '--risk', 'low'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /skill list aceita somente --config e --workspace/);
+  assert.match(badOption.output().stderr, /skill list aceita somente --config, --workspace e --output json/);
   const validateWithWorkspace = capture(root, env);
   assert.equal(await runCli(['skill', 'validate', '--workspace', 'firmvs'], validateWithWorkspace.io), 1);
   assert.match(validateWithWorkspace.output().stderr, /skill validate aceita somente --config/);
@@ -6595,7 +6595,7 @@ test('task list filters by status and workspace read-only and fails closed on in
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['task', 'list', '--risk', 'L1'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /task list aceita somente --config, --status e --workspace/);
+  assert.match(badOption.output().stderr, /task list aceita somente --config, --status, --workspace e --output json/);
 
   // O grafo continua validado antes do filtro: um ciclo bloqueia a leitura filtrada.
   const secondPath = join(root, '.gubern', 'plans', secondId + '.json');
@@ -7042,7 +7042,7 @@ test('task scheduler filters by workspace read-only and fails closed on invalid 
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
   const badOption = capture(root, env);
   assert.equal(await runCli(['task', 'scheduler', '--workspace', 'firmvs', '--status', 'queued'], badOption.io), 1);
-  assert.match(badOption.output().stderr, /task scheduler aceita somente --config e --workspace/);
+  assert.match(badOption.output().stderr, /task scheduler aceita somente --config, --workspace e --output json/);
 
   // A fila é derivada da lista completa validada: um ciclo fora do workspace
   // filtrado continua bloqueando a leitura filtrada.
@@ -7092,4 +7092,260 @@ test('plan reads fail closed on corrupted envelopes and recover after manual cor
   const recovered = capture(root, env);
   assert.equal(await runCli(['plan', 'list'], recovered.io), 0);
   assert.ok(recovered.output().stdout.includes(taskId!));
+});
+
+test('readonly diagnostics --output json projects empty state and fails closed on invalid output (front 75)', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot };
+  const jsonCases: Array<{ args: string[]; check: (value: Record<string, unknown>) => void }> = [
+    {
+      args: ['workspace', 'list', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, {
+        workspaces: [{ id: 'firmvs', status: 'ready', authority_domain: 'product_workspace' }],
+        read_only: true,
+      }),
+    },
+    {
+      args: ['workspace', 'validate', 'firmvs', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, {
+        workspace_id: 'firmvs',
+        checks: {
+          workspace: 'ok', root: 'ok', git_repository: 'ok', default_branch: 'ok', state_ignore: 'not-required',
+        },
+        read_only: true,
+      }),
+    },
+    {
+      args: ['ledger', 'verify', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { event_count: 0, head_hash: null, read_only: true }),
+    },
+    {
+      args: ['recovery', 'plan', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, {
+        state_present: false, pending_total: 0, pending: [], locks_total: 0, locks: [], read_only: true,
+      }),
+    },
+    {
+      args: ['runner', 'runs', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { runs: [], matching: 0, read_only: true }),
+    },
+    {
+      args: ['runner', 'profiles', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { profiles: [], read_only: true }),
+    },
+    {
+      args: ['gate', 'list', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { gates: [], read_only: true }),
+    },
+    {
+      args: ['gate', 'checks', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { checks: [], matching: 0, read_only: true }),
+    },
+    {
+      args: ['review', 'list', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { reviewers: [], read_only: true }),
+    },
+    {
+      args: ['review', 'history', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { reviews: [], matching: 0, read_only: true }),
+    },
+    {
+      args: ['skill', 'list', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { skills: [], read_only: true }),
+    },
+    {
+      args: ['skill', 'validate', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { entries: 0, read_only: true }),
+    },
+    {
+      args: ['runtime', 'list', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { sessions: [], matching: 0, read_only: true }),
+    },
+    {
+      args: ['runtime', 'supervisor', 'status', '--output', 'json'],
+      check: (value) => {
+        assert.equal(value.read_only, true);
+        assert.equal(value.running, false);
+        assert.equal(value.pid, null);
+        assert.equal(value.tick_count, 0);
+      },
+    },
+    {
+      args: ['task', 'list', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { tasks: [], read_only: true }),
+    },
+    {
+      args: ['task', 'scheduler', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { queue: [], eligible: 0, blocked: 0, read_only: true }),
+    },
+    {
+      args: ['worktree', 'list', '--output', 'json'],
+      check: (value) => assert.deepEqual(value, { worktrees: [], read_only: true }),
+    },
+  ];
+  for (const { args, check } of jsonCases) {
+    const result = capture(root, env);
+    assert.equal(await runCli(args, result.io), 0, args.join(' ') + ': ' + result.output().stderr);
+    assert.equal(result.output().stderr, '');
+    check(JSON.parse(result.output().stdout) as Record<string, unknown>);
+  }
+  // Texto padrão inalterado nos mesmos comandos sem `--output`.
+  const text = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], text.io), 0);
+  assert.equal(text.output().stdout, 'Integridade OK: 0 evento(s) verificado(s).\nHash atual: ledger vazio\n');
+  const textList = capture(root, env);
+  assert.equal(await runCli(['workspace', 'list'], textList.io), 0);
+  assert.equal(textList.output().stdout,
+    'WORKSPACE      STATUS            AUTHORITY\nfirmvs         ready             product_workspace\n');
+  // Valor diferente de json falha fechado, sem stdout, em cada comando do grupo.
+  for (const { args } of [...jsonCases,
+    { args: ['runner', 'doctor', '--output', 'json'] },
+    { args: ['route', 'list', '--output', 'json'] },
+    { args: ['route', 'validate', '--output', 'json'] },
+  ]) {
+    const bad = capture(root, env);
+    const badArgs = args.map((arg, index) => (index === args.length - 1 && arg === 'json' ? 'yaml' : arg));
+    assert.equal(await runCli(badArgs, bad.io), 1, badArgs.join(' '));
+    assert.equal(bad.output().stdout, '');
+    assert.match(bad.output().stderr, /--output json/);
+  }
+  // Nenhum comando somente leitura criou estado.
+  assert.equal((await readdir(root)).includes('.gubern'), false);
+});
+
+test('readonly diagnostics --output json projects populated records without new fields (front 75)', async (t) => {
+  const root = await setup(t);
+  const workspaceRoot = join(root, 'firmvs');
+  await initializeGitRepository(workspaceRoot);
+  const env = { GUBERN_WORKSPACE_FIRMVS: workspaceRoot, USER: 'test-user' };
+  await writeFile(join(root, 'config', 'model-routing.yaml'), [
+    'version: 1',
+    'routes:',
+    '  architecture-planning:',
+    '    capability: high_reasoning',
+    '    candidates: []',
+    '    require_independent_review: true',
+    '  complex-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-complex]',
+    '    require_independent_review: true',
+    '  routine-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-a, adapter-b]',
+    '  tests-and-documentation:',
+    '    capability: coding_and_validation',
+    '    candidates: []',
+    '  independent-review:',
+    '    capability: code_review_and_security_analysis',
+    '    candidates: []',
+    '    require_different_runtime_or_model: true',
+    'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled',
+    '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data',
+    '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials',
+    '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason',
+    '',
+  ].join('\n'));
+  const created = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'JSON projection check', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Projection is stable',
+  ], created.io), 0);
+  const taskId = created.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+  assert.ok(taskId);
+  const state = join(root, '.gubern');
+  const started = '2026-12-16T12:00:00.000Z';
+  const jsonDir = async (name: string) => { const path = join(state, name); await mkdir(path, { recursive: true, mode: 0o700 }); return path; };
+  const put = async (directory: string, id: string, value: unknown) =>
+    writeFile(join(directory, id + '.json'), JSON.stringify(value), { mode: 0o600 });
+  const sessionA = '11111111-1111-4111-8111-111111111111';
+  const sessionB = '22222222-2222-4222-8222-222222222222';
+  const runtimeDir = await jsonDir('runtime-sessions');
+  const usage = { input_tokens: 10, output_tokens: 20, estimated_cost: 0.25, currency: 'USD', runtime_seconds: 3 };
+  for (const [id, withUsage] of [[sessionA, true], [sessionB, false]] as const) {
+    await put(runtimeDir, id, {
+      schema_version: 1, protocol: 'gubern.runtime.v1', session_id: id, task_id: taskId,
+      workspace_id: 'firmvs', profile_id: 'worker', command_sha256: 'a'.repeat(64),
+      status: 'succeeded', started_at: started, ...(withUsage ? usage : {}),
+    });
+  }
+  const runA = '41111111-1111-4111-8111-111111111111';
+  await put(await jsonDir('runs'), runA, {
+    schema_version: 1, run_id: runA, task_id: taskId, workspace_id: 'firmvs', profile_id: 'checks',
+    command_sha256: 'b'.repeat(64), status: 'completed', started_at: started,
+  });
+  const gateA = '51111111-1111-4111-8111-111111111111';
+  await put(await jsonDir('gate-checks'), gateA, {
+    schema_version: 1, check_id: gateA, task_id: taskId, workspace_id: 'firmvs', status: 'passed',
+    started_at: started, gates: [],
+  });
+  const reviewA = '61111111-1111-4111-8111-111111111111';
+  await put(await jsonDir('reviews'), reviewA, {
+    schema_version: 1, protocol: 'gubern.review.v1', review_id: reviewA, task_id: taskId, workspace_id: 'firmvs',
+    report_id: '71111111-1111-4111-8111-111111111111', reviewer_id: 'reviewer', profile_id: 'worker',
+    command_sha256: 'c'.repeat(64), status: 'completed', runner_status: 'completed',
+    exit_code: 0, duration_ms: 1, started_at: started, finished_at: started, findings: [],
+  });
+  const readJson = async (args: string[]) => {
+    const result = capture(root, env);
+    assert.equal(await runCli(args, result.io), 0, args.join(' ') + ': ' + result.output().stderr);
+    assert.equal(result.output().stderr, '');
+    return JSON.parse(result.output().stdout) as Record<string, any>;
+  };
+  const tasks = await readJson(['task', 'list', '--output', 'json']);
+  assert.deepEqual(tasks.tasks, [{
+    task_id: taskId, workspace_id: 'firmvs', status: 'draft', dependencies_count: 0,
+  }]);
+  assert.equal(tasks.read_only, true);
+  const sessions = await readJson(['runtime', 'list', '--output', 'json']);
+  assert.equal(sessions.matching, 2);
+  assert.equal(sessions.read_only, true);
+  const byId = new Map<string, any>(sessions.sessions.map((session: any) => [session.session_id, session] as [string, any]));
+  assert.deepEqual(byId.get(sessionA).worker_reported_usage, usage);
+  assert.equal('worker_reported_usage' in byId.get(sessionB), false);
+  assert.deepEqual(Object.keys(byId.get(sessionA)).sort(),
+    ['session_id', 'started_at', 'status', 'task_id', 'worker_reported_usage', 'workspace_id']);
+  const runs = await readJson(['runner', 'runs', '--output', 'json']);
+  assert.deepEqual(runs.runs, [{
+    run_id: runA, task_id: taskId, workspace_id: 'firmvs', profile_id: 'checks',
+    status: 'completed', started_at: started,
+  }]);
+  const checks = await readJson(['gate', 'checks', '--output', 'json']);
+  assert.deepEqual(checks.checks, [{
+    check_id: gateA, task_id: taskId, workspace_id: 'firmvs', status: 'passed', started_at: started,
+  }]);
+  const reviews = await readJson(['review', 'history', '--output', 'json']);
+  assert.deepEqual(reviews.reviews, [{
+    review_id: reviewA, task_id: taskId, workspace_id: 'firmvs', reviewer_id: 'reviewer',
+    status: 'completed', started_at: started,
+  }]);
+  const routes = await readJson(['route', 'list', '--output', 'json']);
+  assert.ok(Array.isArray(routes.profiles) && routes.profiles.length > 0);
+  for (const row of routes.profiles) {
+    assert.deepEqual(Object.keys(row), ['profile', 'capability', 'candidates', 'review']);
+    assert.equal(typeof row.candidates, 'number');
+  }
+  const validated = await readJson(['route', 'validate', '--output', 'json']);
+  assert.equal(validated.profiles, routes.profiles.length);
+  assert.equal(validated.candidates, routes.profiles.reduce((total: number, row: any) => total + row.candidates, 0));
+  assert.equal(validated.read_only, true);
+  // `runner doctor` projeta o probe; neste host o probe real pode estar
+  // indisponível e o comando falha fechado sem stdout — comportamento honesto.
+  const doctor = capture(root, env);
+  const doctorCode = await runCli(['runner', 'doctor', '--output', 'json'], doctor.io);
+  if (doctorCode === 0) {
+    const probe = JSON.parse(doctor.output().stdout) as Record<string, unknown>;
+    assert.equal(probe.available, true);
+    assert.equal(typeof probe.detail, 'string');
+    assert.equal(probe.read_only, true);
+  } else {
+    assert.equal(doctor.output().stdout, '');
+    assert.match(doctor.output().stderr, /^Erro: /);
+  }
 });
