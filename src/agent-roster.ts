@@ -143,6 +143,12 @@ export class DurableAgentRoster {
     return agent?.status === 'active' ? agent.profile : null;
   }
 
+  /** Se o dono patrocina algum agente ativo no workspace e domínio. */
+  public sponsors(ownerId: string, domain: AuthorityDomain, workspaceId: string): boolean {
+    return [...this.#agents.values()].some((a) => a.status === 'active' && a.profile.sponsor_id === ownerId
+      && a.profile.domain === domain && a.profile.workspace_id === workspaceId);
+  }
+
   public sync(): Promise<void> {
     if (this.#syncing) return this.#syncing;
     this.#syncing = this.syncOnce().finally(() => { this.#syncing = null; });
