@@ -229,7 +229,7 @@ test('Frente 92: fixture íntegra — vetores inválidos não mutam estado nem e
     // Precedência no bridge: `--output` inválido vence o par negado
     // (dialogix→dialogix), que só seria avaliado após opções.
     [['bridge', 'request', 'dialogix', '--workspace', 'dialogix', '--title', 'T', '--output', 'yaml'], 'bridge request aceita somente --output json.'],
-    [['bridge', 'request', 'dialogix', '--workspace', 'mundo-das-dunas', '--title', 'T', '--status', 'x'], 'bridge request aceita somente --config, --workspace, --title e --output json.'],
+    [['bridge', 'request', 'dialogix', '--workspace', 'mundo-das-dunas', '--title', 'T', '--status', 'x'], 'bridge request aceita somente --config, --workspace, --title, --ttl-seconds e --output json.'],
     [['route', 'reserve', 'routine-engineering', '--task', taskId, '--output', 'yaml'], '--output aceita somente o valor json.'],
     [['route', 'consume', 'routine-engineering', '--task', taskId, '--amount', '1', '--currency', 'BRL', '--output', 'yaml'], '--output aceita somente o valor json.'],
     [['plan', 'revise', taskId, '--objective', 'novo', '--output', 'yaml'], 'plan revise aceita somente --output json.'],

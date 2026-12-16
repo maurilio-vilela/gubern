@@ -20,7 +20,7 @@ import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE,
 import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestComment, authorizeContextBridgeWorkRequestCommentRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestPlanRead, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, authorizeContextBridgeWorkRequestReviewRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
-import { assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRequest, buildContextBridgeWorkRequestPlan, commentContextBridgeWorkRequest, CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE, contextBridgeWorkRequestFingerprint, createContextBridgeWorkRequest, createContextBridgeWorkRequestPlan, listContextBridgeWorkRequestComments, listContextBridgeWorkRequestPlans, listContextBridgeWorkRequestReviews, listContextBridgeWorkRequests, reviewContextBridgeWorkRequest, selectAcceptedContextBridgeWorkRequest, selectContextBridgeWorkRequestCommentsForPair, selectContextBridgeWorkRequestDecisionForPair, selectContextBridgeWorkRequestPlanLinkForPair, selectContextBridgeWorkRequestsForPair, validateContextBridgeWorkRequestComment, validateContextBridgeWorkRequestDecision, validateContextBridgeWorkRequestTitle } from './context-bridge-work-request.js';
+import { assertContextBridgeWorkRequestNotExpiredAt, assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRequest, buildContextBridgeWorkRequestPlan, commentContextBridgeWorkRequest, CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS, CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE, contextBridgeWorkRequestExpiredAt, contextBridgeWorkRequestFingerprint, createContextBridgeWorkRequest, createContextBridgeWorkRequestPlan, listContextBridgeWorkRequestComments, listContextBridgeWorkRequestPlans, listContextBridgeWorkRequestReviews, listContextBridgeWorkRequests, reviewContextBridgeWorkRequest, selectAcceptedContextBridgeWorkRequest, selectContextBridgeWorkRequestCommentsForPair, selectContextBridgeWorkRequestDecisionForPair, selectContextBridgeWorkRequestPlanLinkForPair, selectContextBridgeWorkRequestsForPair, validateContextBridgeWorkRequestComment, validateContextBridgeWorkRequestDecision, validateContextBridgeWorkRequestTitle } from './context-bridge-work-request.js';
 import { inspectRecoveryState, type LocalLockDiagnostic, type RecoveryInspection } from './recovery-inspection.js';
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
@@ -125,7 +125,7 @@ const HELP = [
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  bridge brief <producer>        Read published capabilities and metrics for a workspace (both exact grants required)',
-  '  bridge request <producer>      Open a local work request for a workspace (exact grant required; never dispatches)',
+  '  bridge request <producer>      Open a local work request for a workspace (exact grant required; optional --ttl-seconds local expiry; never dispatches)',
   '  bridge requests <producer>     List local work requests addressed to a workspace (exact grant required; read-only, never writes)',
   '  bridge request-review <producer> Accept or reject a pending local work request (exact review grant required; never creates a plan or dispatches)',
   '  bridge request-plan <producer>   Turn an accepted local work request into a leader draft plan (exact plan grant required; never transitions or dispatches)',
@@ -180,6 +180,7 @@ const HELP = [
   '  --request <id>          Work request ID (bridge request-review/request-plan/request-comment/request-comments/request-decision/request-plan-link only)',
   '  --decision <decision>   Producer decision accepted|rejected (bridge request-review only)',
   '  --comment <text>        Producer comment, 1-500 chars (bridge request-comment only)',
+  '  --ttl-seconds <s>       Optional local expiry window in seconds, 1-31536000 (route reserve and bridge request only)',
   '  --apply                 Persist evaluated plan decomposition as draft plans (plan decompose only; explicit confirmation)',
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
@@ -3298,10 +3299,10 @@ async function contextBridgeBriefCommand(args: ParsedArgs, io: CliIO): Promise<v
 async function contextBridgeRequestCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const denied = 'Acesso ao Context Bridge negado.';
   if (args.positionals.length !== 2) {
-    throw new GubernError('Uso inválido. Execute gubern bridge request <producer> --workspace <consumer> --title <texto> [--output json].');
+    throw new GubernError('Uso inválido. Execute gubern bridge request <producer> --workspace <consumer> --title <texto> [--ttl-seconds <segundos>] [--output json].');
   }
-  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'title', 'output'].includes(key))) {
-    throw new GubernError('bridge request aceita somente --config, --workspace, --title e --output json.');
+  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'title', 'ttl-seconds', 'output'].includes(key))) {
+    throw new GubernError('bridge request aceita somente --config, --workspace, --title, --ttl-seconds e --output json.');
   }
   const output = option(args, 'output');
   if (output !== undefined && output !== 'json') {
@@ -3321,6 +3322,17 @@ async function contextBridgeRequestCommand(args: ParsedArgs, io: CliIO): Promise
   let title: string;
   try { title = validateContextBridgeWorkRequestTitle(titleOption); }
   catch (error) { throw new GubernError(error instanceof Error ? error.message : 'Título do work request inválido.'); }
+  const ttlText = option(args, 'ttl-seconds');
+  let ttlSeconds: number | undefined;
+  if (ttlText !== undefined) {
+    if (!/^[0-9]+$/.test(ttlText)) {
+      throw new GubernError('--ttl-seconds deve ser um número inteiro de segundos entre 1 e ' + CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS + '.');
+    }
+    ttlSeconds = Number(ttlText);
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS) {
+      throw new GubernError('--ttl-seconds deve ser um número inteiro de segundos entre 1 e ' + CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS + '.');
+    }
+  }
   if (consumerId === producerId) throw new GubernError(denied);
   const project = await loadProject(io.cwd, option(args, 'config'));
   await assertStateInsideProjectReadOnly(project);
@@ -3341,6 +3353,7 @@ async function contextBridgeRequestCommand(args: ParsedArgs, io: CliIO): Promise
     producer_workspace_id: producer.id,
     title,
     created_at: new Date().toISOString(),
+    ...(ttlSeconds !== undefined ? { ttl_seconds: ttlSeconds } : {}),
   });
   await ensureStateInsideProject(project);
   const result = await createContextBridgeWorkRequest(project.stateDirectory, record);
@@ -3355,6 +3368,9 @@ async function contextBridgeRequestCommand(args: ParsedArgs, io: CliIO): Promise
         title_length: result.record.title_length,
         dispatch_authorized: false,
         plan_created: false,
+        ...(result.record.expires_at !== undefined
+          ? { ttl_seconds: result.record.ttl_seconds, expires_at: result.record.expires_at }
+          : {}),
         fingerprint_sha256: result.record.fingerprint_sha256,
       },
     });
@@ -3372,6 +3388,10 @@ async function contextBridgeRequestCommand(args: ParsedArgs, io: CliIO): Promise
     + ' | estado ' + result.record.status
     + (result.created ? ' | criado' : ' | já existente (replay idempotente)') + '\n');
   io.stdout('Título: ' + result.record.title + ' | registro ' + result.record.request_id + '\n');
+  if (result.record.expires_at !== undefined) {
+    io.stdout('Expiração local determinística: expira em ' + result.record.expires_at
+      + ' | ttl ' + result.record.ttl_seconds + 's | pedido expirado não aceita aceite nem conversão em plano e permanece auditável em leitura somente leitura, sem escrita automática.\n');
+  }
   io.stdout('Nenhum plano ou tarefa foi criado e nenhum dispatch foi autorizado; o pedido aguarda revisão local do produtor.\n');
 }
 
@@ -3422,12 +3442,20 @@ async function contextBridgeRequestsCommand(args: ParsedArgs, io: CliIO): Promis
   // before any output. Nothing is written and the producer root is not resolved.
   const records = await listContextBridgeWorkRequests(project.stateDirectory);
   const selected = selectContextBridgeWorkRequestsForPair(records, consumer.id, producer.id);
+  // Deterministic read-only expiry classification (Frente 101): evaluated at
+  // the invocation instant, never persisted; expired requests stay listed
+  // and auditable here without any write, event or state creation.
+  const evaluatedAt = new Date().toISOString();
   if (output === 'json') {
     io.stdout(JSON.stringify({
       consumer_workspace_id: consumer.id,
       producer_workspace_id: producer.id,
+      evaluated_at: evaluatedAt,
       request_count: selected.length,
-      requests: selected,
+      requests: selected.map((record) => ({
+        ...record,
+        expired: contextBridgeWorkRequestExpiredAt(record, evaluatedAt),
+      })),
     }, null, 2) + '\n');
     return;
   }
@@ -3436,7 +3464,10 @@ async function contextBridgeRequestsCommand(args: ParsedArgs, io: CliIO): Promis
   if (selected.length === 0) io.stdout('  (nenhum)\n');
   for (const record of selected) {
     io.stdout('  - ' + record.title + ' | estado ' + record.status
-      + ' | registro ' + record.request_id + ' | criado em ' + record.created_at + '\n');
+      + ' | registro ' + record.request_id + ' | criado em ' + record.created_at
+      + (contextBridgeWorkRequestExpiredAt(record, evaluatedAt)
+        ? ' | expirada em ' + record.expires_at
+        : '') + '\n');
   }
   io.stdout('Leitura somente local: nenhum pedido foi aceito, transformado em plano ou despachado; o estado permanece pending_local_review.\n');
 }
@@ -3632,6 +3663,16 @@ async function contextBridgeRequestPlanCommand(args: ParsedArgs, io: CliIO): Pro
     io.stdout('Pedido: ' + request.request_id + ' | objetivo: ' + plan.objective + '\n');
     io.stdout('Nenhum novo plano foi criado, nenhuma transição, reserva ou dispatch foi executado; o plano permanece draft para revisão local.\n');
     return;
+  }
+  // Deterministic expiry (Frente 101): the FIRST conversion of an accepted
+  // request already expired at the invocation instant fails closed before
+  // any writing or state creation; an existing link replayed above without
+  // re-evaluation. Reading the expired request stays allowed everywhere.
+  const evaluatedAt = new Date().toISOString();
+  try {
+    assertContextBridgeWorkRequestNotExpiredAt(request, evaluatedAt);
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : 'Work request expirado.');
   }
   // First transformation: the existing plan graph is validated before any
   // writing, the envelope is built and validated in memory, then persisted
@@ -4067,7 +4108,7 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
     throw new GubernError('Uso inválido. Execute gubern bridge capabilities <producer> --workspace <consumer>,'
       + ' gubern bridge metrics <producer> --workspace <consumer>,'
       + ' gubern bridge brief <producer> --workspace <consumer> [--output json],'
-      + ' gubern bridge request <producer> --workspace <consumer> --title <texto> [--output json],'
+      + ' gubern bridge request <producer> --workspace <consumer> --title <texto> [--ttl-seconds <segundos>] [--output json],'
       + ' gubern bridge requests <producer> --workspace <consumer> [--output json],'
       + ' gubern bridge request-review <producer> --workspace <consumer> --request <request-id> --decision accepted|rejected [--output json] ou'
       + ' gubern bridge request-plan <producer> --workspace <consumer> --request <request-id> --risk <L0-L4> --accept <texto> [--output json] ou'
