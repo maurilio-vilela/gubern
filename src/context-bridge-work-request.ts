@@ -1076,3 +1076,41 @@ export async function commentContextBridgeWorkRequest(
   });
   return createContextBridgeWorkRequestComment(stateDirectory, candidate);
 }
+
+// Local read of the comments of one work request by the addressed pair
+// (GUB-015, Frente 69): pure exact-pair selection over already-validated
+// listings. The request must exist in the exact pair (unknown, other-pair or
+// inverted ids fail closed before any output); comments of another request
+// or pair are never exposed, and any comment carrying this request id with a
+// divergent pair or a binding that does not match the fingerprint recomputed
+// from the persisted request fails closed instead of being silently hidden.
+// The selected chain is revalidated as a whole (contiguous sequences from 1,
+// one pair and one request fingerprint). The input records are never mutated
+// and nothing is written, transitioned or dispatched here. See docs/33.
+export function selectContextBridgeWorkRequestCommentsForPair(
+  requests: readonly ContextBridgeWorkRequestRecord[],
+  comments: readonly ContextBridgeWorkRequestCommentRecord[],
+  consumerWorkspaceId: string,
+  producerWorkspaceId: string,
+  requestId: string,
+): { readonly request: ContextBridgeWorkRequestRecord; readonly comments: readonly ContextBridgeWorkRequestCommentRecord[] } {
+  assertWorkspacePair(consumerWorkspaceId, producerWorkspaceId);
+  if (!ID_PATTERN.test(requestId)) throw new Error('Request ID do work request inválido.');
+  const selected = selectContextBridgeWorkRequestsForPair(requests, consumerWorkspaceId, producerWorkspaceId);
+  const request = selected.find((record) => record.request_id === requestId);
+  if (!request) {
+    throw new Error('Work request não encontrado para o par informado: ' + requestId + '.');
+  }
+  const expectedFingerprint = contextBridgeWorkRequestFingerprint(request);
+  const chain = comments.filter((record) => record.request_id === requestId);
+  for (const record of chain) {
+    if (record.consumer_workspace_id !== consumerWorkspaceId
+      || record.producer_workspace_id !== producerWorkspaceId
+      || record.request_fingerprint_sha256 !== expectedFingerprint) {
+      throw new Error('Registro de comentário de work request do Context Bridge divergente do pedido persistido: ' + requestId + '.');
+    }
+  }
+  validateCommentChain(chain);
+  const ordered = [...chain].sort((a, b) => a.sequence - b.sequence);
+  return { request, comments: ordered };
+}

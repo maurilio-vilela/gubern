@@ -26,6 +26,7 @@ import {
   listContextBridgeWorkRequestReviews,
   reviewContextBridgeWorkRequest,
   selectAcceptedContextBridgeWorkRequest,
+  selectContextBridgeWorkRequestCommentsForPair,
   selectContextBridgeWorkRequestsForPair,
   validateContextBridgeWorkRequestComment,
   validateContextBridgeWorkRequestDecision,
@@ -635,6 +636,113 @@ test('work request comment chain detects a sequence gap on reread', async (t) =>
   const directory = join(state, 'bridge-work-request-comments');
   await rm(join(directory, 'comment-' + first.record.comment_id + '.json'));
   await assert.rejects(listContextBridgeWorkRequestComments(state), /cadeia de comentários/);
+});
+
+test('work request comment selection returns only the exact pair chain, ordered, and never mutates the input', () => {
+  const request = buildContextBridgeWorkRequest(input);
+  const otherRequest = buildContextBridgeWorkRequest({ ...input, title: 'Outro pedido do mesmo par' });
+  const inverted = buildContextBridgeWorkRequest({
+    consumer_workspace_id: 'dialogix', producer_workspace_id: 'mundo-das-dunas',
+    title: 'Pedido do par invertido', created_at: input.created_at,
+  });
+  const buildComment = (target: typeof request, sequence: number, comment: string) => buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: target.consumer_workspace_id,
+    producer_workspace_id: target.producer_workspace_id,
+    request_id: target.request_id, sequence, comment,
+    request_fingerprint_sha256: contextBridgeWorkRequestFingerprint(target),
+    commented_at: commentInput.commented_at,
+  });
+  const first = buildComment(request, 1, 'Primeiro comentário.');
+  const second = buildComment(request, 2, 'Segundo comentário.');
+  const otherChain = buildComment(otherRequest, 1, 'Comentário de outro pedido.');
+  const invertedChain = buildComment(inverted, 1, 'Comentário do par invertido.');
+  const requests = [inverted, otherRequest, request];
+  const comments = [second, otherChain, invertedChain, first];
+  const snapshot = JSON.stringify({ requests, comments });
+  const select = (consumer = input.consumer_workspace_id, producer = input.producer_workspace_id, id = request.request_id) =>
+    selectContextBridgeWorkRequestCommentsForPair(requests, comments, consumer, producer, id);
+  const found = select();
+  assert.deepEqual(found.request, request);
+  assert.deepEqual(found.comments, [first, second]);
+  assert.deepEqual(select(input.consumer_workspace_id, input.producer_workspace_id, otherRequest.request_id).comments, [otherChain]);
+  assert.deepEqual(select('dialogix', 'mundo-das-dunas', inverted.request_id).comments, [invertedChain]);
+  assert.throws(() => select(input.consumer_workspace_id, input.producer_workspace_id, inverted.request_id), /não encontrado/);
+  // A request of the exact pair without comments honestly selects an empty chain.
+  const bare = buildContextBridgeWorkRequest({ ...input, title: 'Pedido sem comentários' });
+  assert.deepEqual(
+    selectContextBridgeWorkRequestCommentsForPair([bare], comments, input.consumer_workspace_id, input.producer_workspace_id, bare.request_id).comments,
+    [],
+  );
+  assert.equal(JSON.stringify({ requests, comments }), snapshot);
+  // Unknown, other-pair and inverted targets fail closed.
+  assert.throws(() => select(input.consumer_workspace_id, input.producer_workspace_id, '0'.repeat(64)), /não encontrado/);
+  assert.throws(() => select('dialogix', 'mundo-das-dunas', request.request_id), /não encontrado/);
+  assert.throws(() => selectContextBridgeWorkRequestCommentsForPair(requests, comments, 'dialogix', 'dialogix', request.request_id), /distintos/);
+  assert.throws(() => select(input.consumer_workspace_id, input.producer_workspace_id, 'xyz'), /Request ID/);
+});
+
+test('work request comment selection fails closed on a divergent binding or a sequence gap', () => {
+  const request = buildContextBridgeWorkRequest(input);
+  const fingerprint = contextBridgeWorkRequestFingerprint(request);
+  const first = buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: request.request_id, sequence: 1, comment: 'Primeiro comentário.',
+    request_fingerprint_sha256: fingerprint, commented_at: commentInput.commented_at,
+  });
+  const select = (comments: typeof first[]) => selectContextBridgeWorkRequestCommentsForPair(
+    [request], comments, input.consumer_workspace_id, input.producer_workspace_id, request.request_id,
+  );
+  // Internally consistent comment bound to a different request fingerprint.
+  const divergent = buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: request.request_id, sequence: 1, comment: 'Vínculo divergente.',
+    request_fingerprint_sha256: '0'.repeat(64), commented_at: commentInput.commented_at,
+  });
+  assert.throws(() => select([divergent]), /divergente do pedido persistido/);
+  // Internally consistent comment carrying the same request id under another pair.
+  const otherPair = buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: 'dialogix', producer_workspace_id: 'firmvs',
+    request_id: request.request_id, sequence: 1, comment: 'Par divergente.',
+    request_fingerprint_sha256: fingerprint, commented_at: commentInput.commented_at,
+  });
+  assert.throws(() => select([first, otherPair]), /divergente do pedido persistido/);
+  // Gap: sequence 2 without sequence 1.
+  const gapped = buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: request.request_id, sequence: 2, comment: 'Sem o primeiro.',
+    request_fingerprint_sha256: fingerprint, commented_at: commentInput.commented_at,
+  });
+  assert.throws(() => select([gapped]), /cadeia de comentários/);
+  assert.throws(() => select([first, first]), /cadeia de comentários/);
+});
+
+test('work request comment selection composes the persisted listings and a tampered other-request comment fails the listing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-comment-read-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const state = join(root, '.gubern');
+  await mkdir(state, { mode: 0o700 });
+  const created = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest(input));
+  const other = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest({ ...input, title: 'Outro pedido' }));
+  await commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id, comment: commentInput.comment, commented_at: commentInput.commented_at,
+  });
+  const otherComment = await commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: other.record.request_id, comment: 'De outro pedido.', commented_at: commentInput.commented_at,
+  });
+  const requests = await listContextBridgeWorkRequests(state);
+  const comments = await listContextBridgeWorkRequestComments(state);
+  const found = selectContextBridgeWorkRequestCommentsForPair(
+    requests, comments, input.consumer_workspace_id, input.producer_workspace_id, created.record.request_id,
+  );
+  assert.deepEqual(found.comments.map((record) => record.sequence), [1]);
+  assert.equal(found.comments[0]!.comment, commentInput.comment);
+  // Tampering the other request's comment makes the whole listing fail before any selection.
+  const path = join(state, 'bridge-work-request-comments', 'comment-' + otherComment.record.comment_id + '.json');
+  const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+  await writeFile(path, JSON.stringify({ ...stored, comment: 'Adulterado' }) + '\n', { mode: 0o600 });
+  await assert.rejects(listContextBridgeWorkRequestComments(state), /comentário de work request do Context Bridge inválido/);
 });
 
 test('work request comment without local state finds no target and creates nothing', async (t) => {

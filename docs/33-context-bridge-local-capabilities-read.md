@@ -332,6 +332,42 @@ Decisões de entrada fixadas antes do código:
    `--output json`, cada uma no máximo uma vez) e validadas antes de ler/escrever;
    `--output json` emite o registro do comentário acrescido de `comment_created: true`.
 
+## Leitura dos comentários do pedido pelo par exato (`bridge request-comments`, Frente 69)
+
+```bash
+gubern bridge request-comments <producer-workspace> --workspace <consumer-workspace> --request <request-id> [--output json]
+```
+
+O par exato lê somente leitura os comentários já persistidos (Frente 68) de um work request,
+com a cadeia por sequência revalidada, sem escrever nada, sem criar estado, sem evento novo
+e sem resolver a raiz do produtor. Decisões de entrada fixadas antes do código:
+
+1. **Permissão nova e exata `project.work_request.comment.read`:** separada de
+   create/read/review/plan/comment e das leituras de capabilities/métricas — ler comentários não
+   implica comentar nem ser autorizado por nenhuma delas. O enum de
+   [`contracts/context-bridge-access.schema.json`](../contracts/context-bridge-access.schema.json)
+   é estendido e `authorizeContextBridgeWorkRequestCommentRead` exige o grant exato
+   consumer→producer `approved` **antes** de ler qualquer registro; grant ausente/`revoked`,
+   par invertido, outro par ou workspace fora do registry/desabilitado negam com a mesma
+   mensagem genérica, sem criar estado em projeto vazio. Os grants continuam vazios por padrão.
+2. **Pré-condição verificável:** o pedido precisa existir nas listagens persistidas (que
+   validam **todos** os registros antes da seleção por par) endereçado exatamente ao par
+   informado — pedido de outro par, invertido, desconhecido ou adulterado falha fechado antes
+   de qualquer saída, e nenhum comentário de outro pedido/par é exposto (seleção pura por
+   `request_id`+par sobre os registros já validados, no padrão de `bridge requests`). A cadeia
+   de comentários do pedido é revalidada como um todo (sequências contíguas desde 1, par e
+   fingerprint únicos; comentário com o mesmo `request_id` sob outro par ou com vínculo
+   divergente do fingerprint recalculado do pedido falha fechado em vez de ser ocultado;
+   adulteração de qualquer comentário — do pedido ou de outro já validado na listagem — também
+   falha fechado antes da saída). Pedido existente sem comentários relata zero com exit 0.
+3. **Somente leitura real:** nunca cria `.gubern` em projeto vazio, nunca escreve
+   registro/evento/transição, nunca resolve a raiz do produtor e não comenta, decide, planeja
+   nem despacha. As opções são fechadas (`--config`, `--workspace`, `--request`, `--output json`,
+   cada uma no máximo uma vez) e validadas antes de ler; `--output json` emite par, `request_id`,
+   `comment_count` e os registros completos dos comentários em ordem de sequência.
+4. **Nenhuma inferência:** ler comentários não transiciona pedido, decisão ou comentários, não
+   cria plano (isso é `bridge request-plan`, Frente 66) e não concede gateway autenticado.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -355,4 +391,7 @@ Decisões de entrada fixadas antes do código:
   o `bridge request-comment` anexa somente o comentário delimitado do produtor
   endereçado, sob o grant exato e separado de comentário, num registro append-only
   encadeado no mesmo estado local, sem mudar o estado do pedido ou da decisão e
-  sem criar plano ou dispatch. Qualquer gateway autenticado segue pendente.
+  sem criar plano ou dispatch; o `bridge request-comments` lê somente leitura, sob o grant
+  exato e separado de leitura de comentários, a cadeia revalidada dos comentários do pedido
+  do par exato, sem escrever nada nem resolver a raiz do produtor. Qualquer gateway
+  autenticado segue pendente.

@@ -103,6 +103,7 @@ gubern bridge requests <producer> --workspace <consumer> [--output json]
 gubern bridge request-review <producer> --workspace <consumer> --request <id> --decision accepted|rejected [--output json]
 gubern bridge request-plan <producer> --workspace <consumer> --request <id> --risk <L0-L4> --accept <text> [--constraint <text>] [--max-cost <n>] [--currency <ISO>] [--timeout <s>] [--output json]
 gubern bridge request-comment <producer> --workspace <consumer> --request <id> --comment <text> [--output json]
+gubern bridge request-comments <producer> --workspace <consumer> --request <id> [--output json]
 gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
