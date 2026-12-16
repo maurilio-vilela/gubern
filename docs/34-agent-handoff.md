@@ -6824,89 +6824,225 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   linha não-canônica ou hardlink), nenhuma credencial/rede/provider; o
   caos rodou somente sobre cópias em diretório temporário de teste.
 
+### Registro da Frente 84 (caos offline sobre os locks persistidos da inspeção de recuperação)
+
+- Branch: `feat/gub-005-recovery-locks-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-recovery-locks-chaos`, a partir da `main`
+  integrada então vigente (`d6b811e`, Frente 83). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os locks persistidos lidos por `inspectRecoveryState`
+  (`src/recovery-inspection.ts`) vivem em três diretórios: `runner-locks/`
+  com locks de execução `<workspace>-<task>.lock` (escritor
+  `acquireRunnerLock` em `src/sandbox-runner.ts`: JSON compacto
+  `{workspace_id, task_id, pid, started_at}` + `\n`, arquivo `0600`),
+  `runtime-locks/` com locks de mutação de sessão `<session_id>.lock`
+  (escritor em `src/runtime-session.ts`: sete campos
+  `RuntimeSessionMutationLock`, `schema_version: 1`, operação
+  `finish|recover`) e locks de transição de plano em `plans/`
+  (`.<task>.lock`, escritor em `src/task-scheduler.ts`: arquivo **vazio**
+  `open(wx, 0o600)`, sem conteúdo). Leitores somente leitura sobre estado
+  adulterado: `recovery plan` (texto/JSON), `alerts` (texto/JSON, com
+  `--stale-after`) e `doctor` (texto/JSON). Semânticas confirmadas pelo
+  inventário, sem presumir: dano estrutural (diretório de locks
+  amplo/symlink/arquivo, arquivo symlink/hardlink/permissões amplas,
+  tamanho >16 KiB, agregado >16 MiB, contagem >10000) faz a inspeção
+  lançar — `recovery plan` e `alerts` falham fechados e `doctor` degrada
+  para não-inspecionado (exit 0, `inspected: false`, zero locks) sem
+  emitir diagnóstico; dano de conteúdo classificado `invalid`/`empty` é
+  emitido somente como diagnóstico degradado por nome, sem campos — é o
+  desenho confirmado (`alerts` relata o lock com `lock_metadata` e nunca
+  gera stale sem `started_at`). Os caminhos de escrita que
+  adquirem/removem locks (`sandbox-runner`, `runtime-session`,
+  `task-scheduler`, supervisor) não foram exercitados sobre adulteração
+  (decisão de entrada 2). Sonda pré-correção (a suíte antes da correção):
+  37 dos 50 testes passavam saudáveis — truncamento, não-objeto, campos
+  removidos, pid inválido (zero/negativo/fracionário/string/nulo),
+  `started_at` inválido, schema/operação/sessão divergente do lock de
+  runtime, conteúdo não-objeto/truncado no lock de plano, todos os vetores
+  estruturais e os controles; 13 eram fail-opens emitidos como
+  `available`: lock de execução com campo extra ou campo `operation`
+  estranho ao escritor, `workspace_id` ou `task_id` divergentes do nome do
+  arquivo (inclusive atribuindo o lock firmvs ao dialogix), `started_at`
+  não-canônico (só a data, sem milissegundos) em lock de execução e de
+  runtime, chave JSON duplicada, espaçamento e escape unicode
+  não-canônicos, campo extra no lock do outro workspace e lock de plano
+  com conteúdo JSON forjado completo.
+- Entrega: suíte nova determinística e offline
+  `test/recovery-locks-chaos.test.ts` (50 testes), no padrão das Frentes
+  72/76–83, semeando locks saudáveis por escrita direta `0600` no formato
+  exato dos escritores em diretório temporário de teste (nunca sobre
+  `.gubern/` real): firmvs execução (pid 12345) endereçado, dialogix
+  execução (pid 23456) do outro lado, lock de mutação firmvs e lock de
+  plano vazio. Leitores exercitados sobre adulteração: `recovery plan`
+  texto/JSON, `alerts` texto/JSON e `doctor` texto/JSON. Vetores
+  estruturais (10) provam falha fechada em `recovery plan`/`alerts` (exit
+  não-zero, `stdout` vazio) e degradação explícita do `doctor` (exit 0,
+  não-inspecionado, zero locks, nenhum marcador forjado), com estado
+  byte-idêntico ao corrompido e caminho íntegro de novo após restaurar:
+  symlink e hardlink do lock de execução, permissões amplas do arquivo e
+  do diretório, arquivo >16 KiB, agregado >16 MiB (arquivos esparsos),
+  contagem >10000 entradas, `runtime-locks/` como symlink, `plans/` como
+  arquivo regular e lock substituído por diretório. Vetores de conteúdo
+  (36) provam degradação por nome sem nenhum campo forjado
+  (`task_id`/`workspace_id`/`pid`/`started_at` ausentes no diagnóstico,
+  sem alerta stale forjado, sentinelas nunca expostas, locks íntegros dos
+  dois workspaces intactos): truncamento, não-objeto (array/string/número),
+  vazio/espaços, campo removido (pid/workspace/`started_at`/
+  `operation_id`), campo extra e `operation` estranha, divergência
+  workspace/task do nome do arquivo, pid zero/negativo/fracionário/string/
+  nulo, `started_at` só a data/sem milissegundos/inválido, chave duplicada,
+  espaçamento e escape não-canônicos, schema/operação/`session_id`
+  divergentes no lock de runtime e conteúdo JSON forjado no lock de plano.
+  Controles: arquivos alheios nos três diretórios são ignorados sem
+  exposição, diretórios de lock ausentes leem zero locks saudáveis e lock
+  integralmente re-forjado no formato do escritor para o próprio nome é
+  indistinguível (resíduo documentado, decisão de entrada 4).
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente no
+  leitor (`readLockFile` em `src/recovery-inspection.ts`; nenhum formato
+  de lock, nome nem lifecycle alterado; `parseMutationLock` dos caminhos
+  de escrita não foi tocado): (1) ida-e-volta canônica do conteúdo com
+  parse do conteúdo original — o objeto parseado deve re-serializar
+  exatamente (`JSON.stringify(value)` igual ao conteúdo aparado), fechando
+  chaves duplicadas, espaçamento e escapes não-canônicos; (2) lock de
+  plano somente vazio — qualquer conteúdo não-vazio degrada para `invalid`
+  por nome, pois o escritor só cria arquivo vazio; (3) `started_at` só na
+  forma canônica de `toISOString()` nos locks de execução e de runtime;
+  (4) lock de execução com conjunto exato de quatro campos **e** vínculo
+  nome×conteúdo (`workspace_id`/`task_id` iguais aos capturados do nome
+  `<workspace>-<task>.lock`) — divergência degrada sem emitir campos,
+  inclusive a atribuição cruzada de workspace. O lock de runtime já exigia
+  conjunto exato, `schema_version`, operação e nome×`session_id` (controles
+  verdes na sonda).
+- Validação no worktree: `npm run check` verde com **933 testes (893
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  933 pass, 0 fail, 0 skips)** — a suíte nova (50 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 84 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/recovery-inspection.ts` e nos escritores de
+  `sandbox-runner.ts`/`runtime-session.ts`/`task-scheduler.ts`, suíte da
+  Frente 82 como padrão); executada diretamente pelo agente principal, sem
+  delegar escritas, sem modelo pago e sem nenhum segredo lido ou delegado.
+  Hot files somente neste fechamento, com fetch/rebase e merge/pull sob
+  merge lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um lock integralmente re-forjado com forma
+  exata, vínculo nome×conteúdo e conteúdo canônico é indistinguível de
+  estado legítimo para qualquer leitor local — o modelo de ameaça desta
+  suíte é adulteração/corrupção pontual detectável, não um atacante com os
+  builders; não há assinatura externa ao estado local. `pid` segue apenas
+  inteiro seguro positivo (o `doctor` declara por desenho que não verifica
+  vida do processo; teto de kernel não é invariante do formato). Os
+  consumidores de escrita que compartilham os leitores herdam o validador
+  apertado, mas não foram exercitados sobre adulteração nesta frente —
+  desenho confirmado no inventário. GUB-005 permanece parcial.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar o conteúdo de um lock não o
+  atribui mais ao outro workspace e que nenhum campo forjado vaza como
+  diagnóstico saudável), nenhuma credencial/rede/provider; o caos rodou
+  somente sobre cópias em diretório temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 84 — Camada 2 item f
-residual (caos/recuperação offline sobre os locks persistidos lidos pela
-inspeção de recuperação em `runner-locks/`, `runtime-locks/` e locks de
-plano em `plans/`, GUB-005/GUB-017)**: suíte determinística de
-caos/recuperação offline, no padrão das Frentes 72, 76, 77, 78, 79, 80, 81,
-82 e 83, sobre os arquivos de lock persistidos que a inspeção de
-recuperação (`src/recovery-inspection.ts`: `scanLockDirectory`/
-`inspectLocalState`) lê e diagnostica, exercitada pelos comandos somente
-leitura existentes que o inventário confirmar que os consomem sobre
-estado adulterado (`recovery plan`, `alerts` e `doctor` — este último
-degrada para não-inspecionado por desenho em outras frentes, a confirmar
-sem presumir), sem exercitar os caminhos de escrita que adquirem/removem
-locks (`sandbox-runner`, `runtime-session`, `task-scheduler`,
-`runtime-backoff-supervisor`) sobre adulteração — lock truncado/vazio/
-não-objeto, campo obrigatório removido ou extra, pid/timestamp
-inválidos, nome de arquivo divergente do conteúdo, tipo de lock
-desconhecido, arquivo gigante acima do teto agregado, symlink, hardlink,
-permissões amplas e diretório de locks amplo devem fechar (ou degradar
-explicitamente sem emitir diagnóstico do lock adulterado, onde essa for
-a semântica confirmada pelo inventário) toda leitura existente, inclusive
-as filtradas por workspace, com exit não-zero (ou degradação explícita,
-nunca leitura saudável silenciosa), `stdout` sem o lock adulterado e
-estado byte-idêntico, sem criar arquivo/evento e sem expor lock de outro
-workspace; qualquer fail-open encontrado é corrigido no ponto mínimo do
-leitor/inspeção correspondente (ou na borda CLI do comando afetado, com o
-motivo registrado e o caminho reivindicado no claim), com o vetor fixado
-no teste. Hipótese a confirmar ou refutar no inventário: `scanLockDirectory`
-já fecha em nome/schema/permissões e `doctor` degrada sem emitir locks —
-enquanto um lock com forma tolerada demais (pid/timestamp não conferidos
-contra o registro dono) pode vazar como diagnóstico saudável; sem
-presumir o resultado, no mesmo padrão das Frentes 79–83.
-Decisões de entrada obrigatórias da Frente 84 (registrar antes de escrever
-código): (1) inventário primeiro — mapear os três diretórios de lock, os
-formatos que os escritores efetivamente produzem (nome do arquivo,
-campos, tetos e permissões de `scanLockDirectory` e de cada adquirente),
-quais comandos somente leitura os leem sobre estado adulterado e se
-`doctor` degrada ou falha por desenho, sem presumir a cobertura das
-suítes existentes; (2) caos somente sobre cópias em diretório temporário
-de teste, nunca sobre `.gubern/` real, sem rede/provider e sem executar
-nenhum caminho que adquira/remove lock ou appende ao ledger sobre estado
-adulterado — semear os locks saudáveis em disco de teste no formato
-exato dos escritores, nos dois workspaces; (3) nenhuma mudança de formato
-de lock, de nome nem de lifecycle — correção somente se um vetor
-demonstrar fail-open, no menor ponto responsável; (4) lock integralmente
-re-forjado com forma e coerência válidas é indistinguível para o leitor
-local, como nas Frentes 79–83: documentar o resíduo e provar o bloqueio
-da adulteração pontual detectável em vez de exigir rejeição além do
-formato; degradação explícita de diagnóstico (`doctor`), se existir por
-desenho, é provada como controle degradado sem emitir locks adulterados,
-nunca como leitura saudável silenciosa; qualquer frente gated segue fora.
+A próxima workstream exata da Trilha A é a **Frente 85 — Camada 2 item f
+residual (caos/recuperação offline sobre o estado persistido do supervisor
+local de backoff na raiz do estado — lock de vida
+`runtime-backoff-supervisor.lock`, log `runtime-backoff-supervisor.log` e
+sua rotação, se existir, GUB-005/GUB-017)**: suíte determinística de
+caos/recuperação offline, no padrão das Frentes 72 e 76–84, sobre os
+arquivos de estado do supervisor que `runtime supervisor status`
+(texto/JSON) lê, exercitada somente por esse leitor somente leitura
+confirmado pelo inventário sobre estado adulterado, sem exercitar os
+caminhos de escrita (`start`/`stop`/`run`, aquisição/remoção do lock de
+vida, escrita/rotação do log ou sinalização de processos) sobre
+adulteração — lock truncado/vazio/não-objeto, campo removido/extra,
+pid/timestamp inválidos ou não-canônicos, log com linha truncada/
+não-objeto/campos forjados/contadores divergentes, rotação adulterada ou
+ausente, arquivo gigante acima do teto, symlink, hardlink e permissões
+amplas devem fechar (ou degradar explicitamente para os zeros por desenho
+do `status`, sem emitir pid/started/contadores forjados, onde essa for a
+semântica confirmada pelo inventário) toda leitura existente, inclusive
+sob `--output json`, com exit não-zero (ou degradação explícita, nunca
+leitura saudável silenciosa de valores forjados), `stdout` sem os valores
+adulterados e estado byte-idêntico; qualquer fail-open encontrado é
+corrigido no ponto mínimo do leitor correspondente (ou na borda CLI do
+comando afetado, com o motivo registrado e o caminho reivindicado no
+claim), com o vetor fixado no teste. Hipótese a confirmar ou refutar no
+inventário: o `status` já degrada para zeros sem lock válido por desenho
+(`readSupervisorStatus` independente de diretório de estado na Frente 75)
+— enquanto um log adulterado com forma tolerada demais pode vazar
+contadores/pid como estado saudável; sem presumir o resultado, no mesmo
+padrão das Frentes 79–84. Os snapshots em `discovery/` foram avaliados
+como candidatos e **excluídos com registro**: são artefatos write-only de
+`workspace inspect`, sem nenhum leitor somente leitura que os consuma —
+caos sem leitor não prova fechamento.
+Decisões de entrada obrigatórias da Frente 85 (registrar antes de escrever
+código): (1) inventário primeiro — mapear os arquivos de estado do
+supervisor na raiz do estado, os formatos que os escritores efetivamente
+produzem (lock de vida, linhas de log metadata-only, teto de 1 MiB e
+rotação em `.1`, permissões), quais comandos somente leitura os leem sobre
+estado adulterado e se o `status` degrada ou falha por desenho, sem
+presumir a cobertura das suítes existentes; (2) caos somente sobre cópias
+em diretório temporário de teste, nunca sobre `.gubern/` real, sem rede/
+provider, sem iniciar processo supervisor real e sem executar nenhum
+caminho que adquira/remove lock, escreva log ou sinalize processo sobre
+estado adulterado — semear o estado saudável em disco de teste no formato
+exato dos escritores; (3) nenhuma mudança de formato de lock/log, de nome
+nem de lifecycle — correção somente se um vetor demonstrar fail-open, no
+menor ponto responsável; (4) estado integralmente re-forjado com forma e
+coerência válidas é indistinguível para o leitor local, como nas Frentes
+79–84: documentar o resíduo e provar o bloqueio da adulteração pontual
+detectável em vez de exigir rejeição além do formato; degradação explícita
+de status (zeros), se existir por desenho, é provada como controle
+degradado sem emitir valores forjados, nunca como leitura saudável
+silenciosa; qualquer frente gated segue fora.
 Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-`test/recovery-locks-chaos.test.ts`; se subir `git`/sandbox reais,
-registrar o arquivo na lista serial de `scripts/run-tests.mjs` quando
-esse arquivo estiver livre dos claims da Trilha B), correção mínima de
-fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-005/GUB-017),
-`docs/25` e este handoff com o registro da frente e a seguinte exatamente
-definida.
-Escopo fora: novo comando/fluxo de lock, reparo/remoção de lock,
-aquisição/remoção sobre estado adulterado, mudança de formato/nome de
-lock, `src/cli.ts` salvo se o inventário demonstrar que a correção exige
-a borda CLI (registrar o motivo e reivindicar o caminho no claim), e as
-frentes gated.
+`test/supervisor-state-chaos.test.ts`; se subir `git`/sandbox reais —
+não esperado, pois nenhum processo real é iniciado — registrar o arquivo
+na lista serial de `scripts/run-tests.mjs` quando esse arquivo estiver
+livre dos claims da Trilha B), correção mínima de fail-open somente se
+demonstrada, ponteiros em `docs/11` (GUB-005/GUB-017), `docs/25` e este
+handoff com o registro da frente e a seguinte exatamente definida.
+Escopo fora: novo comando/fluxo de supervisor, reparo do lock/log,
+`start`/`stop`/`run` sobre estado adulterado, sinalização de processos,
+mudança de formato/nome do lock ou do log, `src/cli.ts` salvo se o
+inventário demonstrar que a correção exige a borda CLI (registrar o
+motivo e reivindicar o caminho no claim), os snapshots write-only de
+`discovery/` e as frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
-cruzada provando exit não-zero com `stdout` sem o lock adulterado e
-estado byte-idêntico (ou degradação explícita sem locks adulterados,
-onde essa for a semântica confirmada pelo inventário), e o caminho
-íntegro correspondente lendo normalmente, inclusive sob filtro,
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check` verdes no worktree dedicado, sem
-`package-lock.json` versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-005-recovery-locks-chaos`; worktree
+provando exit não-zero com `stdout` sem valores forjados e estado
+byte-idêntico (ou degradação explícita sem valores forjados, onde essa
+for a semântica confirmada pelo inventário), e o caminho íntegro
+correspondente lendo normalmente, inclusive em JSON, `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff
+atualizado.
+Branch/worktree sugeridos: `feat/gub-005-supervisor-state-chaos`; worktree
 sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 84 (a detalhar na definição dela): demais
-resíduos locais elegíveis da Camada 1/2f ainda abertos (candidatos
-naturais: snapshots de discovery persistidos) → frentes gated (GUB-012,
+Sequência após a Frente 85 (a detalhar na definição dela): demais
+resíduos locais elegíveis da Camada 1/2f ainda abertos, com inventário
+prévio de leitor somente leitura para cada candidato (snapshots de
+`discovery/` excluídos por serem write-only) → Camada 2 itens g/h →
+frentes gated (GUB-012,
 GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
 uma com definição e aprovação próprias. Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
@@ -6955,8 +7091,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 84 (Camada 2 item f residual: caos offline sobre os
-  locks persistidos da inspeção de recuperação) → demais
+  para a Trilha A, Frente 85 (Camada 2 item f residual: caos offline sobre o
+  estado persistido do supervisor local de backoff) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

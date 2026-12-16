@@ -63,6 +63,14 @@ async function readLockFile(directory: string, name: string, kind: LocalLockDiag
   catch { value = undefined; }
   const base: LocalLockDiagnostic = { kind, name, metadata: content.trim() ? 'invalid' : 'empty' };
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return base;
+  // Frente 84: os escritores emitem JSON compacto (`JSON.stringify(...)` +
+  // '\n'`); a ida-e-volta canônica fecha chaves duplicadas, espaçamento e
+  // escapes não produzidos pelo escritor mesmo com a forma válida.
+  if (JSON.stringify(value) !== content.trim()) return base;
+  // O lock de transição de plano é um arquivo vazio (`open(wx, 0o600)` em
+  // `task-scheduler.ts`): qualquer conteúdo não é forma do escritor e nunca
+  // vira diagnóstico `available` com campos forjados.
+  if (kind === 'task-transition') return base;
   const candidate = value as Record<string, unknown>;
   const task = typeof candidate.task_id === 'string' && new RegExp('^' + TASK_ID + '$', 'i').test(candidate.task_id)
     ? candidate.task_id : undefined;
@@ -72,7 +80,10 @@ async function readLockFile(directory: string, name: string, kind: LocalLockDiag
     ? candidate.pid : undefined;
   const operation = typeof candidate.operation === 'string' && /^[a-z-]{1,40}$/.test(candidate.operation)
     ? candidate.operation : undefined;
+  // Escritores usam `toISOString()`; só a forma canônica é `available`
+  // (datas parseáveis não-canônicas degradam para `invalid` sem campos).
   const started = typeof candidate.started_at === 'string' && Number.isFinite(Date.parse(candidate.started_at))
+    && new Date(candidate.started_at).toISOString() === candidate.started_at
     ? candidate.started_at : undefined;
   const sessionId = typeof candidate.session_id === 'string' && new RegExp('^' + SESSION_ID + '$', 'i').test(candidate.session_id)
     ? candidate.session_id : undefined;
@@ -87,8 +98,17 @@ async function readLockFile(directory: string, name: string, kind: LocalLockDiag
       || candidate.schema_version !== 1 || !['finish', 'recover'].includes(operation ?? '') || !exactKeys) {
       return { ...base, metadata: 'invalid' };
     }
-  } else if (!task || !workspace || (kind === 'execution' && (!pid || !started))) {
-    return { ...base, metadata: 'invalid' };
+  } else {
+    // Lock de execução: conjunto exato do escritor (`acquireRunnerLock`) e
+    // vínculo nome×conteúdo — o nome `<workspace>-<task>.lock` é a identidade
+    // que o escritor grava; divergência degrada sem emitir os campos.
+    const nameMatch = RUNNER_LOCK_NAME.exec(name);
+    const exactKeys = Object.keys(candidate).length === 4
+      && ['workspace_id', 'task_id', 'pid', 'started_at'].every((key) => Object.hasOwn(candidate, key));
+    if (!task || !workspace || !pid || !started || !exactKeys || !nameMatch
+      || candidate.workspace_id !== nameMatch[1] || candidate.task_id !== nameMatch[2]) {
+      return { ...base, metadata: 'invalid' };
+    }
   }
   return {
     ...base,
