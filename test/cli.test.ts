@@ -2404,6 +2404,182 @@ test('Context Bridge requests lists addressed work requests read-only only with 
 });
 
 
+test('Context Bridge request-review records the producer decision only with the exact review grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const stateDirectory = join(root, '.gubern');
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+  const requestsDirectory = join(stateDirectory, 'bridge-work-requests');
+  const reviewsDirectory = join(stateDirectory, 'bridge-work-request-reviews');
+  const title = 'Revisar contrato SENTINELA-WR65';
+  const review = async (extra: string[] = [], producer = 'dialogix', consumer = 'firmvs', requestId = '0'.repeat(64), decision = 'accepted') => {
+    const run = capture(root, env);
+    const args = ['bridge', 'request-review', producer, '--workspace', consumer, '--request', requestId, '--decision', decision, ...extra];
+    return { run, code: await runCli(args, run.io) };
+  };
+  const assertDenied = (run: ReturnType<typeof capture>, code: number) => {
+    assert.equal(code, 1);
+    assert.match(run.output().stderr, /Acesso ao Context Bridge negado/);
+    assert.equal(run.output().stdout, '');
+  };
+
+  // Projeto sem estado: nega sem criar .gubern.
+  const empty = await review();
+  assertDenied(empty.run, empty.code);
+  await assert.rejects(stat(stateDirectory), { code: 'ENOENT' });
+
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const grantFile = async (grants: Array<{ consumer: string; producer: string; permission: string; status?: string }>) => {
+    const lines = ['version: 1', 'grants:'];
+    for (const grant of grants) {
+      lines.push('  - consumer_workspace_id: ' + grant.consumer, '    producer_workspace_id: ' + grant.producer,
+        '    permission: ' + grant.permission, '    status: ' + (grant.status ?? 'approved'));
+    }
+    await writeFile(join(stateDirectory, 'bridge-access.yaml'), lines.join('\n') + '\n', { mode: 0o600 });
+  };
+  const assertNoReview = async () => {
+    await assert.rejects(stat(reviewsDirectory), { code: 'ENOENT' });
+  };
+
+  // Grants de create/read nunca autorizam decidir; revogado/invertido/fantasma negam sem escrita.
+  await grantFile([
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.read' },
+  ]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await review()));
+  await grantFile([{ consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.review', status: 'revoked' }]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await review()));
+  await grantFile([{ consumer: 'dialogix', producer: 'firmvs', permission: 'project.work_request.review' }]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await review()));
+  const ghost = await review([], 'dialogix', 'fantasma');
+  assertDenied(ghost.run, ghost.code);
+  await assertNoReview();
+
+  // Abre um pedido pelo verbo existente (grant create) e captura seus bytes.
+  await grantFile([
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.review' },
+  ]);
+  const opened = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request', 'dialogix', '--workspace', 'firmvs', '--title', title], opened.io), 0, opened.output().stderr);
+  const requestNames = await readdir(requestsDirectory);
+  assert.equal(requestNames.length, 1);
+  const requestPath = join(requestsDirectory, requestNames[0]!);
+  const requestBytes = await readFile(requestPath, 'utf8');
+  const requestRecord = JSON.parse(requestBytes) as Record<string, unknown>;
+  const requestId = String(requestRecord.request_id);
+
+  // Inválidos com o grant aprovado falham fechados antes de qualquer escrita.
+  const missingRequest = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request-review', 'dialogix', '--workspace', 'firmvs', '--decision', 'accepted'], missingRequest.io), 1);
+  assert.match(missingRequest.output().stderr, /Informe --request/);
+  const missingDecision = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request-review', 'dialogix', '--workspace', 'firmvs', '--request', requestId], missingDecision.io), 1);
+  assert.match(missingDecision.output().stderr, /Informe --decision/);
+  const badRequest = await review([], 'dialogix', 'firmvs', 'xyz');
+  assert.equal(badRequest.code, 1);
+  assert.equal(badRequest.run.output().stdout, '');
+  assert.match(badRequest.run.output().stderr, /--request inválido/);
+  const badDecision = await review([], 'dialogix', 'firmvs', requestId, 'maybe');
+  assert.equal(badDecision.code, 1);
+  assert.match(badDecision.run.output().stderr, /Decisão do work request inválida/);
+  const badOutput = await review(['--output', 'yaml'], 'dialogix', 'firmvs', requestId);
+  assert.equal(badOutput.code, 1);
+  assert.match(badOutput.run.output().stderr, /bridge request-review aceita somente --output json/);
+  const unknownOption = await review(['--title', 'x'], 'dialogix', 'firmvs', requestId);
+  assert.equal(unknownOption.code, 1);
+  assert.match(unknownOption.run.output().stderr, /bridge request-review aceita somente --config, --workspace, --request, --decision e --output json/);
+  const repeatedDecision = await review(['--decision', 'accepted'], 'dialogix', 'firmvs', requestId);
+  assert.equal(repeatedDecision.code, 1);
+  assert.match(repeatedDecision.run.output().stderr, /só pode ser informada uma vez/);
+  await assertNoReview();
+
+  // Pedido desconhecido (hex válido) falha fechado sem criar registro de decisão.
+  const unknown = await review([], 'dialogix', 'firmvs', 'f'.repeat(64));
+  assert.equal(unknown.code, 1);
+  assert.equal(unknown.run.output().stdout, '');
+  assert.match(unknown.run.output().stderr, /não encontrado/);
+  await assertNoReview();
+
+  // Aceite em texto: registro separado privado, original byte-idêntico, um evento sem o título.
+  const accepted = await review([], 'dialogix', 'firmvs', requestId, 'accepted');
+  assert.equal(accepted.code, 0, accepted.run.output().stderr);
+  assert.equal(accepted.run.output().stderr, '');
+  assert.match(accepted.run.output().stdout, /decisão accepted/);
+  assert.match(accepted.run.output().stdout, /Nenhum plano ou tarefa foi criado/);
+  assert.deepEqual(await readdir(reviewsDirectory), [requestId + '.json']);
+  const reviewPath = join(reviewsDirectory, requestId + '.json');
+  assert.equal((await stat(reviewPath)).mode & 0o777, 0o600);
+  const reviewRecord = JSON.parse(await readFile(reviewPath, 'utf8')) as Record<string, unknown>;
+  assert.equal(reviewRecord.consumer_workspace_id, 'firmvs');
+  assert.equal(reviewRecord.producer_workspace_id, 'dialogix');
+  assert.equal(reviewRecord.decision, 'accepted');
+  assert.equal(reviewRecord.request_fingerprint_sha256, requestRecord.fingerprint_sha256);
+  assert.equal(reviewRecord.dispatch_authorized, false);
+  assert.equal(reviewRecord.plan_created, false);
+  assert.equal(await readFile(requestPath, 'utf8'), requestBytes);
+  assert.deepEqual(await readdir(producerRoot), []);
+  const ledgerAfterAccept = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.equal(ledgerAfterAccept.split('contextbridge.work_request.reviewed').length - 1, 1);
+  assert.equal(ledgerAfterAccept.includes(title), false);
+
+  // Replay da mesma decisão em JSON: mesmo registro, sem novo arquivo nem evento.
+  const replay = await review(['--output', 'json'], 'dialogix', 'firmvs', requestId, 'accepted');
+  assert.equal(replay.code, 0, replay.run.output().stderr);
+  const replayParsed = JSON.parse(replay.run.output().stdout) as Record<string, unknown>;
+  assert.equal(replayParsed.review_created, false);
+  assert.equal(replayParsed.review_replayed, true);
+  assert.equal(replayParsed.request_id, requestId);
+  assert.equal(replayParsed.decided_at, reviewRecord.decided_at);
+  assert.deepEqual(await readdir(reviewsDirectory), [requestId + '.json']);
+  assert.equal((await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8'))
+    .split('contextbridge.work_request.reviewed').length - 1, 1);
+
+  // Decisão divergente falha fechada: registro e evento permanecem os primeiros.
+  const divergent = await review([], 'dialogix', 'firmvs', requestId, 'rejected');
+  assert.equal(divergent.code, 1);
+  assert.equal(divergent.run.output().stdout, '');
+  assert.match(divergent.run.output().stderr, /divergente/);
+  assert.equal(await readFile(reviewPath, 'utf8'), JSON.stringify(reviewRecord, null, 2) + '\n');
+  assert.equal((await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8'))
+    .split('contextbridge.work_request.reviewed').length - 1, 1);
+
+  // Um segundo pedido pode ser rejeitado; a cadeia continua íntegra.
+  const secondTitle = 'Pedido rejeitado SENTINELA-WR65';
+  const openedSecond = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request', 'dialogix', '--workspace', 'firmvs', '--title', secondTitle], openedSecond.io), 0, openedSecond.output().stderr);
+  const secondNames = (await readdir(requestsDirectory)).filter((name) => name !== requestNames[0]);
+  assert.equal(secondNames.length, 1);
+  const secondRecord = JSON.parse(await readFile(join(requestsDirectory, secondNames[0]!), 'utf8')) as Record<string, unknown>;
+  const rejected = await review(['--output', 'json'], 'dialogix', 'firmvs', String(secondRecord.request_id), 'rejected');
+  assert.equal(rejected.code, 0, rejected.run.output().stderr);
+  const rejectedParsed = JSON.parse(rejected.run.output().stdout) as Record<string, unknown>;
+  assert.equal(rejectedParsed.review_created, true);
+  assert.equal(rejectedParsed.decision, 'rejected');
+  assert.equal((await readdir(reviewsDirectory)).length, 2);
+  assert.equal((await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8'))
+    .split('event_type":"contextbridge.work_request.reviewed').length - 1, 2);
+
+  const verify = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0, verify.output().stderr);
+  assert.match(verify.output().stdout, /Integridade OK:/);
+
+  // Registro adulterado de outro par fecha a decisão antes de qualquer escrita nova.
+  const secondStored = JSON.parse(await readFile(join(requestsDirectory, secondNames[0]!), 'utf8')) as Record<string, unknown>;
+  await writeFile(join(requestsDirectory, secondNames[0]!), JSON.stringify({ ...secondStored, title: 'Título adulterado WR65' }) + '\n');
+  const tampered = await review([], 'dialogix', 'firmvs', requestId, 'accepted');
+  assert.equal(tampered.code, 1);
+  assert.equal(tampered.run.output().stdout, '');
+  assert.match(tampered.run.output().stderr, /work request do Context Bridge inválido/);
+  assert.equal((await readdir(reviewsDirectory)).length, 2);
+});
+
 test('worktree create isolates a plan in its own branch and remove keeps the branch', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
