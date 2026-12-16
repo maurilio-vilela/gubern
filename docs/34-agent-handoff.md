@@ -8069,76 +8069,174 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   artefato coerentemente re-forjado seguem os resíduos das Frentes
   72–92; frentes gated seguem pendentes de aprovação própria.
 
+### Registro da Frente 94 (caos offline dos leitores `plan decompose --file` e das fontes de `workspace inspect|context`, GUB-004/GUB-015/GUB-017)
+
+- Branch: `feat/gub-017-decompose-workspace-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-017-decompose-workspace-chaos`, a partir da
+  `main` integrada então vigente (`d627256`, Frente 93). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
+  e este handoff somente no fechamento sob rebase + merge lock;
+  `src/cli.ts` não foi alterado.
+- Inventário handler a handler delegado ao `explore` free
+  (`deepseek-v4.1-flash-free`) em sessão nova e sondas sobre a CLI
+  compilada (projeto/workspace temporários) antes de qualquer escrita:
+  mapa fonte→leitor→escrita-só-no-válido dos dois leitores refeito sem
+  presumir a cobertura das Frentes 72–93. Ordem confirmada nos handlers:
+  opções fechadas antes de ler, descoberta/leitura completa antes de
+  snapshot/evento/stdout, e nenhum estado criado pelo `plan decompose`
+  sem `--apply`.
+- Fail-opens demonstrados por sonda e corrigidos nos donos:
+  `src/plan-decomposition.ts` — o loader aceitava (exit 0, com
+  emissão) proposta com chave JSON duplicada no topo ou no `budget`,
+  proposta com byte UTF-8 inválido dentro de string (decodificação com
+  substituição silenciosa) e não reconferia o tamanho lido contra o
+  `stat` do handle; agora lê bytes, exige `byteLength` igual ao
+  `stat`, decodifica com `TextDecoder` fatal e re-parseia com
+  `uniqueKeys: true` do YAML após o `JSON.parse` (padrão do loader de
+  artefatos do Context Bridge, Frente 89), recusando fechado.
+  `src/workspace-discovery.ts` — fonte não-UTF-8 entrava no inventário
+  (o contexto jamais a leria de volta) e agora é classificada
+  `skipped_unsupported`; arquivo ilegível (leitura) e subdiretório
+  ilegível (varredura) eram engolidos com `truncated: false` e agora
+  marcam `truncated: true` (contrato de `docs/14`: degradar relatando,
+  como os demais limites — nunca inventário completo silencioso);
+  `MAX_CANDIDATES` só era checado na entrada de cada diretoria e uma
+  única diretoria com 10.050 candidatos terminava com
+  `candidate_files: 10052` e `truncated: false` — o laço agora para ao
+  exceder o teto e marca truncamento; crescimento entre `stat` e
+  leitura vira `skipped_unsupported` + `truncated` (corrida, sem prova
+  determinística offline — resíduo registrado).
+- Controles pinados como comportamento por desenho, não corrigidos:
+  modo do arquivo de proposta (`0644` de entrada do operador; só
+  regular/não-symlink/`nlink=1`/teto//raiz são contrato do leitor);
+  hardlink dentro da árvore do workspace legível em discovery e
+  context (árvore do próprio operador delimitada pela raiz, conteúdo
+  re-vinculado por SHA-256 no contexto — distinto dos artefatos de
+  estado `nlink=1` das Frentes 72–93); `workspace context` valida a
+  seleção só após rodar a descoberta inteira (sem escrita nesse
+  caminho — resíduo de ordem); corrida `realpath`→`open` no discovery
+  sem reconferência de inode (resíduo); falha de evento via
+  `recordLocalEvent` best-effort segue aviso em `stderr` com exit 0
+  (padrão compartilhado de escritores desde a Frente 91).
+  `src/workspace-context.ts` já era estrito (UTF-8 fatal, SHA/tamanho
+  pós-leitura, inode antes/depois) e não foi alterado.
+- Suíte nova `test/plan-decompose-workspace-chaos.test.ts` (24
+  testes): 11 vetores no loader da proposta via CLI (chave duplicada
+  no topo e no `budget`, UTF-8 inválido, truncado, vazio, hardlink,
+  symlink, oversize, campo extra, dependência desconhecida, 101
+  passos) com exit não-zero, `stdout` vazio e árvore byte-idêntica,
+  mais ausente/fora-da-raiz e o mesmo vetor duplicado sob `--apply`
+  (nenhum plano/estado criado); discovery com fonte não-UTF-8 fora do
+  inventário sem vazar sentinela, ilegível/subdiretório ilegível
+  truncados (skip honesto sob uid 0), 10.050 candidatos em uma
+  diretoria parados no teto com truncamento, controles de hardlink/
+  arquivo grande/symlink de diretório e raiz não-diretório recusando
+  sem estado; contexto saudável com evento e seleção inválida
+  (não-UTF-8, duplicada, fora do inventário, >64 KiB, ausência de
+  `--file`) recusando sem estado, e hardlink na árvore pinado como
+  controle. Ponteiros em `docs/11` (GUB-004/GUB-015/GUB-017) e
+  `docs/25` (GUB-004/GUB-015/GUB-017) atualizados como cláusulas.
+- Validações: suítes focadas (`plan-decompose-workspace-chaos` 24/24;
+  `plan-decomposition` + `cli` 106/106); `npm run check` verde com
+  1491 testes na fase paralela + 40 na serial (1531 no total, 0
+  falhas, 0 skips; baseline pré-frente 1507);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
+  no worktree dedicado; `package-lock.json` do `npm install` local
+  removido sem commit.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhum grant, credencial, rede ou provider;
+  as correções apenas fecham leituras locais antes ambíguas ou
+  silenciosas sobre o próprio projeto/workspace configurado. A
+  seleção por `--file` segue exigindo presença no inventário da
+  descoberta fresca, e arquivo não-UTF-8 nem chega ao inventário.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do
+  handoff (Frente 94 já exatamente definida), estado git/PRs e coord;
+  inventário delegado ao `explore` free em sessão nova, sem leitura de
+  segredos; sondas e implementação sequenciais do agente principal no
+  worktree dedicado (duas correções mínimas nos módulos donos, suíte
+  nova e ponteiros), auditoria do diff e gates pelo agente principal.
+- Riscos residuais: corridas stat→leitura e `realpath`→`open` sem
+  prova determinística seguem resíduos pinados (com reconferência de
+  tamanho pós-leitura adicionada nos dois donos); artefato
+  coerentemente re-forjado segue indistinguível por desenho local;
+  ordem de validação do contexto (descoberta completa antes da
+  seleção) e o `recordLocalEvent` best-effort seguem pinados;
+  escritores que preparam `.gubern/` antes de recusar entidade
+  inexistente seguem o resíduo nomeado nas Frentes 92/93 (definido
+  como Frente 95); frentes gated seguem pendentes de aprovação
+  própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 94 — Camada 2f
-(residuais das Frentes 90–93): caos offline dos leitores `plan
-decompose --file` e das fontes de `workspace inspect|context`,
-GUB-004/GUB-015/GUB-017**:
-(1) inventário e sondas primeiro, sobre cópias temporárias: para
-`plan decompose --file <path>` (sem `--apply`), mapear arquivo da
-proposta → validação (`loadPlanDecompositionProposal` e avaliador) →
-emissão, sondando proposta ausente/fora do projeto, JSON truncado,
-forma adulterada (campos extras, tipos, limites, referências),
-symlink/hardlink/modo/teto de tamanho quando aplicável, e provando
-para cada vetor inválido exit não-zero, `stdout` vazio e árvore
-byte-idêntica (nenhum plano/evento criado); para `workspace inspect`
-e `workspace context`, mapear fontes allowlisted → descoberta/leitura
-(`discoverWorkspace`/`retrieveWorkspaceContext`) → escrita somente no
-caminho válido (snapshot/evento de descoberta e evento de contexto),
-sondando arquivo-fonte ausente, ilegível, symlink, crescimento além
-dos limites de tamanho/quantidade e raiz do workspace inválida,
-provando recusa fechada antes de snapshot/evento sob vetor inválido;
-(2) corrigir somente fail-open demonstrado, no ponto mínimo do dono
-(`src/plan-decomposition.ts`, `src/workspace-discovery.ts`,
-`src/workspace-context.ts` ou o handler correspondente em
-`src/cli.ts`), preservando byte a byte os caminhos válidos existentes;
-sem fail-open demonstrado, a suíte pina o comportamento atual como
-controle honesto, como nas Frentes 86–89.
-Decisões de entrada obrigatórias (registrar antes de escrever código):
-(1) inventário e sondas primeiro — mapa fonte→leitor→escrita só no
-caminho válido, sem presumir a cobertura das Frentes 72–93;
-(2) tudo sobre cópias temporárias, nunca estado real nem fontes do
-repositório como alvo; (3) `plan decompose --apply` fora do escopo
-destes vetores (caminho escritor já coberto pelas Frentes 58/92),
-salvo se uma sonda demonstrar escrita sob vetor inválido antes da
-confirmação — nesse caso, registrar e tratar na mesma frente;
-(4) nenhum novo comando, flag ou formato; divergência sem efeito
-fail-closed demonstrável é resíduo pinado, não correção por padrão.
-Escopo dentro: inventário registrado neste handoff, suíte(s) nova(s)
-offline(s) e determinística(s) de caos/recuperação sobre os dois
-leitores (registrar na lista serial de `scripts/run-tests.mjs`
-somente se subir sandbox real novo e o arquivo estiver livre dos
-claims da Trilha B), correções mínimas de fail-open demonstrado nos
-módulos donos acima, ponteiros em `docs/11` (GUB-004/GUB-015/GUB-017),
-`docs/25` e este handoff com o registro da frente e a seguinte
-exatamente definida.
-Escopo fora: dispatch real, provider, rede ou credencial; mudanças
-de formato de saída ou de chaves JSON existentes; items gated e os
-`claimed_paths` vigentes da Trilha B (em particular
-`scripts/validate-blueprint.sh`, somente executar).
-Critérios de aceite: cada vetor inválido provado com exit não-zero,
-`stdout` vazio e estado byte-idêntico (sem plano, snapshot ou evento
-criado sob vetor inválido); controles válidos byte-idênticos ao
-comportamento anterior; `npm run check`,
+Verificação da Camada 1 antes de nomear a nova frente: os elos
+locais do planner completo de GUB-004 estão entregues (decomposição
+estruturada e materialização `--apply`, revisão validada, análise de
+risco, DAG, routing lógico local contra o catálogo); resta apenas a
+decomposição automática de texto livre, declarada fora de escopo e
+nunca simulada no código vigente (dependeria de provider — gated).
+Os pendentes locais de GUB-014 são gated (quota oficial, teto com
+preços, fallback executado) e os de GUB-017, externos (tracing
+distribuído, produtores autenticados). A próxima workstream exata da
+Trilha A é portanto o resíduo nomeado nas Frentes 92/93 — **Frente
+95 — Camada 2g residual: nenhum escritor local cria estado sob
+entidade inexistente ou pré-condição ausente, GUB-017**:
+(1) inventário e sondas primeiro, sobre projeto fresco temporário
+(sem `.gubern/`), comando escritor a comando escritor: para cada
+escritor local, vetores bem-formados porém inexistentes (Task ID,
+UUID de sessão/run/check/review/report, workspace, perfil, arquivo)
+e pré-condições ausentes nomeadas (ex.: dependência inexistente no
+`plan` create via `validateNewDependencies`), provando onde a
+preparação de estado (`ensureStateInsideProject` e afins) nasce
+antes da recusa;
+(2) corrigir somente onde demonstrado, no ponto mínimo do handler
+correspondente em `src/cli.ts` (existência/pré-condição validada
+antes da preparação do estado), preservando a precedência já pinada
+opção/confirmação inválida > entidade inexistente (Frente 92) e os
+caminhos válidos byte a byte; onde a preparação for semanticamente
+necessária à própria leitura da entidade, pinar como controle com a
+justificativa registrada.
+Decisões de entrada obrigatórias (registrar antes de escrever
+código): (1) inventário e sondas primeiro — mapa
+vetor→preparação→recusa por escritor, sem presumir a lista das
+Frentes 90–94; (2) tudo sobre cópias temporárias em projeto fresco,
+nunca estado real; (3) a auditoria best-effort de
+`recordLocalEvent` é resíduo compartilhado registrado desde a
+Frente 91 e fica fora das correções (só registrar se uma sonda a
+tocar); (4) nenhum comando, flag ou formato novo.
+Escopo dentro: inventário registrado neste handoff, suíte nova
+offline e determinística sobre os vetores demonstrados, correções
+mínimas de ordem nos handlers donos, ponteiros em `docs/11`
+(GUB-017), `docs/25` e este handoff com o registro da frente e a
+seguinte exatamente definida.
+Escopo fora: dispatch real, provider, rede ou credencial; retry
+automático e demais gates humanos; mudanças de formato de saída ou
+de chaves JSON existentes; items gated e os `claimed_paths` vigentes
+da Trilha B (em particular `scripts/validate-blueprint.sh`, somente
+executar).
+Critérios de aceite: cada vetor demonstrado provado com exit
+não-zero, `stdout` vazio e árvore byte-idêntica (`.gubern/` continua
+ausente em projeto fresco sob vetor inválido); controles válidos
+byte-idênticos ao comportamento anterior; `npm run check`,
 `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
 worktree dedicado, sem `package-lock.json` versionado, e este handoff
 atualizado.
-Branch/worktree sugeridos: `feat/gub-017-decompose-workspace-chaos`;
+Branch/worktree sugeridos: `feat/gub-017-writers-no-state-on-missing-entity`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 94 (a detalhar na definição dela): verificar
-um a um os itens substanciais ainda não entregues das Camadas 1/2
-locais elegíveis nomeados no sprint em `docs/11`/`25` e neste
-handoff (em especial o planner completo de GUB-004), esgotadas as
-camadas 1 e 2 locais elegíveis as frentes gated (GUB-012, GUB-008,
-GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma
-com definição e aprovação próprias.
+Sequência após a Frente 95 (a detalhar na definição dela): fechar os
+resíduos pinados da Frente 94 (validação da seleção de `workspace
+context` antes da descoberta completa; reconferência de inode na
+descoberta), reverificar um a um os itens das Camadas 1/2 locais
+elegíveis em `docs/11`/`25`, e, esgotadas as camadas locais
+elegíveis, as frentes gated (GUB-012, GUB-008, GUB-016, promoção do
+v2, integração CLI/vault do GUB-013), cada uma com definição e
+aprovação próprias.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
@@ -8186,7 +8284,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 94 (Camada 2f residual — caos offline de `plan decompose --file` e das fontes de `workspace inspect|context`) → demais
+  para a Trilha A, Frente 95 (Camada 2g residual — escritores locais sem criar estado sob entidade inexistente) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
