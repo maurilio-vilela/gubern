@@ -201,6 +201,7 @@ export async function discoverWorkspace(
         return;
       }
     } catch {
+      inventory.truncated = true;
       return;
     }
 
@@ -208,6 +209,7 @@ export async function discoverWorkspace(
     try {
       entries = await readdir(realDirectory, { withFileTypes: true });
     } catch {
+      inventory.truncated = true;
       return;
     }
     inventory.directories_scanned += 1;
@@ -231,6 +233,11 @@ export async function discoverWorkspace(
       if (!entry.isFile() || !matchesPattern(relativePath, patterns)) continue;
 
       inventory.candidate_files += 1;
+      if (inventory.candidate_files > MAX_CANDIDATES) {
+        inventory.truncated = true;
+        stopped = true;
+        break;
+      }
       if (isSensitiveFile(relativePath)) {
         inventory.skipped_sensitive_files += 1;
         continue;
@@ -265,11 +272,21 @@ export async function discoverWorkspace(
           continue;
         }
         const bytes = await handle.readFile();
+        if (bytes.byteLength !== fileStat.size) {
+          inventory.skipped_unsupported_files += 1;
+          inventory.truncated = true;
+          continue;
+        }
         if (bytes.includes(0)) {
           inventory.skipped_unsupported_files += 1;
           continue;
         }
-        const content = bytes.toString('utf8');
+        let content: string;
+        try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+        catch {
+          inventory.skipped_unsupported_files += 1;
+          continue;
+        }
         totalBytes += bytes.byteLength;
         const record: {
           path: string;
@@ -288,7 +305,10 @@ export async function discoverWorkspace(
         found.push(record);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ELOOP') inventory.skipped_symlinks += 1;
-        else inventory.skipped_unsupported_files += 1;
+        else {
+          inventory.skipped_unsupported_files += 1;
+          inventory.truncated = true;
+        }
       } finally {
         if (handle) await handle.close().catch(() => undefined);
       }

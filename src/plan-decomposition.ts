@@ -1,6 +1,7 @@
 import { constants as fsConstants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { parse } from 'yaml';
 import type { LogicalModelRoute } from './model-routing.js';
 import { TASK_ENVELOPE_RISK_LEVELS, validateTaskEnvelope, type TaskPlan, type TaskPlanBudget } from './task-scheduler.js';
 
@@ -457,10 +458,18 @@ export async function loadPlanDecompositionProposal(
       || opened.nlink !== 1 || opened.size > MAX_PROPOSAL_BYTES) {
       throw new Error('Proposta de decomposição mudou durante a leitura.');
     }
-    content = await handle.readFile('utf8');
+    const bytes = await handle.readFile();
+    if (bytes.byteLength !== opened.size) {
+      throw new Error('Proposta de decomposição mudou durante a leitura.');
+    }
+    try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { throw new Error('Proposta de decomposição não é UTF-8 válido.'); }
   } finally { await handle.close(); }
   let parsed: unknown;
-  try { parsed = JSON.parse(content); }
+  try {
+    JSON.parse(content);
+    parsed = parse(content, { uniqueKeys: true });
+  }
   catch { throw new Error('Proposta de decomposição contém JSON inválido.'); }
   return parsePlanDecompositionProposal(parsed);
 }
