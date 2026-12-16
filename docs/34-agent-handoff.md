@@ -2309,3 +2309,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   criar nada, leitura real em texto/json sem gravar, opções inválidas falham fechado com stdout vazio).
 - **Validações:** `npm run check` verde (1732 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** comando novo somente leitura; nenhum estado, evento ou reparo.
+
+## Trilha B — prova real da conversa do CEO no firmvs (2026-12-17)
+
+- **Entrega:** branch `docs/human-ceo-proof`; só documentação (docs/58 §12, parágrafo "Prova real").
+- **Execução aprovada pelo dono:** GUBERN do VPS atualizado para `e0c2f48` com backup; CEO de teste,
+  `ceo ask` e `runtime run` reais com o worker 0.2.0 e o perfil `claude-owner`; sessão `succeeded`,
+  resposta gravada na conversa.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
+- **Próxima frente:** delegação pelo agente em execução (canal de proposta do worker).
