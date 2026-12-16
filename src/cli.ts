@@ -1689,6 +1689,13 @@ async function reportCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       throw new GubernError('Report ID inválido.');
     }
     await assertStateInsideProjectReadOnly(project);
+    // Frente 80 (GUB-010/GUB-017): como `review show` (Frente 79), `plan
+    // show` (Frente 77) e `runtime status` (Frente 78), validar a listagem
+    // inteira antes de emitir o registro endereçado — relatório saudável
+    // não pode ser emitido destacado de um conjunto
+    // corrompido/trocado. Relatório ausente com listagem válida segue
+    // não-encontrado abaixo.
+    await listExecutionReports(project.stateDirectory);
     let record;
     try {
       record = await readExecutionReport(join(project.stateDirectory, 'reports', reportId + '.json'), project.stateDirectory);

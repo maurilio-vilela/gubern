@@ -113,7 +113,7 @@ function parseDiffNames(content: string): Set<string> {
 }
 
 function validateRelativePath(path: string): string {
-  if (isAbsolute(path) || path.split(/[\\/]/).some((part) => part === '..' || part === '')) {
+  if (isAbsolute(path) || path.split(/[\\/]/).some((part) => part === '..' || part === '.' || part === '')) {
     throw new Error('Git retornou caminho fora do worktree; relatório bloqueado.');
   }
   return path;
@@ -135,6 +135,7 @@ function parseExecutionReport(value: unknown): ExecutionReport {
     || typeof item.base_commit !== 'string' || !/^[a-f0-9]{40,64}$/i.test(item.base_commit)
     || typeof item.head_commit !== 'string' || !/^[a-f0-9]{40,64}$/i.test(item.head_commit)
     || typeof item.generated_at !== 'string' || !Number.isFinite(Date.parse(item.generated_at))
+    || new Date(item.generated_at as string).toISOString() !== item.generated_at
     || !Number.isSafeInteger(item.changed_file_count) || (item.changed_file_count as number) < 0
     || (item.changed_file_count as number) > MAX_CHANGED_PATHS
     || !Number.isSafeInteger(item.total_bytes) || (item.total_bytes as number) < 0 || (item.total_bytes as number) > MAX_TOTAL_BYTES
@@ -320,7 +321,7 @@ export async function readExecutionReport(path: string, stateDirectory: string):
   const directoryReal = await realpath(directory);
   if (!withinRoot(stateRoot, directoryReal)) throw new Error('Diretório de relatórios resolve para fora do estado local.');
   const info = await lstat(path);
-  if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024 * 1024 || (info.mode & 0o077) !== 0) {
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 16 * 1024 * 1024 || (info.mode & 0o077) !== 0) {
     throw new Error('Relatório inválido ou com permissões amplas.');
   }
   const canonical = await realpath(path);
@@ -330,13 +331,20 @@ export async function readExecutionReport(path: string, stateDirectory: string):
   try {
     const opened = await handle.stat();
     const after = await lstat(canonical);
-    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino
-      || after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino) {
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== info.dev || opened.ino !== info.ino
+      || after.isSymbolicLink() || after.nlink !== 1 || after.dev !== opened.dev || after.ino !== opened.ino) {
       throw new Error('Relatório mudou durante a leitura.');
     }
     content = await handle.readFile('utf8');
   } finally { await handle.close(); }
-  return parseExecutionReport(JSON.parse(content));
+  const report = parseExecutionReport(JSON.parse(content));
+  // Frente 80 (GUB-010/GUB-017): o leitor único confere o vínculo
+  // `report_id`×arquivo como `listExecutionReports` — conteúdo trocado entre
+  // arquivos não pode ser emitido sob o ID pedido.
+  if (basename(canonical) !== report.report_id + '.json') {
+    throw new Error('Registro de relatório inválido: ' + basename(canonical) + '.');
+  }
+  return report;
 }
 
 const REPORT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

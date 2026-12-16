@@ -6303,81 +6303,216 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o caos rodou somente sobre cópias em diretório
   temporário de teste.
 
+### Registro da Frente 80 (caos offline sobre execution reports persistidos)
+
+- Branch: `feat/gub-010-execution-report-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-010-execution-report-chaos`, a partir da `main`
+  integrada então vigente (`daa76e1`, Frente 79). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `reports/` (um arquivo
+  `<report_id>.json` por relatório). O parser de forma
+  `parseExecutionReport` (`src/execution-report.ts`) já era fechado
+  (campos exatos, formatos, coerência contadores×lista e total×soma,
+  kind/hash/tamanho por arquivo, duplicatas e travessia de path). A
+  listagem `listExecutionReports` já validava a listagem inteira com
+  vínculo `report_id`×arquivo via `readPrivateJsonRecords` (arquivo regular
+  único, `nlink=1`, `0600`, ≤16 MiB). Os leitores somente leitura são
+  `report show` (leitor único `readExecutionReport`) e `integration
+  evaluate` (via listagem); `doctor`/`alerts` **não** carregam reports —
+  confirmado no inventário (`recovery-inspection.ts` não tem fonte de
+  reports) e provado na suíte como controle. O outro uso de
+  `readExecutionReport` é o caminho de escrita `review run`, que já confere
+  `report_id`×tarefa/workspace na borda CLI e não foi exercitado sobre
+  estado adulterado (decisão de entrada 2). Sonda pré-correção (a suíte
+  antes das correções) demonstrou os fail-opens abaixo: `report show`
+  emitiu o conteúdo dialogix sob o ID firmvs após troca de conteúdos,
+  emitiu relatório saudável destacado de irmão corrompido e aceitou
+  `generated_at` não-canônico e path com segmento `.`; por inspeção, o
+  leitor único também não conferia `nlink=1` (a listagem conferia).
+- Entrega: suíte nova determinística e offline
+  `test/execution-report-chaos.test.ts` (46 testes), no padrão das Frentes
+  72/76/77/78/79, semeando evidência saudável pelos próprios store APIs
+  (`saveExecutionReport`/`saveGateCheckRecord`/`saveReviewRecord`) em
+  diretório temporário de teste (nunca sobre `.gubern/` real): firmvs com
+  plano `queued`, relatório (10:00, um arquivo inventariado), review
+  `completed` (10:10) e gate `passed` posterior (10:20) — o trio
+  endereçado — e dialogix com plano/report próprios. Cada vetor prova o
+  caminho íntegro, aplica a corrupção e exige exit não-zero, `stdout`
+  vazio, estado byte-idêntico ao estado corrompido (nenhum
+  arquivo/evento criado, nenhum registro/sentinela do outro workspace
+  exposto) e, após restaurar os bytes originais, o caminho íntegro de
+  novo — para os leitores do grupo (`report show` dos dois lados e
+  `integration evaluate`). Vetores: truncado/vazio/não-objeto
+  (array/string)/acima de 16 MiB, campo removido/extra, `schema_version`
+  divergente, `report_id` divergente ou fora do formato, workspace/task
+  fora do formato, branch vazia/acima de 200, commits fora do formato,
+  `generated_at` inválido/não-canônico (sem milissegundos, só a data) ou
+  numérico, contadores divergentes/negativos/string, total divergente/
+  negativo, path traversal/absoluto/com segmento `.`, arquivo duplicado
+  com contadores coerentes, `git_status`/`kind` inválidos, file sem sha ou
+  com sha fora do formato, directory com sha, tamanho adulterado sem
+  recalcular o total, item com campo extra/sem path, conteúdos trocados
+  entre arquivos, symlink, permissões amplas, hardlink, diretório
+  disfarçado e diretório `reports/` amplo. Como controles: `report show`
+  de ID válido ausente falha fechado sem escrita; arquivos alheios com
+  nome fora do padrão são ignorados sem exposição nem escrita; `doctor`/
+  `alerts` seguem saudáveis com report corrompido (não carregam a espécie);
+  e a adulteração semanticamente válida (workspace/task trocados para
+  valores válidos, `generated_at` movido para depois do gate) bloqueia
+  `integration evaluate` sem nunca liberar (`integration_authorized:
+  false`).
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3):
+  (a) `readExecutionReport` (`src/execution-report.ts`) não conferia
+  `report_id`×arquivo nem `nlink=1` — conteúdo trocado era emitido sob o
+  ID pedido, inclusive do outro workspace; ambos corrigidos no leitor
+  (o vínculo também protege o `review run`, defesa em profundidade sobre
+  a conferência já existente na borda). (b) `report show` emitia o
+  relatório endereçado mesmo com irmão corrompido/trocado — a borda CLI
+  (`src/cli.ts`, caminho reivindicado no claim ao demonstrar o vetor)
+  valida a listagem inteira antes de emitir, espelhando `review show` da
+  Frente 79, `plan show` da Frente 77 e `runtime status` da Frente 78;
+  relatório ausente com listagem válida continua não-encontrado e a saída
+  saudável é byte-idêntica. (c) `parseExecutionReport` aceitava
+  `generated_at` em qualquer formato que `Date.parse` entendesse e path
+  com segmento `.` — o writer sempre produz ISO canônico via
+  `toISOString()` (cuja ordem lexical é a usada por `integration
+  evaluate`) e paths do Git sem segmentos `.`; ambos passaram a ser
+  exigidos no parser (nenhum registro legítimo do writer é afetado).
+  Nenhum formato de registro, fingerprint
+  (`executionReportFingerprint`/snapshot), lifecycle nem o avaliador puro
+  de integração foram alterados.
+- Validação no worktree: `npm run check` verde com **726 testes (686
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  726 pass, 0 fail, 0 skips)** — a suíte nova (46 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 80 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/execution-report.ts`/`src/local-records.ts`/
+  `src/integration-evaluation.ts`/`src/recovery-inspection.ts`/
+  `src/cli.ts`, suíte da Frente 79 como padrão); executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem
+  nenhum segredo lido ou delegado. Hot files somente neste fechamento,
+  com fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um registro integralmente re-forjado com
+  forma e coerência válidas (inclusive relabel com workspace/task válidos
+  trocados e hash bem-formado porém errado) é indistinguível de estado
+  legítimo para qualquer leitor local de forma — o modelo de ameaça desta
+  suíte é adulteração/corrupção pontual detectável, não um atacante com
+  os builders; o hash de arquivo não é re-verificável localmente (o
+  relatório é um snapshot de worktree que pode legitimamente ter mudado),
+  apenas seu formato e a coerência kind/tamanho/hash são conferidos;
+  para relabels semanticamente válidas, a fronteira que fecha é a
+  semântica: `integration evaluate` bloqueia por divergência de
+  workspace/tarefa e por `generated_at` posterior ao gate avaliado e
+  nunca autoriza integração, como provado na suíte. Leitores de outras
+  espécies (`doctor`/`alerts`) não são fechados pela corrupção de reports
+  porque não os carregam — desenho confirmado no inventário, mesmo padrão
+  das frentes anteriores por fonte. GUB-010 permanece nos escopos locais
+  já entregues (worker reviewer auditado, identidade autenticada e
+  enforcement real de integração seguem pendentes) e GUB-017 permanece
+  parcial (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler um registro não ignora mais registro malformado/incoerente,
+  trocado, com hardlink ou destacado de listagem inválida), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 80 — Camada 2 item f
-residual (caos/recuperação offline sobre os execution reports persistidos,
-GUB-010/GUB-017)**: suíte determinística de caos/recuperação offline, no
-padrão das Frentes 72, 76, 77, 78 e 79, sobre os registros persistidos em
-`reports/` lidos pelos comandos somente leitura existentes (`report show`
-e os diagnósticos que os carregam — `integration evaluate` via
-`listExecutionReports`, que já valida a listagem inteira com vínculo
-`report_id`×nome do arquivo; `doctor`/`alerts` não carregam reports, o que
-o inventário deve confirmar) — corrupção, truncamento e adulteração
-cruzada (registro truncado/vazio/não-objeto/acima do limite, campo
-obrigatório removido ou extra, `report_id` divergente do nome do arquivo,
-`workspace_id`/`task_id` adulterados, `generated_at` inconsistente,
-contadores/hashes/arquivos adulterados sem recalcular vínculos) devem
-fechar toda leitura existente do registro/workspace afetado, inclusive o
-leitor único `report show`, com exit não-zero, `stdout` vazio e estado
-byte-idêntico, sem criar arquivo/evento e sem expor registro de outro
-workspace; qualquer fail-open encontrado é corrigido no ponto mínimo do
-leitor/validador correspondente (ou na borda CLI do comando afetado, com o
-motivo registrado e o caminho reivindicado no claim), com o vetor fixado
-no teste. Hipótese a confirmar ou refutar no inventário: o leitor único
-`readExecutionReport` valida a forma via `parseExecutionReport` mas não
-confere `report_id`×arquivo nem a listagem inteira, então relatório
-saudável pode ser emitido destacado de conjunto corrompido e conteúdos
-trocados entre arquivos podem ser emitidos sob o ID pedido — o mesmo
-padrão corrigido em `review show` na Frente 79.
-Decisões de entrada obrigatórias da Frente 80 (registrar antes de escrever
+A próxima workstream exata da Trilha A é a **Frente 81 — Camada 2 item f
+residual (caos/recuperação offline sobre os runner runs persistidos em
+`runs/`, GUB-005/GUB-017)**: suíte determinística de caos/recuperação
+offline, no padrão das Frentes 72, 76, 77, 78, 79 e 80, sobre os registros
+persistidos em `runs/` (`<run_id>.json` por execução do runner sandboxed)
+lidos pelos comandos somente leitura existentes (`runner runs`
+puro/por workspace/por tarefa+status e os diagnósticos `alerts`
+(falha fechado via inspeção de recuperação) / `doctor` (degrada) — o
+inventário deve confirmar quais leitores exercitam
+`listRunnerRunRecords` sobre estado adulterado) — corrupção, truncamento
+e adulteração cruzada (registro truncado/vazio/não-objeto/acima do
+limite, campo obrigatório removido ou extra, `run_id` divergente do nome
+do arquivo, workspace/task/profile adulterados, timestamps
+não-canônicos ou incoerentes, status×`finished_at`×campos de resultado
+incoerentes) devem fechar toda leitura existente do registro/workspace
+afetado, inclusive as filtradas, com exit não-zero, `stdout` vazio e
+estado byte-idêntico, sem criar arquivo/evento e sem expor registro de
+outro workspace; qualquer fail-open encontrado é corrigido no ponto
+mínimo do validador correspondente (ou na borda CLI do comando afetado,
+com o motivo registrado e o caminho reivindicado no claim), com o vetor
+fixado no teste. Hipótese a confirmar ou refutar no inventário: o
+validador embutido em `listRunnerRunRecords` (`src/sandbox-runner.ts`)
+confere apenas um subconjunto de campos (sem conjunto fechado de chaves),
+não confere coerência `finished_at`×`started_at` nem
+status×`finished_at`/resultado, e aceita timestamps não-canônicos —
+campos extras e registros incoerentes podem passar e ser emitidos (o
+`saveRunnerRunRecord` também não valida o registro na escrita); o mesmo
+padrão de correção mínima aplicado nas Frentes 79/80 deve valer aqui,
+sem presumir o resultado.
+Decisões de entrada obrigatórias da Frente 81 (registrar antes de escrever
 código): (1) inventário primeiro — mapear os arquivos persistidos em
-`reports/`, `parseExecutionReport`/`listExecutionReports`/
-`readExecutionReport` e quais comandos somente leitura os exercitam sobre
-estado adulterado, sem presumir cobertura das suítes existentes de
-reports/review; (2) caos somente sobre cópias em diretório temporário de
-teste, nunca sobre `.gubern/` real, sem rede/provider e sem executar
-`report` (criação) ou `review run` sobre estado adulterado; (3) nenhuma
-mudança de formato de registro, de fingerprint (`executionReportFingerprint`/
-snapshot) nem de lifecycle — correção somente se um vetor demonstrar
-fail-open, no menor ponto responsável; (4) relabel semanticamente válido
-(workspace/task trocados para valores válidos, hashes recalculados) é
-indistinguível para o loader, como na Frente 79: provar o bloqueio
-semântico em `integration evaluate` (nunca `no_impeding_evidence`) em vez
-de exigir rejeição de forma; qualquer perfil real e as frentes gated
-seguem fora.
+`runs/`, o formato que o writer (`saveRunnerRunRecord` e seus chamadores)
+efetivamente produz, `RunnerRunRecord`/`listRunnerRunRecords` e quais
+comandos somente leitura os exercitam sobre estado adulterado, sem
+presumir cobertura das suítes existentes de runner/sandbox; (2) caos
+somente sobre cópias em diretório temporário de teste, nunca sobre
+`.gubern/` real, sem rede/provider e sem executar `runner run` (ou
+qualquer caminho que suba `bwrap`/`prlimit` reais) sobre estado
+adulterado — semear pelos store APIs em memória/disco de teste;
+(3) nenhuma mudança de formato de registro nem de lifecycle — correção
+somente se um vetor demonstrar fail-open, no menor ponto responsável;
+(4) relabel semanticamente válido (workspace/task trocados para valores
+válidos de forma coerente) é indistinguível para o loader, como nas
+Frentes 79/80: não há avaliador semântico de composição para runner runs
+como o `integration evaluate` dos reports — documentar o resíduo e provar
+o bloqueio de forma onde ele existir (p.ex. filtro exato por
+workspace/task já validado) em vez de exigir rejeição de forma além do
+formato; qualquer perfil real e as frentes gated seguem fora.
 Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-`test/execution-report-chaos.test.ts`; se subir bwrap/prlimit reais,
-registrar o arquivo na lista serial de `scripts/run-tests.mjs` quando esse
-arquivo estiver livre dos claims da Trilha B), correção mínima de
-fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-010 e
-GUB-017), `docs/25` e este handoff com o registro da frente e a seguinte
+`test/runner-runs-chaos.test.ts`; se subir bwrap/prlimit reais, registrar
+o arquivo na lista serial de `scripts/run-tests.mjs` quando esse arquivo
+estiver livre dos claims da Trilha B), correção mínima de fail-open
+somente se demonstrada, ponteiros em `docs/11` (GUB-005 e GUB-017),
+`docs/25` e este handoff com o registro da frente e a seguinte
 exatamente definida.
-Escopo fora: novo comando/fluxo de relatório ou review, execução de
-gate/review, enforcement/integração, escrita/reparo de registro,
-`src/cli.ts` salvo se o inventário demonstrar que a correção exige a borda
-CLI (registrar o motivo e reivindicar o caminho no claim), e as frentes
-gated.
+Escopo fora: novo comando/fluxo de runner, execução de comando sandboxed,
+probe de sandbox, escrita/reparo de registro, `src/cli.ts` salvo se o
+inventário demonstrar que a correção exige a borda CLI (registrar o
+motivo e reivindicar o caminho no claim), e as frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 cruzada provando exit não-zero com `stdout` vazio e estado byte-idêntico
 (e o caminho íntegro correspondente lendo normalmente, inclusive sob
 filtro), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-010-execution-report-chaos`; worktree
+Branch/worktree sugeridos: `feat/gub-005-runner-runs-chaos`; worktree
 sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 80 (a detalhar na definição dela): demais resíduos
-locais elegíveis da Camada 1/2f ainda abertos (p.ex. runner runs
-persistidos em `runs/`, se o inventário da 80 não os cobrir) → frentes
-gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração CLI/vault do
-GUB-013), cada uma com definição e aprovação próprias. Os arquivos quentes
-compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+Sequência após a Frente 81 (a detalhar na definição dela): demais resíduos
+locais elegíveis da Camada 1/2f ainda abertos → frentes gated (GUB-012,
+GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
+uma com definição e aprovação próprias. Os arquivos quentes compartilhados
+(`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
 do v2 permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente
@@ -6423,8 +6558,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 80 (Camada 2 item f residual: caos offline sobre os
-  execution reports persistidos) → demais
+  para a Trilha A, Frente 81 (Camada 2 item f residual: caos offline sobre os
+  runner runs persistidos) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
