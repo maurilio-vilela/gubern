@@ -9229,3 +9229,25 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   reivindicar `scripts/validate-blueprint.sh` nem a Fatia 8 do GUB-008, e os pedidos da
   Trilha B (`gubern grant …` e opção em `runtime run|retry`) permanecem registrados para
   depois do Bloco A.
+
+## Trilha B — GUB-016 Fatia 2a: núcleo de lease e stream do Control Plane (2026-12-16)
+
+- **Entrega:** branch `feat/human-gub016-core`, worktree `.Codex/worktrees/human-gub016-core`.
+  `src/control-plane-leases.ts`, `src/control-plane-events.ts`, `src/control-plane-frames.ts`,
+  três suítes `test/control-plane-*.test.ts` (22 testes), ADR-0042 e `docs/55` §10 (Fatia 2 dividida
+  em 2a entregue e 2b pendente).
+- **Decisão e segurança:** fence só cresce e é persistido (fsync + rename + fsync do diretório)
+  antes do retorno; renovação só antes do prazo, expiração só após `prazo + carência`; um TTL extra
+  por boot, idempotente. Journal por sessão grava cada `seq` uma vez, recusa conteúdo divergente
+  sem sobrescrever e valida o arquivo inteiro a cada leitura. Retomada com outro `epoch` ou fora do
+  anel recebe `resync`; estouro de fila do assinante entrega um único `resync`. Corpos do worker
+  com tamanho conferido antes do parse e conjunto fechado de chaves. Padrões do dossiê
+  `refs/abacusai-bot-gubern-dossier.md` (itens 1.4-1.6) reimplementados em clean-room.
+- **Validações:** `npm run check` verde (1579 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh`
+  verde, cobertura de A4-A8 do docs/55 §12 com relógio injetado.
+- **Impacto multi-workspace/autorização:** nenhum estado real de `.gubern/`, porta, segredo ou
+  host tocado; `src/cli.ts`/`test/cli.test.ts` intactos. Um único processo de CP por estado (lock
+  de processo fica para a Fatia 3).
+- **Próximas frentes (ordem acordada com o operador):** regressão de caminhos de credencial no
+  sandbox (#9 do dossiê); GUB-012/013 aprovação interativa vinculada; quota durável e classificador
+  de falhas (GUB-008/014); GUB-018/022. Recomendação à Trilha A: `check-lost-work` (reuso MIT).
