@@ -745,6 +745,56 @@ export async function saveRunnerRunRecord(stateDirectory: string, record: Runner
   return target;
 }
 
+const RUNNER_RUN_STATUSES = new Set(['running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error']);
+const RUNNER_RUN_BASE_FIELDS = [
+  'schema_version', 'run_id', 'task_id', 'workspace_id', 'profile_id', 'command_sha256', 'status', 'started_at',
+];
+const RUNNER_RUN_RESULT_FIELDS = ['finished_at', 'duration_ms', 'exit_code', 'signal', 'stdout_bytes', 'stderr_bytes'];
+
+// Frente 81 (GUB-005/GUB-017): validação estrita do registro persistido na
+// leitura — forma fechada (sem campo extra), timestamps canônicos como os
+// que o writer produz via `toISOString()`, e coerência
+// status×resultado que `runner run` sempre produz: `running` sem nenhum
+// campo de resultado; terminais com todos eles, `finished_at` não anterior
+// a `started_at` e `completed` somente com saída limpa. Registro íntegro
+// re-forjado de forma coerente (inclusive relabel para workspace/tarefa
+// válidos) é indistinguível de estado legítimo para leitor local — o mesmo
+// limite das Frentes 79/80; o que fecha é corrupção/adulteração pontual
+// detectável.
+function isCanonicalTimestamp(value: unknown): boolean {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+    && new Date(value).toISOString() === value;
+}
+
+function validateRunnerRunRecord(value: unknown, id: string): RunnerRunRecord {
+  const invalid = (): never => { throw new Error('Registro de execução runner inválido: ' + id + '.'); };
+  if (!isRecord(value) || value.schema_version !== 1 || value.run_id !== id
+    || typeof value.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(value.task_id)
+    || typeof value.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.workspace_id)
+    || typeof value.profile_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(value.profile_id)
+    || typeof value.command_sha256 !== 'string'
+    || !/^[0-9a-f]{64}$/.test(value.command_sha256) || typeof value.status !== 'string'
+    || !RUNNER_RUN_STATUSES.has(value.status) || !isCanonicalTimestamp(value.started_at)) invalid();
+  const record = value as Record<string, unknown>;
+  const allowed = new Set([...RUNNER_RUN_BASE_FIELDS, ...RUNNER_RUN_RESULT_FIELDS]);
+  if (Object.keys(record).some((key) => !allowed.has(key))
+    || RUNNER_RUN_BASE_FIELDS.some((key) => !(key in record))) invalid();
+  if (record.status === 'running') {
+    if (RUNNER_RUN_RESULT_FIELDS.some((key) => Object.hasOwn(record, key))) invalid();
+  } else {
+    if (RUNNER_RUN_RESULT_FIELDS.some((key) => !(key in record))
+      || !isCanonicalTimestamp(record.finished_at)
+      || Date.parse(record.finished_at as string) < Date.parse(record.started_at as string)
+      || !Number.isSafeInteger(record.duration_ms) || (record.duration_ms as number) < 0
+      || (record.exit_code !== null && !Number.isSafeInteger(record.exit_code))
+      || (record.signal !== null && (typeof record.signal !== 'string' || !/^[A-Z][A-Z0-9_-]{0,31}$/.test(record.signal)))
+      || !Number.isSafeInteger(record.stdout_bytes) || (record.stdout_bytes as number) < 0
+      || !Number.isSafeInteger(record.stderr_bytes) || (record.stderr_bytes as number) < 0) invalid();
+    if (record.status === 'completed' && (record.exit_code !== 0 || record.signal !== null)) invalid();
+  }
+  return value as unknown as RunnerRunRecord;
+}
+
 export async function listRunnerRunRecords(stateDirectory: string): Promise<readonly RunnerRunRecord[]> {
   try {
     await realpath(stateDirectory);
@@ -756,21 +806,8 @@ export async function listRunnerRunRecords(stateDirectory: string): Promise<read
     throw error;
   }
   const entries = await readPrivateJsonRecords(stateDirectory, 'runs', /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, 64 * 1024);
-  const statuses = new Set(['running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error']);
-  return entries.map(({ id, value }) => {
-    if (!isRecord(value) || value.schema_version !== 1 || value.run_id !== id
-      || typeof value.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(value.task_id)
-      || typeof value.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.workspace_id)
-      || typeof value.profile_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(value.profile_id)
-      || typeof value.command_sha256 !== 'string'
-      || !/^[0-9a-f]{64}$/.test(value.command_sha256) || typeof value.status !== 'string'
-      || !statuses.has(value.status) || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))
-      || (value.finished_at !== undefined && (typeof value.finished_at !== 'string' || !Number.isFinite(Date.parse(value.finished_at))))
-      || (value.duration_ms !== undefined && (!Number.isSafeInteger(value.duration_ms) || (value.duration_ms as number) < 0))) {
-      throw new Error('Registro de execução runner inválido: ' + id + '.');
-    }
-    return value as unknown as RunnerRunRecord;
-  }).sort((a, b) => b.started_at.localeCompare(a.started_at));
+  return entries.map(({ id, value }) => validateRunnerRunRecord(value, id))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
 export async function acquireRunnerLock(

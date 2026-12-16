@@ -6433,82 +6433,209 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o caos rodou somente sobre cópias em diretório
   temporário de teste.
 
+### Registro da Frente 81 (caos offline sobre runner runs persistidos)
+
+- Branch: `feat/gub-005-runner-runs-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-runner-runs-chaos`, a partir da `main`
+  integrada então vigente (`4f1243a`, Frente 80). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `runs/` (um arquivo
+  `<run_id>.json` por execução do runner sandboxed), escritos por
+  `saveRunnerRunRecord` a partir de `runner run` (`src/cli.ts`): o registro
+  `running` não carrega nenhum campo de resultado e todo registro terminal
+  carrega `finished_at`, `duration_ms`, `exit_code`, `signal`,
+  `stdout_bytes` e `stderr_bytes`. A leitura `listRunnerRunRecords`
+  (`src/sandbox-runner.ts`) já era limitada por `readPrivateJsonRecords`
+  (arquivo regular único, `nlink=1`, `0600`, ≤64 KiB, vínculo
+  `run_id`×arquivo) e conferia um subconjunto de campos. Os leitores
+  somente leitura são `runner runs` (puro, por workspace, por
+  tarefa+status e `--output json`) e, via inspeção de recuperação
+  (`inspectRecoveryState`), `alerts` e `recovery plan` (falham fechados),
+  além de `doctor`, que degrada para não-inspecionado sem emitir registros.
+  Nenhum caminho de escrita (`runner run`) foi exercitado sobre estado
+  adulterado (decisão de entrada 2). Sonda pré-correção (a suíte antes da
+  correção) demonstrou os fail-opens abaixo: 24 vetores de 52 passavam —
+  campo extra, timestamps não-canônicos, `running` com campos de resultado,
+  terminais sem `finished_at`/resultado, `finished_at` anterior ao início e
+  opcionais mal tipados/incoerentes (`exit_code` string ou ≠0 em `completed`,
+  `signal` com dado, bytes negativos/string) eram emitidos como saudáveis;
+  os 28 controles restantes (truncamento, vínculo, filesystem, junk, relabel,
+  caminhos íntegros) já fechavam.
+- Entrega: suíte nova determinística e offline
+  `test/runner-runs-chaos.test.ts` (52 testes), no padrão das Frentes
+  72/76/77/78/79/80, semeando evidência saudável pelos próprios store APIs
+  (`saveRunnerRunRecord`/`saveNewTaskPlan`) em diretório temporário de teste
+  (nunca sobre `.gubern/` real): firmvs com `running` (10:00) e dialogix com
+  `completed` (09:00→09:01, resultado limpo completo) — os dois lados
+  endereçados. Cada vetor prova o caminho íntegro, aplica a corrupção e
+  exige, para `runner runs` puro/workspace/tarefa+status/json, `alerts` e
+  `recovery plan`: exit não-zero, `stdout` vazio, estado byte-idêntico ao
+  estado corrompido (nenhum arquivo/evento criado, nenhum registro do outro
+  workspace exposto); `doctor` degrada (exit 0, aviso explícito de
+  não-inspecionado, nenhum pendente/tarefa dos registros adulterados); após
+  restaurar os bytes originais, o caminho íntegro de novo. Vetores:
+  truncado/vazio/não-objeto (array/string)/acima de 64 KiB, campo
+  removido/extra, `schema_version` divergente, `run_id` divergente ou fora
+  do formato, workspace/task/profile fora do formato ou vazios,
+  `command_sha256` e `status` inválidos, `started_at` inválido/não-canônico
+  (sem milissegundos, só a data) ou numérico, `running` com cada campo de
+  resultado, terminal sem cada campo de resultado, `finished_at` anterior,
+  não-canônico ou inválido, `duration_ms` negativo/string/fracionário,
+  `exit_code` string, `completed` com exit≠0 ou com signal, `signal`
+  numérico/minúsculo, `stdout_bytes` negativo, `stderr_bytes` string,
+  registro do outro workspace corrompido, conteúdos trocados entre arquivos,
+  symlink, permissões amplas, hardlink, diretório disfarçado e diretório
+  `runs/` amplo. Como controles: `runner runs` filtrado por tarefa ausente
+  responde sem casamento sem escrita; arquivos alheios com nome fora do
+  padrão são ignorados sem exposição nem escrita; e o relabel
+  semanticamente válido (workspace/task trocados para valores válidos) é
+  resíduo documentado — sem avaliador semântico para runner runs, os filtros
+  exatos passam a seguir os campos persistidos (provado na suíte), sem
+  exigir rejeição de forma além do formato.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3):
+  `listRunnerRunRecords` valida agora por `validateRunnerRunRecord`
+  (`src/sandbox-runner.ts`, espelhando o validador de gate checks da Frente
+  79 e o timestamp canônico da Frente 80): conjunto fechado de campos com
+  os oito obrigatórios presentes, timestamps ISO canônicos (igualdade com
+  `toISOString()`), `running` sem nenhum campo de resultado, terminais com
+  todos os campos de resultado tipados (`duration_ms`/bytes inteiros ≥0,
+  `exit_code` inteiro ou nulo, `signal` nulo ou nome em caixa alta),
+  `finished_at >= started_at` e `completed` somente com `exit_code === 0` e
+  `signal` nulo. As fixtures legadas de `completed` mínimo em
+  `test/cli.test.ts` (três pontos, caminho reivindicado no claim ao
+  demonstrar o vetor) foram alinhadas ao formato que o writer produz.
+  Nenhum formato de registro, lifecycle, writer (`saveRunnerRunRecord`
+  segue sem validar na escrita; seus chamadores internos produzem a forma
+  válida e o leitor fecha) nem a execução sandboxed foram alterados.
+- Validação no worktree: `npm run check` verde com **778 testes (738
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  778 pass, 0 fail, 0 skips)** — a suíte nova (52 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 81 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/sandbox-runner.ts`/`src/local-records.ts`/
+  `src/recovery-inspection.ts`/`src/operational-alerts.ts`/`src/cli.ts`,
+  suíte da Frente 80 como padrão); executada diretamente pelo agente
+  principal, sem delegar escritas, sem modelo pago e sem nenhum segredo
+  lido ou delegado. Hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um registro integralmente re-forjado com
+  forma e coerência válidas (inclusive relabel com workspace/task válidos
+  trocados de forma coerente) é indistinguível de estado legítimo para
+  qualquer leitor local de forma — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os builders;
+  não há avaliador semântico de composição para runner runs como o
+  `integration evaluate` dos reports, de modo que para relabels
+  semanticamente válidas a fronteira demonstrável é apenas a dos filtros
+  exatos seguindo os campos persistidos, como provado na suíte. `doctor`
+  degrada em vez de falhar por desenho (diagnóstico de recuperação), e os
+  provadores de snapshot de worktree que consomem `listManagedWorktrees`
+  nos caminhos de escrita não são fechados por esta frente — desenho
+  confirmado no inventário. GUB-005 permanece nos escopos locais já
+  entregues (retry automático/portão valem somente sobre o fake contratual
+  e no arranjo qualificado da Trilha B) e GUB-017 permanece parcial
+  (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler a listagem não ignora mais registro com campo extra, timestamp
+  não-canônico ou coerência status×resultado quebrada), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 81 — Camada 2 item f
-residual (caos/recuperação offline sobre os runner runs persistidos em
-`runs/`, GUB-005/GUB-017)**: suíte determinística de caos/recuperação
-offline, no padrão das Frentes 72, 76, 77, 78, 79 e 80, sobre os registros
-persistidos em `runs/` (`<run_id>.json` por execução do runner sandboxed)
-lidos pelos comandos somente leitura existentes (`runner runs`
-puro/por workspace/por tarefa+status e os diagnósticos `alerts`
-(falha fechado via inspeção de recuperação) / `doctor` (degrada) — o
-inventário deve confirmar quais leitores exercitam
-`listRunnerRunRecords` sobre estado adulterado) — corrupção, truncamento
-e adulteração cruzada (registro truncado/vazio/não-objeto/acima do
-limite, campo obrigatório removido ou extra, `run_id` divergente do nome
-do arquivo, workspace/task/profile adulterados, timestamps
-não-canônicos ou incoerentes, status×`finished_at`×campos de resultado
-incoerentes) devem fechar toda leitura existente do registro/workspace
-afetado, inclusive as filtradas, com exit não-zero, `stdout` vazio e
-estado byte-idêntico, sem criar arquivo/evento e sem expor registro de
-outro workspace; qualquer fail-open encontrado é corrigido no ponto
-mínimo do validador correspondente (ou na borda CLI do comando afetado,
-com o motivo registrado e o caminho reivindicado no claim), com o vetor
-fixado no teste. Hipótese a confirmar ou refutar no inventário: o
-validador embutido em `listRunnerRunRecords` (`src/sandbox-runner.ts`)
-confere apenas um subconjunto de campos (sem conjunto fechado de chaves),
-não confere coerência `finished_at`×`started_at` nem
-status×`finished_at`/resultado, e aceita timestamps não-canônicos —
-campos extras e registros incoerentes podem passar e ser emitidos (o
-`saveRunnerRunRecord` também não valida o registro na escrita); o mesmo
-padrão de correção mínima aplicado nas Frentes 79/80 deve valer aqui,
-sem presumir o resultado.
-Decisões de entrada obrigatórias da Frente 81 (registrar antes de escrever
+A próxima workstream exata da Trilha A é a **Frente 82 — Camada 2 item f
+residual (caos/recuperação offline sobre os metadados de worktree
+gerenciado persistidos em `worktree-metadata/`, GUB-006/GUB-017)**: suíte
+determinística de caos/recuperação offline, no padrão das Frentes 72, 76,
+77, 78, 79, 80 e 81, sobre os registros persistidos em
+`worktree-metadata/` (`<workspace_id>-<task_id>.json` por worktree
+gerenciado) lidos pelos comandos somente leitura existentes (`worktree
+list` puro/por workspace/JSON — o inventário deve confirmar quais leitores
+exercitam `listManagedWorktrees`/`readMetadataFile` sobre estado
+adulterado, sem exercitar os caminhos de escrita que consomem os metadados
+(`runner run`, review e afins) sobre adulteração) — corrupção, truncamento
+e adulteração cruzada (registro truncado/vazio/não-objeto/acima de 32 KiB,
+campo obrigatório removido ou extra, nome divergente de
+workspace×tarefa, `worktree_path` divergente do caminho gerenciado
+esperado, workspace/task fora do formato, branch/base_branch inválidas,
+`base_commit` fora do formato, `created_at` inválido/não-canônico,
+`repository_root`/`worktree_path` relativos) devem fechar toda leitura
+existente do registro/workspace afetado, inclusive as filtradas, com exit
+não-zero, `stdout` vazio e estado byte-idêntico, sem criar arquivo/evento
+e sem expor registro de outro workspace; qualquer fail-open encontrado é
+corrigido no ponto mínimo do validador correspondente (ou na borda CLI do
+comando afetado, com o motivo registrado e o caminho reivindicado no
+claim), com o vetor fixado no teste. Hipótese a confirmar ou refutar no
+inventário: `readMetadataFile` (`src/worktree-manager.ts`) não exige
+conjunto fechado de chaves (campo extra passa), não confere `nlink=1` e
+aceita `created_at` não-canônico (apenas `Date.parse`) — enquanto o vínculo
+nome×conteúdo e `worktree_path`×estado local já são conferidos em
+`listManagedWorktrees`; o mesmo padrão de correção mínima aplicado nas
+Frentes 79/80/81 deve valer aqui, sem presumir o resultado.
+Decisões de entrada obrigatórias da Frente 82 (registrar antes de escrever
 código): (1) inventário primeiro — mapear os arquivos persistidos em
-`runs/`, o formato que o writer (`saveRunnerRunRecord` e seus chamadores)
-efetivamente produz, `RunnerRunRecord`/`listRunnerRunRecords` e quais
+`worktree-metadata/`, o formato que o writer (`writeMetadata`/
+`createManagedWorktree` e seus chamadores) efetivamente produz,
+`ManagedWorktree`/`readMetadataFile`/`listManagedWorktrees` e quais
 comandos somente leitura os exercitam sobre estado adulterado, sem
-presumir cobertura das suítes existentes de runner/sandbox; (2) caos
-somente sobre cópias em diretório temporário de teste, nunca sobre
-`.gubern/` real, sem rede/provider e sem executar `runner run` (ou
-qualquer caminho que suba `bwrap`/`prlimit` reais) sobre estado
-adulterado — semear pelos store APIs em memória/disco de teste;
+presumir cobertura das suítes existentes de worktree; (2) caos somente
+sobre cópias em diretório temporário de teste, nunca sobre `.gubern/`
+real, sem rede/provider e sem executar `worktree create`/`remove` (ou
+qualquer caminho de escrita que consuma os metadados) sobre estado
+adulterado — semear por escrita direta `0600` no formato exato do writer
+(`writeMetadata` não é exportado; registrar o seeding) em disco de teste;
 (3) nenhuma mudança de formato de registro nem de lifecycle — correção
 somente se um vetor demonstrar fail-open, no menor ponto responsável;
-(4) relabel semanticamente válido (workspace/task trocados para valores
-válidos de forma coerente) é indistinguível para o loader, como nas
-Frentes 79/80: não há avaliador semântico de composição para runner runs
-como o `integration evaluate` dos reports — documentar o resíduo e provar
-o bloqueio de forma onde ele existir (p.ex. filtro exato por
-workspace/task já validado) em vez de exigir rejeição de forma além do
-formato; qualquer perfil real e as frentes gated seguem fora.
+(4) relabel coerente (workspace/task trocados junto com nome do arquivo e
+`worktree_path` coerentes) é indistinguível para o loader, como nas
+Frentes 79–81: não há avaliador semântico para metadados de worktree —
+documentar o resíduo e provar o bloqueio de forma onde ele existir (p.ex.
+nome×conteúdo e path×estado já conferidos, filtro exato por workspace já
+validado) em vez de exigir rejeição de forma além do formato;
+`repository_root` absoluto qualquer não é por si só incoerência de forma
+(o vínculo com o registry/workspace resolvido é semântico e o leitor de
+forma não o resolve); qualquer `git` real e as frentes gated seguem fora.
 Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-`test/runner-runs-chaos.test.ts`; se subir bwrap/prlimit reais, registrar
-o arquivo na lista serial de `scripts/run-tests.mjs` quando esse arquivo
-estiver livre dos claims da Trilha B), correção mínima de fail-open
-somente se demonstrada, ponteiros em `docs/11` (GUB-005 e GUB-017),
-`docs/25` e este handoff com o registro da frente e a seguinte
+`test/worktree-metadata-chaos.test.ts`; se subir `git`/sandbox reais,
+registrar o arquivo na lista serial de `scripts/run-tests.mjs` quando esse
+arquivo estiver livre dos claims da Trilha B), correção mínima de
+fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-006 e
+GUB-017), `docs/25` e este handoff com o registro da frente e a seguinte
 exatamente definida.
-Escopo fora: novo comando/fluxo de runner, execução de comando sandboxed,
-probe de sandbox, escrita/reparo de registro, `src/cli.ts` salvo se o
-inventário demonstrar que a correção exige a borda CLI (registrar o
-motivo e reivindicar o caminho no claim), e as frentes gated.
+Escopo fora: novo comando/fluxo de worktree, `worktree create`/`remove`,
+qualquer invocação real de `git`, escrita/reparo de metadado, `src/cli.ts`
+salvo se o inventário demonstrar que a correção exige a borda CLI
+(registrar o motivo e reivindicar o caminho no claim), e as frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 cruzada provando exit não-zero com `stdout` vazio e estado byte-idêntico
 (e o caminho íntegro correspondente lendo normalmente, inclusive sob
 filtro), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-005-runner-runs-chaos`; worktree
+Branch/worktree sugeridos: `feat/gub-006-worktree-metadata-chaos`; worktree
 sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 81 (a detalhar na definição dela): demais resíduos
+Sequência após a Frente 82 (a detalhar na definição dela): demais resíduos
 locais elegíveis da Camada 1/2f ainda abertos → frentes gated (GUB-012,
 GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
 uma com definição e aprovação próprias. Os arquivos quentes compartilhados
@@ -6558,8 +6685,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 81 (Camada 2 item f residual: caos offline sobre os
-  runner runs persistidos) → demais
+  para a Trilha A, Frente 82 (Camada 2 item f residual: caos offline sobre os
+  metadados de worktree gerenciado persistidos) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
