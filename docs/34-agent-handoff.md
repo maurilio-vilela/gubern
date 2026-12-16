@@ -6955,94 +6955,242 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   diagnóstico saudável), nenhuma credencial/rede/provider; o caos rodou
   somente sobre cópias em diretório temporário de teste.
 
+### Registro da Frente 85 (caos offline sobre o estado persistido do supervisor local de backoff)
+
+- Branch: `feat/gub-005-supervisor-state-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-supervisor-state-chaos`, a partir da `main`
+  integrada então vigente (`5955005`, Frente 84). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os arquivos de estado do supervisor na raiz do estado são três:
+  `runtime-backoff-supervisor.lock` (lock de vida; escritor
+  `acquireSupervisorLifeLock`: JSON compacto `{pid, started_at}` + `\n`,
+  arquivo `0600`), `runtime-backoff-supervisor.json` (status; escritor
+  `writeSupervisorStatus`: JSON pretty de 2 espaços + `\n` via temp+rename,
+  `0600`) e `runtime-backoff-supervisor.log` + `.1` (log metadata-only;
+  escritor `appendEntry`, rotação em `.1` ao exceder 1 MiB). O único leitor
+  somente leitura é `runtime supervisor status` (texto/JSON) via
+  `readSupervisorStatus`, que lê **status + lock** e devolve zeros sem
+  diretório de estado (Frente 75); por inventário, **nenhum leitor consome
+  o log ou a rotação** — são write-only como os snapshots de `discovery/`
+  excluídos na Frente 84, e entram na suíte apenas como controles de
+  não-consumo. Semânticas confirmadas pelo inventário, sem presumir: o
+  `status` nunca lança; status ausente/inválido cai para o fallback do lock
+  vivo (running com o pid do lock, contadores zerados) ou zeros; status
+  válido com lock ausente/inválido/morto/divergente reporta `running:
+  false` e `pid: null` mas preserva contadores/timestamps históricos do
+  arquivo (desenho confirmado: é a exibição de último tick após parada).
+  Os caminhos de escrita (`start`/`stop`/`run`, aquisição/remoção do lock,
+  escrita/rotação do log, sinalização) não foram exercitados sobre
+  adulteração (decisão de entrada 2). Sonda pré-correção (a suíte antes da
+  correção): 52 dos 68 testes passavam saudáveis — truncamento,
+  não-objeto, vazio, campos removidos, pid/contadores inválidos como
+  tipo/valor, outcomes incompleto/extra, timestamps inválidos como texto,
+  symlink do status e do lock, tetos de tamanho, diretório no lugar do
+  arquivo, controles de ausência e os controles de não-consumo do log;
+  16 eram fail-opens: no status, coerência `running`×`pid` frouxa
+  (`running: true` com `pid: null` e contadores forjados emitidos;
+  `running: false` com pid não-nulo idem), `started_at`/`last_tick_at`
+  não-canônicos aceitos (`Date.parse` frouxo: só a data, sem
+  milissegundos), chave duplicada, formatação compacta em vez da pretty
+  do escritor, escape unicode e número `7.0` não-canônicos, arquivo com
+  hardlink (`nlink` não conferido) e permissões amplas (modo não
+  conferido); no lock, `started_at` só a data/sem milissegundos com pid
+  vivo fabricando `running: true`, chave `pid` duplicada terminando no
+  pid vivo, espaçamento pretty em vez do compacto e escape unicode.
+- Entrega: suíte nova determinística e offline
+  `test/supervisor-state-chaos.test.ts` (68 testes), no padrão das Frentes
+  72/76–84, semeando o estado saudável por escrita direta nos formatos
+  exatos dos escritores em diretório temporário de teste (nunca sobre
+  `.gubern/` real): status pretty `0600` (pid = pid vivo do processo de
+  teste, ticks/contadores fixos), lock compacto `0600` do mesmo pid e
+  linhas de log/rotação no formato de `appendEntry`. Leitor exercitado
+  sobre adulteração: `runtime supervisor status` texto/JSON. Vetores de
+  conteúdo do status (32) provam degradação explícita para o fallback do
+  lock vivo (running com o pid real do lock, timestamps nulos, contadores
+  zerados, sentinelas forjadas ausentes, estado byte-idêntico e caminho
+  íntegro de novo após restaurar): truncamento, não-objeto, vazio, campo
+  removido, campo extra, `running` não-booleano, pid zero/negativo/
+  fracionário/string/nulo com `running: true`, `running: false` com pid
+  não-nulo, contadores negativos/fracionários/string, outcomes
+  incompleto/com chave extra/contador inválido/não-objeto, timestamps
+  só-a-data/sem-milissegundos/inválidos/numéricos, chave duplicada,
+  formatação compacta, escape unicode e número não-canônico. Vetores
+  estruturais do status (5): symlink, hardlink, permissões amplas,
+  arquivo acima do teto de 16 KiB e caminho como diretório degradam para
+  o mesmo fallback. Vetores do lock de vida (18 de conteúdo + 5
+  estruturais) provam que dano nunca fabrica `running: true`: com o
+  status saudável, o leitor reporta não-execução com `pid: null`
+  preservando só os contadores históricos do arquivo íntegro — truncamento,
+  não-objeto, vazio, campos removidos/extra, pid inválido/divergente,
+  timestamps não-canônicos com pid vivo, chave duplicada, espaçamento
+  pretty, escape unicode, symlink, hardlink, permissões amplas, arquivo
+  acima do teto de 4 KiB e caminho como diretório. Controles de
+  não-consumo do log (2): linhas forjadas no log e na rotação, log como
+  symlink para fora e log esparso de 2 MiB nunca aparecem no status, que
+  segue lendo o estado íntegro. Controles de ausência (4): status ausente
+  cai para o lock vivo zerado, lock ausente reporta não-execução com os
+  contadores históricos, ambos ausentes leem zeros e diretório de estado
+  inexistente lê zeros na fronteira do leitor. Resíduo documentado
+  (decisão de entrada 4): status+lock integralmente re-forjados nos
+  formatos exatos dos escritores com o pid vivo são indistinguíveis de
+  estado legítimo — pinado como controle de comportamento exato do
+  leitor.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente nos
+  leitores de `src/runtime-backoff-supervisor.ts` (nenhum formato de
+  lock/status/log, nome nem lifecycle alterado; caminhos de escrita que
+  compartilham `readSupervisorLifeLock` herdam o validador apertado, mas
+  não foram exercitados sobre adulteração nesta frente): (1) timestamps
+  somente na forma canônica de `toISOString()` em `started_at`/
+  `last_tick_at` do status e em `started_at` do lock (helper
+  `isCanonicalTimestamp`: parse finito + ida-e-volta exata); (2)
+  ida-e-volta canônica do conteúdo com o parse do conteúdo original —
+  lock: `JSON.stringify(parsed)` igual ao conteúdo aparado (formato
+  compacto do escritor); status: `JSON.stringify(parsed, null, 2)` igual
+  ao conteúdo sem o `\n` final (formato pretty do escritor) — fechando
+  chaves duplicadas, espaçamento/formatação divergente, escapes unicode
+  e números não-canônicos nos dois arquivos; (3) coerência `running`×`pid`
+  no parser do status — `running: true` exige pid não-nulo e
+  `running: false` exige pid nulo, únicos combos que o escritor produz
+  (`getSnapshot` com pid real ao rodar e `pid: null` no encerramento);
+  (4) rigor estrutural do arquivo de status no leitor, espelhando o lock
+  de vida: `nlink=1`, permissões sem grupo/outros (`0600` do escritor),
+  teto de tamanho e reconferência dev/ino/modo/tamanho no handle aberto
+  com `O_NOFOLLOW`. O `doctor`/`alerts` não leem esses arquivos e não
+  foram afetados.
+- Validação no worktree: `npm run check` verde com **1001 testes (961
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  1001 pass, 0 fail, 0 skips)** — a suíte nova (68 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais nem inicia
+  processo supervisor, logo `scripts/run-tests.mjs` não foi alterado;
+  `bash ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 85 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/runtime-backoff-supervisor.ts`, na fiação
+  `runtime supervisor status` de `src/cli.ts` e nos usos existentes em
+  `test/runtime-backoff-supervisor.test.ts`); executada diretamente pelo
+  agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: um estado status+lock integralmente
+  re-forjado com forma exata, coerência `running`×`pid` e pid vivo é
+  indistinguível de estado legítimo para qualquer leitor local — o modelo
+  de ameaça desta suíte é adulteração/corrupção pontual detectável, não um
+  atacante com os builders; não há assinatura externa ao estado local.
+  `pid` segue apenas inteiro seguro positivo confirmado vivo por
+  `kill(pid, 0)`; reutilização de pid por processo alheio não é
+  detectável localmente e o desenho já declara que o status fala só do
+  supervisor.
+  A preservação dos contadores históricos do status íntegro quando o lock
+  está ausente/inválido é o desenho confirmado pelo inventário (exibição
+  de último tick), não um fail-open: o que se provou é que nenhum valor
+  do arquivo adulterado vaza. O log e a rotação seguem write-only — um
+  futuro leitor deles exigirá frente própria com este inventário.
+  GUB-005 permanece parcial.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (o estado do supervisor é por diretório de estado e a suíte prova que
+  adulterar status/lock não fabrica execução nem vaza valores forjados),
+  nenhuma credencial/rede/provider; o caos rodou somente sobre cópias em
+  diretório temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 85 — Camada 2 item f
-residual (caos/recuperação offline sobre o estado persistido do supervisor
-local de backoff na raiz do estado — lock de vida
-`runtime-backoff-supervisor.lock`, log `runtime-backoff-supervisor.log` e
-sua rotação, se existir, GUB-005/GUB-017)**: suíte determinística de
-caos/recuperação offline, no padrão das Frentes 72 e 76–84, sobre os
-arquivos de estado do supervisor que `runtime supervisor status`
-(texto/JSON) lê, exercitada somente por esse leitor somente leitura
-confirmado pelo inventário sobre estado adulterado, sem exercitar os
-caminhos de escrita (`start`/`stop`/`run`, aquisição/remoção do lock de
-vida, escrita/rotação do log ou sinalização de processos) sobre
-adulteração — lock truncado/vazio/não-objeto, campo removido/extra,
-pid/timestamp inválidos ou não-canônicos, log com linha truncada/
-não-objeto/campos forjados/contadores divergentes, rotação adulterada ou
-ausente, arquivo gigante acima do teto, symlink, hardlink e permissões
-amplas devem fechar (ou degradar explicitamente para os zeros por desenho
-do `status`, sem emitir pid/started/contadores forjados, onde essa for a
-semântica confirmada pelo inventário) toda leitura existente, inclusive
-sob `--output json`, com exit não-zero (ou degradação explícita, nunca
-leitura saudável silenciosa de valores forjados), `stdout` sem os valores
-adulterados e estado byte-idêntico; qualquer fail-open encontrado é
-corrigido no ponto mínimo do leitor correspondente (ou na borda CLI do
-comando afetado, com o motivo registrado e o caminho reivindicado no
-claim), com o vetor fixado no teste. Hipótese a confirmar ou refutar no
-inventário: o `status` já degrada para zeros sem lock válido por desenho
-(`readSupervisorStatus` independente de diretório de estado na Frente 75)
-— enquanto um log adulterado com forma tolerada demais pode vazar
-contadores/pid como estado saudável; sem presumir o resultado, no mesmo
-padrão das Frentes 79–84. Os snapshots em `discovery/` foram avaliados
-como candidatos e **excluídos com registro**: são artefatos write-only de
-`workspace inspect`, sem nenhum leitor somente leitura que os consuma —
-caos sem leitor não prova fechamento.
-Decisões de entrada obrigatórias da Frente 85 (registrar antes de escrever
-código): (1) inventário primeiro — mapear os arquivos de estado do
-supervisor na raiz do estado, os formatos que os escritores efetivamente
-produzem (lock de vida, linhas de log metadata-only, teto de 1 MiB e
-rotação em `.1`, permissões), quais comandos somente leitura os leem sobre
-estado adulterado e se o `status` degrada ou falha por desenho, sem
-presumir a cobertura das suítes existentes; (2) caos somente sobre cópias
-em diretório temporário de teste, nunca sobre `.gubern/` real, sem rede/
-provider, sem iniciar processo supervisor real e sem executar nenhum
-caminho que adquira/remove lock, escreva log ou sinalize processo sobre
-estado adulterado — semear o estado saudável em disco de teste no formato
-exato dos escritores; (3) nenhuma mudança de formato de lock/log, de nome
-nem de lifecycle — correção somente se um vetor demonstrar fail-open, no
-menor ponto responsável; (4) estado integralmente re-forjado com forma e
-coerência válidas é indistinguível para o leitor local, como nas Frentes
-79–84: documentar o resíduo e provar o bloqueio da adulteração pontual
-detectável em vez de exigir rejeição além do formato; degradação explícita
-de status (zeros), se existir por desenho, é provada como controle
-degradado sem emitir valores forjados, nunca como leitura saudável
-silenciosa; qualquer frente gated segue fora.
+A próxima workstream exata da Trilha A é a **Frente 86 — Camada 2 item f
+residual (caos/recuperação offline sobre os catálogos locais em YAML da
+raiz do estado — `gates.yaml`, `reviewers.yaml`, `skills.yaml` e
+`runner-profiles.yaml`, GUB-009/GUB-010/GUB-017)**: suíte determinística
+de caos/recuperação offline, no padrão das Frentes 72 e 76–85, sobre os
+quatro catálogos locais que os leitores somente leitura `gate list`,
+`review list`, `skill list`/`skill validate` e `runner profiles`
+consumem, exercitada somente por esses leitores confirmados pelo
+inventário sobre estado adulterado, sem exercitar caminhos de escrita
+que regravem os catálogos. Vetores por família, conforme o inventário
+confirmar os parsers: YAML truncado/não-objeto, campo removido/extra,
+id duplicado, enum/status inválido, workspace/domínio divergente,
+perfil com protocolo/política fora da faixa que o carregador aceita,
+integração (`skill` com digest/hash divergente do conteúdo declarado,
+se o leitor o conferir), arquivo gigante acima do teto que o leitor
+impuser, symlink, hardlink e permissões amplas devem fechar toda leitura
+existente (exit não-zero, `stdout` vazio e estado byte-idêntico) ou
+degradar explicitamente sem emitir o item forjado como saudável, onde
+essa for a semântica confirmada pelo inventário para aquela família;
+qualquer fail-open encontrado é corrigido no ponto mínimo do parser/
+leitor correspondente, com o vetor fixado no teste. Hipótese a confirmar
+ou refutar no inventário, sem presumir: os quatro parsers já são
+estritos por conjunto fechado de campos/enums (herança da conformidade
+da Frente 73), restando tolerâncias de borda análogas às das Frentes
+79–85 (duplicidade YAML/JSON, timestamps ou números não-canônicos onde
+houver, proibição de `nlink`/permissões amplas nos leitores que ainda
+não as impõem) — no mesmo padrão das frentes anteriores. Os snapshots
+write-only de `discovery/` seguem excluídos com registro (sem leitor,
+caos não prova fechamento) e o log/rotação do supervisor seguem
+write-only provados não consumidos na Frente 85.
+Decisões de entrada obrigatórias da Frente 86 (registrar antes de escrever
+código): (1) inventário primeiro — mapear os quatro arquivos, os formatos
+que os exemplos versionados e os parsers efetivamente aceitam (chaves,
+enums, ids, unicidade, tetos), quais comandos somente leitura os leem
+sobre estado adulterado (texto e `--output json` onde existir) e se cada
+leitor falha fechado ou degrada por desenho, sem presumir a cobertura
+das suítes existentes nem das Frentes 72/76–85; (2) caos somente sobre
+cópias em diretório temporário de teste, nunca sobre `.gubern/` real,
+sem rede/provider e sem executar caminhos que regravem os catálogos
+sobre estado adulterado — semear o estado saudável em disco de teste no
+formato exato dos arquivos versionados; (3) nenhuma mudança de formato
+dos catálogos, de nome nem de lifecycle — correção somente se um vetor
+demonstrar fail-open, no menor ponto responsável; (4) catálogo
+integralmente re-forjado com forma e coerência válidas é indistinguível
+para o leitor local, como nas Frentes 79–85: documentar o resíduo e
+provar o bloqueio da adulteração pontual detectável em vez de exigir
+rejeição além do formato; qualquer família sem leitor somente leitura
+confirmado é excluída com registro no inventário, qualquer frente gated
+segue fora.
 Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-`test/supervisor-state-chaos.test.ts`; se subir `git`/sandbox reais —
-não esperado, pois nenhum processo real é iniciado — registrar o arquivo
-na lista serial de `scripts/run-tests.mjs` quando esse arquivo estiver
-livre dos claims da Trilha B), correção mínima de fail-open somente se
-demonstrada, ponteiros em `docs/11` (GUB-005/GUB-017), `docs/25` e este
-handoff com o registro da frente e a seguinte exatamente definida.
-Escopo fora: novo comando/fluxo de supervisor, reparo do lock/log,
-`start`/`stop`/`run` sobre estado adulterado, sinalização de processos,
-mudança de formato/nome do lock ou do log, `src/cli.ts` salvo se o
-inventário demonstrar que a correção exige a borda CLI (registrar o
-motivo e reivindicar o caminho no claim), os snapshots write-only de
-`discovery/` e as frentes gated.
+um arquivo por família ou um único arquivo no padrão da Frente 84,
+decidido pelo inventário; se subir `git`/sandbox reais — não esperado,
+pois nenhum processo real é iniciado — registrar o arquivo na lista
+serial de `scripts/run-tests.mjs` quando esse arquivo estiver livre dos
+claims da Trilha B), correção mínima de fail-open somente se
+demonstrada, ponteiros em `docs/11` (GUB-009/GUB-010/GUB-017), `docs/25`
+e este handoff com o registro da frente e a seguinte exatamente definida.
+Escopo fora: novo comando/fluxo de catálogo, reparo/reescrita dos
+catálogos sobre adulteração, mudança de formato/nome dos arquivos,
+`src/cli.ts` salvo se o inventário demonstrar que a correção exige a
+borda CLI (registrar o motivo e reivindicar o caminho no claim), os
+snapshots write-only de `discovery/`, o log do supervisor e as frentes
+gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 provando exit não-zero com `stdout` sem valores forjados e estado
 byte-idêntico (ou degradação explícita sem valores forjados, onde essa
 for a semântica confirmada pelo inventário), e o caminho íntegro
-correspondente lendo normalmente, inclusive em JSON, `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
-atualizado.
-Branch/worktree sugeridos: `feat/gub-005-supervisor-state-chaos`; worktree
+correspondente lendo normalmente, inclusive em JSON onde o comando o
+suportar, `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+versionado, e este handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-009-catalogs-chaos`; worktree
 sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 85 (a detalhar na definição dela): demais
+Sequência após a Frente 86 (a detalhar na definição dela): demais
 resíduos locais elegíveis da Camada 1/2f ainda abertos, com inventário
 prévio de leitor somente leitura para cada candidato (snapshots de
-`discovery/` excluídos por serem write-only) → Camada 2 itens g/h →
-frentes gated (GUB-012,
+`discovery/` e log do supervisor excluídos por serem write-only) →
+Camada 2 itens g/h → frentes gated (GUB-012,
 GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
 uma com definição e aprovação próprias. Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
