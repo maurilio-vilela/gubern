@@ -2249,3 +2249,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   superfícies locais das Fatias 1 a 8 do GUB-008, sem VPS, rede real, credenciais ou hooks
   externos, somente com a Trilha B ociosa e sem os claims proibitivos. Depois dela a Camada 3
   estará esgotada.
+
+## Trilha B — GUB-018/GUB-019 Fatia 4: tarefa de agente executa como o agente (2026-12-17)
+
+- **Entrega:** branch `feat/human-agent-assignment`. `src/agent-assignment.ts` (`AgentAssignments`,
+  `responsibleAgent`), seção de memória no montador de prompt, `runtime run` com prompt do agente,
+  `gubern agent assign`, 5 testes novos e docs/58 §11.
+- **Decisão:** responsável = delegação, senão atribuição do patrocinador, senão rotina criada por agente;
+  atribuição definitiva e dentro dos tetos; `runtime run` reconfere tetos, exige v2 e envia `task.prompt`;
+  memória fica fora enquanto o sandbox não declara o que o runtime lê.
+- **Validações:** `npm run check` verde (1701 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** tarefa sem agente roda igual a antes (prompt ausente); nenhum contrato existente mudou.
+- **Próxima frente:** conversa do CEO (GUB-018) e declaração de conteúdo externo no perfil para ligar a memória.
