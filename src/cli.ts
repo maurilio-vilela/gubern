@@ -49,6 +49,7 @@ import {
   listRuntimeSessionRecords,
   readRuntimeSessionRecord,
   recoverRuntimeSession,
+  validateRuntimeAttemptChains,
   type DurableRuntimeSessionRecord,
   type RuntimeAgentTask,
   type RuntimeAdapter,
@@ -1054,6 +1055,9 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     const plans = await listTaskPlans(project.stateDirectory);
     const records = await readEventLedger(project.stateDirectory);
     const sessions = await listRuntimeSessionRecords(project.stateDirectory);
+    // Frente 78 (GUB-005/GUB-017): a cadeia de tentativas faz parte da fonte
+    // validada integralmente antes de qualquer lacuna ser composta.
+    validateRuntimeAttemptChains(sessions);
     const report = evaluateAuditGaps({
       plans, records, sessions,
       ...(workspaceId !== undefined ? { workspaceId } : {}),
@@ -3906,6 +3910,9 @@ async function runtimeCommand(
       }
     }
     const all = await listRuntimeSessionRecords(project.stateDirectory);
+    // Frente 78 (GUB-005/GUB-017): cadeia quebrada fecha antes de qualquer
+    // projeção filtrada (inclusive --workspace/--task/--status) ser composta.
+    validateRuntimeAttemptChains(all);
     const { rows: records, matching } = selectHistory(all, filters);
     if (option(args, 'output') === 'json') {
       io.stdout(JSON.stringify({
@@ -3974,6 +3981,8 @@ async function runtimeCommand(
       }
     }
     const sessions = await listRuntimeSessionRecords(project.stateDirectory);
+    // Frente 78 (GUB-005/GUB-017): nenhum custo é agregado de cadeia quebrada.
+    validateRuntimeAttemptChains(sessions);
     const report = buildRuntimeCostReport(sessions, {
       ...(workspaceId !== undefined ? { workspaceId } : {}),
     });
@@ -4027,14 +4036,16 @@ async function runtimeCommand(
       throw new GubernError('Session ID inválido.');
     }
     await assertStateInsideProjectReadOnly(project);
-    let record;
-    try {
-      record = await readRuntimeSessionRecord(project.stateDirectory, sessionId);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new GubernError('Runtime Session não encontrada: ' + sessionId + '.');
-      }
-      throw error;
+    // Frente 78 (GUB-005/GUB-017): mesma correção de borda da Frente 77 no
+    // `plan show` — a listagem inteira (registros + cadeias de tentativas) é
+    // validada antes de emitir a sessão endereçada, fechando sessão corrompida
+    // de outro workspace ou cadeia quebrada em vez de emitir saída parcial.
+    // A saída saudável é byte-idêntica à leitura do arquivo endereçado.
+    const sessions = await listRuntimeSessionRecords(project.stateDirectory);
+    validateRuntimeAttemptChains(sessions);
+    const record = sessions.find((item) => item.session_id === sessionId);
+    if (!record) {
+      throw new GubernError('Runtime Session não encontrada: ' + sessionId + '.');
     }
     io.stdout(JSON.stringify(record, null, 2) + '\n');
     return;

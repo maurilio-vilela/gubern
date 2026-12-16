@@ -599,6 +599,22 @@ export function resolveRuntimeAttemptChain(
   return chain;
 }
 
+/**
+ * Valida a cadeia de tentativas de cada dispatch durável presente (Frente 78,
+ * GUB-005/GUB-017): `resolveRuntimeAttemptChain` falha fechado em qualquer
+ * linhagem ilegítima (base duplicada/ausente, elo não `interrupted`,
+ * `attempt_number`/`attempt_id`/`retry_of` divergentes, fingerprint ou
+ * workspace/tarefa divergentes). Leitores somente leitura chamam isto sobre
+ * a listagem já validada registro a registro antes de emitir qualquer
+ * projeção; caminhos de escrita seguem resolvendo apenas o próprio dispatch.
+ */
+export function validateRuntimeAttemptChains(records: readonly RuntimeSessionRecord[]): void {
+  const dispatchIds = [...new Set(
+    records.filter((record) => record.schema_version !== 1).map((record) => record.dispatch_id),
+  )].sort();
+  for (const dispatchId of dispatchIds) resolveRuntimeAttemptChain(records, dispatchId);
+}
+
 export async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
   sessionRecordFromUnknown(JSON.parse(JSON.stringify(record)) as unknown, record.session_id);
   const root = await realpath(stateDirectory);

@@ -3,7 +3,7 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { listGateCheckRecords, type GateCheckRecord } from './gate-registry.js';
 import { listReviewRecords, type ReviewRecord } from './review-adapter.js';
-import { listRuntimeSessionRecords, type RuntimeSessionRecord } from './runtime-adapter.js';
+import { listRuntimeSessionRecords, validateRuntimeAttemptChains, type RuntimeSessionRecord } from './runtime-adapter.js';
 import { listRunnerRunRecords, type RunnerRunRecord } from './sandbox-runner.js';
 import { MAX_LOCAL_RECORDS } from './local-records.js';
 
@@ -147,5 +147,10 @@ export async function inspectRecoveryState(stateDirectory: string): Promise<Reco
     listRuntimeSessionRecords(root), listRunnerRunRecords(root), listGateCheckRecords(root), listReviewRecords(root),
     scanLockDirectory(root, 'runner-locks'), scanLockDirectory(root, 'runtime-locks'), scanLockDirectory(root, 'plans'),
   ]);
+  // Frente 78 (GUB-005/GUB-017): cadeia de tentativas quebrada fecha também a
+  // inspeção de recuperação — `doctor` degrada para não-inspecionado sem
+  // emitir pendentes e `alerts` falha fechado, em vez de compor achados
+  // sobre uma linhagem ilegítima.
+  validateRuntimeAttemptChains(runtime);
   return { runtime, runner, gates, reviews, locks: [...runnerLocks, ...runtimeSessionLocks, ...taskLocks] };
 }

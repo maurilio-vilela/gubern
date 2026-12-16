@@ -36,6 +36,7 @@ import {
   listRuntimeSessionRecords,
   readRuntimeSessionRecord,
   resolveRuntimeAttemptChain,
+  validateRuntimeAttemptChains,
   RUNTIME_WORKING_DIRECTORY,
   runtimeAttemptNumber,
   runtimeSessionMutationLockExists,
@@ -63,6 +64,7 @@ export {
   recoverRuntimeSession,
   resolveRuntimeAttemptChain,
   runtimeAttemptNumber,
+  validateRuntimeAttemptChains,
 } from './runtime-session.js';
 export type {
   AgentResultStatus,
