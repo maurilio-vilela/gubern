@@ -446,6 +446,40 @@ do produtor. Decisões de entrada fixadas antes do código:
 4. **Nenhuma inferência:** ler o vínculo não transiciona pedido, decisão ou vínculo, não cria
    plano (isso é `bridge request-plan`, Frente 66) e não concede gateway autenticado.
 
+## Caos e recuperação offline das listagens persistidas (`test/context-bridge-chaos.test.ts`, Frente 72)
+
+Suíte determinística somente-local sobre os quatro diretórios privados persistidos (pedidos,
+decisões, vínculos de plano e comentários) e sobre os seletores puros, sem comando, permissão ou
+capacidade novos. Decisões de entrada fixadas antes dos testes:
+
+1. **Nenhuma capacidade nova:** a suíte injeta corrupção, truncamento e adulteração cruzada nas
+   listagens já existentes e prova o fechamento das leituras existentes
+   (`bridge requests`/`request-comments`/`request-decision`/`request-plan-link`); correção mínima
+   somente quando um vetor demonstrasse fail-open.
+2. **Matriz coberta:** JSON truncado/vazio/não-objeto, fingerprint adulterado, campo obrigatório
+   removido, campo extra, título adulterado sem recalcular o vínculo, nomes de arquivo trocados
+   entre dois pedidos, symlink no lugar do registro, permissões amplas de arquivo e de diretório,
+   segundo nome por hardlink (mesmo inode), lacuna na cadeia de comentários, corrupção de registro
+   de outro pedido/par (a listagem inteira fecha antes da saída), comentário cruzado
+   pedido↔fingerprint, decisão divergente ou sob o par invertido, vínculo de pedido rejeitado e
+   vínculo com fingerprint de outra decisão. Nos seletores puros: registro singular duplicado
+   (decisão, vínculo e comentário) e vínculo cruzado pedido↔decisão↔plano↔comentário.
+3. **Fechamento honesto por vetor:** exit não-zero, `stdout` vazio, estado local (ledger, registros
+   e policy) byte-idêntico ao anterior à leitura corrompida, nenhum registro de outro par/pedido na
+   saída; restaurados os bytes originais, o caminho íntegro volta a responder com exit 0. Arquivo
+   temporário residual de escrita interrompida (`.<id>.<uuid>.tmp`) e arquivo fora do esquema
+   `<id>.json` nunca são expostos como registro válido — o leitor reconhece somente registros
+   privados `<id>.json` do seu diretório e ignora os demais nomes; um `.json` renomeado para outro
+   nome válido do esquema falha na conferência nome↔`request_id`/`comment_id`.
+4. **Único fail-open encontrado e corrigido:** `selectAcceptedContextBridgeWorkRequest` escolhia a
+   primeira decisão do par exato com `find`, ignorando silenciosamente uma segunda decisão do mesmo
+   pedido (aceita+rejeitada, duplicada) ou uma decisão do mesmo pedido sob outro par. O seletor
+   passou a aplicar a mesma regra da leitura de decisão (Frente 70): qualquer decisão com o
+   `request_id` do pedido sob outro par, com fingerprint divergente ou duplicada falha fechado como
+   divergente, antes de qualquer seleção. As listagens persistidas já garantiam um único arquivo por
+   `request_id`; a correção fecha o contrato do seletor puro para qualquer entrada. Nenhum outro
+   vetor falhou aberto.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
