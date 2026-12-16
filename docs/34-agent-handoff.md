@@ -4075,6 +4075,105 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   existentes e não escrevem em nenhum workspace; nenhuma autoridade, grant,
   credencial, rede ou provider foi criada.
 
+### Registro da Frente 56 (materialização validada da decomposição em planos draft — GUB-004)
+
+- Branch: `feat/gub-004-plan-materialization`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-materialization`, a partir de
+  `origin/main` `ea7a32e` (merge da PR #85, Frente 55). PR
+  [#87](https://github.com/maurilio-vilela/gubern/pull/87).
+- Definição/decisões de entrada (registradas antes de escrever código, as
+  mesmas fixadas na definição da frente): (1) validação completa antes de
+  qualquer escrita — a proposta inteira (parser estrito, ciclo, dependências,
+  risco/orçamento pelo contrato do envelope, perfil lógico contra o catálogo
+  local, `workspace_id` no registry) é avaliada pela avaliação pura existente
+  e **todos** os envelopes são construídos e validados por
+  `buildPlanDecompositionDrafts`/`validateTaskEnvelope` antes do primeiro
+  Task ID ser persistido; proposta inválida não cria estado nem envelope
+  parcial conferível; (2) fronteira de escrita mínima e auditável — cada
+  envelope nasce `draft` no mesmo workspace com dependências remapeadas por
+  chave simbólica (ordem declarada preservada), `context_refs`/`constraints`
+  vazios, pelo mesmo formato, persistência por arquivo e evento
+  `task.plan.created` (mesma chave `plan:<task-id>`, mesmo payload
+  metadata-only) de `gubern plan`, sem sobrescrever arquivo existente e sem
+  alegar transação ACID entre planos e ledger — falha de I/O no meio é
+  relatada com a contagem já persistida e o parcial segue visível em
+  `ledger gaps`/`alerts`; (3) confirmação explícita e irreversível por flag
+  — sem `--apply` nada é persistido nem cunhado e a saída de leitura fica
+  byte-compatível; a flag é aceita somente sem valor, `--apply=yes` ou
+  `--apply yes`, exatamente uma vez (parser ganhou o suporte mínimo a flag
+  booleana `BOOLEAN_OPTIONS` apenas para `apply`); valor estranho, repetição
+  ou opção desconhecida falham fechados. O grafo de planos já existente é
+  revalidado sem criar estado (`listTaskPlans`) antes da preparação de
+  escrita; reaplicar a proposta cunha IDs novos (idempotência de reaplicação
+  fora de escopo, sempre sem dispatch).
+- Entrega: `buildPlanDecompositionDrafts` em `src/plan-decomposition.ts`
+  (construtor puro e fail-closed: confere workspace/avaliação contra a
+  proposta, cunha IDs únicos validados, remapeia dependências por chave,
+  valida cada envelope `draft` e devolve `task_ids_by_key` + planos em ordem
+  topológica; o `logical_profile` avaliado **não** é persistido como
+  `runtime_profile` nem seleciona provider/modelo); `saveNewTaskPlan` em
+  `src/task-scheduler.ts` (revalida o envelope, cria/valida o diretório de
+  planos pelo mesmo portão das transições e nunca sobrescreve arquivo
+  existente); fiação `--apply` em `src/cli.ts` no ramo `plan decompose`
+  reusando `loadPlanDecompositionProposal`, `evaluatePlanDecomposition`, a
+  avaliação de workspace no registry já existente, a preparação de estado
+  (`ensureStateInsideProject`) e `recordLocalEvent`, com ajuda/example
+  atualizados — texto lista o mapa chave→Task ID por nível e o JSON traz
+  `materialized`/`envelope_persisted`/`task_ids_minted: true`,
+  `dispatch_authorized: false`, `atomic: false`, `task_ids_by_key` e `steps`
+  com `status: "draft"` e orçamento `unverified`/`reservation: none`.
+  Registro completo em `docs/20` (subseção “Materialização validada”,
+  comandos e critérios de aceite) e ponteiros em `docs/11` (GUB-004),
+  `docs/25` (GUB-004), `README.md` e este handoff. Nenhum contrato em
+  `contracts/`, schema, scheduler de fila, transição ou autoridade foi
+  alterado; `scripts/validate-blueprint.sh` ficou intencionalmente intacto
+  (reivindicado pela Trilha B e nenhum arquivo novo exigiu listagem).
+- Validação: testes puros novos em `test/plan-decomposition.test.ts`
+  (remapeamento por chave em ordem topológica, envelopes `draft` validados
+  com orçamento sem chaves de verificação, `runtime_profile` ausente,
+  não-mutação, e fail-closed para ID cunhado duplicado/inválido, avaliação
+  divergente de workspace/dependências e `created_at` inválido) e integração
+  em `test/cli.test.ts` (texto e JSON com `--apply`: envelopes persistidos
+  com dependências remapeadas no mesmo workspace, dois eventos
+  `task.plan.created` conferidos no ledger filtrado, `plan dag` enxergando
+  o grafo; ciclo e workspace fora do registry com `--apply` falham sem
+  arquivo novo; `--apply` repetido, `--apply=maybe` e opção desconhecida
+  falham fechados; raiz limpa com proposta inválida não cria `.gubern`).
+  `npm run check` verde com **326 testes (324 pass, 0 fail, 2 skips
+  registrados de probe)**; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes, sem `package-lock.json` versionado. No CI da
+  PR #87, a primeira rodada falhou só no validate (22) pelo flake B11 de
+  probe já documentado em `docs/43` §14.3 (`Sandbox indisponível` na
+  execução do bridge atrás de `bwrap`/`prlimit`), com rerun do job falho
+  verde na mesma árvore (validate 22/24/26 + GitGuardian).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta apenas do handoff, do estado git/PRs, do claim da
+  Trilha B e dos arquivos-alvo (`src/plan-decomposition.ts`, `src/cli.ts`,
+  `src/task-scheduler.ts`, testes correspondentes, `docs/20`, `docs/11`,
+  `docs/25`, `README.md`); nenhum subagente pago e nenhum segredo lido ou
+  delegado. Nenhum `claimed_path` vigente da Trilha B foi tocado
+  (`docs/50`-`51`, ADRs, `docs/02`, `docs/49`, `scripts/validate-blueprint.sh`
+  intactos); hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática a partir de texto livre segue pendente; a materialização não
+  transiciona para `ready`/`queue`, não reserva orçamento, não seleciona
+  runtime/provider/modelo (o perfil lógico continua só avaliado
+  `unverified`) e não despacha nada; reaplicação não é idempotente por
+  desenho declarado (IDs novos, sempre sem dispatch) e a persistência
+  multi-plano não é transacional (parcial de I/O relatado e inspecionável).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** integração CLI/vault do GUB-013, GUB-012 e GUB-008
+  (em execução na Trilha B com aprovações próprias em paths exclusivos
+  reivindicados), GUB-016 e a promoção do `gubern.runtime.v2` a obrigatório;
+  fase 2 P1–P10 e Portão P8 foram executados pela Trilha B com aprovações
+  exatas próprias (`docs/45`/`46`), somente no contêiner persistente nomeado.
+  Impacto de segurança/autorização e multi-workspace: a escrita fica no
+  estado local do próprio projeto, na fronteira de workspace já validada do
+  `decompose` (registry configurado), com dependências somente dentro do
+  mesmo workspace; nenhuma autoridade, grant, credencial, rede ou provider
+  foi criada.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -4082,65 +4181,73 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 56 — materialização
-validada da decomposição do planner em planos draft (GUB-004, Camada 1a)**:
-persistir, somente mediante confirmação explícita do operador, a proposta
-estruturada já avaliada por `gubern plan decompose --file <path>` como
-envelopes `draft` (um por passo), remapeando dependências por chave simbólica
-para os Task IDs cunhados e gravando os eventos de criação existentes —
-sem `ready`/`queue`, sem transição automática, sem dispatch e sem seleção de
-provider/modelo. Forma proposta a fixar na frente: flag explícita
-`--apply` sobre o comando `plan decompose` (o padrão sem a flag permanece
-somente leitura, intacto), com `--output json` relatando o mapa
-chave→`task_id` criado. Os arquivos quentes compartilhados
+A próxima workstream exata da Trilha A é a **Frente 57 — reserva local
+persistida de orçamento do roteador (GUB-014, Camada 1c)**: persistir, em
+registro local metadata-only auditável, a reserva do teto **declarado** do
+envelope de uma tarefa para um perfil lógico já resolvido deterministicamente
+— sem chamada externa, sem quota oficial, sem seleção de provider/modelo
+concreto e sem dispatch. Forma proposta a fixar na frente: comando distinto
+explícito `gubern route reserve <perfil> --task <task-id> [--output json]`
+(reusa `resolveLogicalRoute` sem duplicar catálogo/orçamento; o verbo, não
+uma flag sobre `route resolve`, é a confirmação — `route resolve` permanece
+somente leitura intacto), gravando o registro pelo padrão local já existente
+de registros metadata-only (arquivo privado sob o estado do projeto, 0600,
+com o mesmo portão de diretório dos demais stores, mais um evento
+metadata-only no Event Ledger). Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 56 (registrar antes de escrever
-código): (1) validação completa antes de qualquer escrita — a proposta
-inteira (parser estrito, ciclo, dependências, risco/orçamento pelo contrato
-do envelope, perfil lógico contra o catálogo local, workspace no registry)
-é avaliada pela avaliação pura existente antes de cunhar o primeiro Task
-ID; proposta inválida não cria estado nem envelope parcial;
-(2) fronteira de escrita mínima e auditável — cada envelope nasce `draft`
-com `dependencies` já remapeadas para Task IDs do mesmo workspace, criado
-pelo mesmo caminho de persistência/evento `task.plan.created` do
-`gubern plan` (sem formato novo, sem transação ACID alegada entre plano e
-ledger); falha de I/O no meio é relatada sem alegar atomicidade e o
-diagnóstico `ledger gaps`/`alerts` deve continuar enxergando o estado
-parcial resultante; (3) confirmação explícita e irreversível por flag —
-sem `--apply` nada é persistido nem cunhado; com `--apply`, a saída lista
-os Task IDs criados e lembra que revisão humana precede `ready`/`queue`;
-nenhum passo é despachado nem transicionado pela materialização.
-Escopo dentro (proposta a detalhar na frente): mapeamento puro
-chave→identidade em `src/plan-decomposition.ts` ou módulo novo dedicado
-(consumindo a proposta já validada, sem duplicar parser/catálogo), com
-testes puros de remapeamento/níveis; fiação em `src/cli.ts` no ramo
-`plan decompose` reusando `loadPlanDecompositionProposal`,
-`evaluatePlanDecomposition`, a persistência de planos e o evento de
-criação existentes, ajuda da CLI; registro em `docs/20` (seção de
-decomposição) e ponteiros em `docs/11` (GUB-004), `docs/25`, `README.md`
-e este handoff. Escopo fora: decomposição automática a partir de texto
-livre, redisparo/reexecução sobre planos já materializados (idempotência
-de reaplicação fica para desenho explícito se necessária — reaplicar deve
-ao menos não envolver dispatch), `ready`/`queue` automáticos, reserva de
-orçamento, runtime/provider e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (puros: remapeamento de
-dependências por nível preservando ordem e bloqueios; CLI: sem `--apply`
-nada muda e `.gubern` não é criado; com `--apply`, envelopes `draft`
-persistidos com dependências remapeadas no mesmo workspace, eventos de
-criação conferidos e `plan dag`/`task scheduler` enxergando o grafo;
-proposta inválida ou workspace fora do registry falha fechado sem envelope
-parcial conferível; opções estranhas/repetidas falham fechadas), `npm run
-check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
-no worktree dedicado, sem `package-lock.json` versionado, e este handoff
+Decisões de entrada obrigatórias da Frente 57 (registrar antes de escrever
+código): (1) validar tudo antes de qualquer escrita — catálogo local,
+envelope da tarefa lido pelo caminho validado existente e resolução pura
+`resolved_unverified` são pré-condições: sem `--task` não há orçamento e
+nada se reserva (nunca inferir); resolução `blocked`/`unresolved` (incluindo
+L3/L4 por quota desconhecida, orçamento inválido ou perfil sem candidates)
+falha fechada sem registro; (2) semântica honesta da reserva — o registro
+guarda somente metadados (perfil, capability, workspace/`task_id`, risco,
+teto declarado com moeda/segundos/chamadas, `cost_verification:
+unverified`, `quota_state: unverified`): teto declarado **não é** quota
+oficial, fatura nem garantia de preço, e nenhuma referência opaca de
+candidate precisa ser persistida para a reserva valer como registro local;
+(3) idempotência auditável — repetir a mesma reserva (mesma tarefa, perfil e
+fingerprint canônico da resolução/orçamento) devolve o registro existente
+sem duplicar arquivo nem evento (mesmo padrão de replay dos demais stores),
+e divergência de fingerprint para a mesma chave falha fechada;
+(4) nenhuma liberação/consumo nesta fatia — sem release, expiração, baixa
+por uso, fallback executado ou dispatch: reservar não autoriza executar.
+Escopo dentro (proposta a detalhar na frente): projeção pura do registro de
+reserva em `src/route-resolution.ts` ou módulo novo dedicado (consumindo a
+resolução e o envelope já validados, sem duplicar catálogo/validador), com
+testes puros de fingerprint/idempotência e de bloqueio por status; store
+local metadata-only seguindo o padrão dos stores existentes
+(`local-records`/gate checks/runner runs: arquivo privado, leitura
+fail-closed, escrita sem sobrescrever), com o evento metadata-only
+correspondente via `recordLocalEvent`; fiação em `src/cli.ts` no ramo
+`route` (`route reserve <perfil> --task <id> [--output json]`, opções
+fechadas e repetidas proibidas, ajuda da CLI) reusando
+`loadModelRoutingConfig`, `resolveLogicalRoute` e a leitura validada de
+planos; registro em `docs/29` (catálogo/resolução) e, se o limite mudar,
+ADR própria; ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md` e este
+handoff. Escopo fora: quota oficial ou preços, teto efetivo, seleção de
+provider/modelo concreto, fallback executado, dispatch/runtime, release/
+expiração/consumo da reserva, GUB-016 e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (puros: fingerprint
+estável e divergente, bloqueio para `blocked`/`unresolved`/L3-L4/sem
+orçamento; CLI: reserva válida persiste um único registro privado com os
+metadados honestos e o evento conferido, repetição idêntica devolve o mesmo
+registro sem duplicar, divergência/tarefa ausente/perfil inválido/opção
+estranha ou repetida falham fechados sem registro novo, `route resolve`
+segue somente leitura sem criar estado), `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff
 atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-004-plan-materialization`, worktree sob
-`.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
-os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
+Branch/worktree sugeridos: `feat/gub-014-route-budget-reservation`, worktree
+sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
+respeitando os `claimed_paths` vigentes da Trilha B em
+`.Codex/coord/claim-human.md`.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar
@@ -4183,8 +4290,8 @@ os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 56 (GUB-004 materialização validada da
-  decomposição em planos draft) → demais
+  para a Trilha A, Frente 57 (GUB-014 reserva local persistida de orçamento,
+  sem chamada externa) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
