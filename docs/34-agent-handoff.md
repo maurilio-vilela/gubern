@@ -6098,3 +6098,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   comprometido = acesso à sessão da assinatura; perfil AppArmor libera `userns` do `bwrap` para
   qualquer usuário do host.
 - **Regra:** nada no `firmvs` além dos itens de `docs/52` §8 sem nova aprovação do dono.
+
+## Trilha B — GUB-008 Fatia 6: proxy CONNECT por nome de host (2026-12-16)
+
+- **Entrega:** `src/egress-proxy.ts`, `scripts/egress-proxy.mjs`, `test/egress-proxy.test.ts`
+  (5 testes), `docs/51` §14 e nota no `docs/49`. Só CONNECT; decisão pelo `evaluateConnect`;
+  recusa se qualquer endereço resolvido não for público; conecta ao endereço verificado.
+- **Validações:** `npm run check` verde (436 + 40, 0 falhas); smoke local com rede real
+  (`api.anthropic.com` tunelado, `example.com` recusado).
+- **Próximo:** Fatia 7 (worker `gubern-claude-worker` + host de dono no adapter) e Fatia 8 (VPS:
+  proxy como usuário próprio, firewall só para o proxy, tarefa real de ponta a ponta).

@@ -84,3 +84,10 @@ Enquanto qualquer item faltar, nenhum worker de classe B pode ser qualificado, u
 - Spike do provider escolhido (somente leitura de versão/documentação, sem credencial).
 - Proxy local de egress com pinning de IP e injeção de credencial a partir do vault.
 - Persistência da auditoria de egress no Event Ledger.
+
+## Nota de implementação (GUB-008 Fatia 6)
+
+O proxy mediado da ADR-0038 §1 existe para o modo CONNECT: `src/egress-proxy.ts` (decisão pelo
+avaliador, recusa de resolução para endereço não público, conexão ao endereço verificado) e
+`scripts/egress-proxy.mjs`. O modo HTTP por salto com injeção de credencial do vault continua
+fora de escopo (depende da GUB-012 com vault).
