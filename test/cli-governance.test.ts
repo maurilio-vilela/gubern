@@ -91,6 +91,8 @@ test('routine create, list, pause, resume and tick drive real queued tasks', asy
   const listed = JSON.parse((await cli(root, ['routine', 'list', '--output', 'json'])).stdout);
   assert.equal(listed.routines[0].status, 'active');
   assert.equal(listed.routines[0].created_by, 'owner-user');
+  assert.equal(listed.supervisor_ticks.tick_count, 0);
+  assert.match((await cli(root, ['routine', 'list'])).stdout, /Supervisor: nenhum tick de rotina registrado/);
   assert.equal((await cli(root, ['routine', 'pause', 'daily-brief', '--as', 'owner-user'])).code, 0);
   assert.match((await cli(root, ['routine', 'list'])).stdout, /paused\/operator/);
   assert.equal((await cli(root, ['routine', 'resume', 'daily-brief', '--as', 'owner-user'])).code, 0);

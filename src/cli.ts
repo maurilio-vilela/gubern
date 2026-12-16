@@ -15,6 +15,7 @@ import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { agentCommand, routineCommand, type GovernanceContext } from './cli-governance.js';
+import { RoutineTicker } from './routine-ticker.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
@@ -148,7 +149,7 @@ const HELP = [
   '  runtime recover <session> Mark a v2/v3 session interrupted after explicit operator confirmation',
   '  runtime retry <session>  Dispatch one new attempt from an interrupted v2/v3 session (explicit confirmations)',
   '  runtime auto-retry <session> Dispatch one automatic attempt from an interrupted v2 session (profile opt-in budget/backoff)',
-  '  runtime supervisor start Start the local backoff-due supervisor for this state (operator-initiated, single instance)',
+  '  runtime supervisor start Start the local supervisor for this state: backoff retries and routine ticks (operator-initiated, single instance)',
   '  runtime supervisor stop  Request graceful stop of that supervisor (never signals workers)',
   '  runtime supervisor status Show metadata-only status of that supervisor',
   '  runtime list             List recent Runtime Session metadata, optionally filtered by --workspace (read-only)',
@@ -4894,11 +4895,15 @@ async function runtimeCommand(
 
     // `run` é o processo destacado iniciado por `start`: foreground até a parada graciosa.
     const adapter = createAdapter();
+    // Rotinas governadas (docs/57 §12): um tick do motor depois de cada tick de backoff, no mesmo
+    // processo único. Só cria tarefas queued; falhas ficam contadas no status das rotinas.
+    const routineTicker = new RoutineTicker({ stateDirectory: project.stateDirectory });
     await runSupervisorLoop({
       stateDirectory: project.stateDirectory,
       intervalMs,
       delegate: (previous) => delegateSupervisorAutoRetry(project, adapter, previous),
       onReady: (pid) => { io.stdout('SUPERVISOR_READY ' + pid + '\n'); },
+      onTick: async () => { await routineTicker.tick(); },
     });
     return;
   }

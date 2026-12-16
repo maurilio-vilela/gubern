@@ -531,3 +531,10 @@ auditado, classes A/B, checklist v2, probe verde no host-alvo, evidência
 independente da CLI, matriz P1–P10 e Definition of Ready da fase 2). A
 prova continua pendente; nenhum verde de S1–S12 sobre o fake a substitui
 e nenhum cenário da fase 2 foi executado.
+
+## 13. Rotinas no mesmo processo (docs/57 §12)
+
+O `runtime supervisor run` passa um `onTick` que, depois de cada tick de backoff, roda um tick do
+motor de rotinas governadas. O gancho já existia; nenhuma decisão de backoff, desfecho, log ou
+status deste supervisor mudou. O estado das rotinas fica em arquivo próprio
+(`routine-ticker-status.json`) e uma falha de rotina não interrompe o laço.

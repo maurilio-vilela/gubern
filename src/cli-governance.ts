@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
 import { DurableRoutineRegistry, type RoutineDefinition } from './routine-registry.js';
 import { RoutineEngine } from './routine-engine.js';
+import { readRoutineTickerStatus } from './routine-ticker.js';
 
 /**
  * Comandos de governança da CLI local (docs/57 §11, docs/58 §9): `gubern agent ...` e
@@ -139,6 +140,7 @@ export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContex
     onlyOptions(args, ['config', 'output'], 'routine list');
     const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
     const routines = registry.routines();
+    const ticker = await readRoutineTickerStatus(ctx.stateDirectory);
     if (jsonOutput(args)) {
       ctx.stdout(JSON.stringify({
         routines: routines.map((r) => ({
@@ -148,6 +150,7 @@ export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContex
           runs: r.runs.length, open_runs: r.runs.filter((run) => run.outcome === null).length,
         })),
         rejections: registry.rejections,
+        supervisor_ticks: ticker,
         read_only: true,
       }, null, 2) + '\n');
       return;
@@ -159,6 +162,10 @@ export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContex
         + (r.status + (r.pause_reason ? '/' + r.pause_reason : '')).padEnd(17) + ' ' + (r.definition.schedule ?? 'webhook').padEnd(17) + ' '
         + r.definition.time_zone.padEnd(20) + ' ' + r.runs.length + '\n');
     }
+    ctx.stdout(ticker.last_tick_at
+      ? 'Supervisor: último tick ' + ticker.last_tick_at + ', ' + ticker.tick_count + ' tick(s), ' + ticker.fired + ' disparo(s), '
+        + ticker.failures + ' falha(s)' + (ticker.last_failure_at ? ' (última ' + ticker.last_failure_at + ')' : '') + '.\n'
+      : 'Supervisor: nenhum tick de rotina registrado; inicie com gubern runtime supervisor start.\n');
     return;
   }
   if (operation === 'create' && target === undefined) {

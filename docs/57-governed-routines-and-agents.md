@@ -82,6 +82,7 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
 2. ~~Gatilho por webhook assinado~~ — entregue (§10).
 3. ~~CLI `gubern routine ...`~~ — entregue (§11).
 4. Agentes persistentes CEO/gestor (GUB-018/019) sobre as rotinas.
+5. ~~Laço de disparo no supervisor~~ — entregue (§12).
 
 ## 9. Registro durável e motor de disparo (Fatia 2, entregue)
 
@@ -144,3 +145,20 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
 
 `--as` identifica o dono no console local; não é autenticação. A CLI local é o console do dono e
 os agentes não têm acesso a ela, porque o runtime roda no sandbox só com o worktree da tarefa.
+
+## 12. Laço de disparo no supervisor (Fatia 5, entregue)
+
+`gubern runtime supervisor start` passa a disparar as rotinas também. `src/routine-ticker.ts` usa o
+gancho `onTick` que o supervisor de backoff já tinha (docs/41): depois de cada tick de backoff roda
+um tick do motor de rotinas, no mesmo processo único, com o mesmo lock de vida, intervalo
+(`--interval-ms`, padrão 30 s) e parada graciosa. A lógica de backoff não muda.
+
+- **Só fila:** o tick cria tarefas `queued` e registra desfechos; nenhuma execução começa por ele.
+- **Falha não derruba o supervisor:** um tick de rotinas que falha é contado no status, com o
+  horário. O registro é reaberto do ledger no tick seguinte; o motor é idempotente (chave por
+  horário e tarefa com id determinístico), então repetir é seguro.
+- **Status metadata-only:** `.gubern/routine-ticker-status.json` (0600) guarda só contagens e
+  horários (ticks, disparos, pulos, desfechos, pausas, falhas), nunca objetivo, erro ou caminho.
+  Arquivo ausente ou adulterado é lido como zeros: é observabilidade, não fonte de verdade.
+- `gubern routine list` mostra o último tick e as falhas; no JSON, em `supervisor_ticks`.
+- `gubern routine tick` continua disponível para disparo manual pelo mesmo caminho.
