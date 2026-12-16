@@ -4146,6 +4146,167 @@ test('plan show and plan list print validated envelopes byte-coherent with the p
   assert.ok(!list.output().stdout.includes(root));
 });
 
+test('plan revise edits a draft plan in place with validated graph and metadata-only event, failing closed without writes on invalid revisions', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), USER: 'test-user' };
+  const create = async (args: string[]): Promise<string> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 0, run.output().stderr);
+    const id = run.output().stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
+    assert.ok(id);
+    return id;
+  };
+  const planPath = (id: string): string => join(root, '.gubern', 'plans', id + '.json');
+  const readPlan = async (id: string): Promise<Record<string, any>> =>
+    JSON.parse(await readFile(planPath(id), 'utf8')) as Record<string, any>;
+  const revisedEvents = async (): Promise<any[]> => {
+    const run = capture(root, env);
+    assert.equal(await runCli(['ledger', 'list', '--event-type', 'task.plan.revised'], run.io), 0, run.output().stderr);
+    return (JSON.parse(run.output().stdout) as { records: Array<{ event: any }> }).records.map((record) => record.event);
+  };
+
+  // Sem estado, revisar falha fechado sem criar `.gubern`.
+  const noState = capture(root, env);
+  assert.equal(await runCli(['plan', 'revise', 'task_11111111-1111-4111-8111-111111111111', '--risk', 'L2'], noState.io), 1);
+  assert.match(noState.output().stderr, /Plano não encontrado/);
+  await assert.rejects(stat(join(root, '.gubern')));
+
+  const rootId = await create(['plan', 'Root revise task', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Root accepted']);
+  const childId = await create([
+    'plan', 'Child revise task', '--workspace', 'firmvs', '--risk', 'L1',
+    '--accept', 'Child accepted', '--depends-on', rootId,
+    '--constraint', 'Original constraint', '--context-ref', 'README.md',
+    '--max-cost', '5', '--currency', 'BRL', '--timeout', '300',
+  ]);
+  const cancelledId = await create(['plan', 'Cancellable revise task', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'Cancellable accepted']);
+  const cancel = capture(root, env);
+  assert.equal(await runCli(['task', 'cancel', cancelledId], cancel.io), 0, cancel.output().stderr);
+  const before = await readFile(planPath(childId), 'utf8');
+  const createdAt = (JSON.parse(before) as Record<string, any>).created_at;
+
+  // Revisão válida completa: persiste o envelope substituído, o `--output
+  // json` é o próprio arquivo persistido e o DAG enxerga o grafo revisado.
+  const revised = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'revise', childId,
+    '--objective', 'Child revise task (revised objective)',
+    '--risk', 'L3',
+    '--accept', 'Revised criterion one', '--accept', 'Revised criterion two',
+    '--constraint', 'Revised constraint',
+    '--context-ref', 'docs/20-task-lifecycle-and-scheduler.md',
+    '--depends-on', rootId,
+    '--max-cost', '12.5', '--currency', 'usd', '--timeout', '600',
+    '--output', 'json',
+  ], revised.io), 0, revised.output().stderr);
+  assert.equal(revised.output().stderr, '');
+  const persistedAfter = await readFile(planPath(childId), 'utf8');
+  assert.equal(revised.output().stdout, persistedAfter);
+  const revisedPlan = JSON.parse(persistedAfter) as Record<string, any>;
+  assert.equal(revisedPlan.task_id, childId);
+  assert.equal(revisedPlan.workspace_id, 'firmvs');
+  assert.equal(revisedPlan.status, 'draft');
+  assert.equal(revisedPlan.created_at, createdAt);
+  assert.equal(revisedPlan.objective, 'Child revise task (revised objective)');
+  assert.equal(revisedPlan.risk_level, 'L3');
+  assert.deepEqual(revisedPlan.acceptance_criteria, ['Revised criterion one', 'Revised criterion two']);
+  assert.deepEqual(revisedPlan.constraints, ['Revised constraint']);
+  assert.deepEqual(revisedPlan.context_refs, ['docs/20-task-lifecycle-and-scheduler.md']);
+  assert.deepEqual(revisedPlan.dependencies, [rootId]);
+  assert.deepEqual(revisedPlan.budget, { max_estimated_cost: 12.5, currency: 'USD', max_runtime_seconds: 600 });
+  assert.equal(typeof revisedPlan.updated_at, 'string');
+  assert.ok(Number.isFinite(Date.parse(revisedPlan.updated_at)));
+  assert.equal(revisedPlan.last_transition, undefined);
+
+  // O evento é metadata-only: nomes de campos e contadores, nunca o
+  // objetivo nem os critérios novos.
+  const events = await revisedEvents();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].event_type, 'task.plan.revised');
+  assert.equal(events[0].workspace_id, 'firmvs');
+  assert.equal(events[0].correlation_id, childId);
+  assert.deepEqual(events[0].payload.changed_fields, [
+    'objective', 'risk_level', 'acceptance_criteria', 'constraints', 'context_refs', 'budget',
+  ]);
+  assert.equal(events[0].payload.changed_field_count, 6);
+  assert.equal(events[0].payload.acceptance_count, 2);
+  assert.equal(events[0].payload.dependency_count, 1);
+  assert.equal(events[0].payload.objective, undefined);
+  const ledgerText = JSON.stringify(events);
+  assert.ok(!ledgerText.includes('Child revise task (revised objective)'));
+  assert.ok(!ledgerText.includes('Revised criterion one'));
+
+  const dag = capture(root, env);
+  assert.equal(await runCli(['plan', 'dag', '--output', 'json'], dag.io), 0, dag.output().stderr);
+  const dagProjection = JSON.parse(dag.output().stdout) as { nodes: Array<Record<string, any>> };
+  const childNode = dagProjection.nodes.find((node) => node.task_id === childId);
+  assert.ok(childNode);
+  assert.deepEqual(childNode.dependencies, [rootId]);
+  assert.equal(childNode.objective, 'Child revise task (revised objective)');
+
+  // Segunda revisão do mesmo plano draft registra um segundo evento
+  // distinto (a chave não é reutilizada entre revisões).
+  const secondRevision = capture(root, env);
+  assert.equal(await runCli(['plan', 'revise', childId, '--risk', 'L2'], secondRevision.io), 0, secondRevision.output().stderr);
+  assert.match(secondRevision.output().stdout, /Plano revisado: /);
+  assert.match(secondRevision.output().stdout, /Campos alterados: risk_level/);
+  assert.match(secondRevision.output().stdout, /nenhuma transição, reserva ou dispatch/);
+  assert.equal((await revisedEvents()).length, 2);
+  assert.equal((await readPlan(childId)).risk_level, 'L2');
+
+  // Toda recusa falha fechada sem escrita no arquivo e sem novo evento.
+  const stable = await readFile(planPath(childId), 'utf8');
+  const refused: Array<[string[], RegExp]> = [
+    [['plan', 'revise', childId], /ao menos um campo editável/],
+    [['plan', 'revise', childId, '--risk', 'L2'], /não altera nenhum campo/],
+    [['plan', 'revise', childId, '--risk', 'L9'], /Informe --risk/],
+    [['plan', 'revise', childId, '--objective', '   '], /--objective não pode ser vazio/],
+    [['plan', 'revise', childId, '--accept', '   '], /critério não vazio/],
+    [['plan', 'revise', childId, '--max-cost', '-1'], /--max-cost/],
+    [['plan', 'revise', childId, '--timeout', '0'], /--timeout/],
+    [['plan', 'revise', childId, '--currency', 'US'], /--currency deve conter três letras/],
+    [['plan', 'revise', childId, '--workspace', 'firmvs'], /plan revise aceita somente/],
+    [['plan', 'revise', childId, '--profile', 'local'], /plan revise aceita somente/],
+    [['plan', 'revise', childId, '--risk', 'L2', '--output', 'yaml'], /--output json/],
+    [['plan', 'revise', childId, '--risk', 'L1', '--risk', 'L2'], /só pode ser informada uma vez/],
+    [['plan', 'revise', childId, '--objective', 'One', '--objective', 'Two'], /só pode ser informada uma vez/],
+    [['plan', 'revise', childId, '--depends-on', childId], /não pode depender de si mesma/],
+    [['plan', 'revise', childId, '--depends-on', 'task_99999999-9999-4999-8999-999999999999'], /Dependência não encontrada/],
+    [['plan', 'revise', childId, '--depends-on', cancelledId], /tarefa cancelada não pode ser dependência/],
+    [['plan', 'revise', 'not-a-task-id', '--risk', 'L2'], /Task ID inválido/],
+    [['plan', 'revise', 'task_99999999-9999-4999-8999-999999999999', '--risk', 'L2'], /Plano não encontrado/],
+  ];
+  for (const [args, expected] of refused) {
+    const run = capture(root, env);
+    assert.equal(await runCli(args, run.io), 1, args.join(' '));
+    assert.match(run.output().stderr, expected, args.join(' '));
+    assert.equal(await readFile(planPath(childId), 'utf8'), stable, args.join(' '));
+  }
+  // Ciclo introduzido pela revisão também é recusado sem escrita.
+  const rootBefore = await readFile(planPath(rootId), 'utf8');
+  const cyclic = capture(root, env);
+  assert.equal(await runCli(['plan', 'revise', rootId, '--depends-on', childId], cyclic.io), 1);
+  assert.match(cyclic.output().stderr, /Ciclo detectado|Dependência não encontrada/);
+  assert.equal(await readFile(planPath(rootId), 'utf8'), rootBefore);
+  assert.equal((await revisedEvents()).length, 2);
+
+  // Plano não-draft nunca é editável.
+  const readyId = await create(['plan', 'Ready revise task', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'Ready accepted']);
+  const ready = capture(root, env);
+  assert.equal(await runCli(['task', 'ready', readyId], ready.io), 0, ready.output().stderr);
+  const readyBefore = await readFile(planPath(readyId), 'utf8');
+  const editReady = capture(root, env);
+  assert.equal(await runCli(['plan', 'revise', readyId, '--risk', 'L4'], editReady.io), 1);
+  assert.match(editReady.output().stderr, /Somente planos em estado draft/);
+  assert.equal(await readFile(planPath(readyId), 'utf8'), readyBefore);
+
+  // Objetivo começando por "revise" (forma não exata) continua criando plano.
+  const objectiveRun = capture(root, env);
+  assert.equal(await runCli([
+    'plan', 'revise the search flow', '--workspace', 'firmvs', '--risk', 'L0', '--accept', 'Objective still creates',
+  ], objectiveRun.io), 0, objectiveRun.output().stderr);
+  assert.match(objectiveRun.output().stdout, /Plano criado/);
+});
+
 test('plan list is read-only on empty state and plan show fails closed without creating plans', async (t) => {
   const root = await setup(t);
   const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };

@@ -64,6 +64,7 @@ gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json] [--workspace <id>]
 gubern plan decompose --file <path-inside-project> [--apply] [--output json]
+gubern plan revise <task-id> [--objective <text>] [--risk <L0-L4>] [--accept <text>] [--output json]
 gubern worktree create <task-id>
 gubern worktree list [--workspace <id>]
 gubern worktree remove <task-id>

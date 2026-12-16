@@ -354,6 +354,207 @@ export async function saveNewTaskPlan(stateDirectory: string, plan: TaskPlan): P
   await savePlanAtomically(directory, plan);
 }
 
+// Revisão validada de plano `draft` (Frente 58, GUB-004): somente campos
+// nomeados do envelope podem mudar, jamais identidade, workspace, estado ou
+// `created_at`. A projeção pura abaixo não escreve estado, não transiciona e
+// não despacha; a persistência (`reviseDraftTaskPlan`) valida o grafo inteiro
+// com o envelope revisado aplicado em memória antes da única escrita atômica.
+export const TASK_PLAN_REVISION_FIELDS = [
+  'objective', 'risk_level', 'acceptance_criteria', 'dependencies', 'constraints', 'context_refs', 'budget',
+] as const;
+
+export interface TaskPlanBudgetRevision {
+  readonly max_estimated_cost?: number;
+  readonly currency?: string;
+  readonly max_runtime_seconds?: number;
+}
+
+export interface TaskPlanRevision {
+  readonly objective?: string;
+  readonly risk_level?: string;
+  readonly acceptance_criteria?: readonly string[];
+  readonly dependencies?: readonly string[];
+  readonly constraints?: readonly string[];
+  readonly context_refs?: readonly string[];
+  readonly budget?: TaskPlanBudgetRevision;
+}
+
+export interface RevisedTaskPlan {
+  readonly plan: TaskPlan;
+  readonly changed_fields: readonly string[];
+}
+
+export interface TaskPlanRevisionResult {
+  readonly previous: TaskPlan;
+  readonly current: TaskPlan;
+  readonly changed_fields: readonly string[];
+}
+
+const REVISION_FIELDS = new Set<string>(TASK_PLAN_REVISION_FIELDS);
+const REVISION_BUDGET_FIELDS = new Set(['max_estimated_cost', 'currency', 'max_runtime_seconds']);
+
+function sameJson(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function buildRevisedTaskPlan(plan: TaskPlan, revision: TaskPlanRevision): RevisedTaskPlan {
+  if (!isRecord(revision)) throw new Error('Revisão de plano inválida: a revisão deve ser um objeto.');
+  for (const key of Object.keys(revision)) {
+    if (!REVISION_FIELDS.has(key)) {
+      throw new Error('Revisão de plano inválida: campo não editável ' + JSON.stringify(key) + '.');
+    }
+  }
+  const entries = Object.entries(revision).filter(([, value]) => value !== undefined);
+  if (entries.length === 0) throw new Error('Revisão de plano inválida: informe ao menos um campo editável.');
+  const validated = validateTaskEnvelope(plan, plan.task_id);
+  if (validated.status !== 'draft') {
+    throw new Error('Somente planos em estado draft podem ser revisados; estado atual: ' + validated.status + '.');
+  }
+  const source = revision as Record<string, unknown>;
+  if (source.objective !== undefined
+    && (typeof source.objective !== 'string' || !source.objective.trim())) {
+    throw new Error('Revisão de plano inválida: objetivo é obrigatório e não pode ser vazio.');
+  }
+  if (source.risk_level !== undefined
+    && (typeof source.risk_level !== 'string' || !RISK_LEVELS.has(source.risk_level))) {
+    throw new Error('Revisão de plano inválida: nível de risco deve ser um entre L0, L1, L2, L3 e L4.');
+  }
+  if (source.acceptance_criteria !== undefined
+    && (!Array.isArray(source.acceptance_criteria) || source.acceptance_criteria.length === 0
+      || source.acceptance_criteria.some((item) => typeof item !== 'string' || !item.trim()))) {
+    throw new Error('Revisão de plano inválida: critérios de aceite devem ser uma lista não vazia de textos.');
+  }
+  if (source.dependencies !== undefined) {
+    if (!Array.isArray(source.dependencies)) {
+      throw new Error('Revisão de plano inválida: dependências devem ser uma lista de Task IDs.');
+    }
+    for (const dependencyId of source.dependencies) {
+      if (typeof dependencyId !== 'string') throw new Error('Revisão de plano inválida: dependências devem ser uma lista de Task IDs.');
+      validateTaskId(dependencyId);
+    }
+    if (new Set(source.dependencies).size !== source.dependencies.length) {
+      throw new Error('Revisão de plano inválida: dependências duplicadas não são permitidas.');
+    }
+    if (source.dependencies.length > MAX_DEPENDENCIES) {
+      throw new Error('Revisão de plano inválida: uma tarefa pode ter no máximo ' + MAX_DEPENDENCIES + ' dependências.');
+    }
+    if (source.dependencies.includes(validated.task_id)) {
+      throw new Error('Revisão de plano inválida: uma tarefa não pode depender de si mesma.');
+    }
+  }
+  for (const field of ['constraints', 'context_refs'] as const) {
+    if (source[field] !== undefined
+      && (!Array.isArray(source[field]) || (source[field] as unknown[]).some((item) => typeof item !== 'string'))) {
+      throw new Error('Revisão de plano inválida: ' + field + ' deve ser uma lista de textos.');
+    }
+  }
+  if (source.budget !== undefined) {
+    if (!isRecord(source.budget)) throw new Error('Revisão de plano inválida: budget deve ser um objeto.');
+    const budgetRecord = source.budget as Record<string, unknown>;
+    const budgetKeys = Object.keys(budgetRecord).filter((key) => budgetRecord[key] !== undefined);
+    if (budgetKeys.length === 0) throw new Error('Revisão de plano inválida: informe ao menos um campo de orçamento.');
+    for (const key of budgetKeys) {
+      if (!REVISION_BUDGET_FIELDS.has(key)) {
+        throw new Error('Revisão de plano inválida: campo de orçamento não editável ' + JSON.stringify(key) + '.');
+      }
+    }
+    const budget = source.budget as Record<string, unknown>;
+    if (budget.max_estimated_cost !== undefined
+      && (typeof budget.max_estimated_cost !== 'number' || !Number.isFinite(budget.max_estimated_cost) || budget.max_estimated_cost < 0)) {
+      throw new Error('Revisão de plano inválida: budget.max_estimated_cost deve ser um número finito não negativo.');
+    }
+    if (budget.currency !== undefined
+      && (typeof budget.currency !== 'string' || !/^[A-Z]{3}$/.test(budget.currency))) {
+      throw new Error('Revisão de plano inválida: budget.currency deve conter exatamente três letras maiúsculas.');
+    }
+    if (budget.max_runtime_seconds !== undefined
+      && (typeof budget.max_runtime_seconds !== 'number' || !Number.isInteger(budget.max_runtime_seconds) || budget.max_runtime_seconds < 1)) {
+      throw new Error('Revisão de plano inválida: budget.max_runtime_seconds deve ser um inteiro positivo.');
+    }
+  }
+  const revised: TaskPlan = {
+    ...validated,
+    dependencies: [...validated.dependencies],
+    context_refs: [...validated.context_refs],
+    constraints: [...validated.constraints],
+    acceptance_criteria: [...validated.acceptance_criteria],
+    budget: { ...validated.budget },
+  };
+  if (source.objective !== undefined) revised.objective = source.objective as string;
+  if (source.risk_level !== undefined) revised.risk_level = source.risk_level as string;
+  if (source.acceptance_criteria !== undefined) revised.acceptance_criteria = [...(source.acceptance_criteria as string[])];
+  if (source.dependencies !== undefined) revised.dependencies = [...(source.dependencies as string[])];
+  if (source.constraints !== undefined) revised.constraints = [...(source.constraints as string[])];
+  if (source.context_refs !== undefined) revised.context_refs = [...(source.context_refs as string[])];
+  if (source.budget !== undefined) {
+    const budget = source.budget as Record<string, unknown>;
+    if (budget.max_estimated_cost !== undefined) revised.budget.max_estimated_cost = budget.max_estimated_cost as number;
+    if (budget.currency !== undefined) revised.budget.currency = budget.currency as string;
+    if (budget.max_runtime_seconds !== undefined) revised.budget.max_runtime_seconds = budget.max_runtime_seconds as number;
+  }
+  const changedFields: string[] = [];
+  for (const field of TASK_PLAN_REVISION_FIELDS) {
+    if (!sameJson(validated[field], revised[field])) changedFields.push(field);
+  }
+  if (changedFields.length === 0) {
+    throw new Error('Revisão de plano inválida: a revisão não altera nenhum campo do plano.');
+  }
+  const validatedRevised = validateTaskEnvelope(revised, validated.task_id);
+  if (validatedRevised.task_id !== validated.task_id || validatedRevised.workspace_id !== validated.workspace_id
+    || validatedRevised.status !== 'draft' || validatedRevised.created_at !== validated.created_at) {
+    throw new Error('Revisão de plano inválida: identidade, workspace, estado ou created_at foram alterados.');
+  }
+  return { plan: validatedRevised, changed_fields: changedFields };
+}
+
+// Persiste a revisão de um plano `draft` (Frente 58): lock exclusivo por
+// tarefa (mesmo padrão de `transitionTask`), envelope revisado e grafo
+// inteiro validados em memória antes da única escrita atômica do arquivo do
+// plano. Dependências canceladas são recusadas como na criação; ciclo,
+// referência ausente ou cross-workspace falham fechados na validação do
+// grafo. Nenhuma transição, reserva ou dispatch acontece aqui.
+export async function reviseDraftTaskPlan(
+  stateDirectory: string,
+  taskId: string,
+  revision: TaskPlanRevision,
+): Promise<TaskPlanRevisionResult> {
+  validateTaskId(taskId);
+  const directory = await getPlansDirectory(stateDirectory);
+  // Pré-checagem sem lock: plano ausente (ou estado ausente) falha com a
+  // mensagem de leitura já conhecida, sem criar diretório nem lock.
+  await readPlanFile(directory, taskId);
+  const lockPath = join(directory, '.' + taskId + '.lock');
+  let lock: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    lock = await open(lockPath, 'wx', 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error('Esta tarefa está sendo atualizada por outro processo; tente novamente.');
+    }
+    throw error;
+  }
+  try {
+    const previous = await readPlanFile(directory, taskId);
+    const built = buildRevisedTaskPlan(previous, revision);
+    const plans = await listTaskPlans(stateDirectory);
+    const candidate = plans.map((plan) => (plan.task_id === taskId ? built.plan : plan));
+    const byId = new Map(candidate.map((plan) => [plan.task_id, plan]));
+    for (const dependencyId of built.plan.dependencies) {
+      if (byId.get(dependencyId)?.status === 'cancelled') {
+        throw new Error('Uma tarefa cancelada não pode ser dependência.');
+      }
+    }
+    validateDependencyGraph(candidate);
+    const current = { ...built.plan, updated_at: new Date().toISOString() } as TaskPlan;
+    validateTaskEnvelope(current, taskId);
+    await savePlanAtomically(directory, current);
+    return { previous, current, changed_fields: built.changed_fields };
+  } finally {
+    if (lock) await lock.close().catch(() => undefined);
+    await rm(lockPath, { force: true }).catch(() => undefined);
+  }
+}
+
 export type TransitionReplay = 'none' | 'idempotent' | 'legacy';
 
 export interface TransitionResult {
