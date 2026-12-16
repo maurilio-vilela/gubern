@@ -8267,6 +8267,76 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   controle fresco; `recordLocalEvent` best-effort inalterado;
   frentes gated seguem pendentes de aprovação própria.
 
+### Registro da Frente 96 (seleção de `workspace context` validada antes da descoberta e reconferência de inode no discovery, GUB-015/GUB-017)
+
+- Branch: `feat/gub-017-workspace-discovery-residuals`; worktree:
+  `.Codex/worktrees/feat-gub-017-workspace-discovery-residuals`, a partir
+  da `main` integrada então vigente (`a740f3a`, Frente 95). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`,
+  `docs/25`, este handoff e `src/cli.ts` somente sob claim da Trilha A e
+  fechamento sob rebase + merge lock.
+- Sondas primeiro, sobre fixture temporária, antes de qualquer escrita
+  de produção: (1) com a raiz do workspace ilegível (chmod 000), uma
+  seleção sem `--file` recusava com o `EACCES` do `scandir` da
+  descoberta em vez do diagnóstico de forma — a varredura completa
+  precedia qualquer validação da seleção; (2) com escritor concorrente
+  reescrevendo o arquivo-alvo in-place, o inventário registrou em 1 de
+  4 execuções o instante do truncate (arquivo de 0 bytes, SHA-256 da
+  string vazia) — a corrida `realpath`→`open` lia sem reconferir
+  dev/ino no handle aberto, único loader sem a reconferência dos demais.
+- Correções mínimas nos dois donos: `validateWorkspaceContextSelectionShape`
+  exportada de `src/workspace-context.ts` (ausência de `--file`, >10,
+  duplicado e `validateRelativePath` por item, mesmos diagnósticos
+  existentes), chamada em `retrieveWorkspace` logo após
+  `resolveWorkspace` e antes de `discoverWorkspace`, e no topo de
+  `retrieveWorkspaceContext` (pertencimento ao inventário e teto de
+  64 KiB seguem exigindo a descoberta fresca, por desenho; precedência
+  entre causas múltiplas passa a ser forma antes de inventário, com
+  mensagens idênticas); no discovery, `lstat` pré-abertura vinculado ao
+  handle (dev/ino/nlink/tamanho), `realpath` pós-abertura reconferido
+  contra o prévio e stat pós-leitura (dev/ino/nlink/tamanho/mtime/ctime)
+  — drift degrada para `skipped_unsupported` + `truncated: true`,
+  symlink segue `skipped_symlinks` e hardlink dentro da árvore segue
+  controle por desenho (só a igualdade antes×handle é conferida, nunca
+  nlink=1). Nenhum comando, flag, formato ou chave de saída novo;
+  caminhos válidos e truncamentos honestos byte-idênticos (suítes
+  próprias verdes sem alteração).
+- Testes novos na suíte da Frente 94
+  (`test/plan-decompose-workspace-chaos.test.ts`, +2): 10 vetores de
+  forma sob raiz ilegível recusando com o diagnóstico de forma, sem
+  stdout e sem criar `.gubern/` (prova de ordem: descoberta falharia
+  antes), com controle válido ao restaurar a raiz; e invariante de
+  corrida com troca atômica por rename concorrente em 12 rodadas (o
+  inventário vincula A/B coerentes ou degrada ausente + truncado).
+  Resíduo honesto: escrita in-place que pousa inteiramente depois do
+  stat pós-leitura ainda apresenta os bytes coerentes anteriores — o
+  instante vazio entre truncate e write é um estado coerente do
+  próprio arquivo; sem inventário prévio não há baseline para o
+  discovery como há no contexto (SHA-256). A primeira sonda commitada
+  (in-place) falhou sob carga paralela exatamente nessa janela e foi
+  substituída pela sonda rename-swap, cuja invariante é sólida;
+  estável em 5/5 execuções isoladas e no gate completo.
+- Ponteiros em `docs/11` (GUB-017), `docs/25` (GUB-015 e GUB-017).
+- Validações: suíte focada 26/26 (baseline 24/24); relacionadas
+  (`cli` + `workspace-config-chaos`) 179/179; `npm run check` verde
+  com 1496 testes na fase paralela + 40 na serial (1536 no total,
+  0 falhas, 0 skips); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado; `package-lock.json`
+  do `npm install` local removido sem commit.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhum grant, credencial, rede ou provider;
+  apenas ordem de validação local antes da varredura e reconferência
+  de identidade do arquivo aberto na própria árvore do workspace.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do
+  handoff (Frente 96 já exatamente definida), estado git/PRs e coord;
+  sondas e implementação sequenciais do agente principal no worktree
+  dedicado, sem subagentes pagos e sem leitura de segredos.
+- Riscos residuais: janela TOCTOU final inerente a ler a árvore viva
+  do operador (acima); pré-validações duplicadas de forma na CLI e em
+  `retrieveWorkspaceContext` (mesma função exportada, diagnósticos
+  idênticos); frentes gated seguem pendentes de aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
@@ -8282,67 +8352,56 @@ nunca simulada no código vigente (dependeria de provider — gated).
 Os pendentes locais de GUB-014 são gated (quota oficial, teto com
 preços, fallback executado) e os de GUB-017, externos (tracing
 distribuído, produtores autenticados). A próxima workstream exata da
-Trilha A é portanto o resíduo nomeado na Frente 94 — **Frente
-96 — Camada 2f residual: seleção de `workspace context` validada
-antes da descoberta e reconferência de inode no discovery,
-GUB-015/GUB-017**:
-(1) sondas primeiro, sobre projeto/workspace temporários: seleção
-sintaticamente inválida de `workspace context` (item não-UTF-8,
-duplicado, fora do inventário, >64 KiB, ausência de `--file`)
-atualmente só é recusada depois de a descoberta varrer a árvore
-inteira (sem escrita nesse caminho — resíduo de ordem pinado na
-Frente 94); demonstrar onde a validação de forma pode subir sem
-mudar nenhum diagnóstico nem saída válida — o pertencimento ao
-inventário continua exigindo a descoberta fresca, por desenho;
-(2) discovery em `src/workspace-discovery.ts`: a corrida
-`realpath`→`open` lê sem reconferir inode/dev no handle aberto
-(resíduo pinado na Frente 94); demonstrar o vetor alcançável
-offline e, só onde demonstrado, reconferir `dev`/`ino`/`nlink`/
-tamanho no handle como os demais loaders de artefato, degradando
-para `skipped_unsupported` + `truncated: true` honesto em
-divergência (mesmo padrão do crescimento stat→leitura da
-Frente 94).
+Trilha A é portanto a reverificação nomeada após a Frente 96 —
+**Frente 97 — reverificação item a item dos elegíveis locais das
+Camadas 1/2 em `docs/11`/`docs/25`, GUB-004/GUB-009/GUB-010/GUB-011/GUB-014/GUB-015/GUB-017**:
+(1) inventário primeiro, sem presumir cobertura das frentes
+anteriores: para cada item pendente declarado em `docs/11` e
+`docs/25` nas Camadas 1a–1e e 2f–2h do sprint, classificar com
+evidência (arquivo:linha/suíte) como entregue-local, gated (aprovação
+humana própria), externo (produtor/serviço fora do repo) ou lacuna
+local demonstrável; (2) lacuna local demonstrável vira correção
+substantiva na mesma frente, só onde a sonda a demonstrar, no dono
+mínimo, com teste novo determinístico; (3) se nenhuma lacuna local
+for demonstrada, a frente fecha com o inventário registrado neste
+handoff provando o esgotamento das camadas locais elegíveis, sem
+inventar escopo gated.
 Decisões de entrada obrigatórias (registrar antes de escrever
-código): (1) sondas primeiro — mapa vetor→ordem→recusa nos dois
-donos, sem presumir o resíduo; (2) tudo sobre cópias temporárias,
-nunca o workspace/estado real; (3) hardlink dentro da árvore do
-workspace segue controle por desenho (raiz do operador, conteúdo
-re-vinculado por SHA-256 no contexto) e não é corrigido;
-(4) nenhum comando, flag ou formato novo, e nenhum diagnóstico ou
-chave de saída existente muda nos caminhos válidos ou já recusados.
-Escopo dentro: inventário registrado neste handoff, correção
-mínima nos donos demonstrada por sonda (`src/workspace-discovery.ts`
-e, só se a fiação exigir, `src/workspace-context.ts`/`src/cli.ts`),
-vetores novos na suíte da Frente 94
-(`test/plan-decompose-workspace-chaos.test.ts`) ou suíte irmã,
-ponteiros em `docs/11` (GUB-015/GUB-017), `docs/25` e este handoff
-com o registro da frente e a seguinte exatamente definida.
+código): (1) inventário com citação por item — nenhuma lacuna é
+presumida nem negada sem sonda; (2) tudo sobre cópias temporárias,
+nunca estado/workspace real; (3) item gated ou externo é registrado
+como tal e nunca simulado; (4) nenhum comando, flag ou formato novo,
+e nenhum diagnóstico ou chave de saída existente muda sem vetor
+demonstrado.
+Escopo dentro: inventário registrado neste handoff item a item,
+correções mínimas só nas lacunas locais demonstradas por sonda, com
+suite(s) determinística(s) nova(s) ou vetores novos em suíte irmã,
+ponteiros em `docs/11`/`docs/25` quando uma correção alterar
+comportamento, e este handoff com o registro da frente e a seguinte
+exatamente definida (ou o encerramento honesto das camadas locais).
 Escopo fora: dispatch real, provider, rede ou credencial; retry
-automático e demais gates humanos; mudanças de formato de saída;
-items gated e os `claimed_paths` vigentes da Trilha B (em
-particular `scripts/validate-blueprint.sh`, somente executar).
-Critérios de aceite: cada vetor demonstrado provado com exit
-não-zero, `stdout` vazio e árvore byte-idêntica (em `workspace
-context`, nenhum snapshot nem evento sob seleção inválida), com a
-recusa de forma provada antes da varredura onde (1) a demonstrar;
-controles válidos byte-idênticos ao comportamento anterior
-(inventário, truncamentos honestos e seleção saudável inalterados);
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check` verdes no worktree dedicado, sem
-`package-lock.json` versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-workspace-discovery-residuals`;
+automático em perfil real e demais gates humanos; mudanças de
+formato de saída; items gated e os `claimed_paths` vigentes da
+Trilha B (em particular `scripts/validate-blueprint.sh`, somente
+executar).
+Critérios de aceite: cada item das Camadas 1/2 classificado com
+evidência citada; cada lacuna local demonstrada provada com exit
+não-zero, `stdout` vazio e árvore byte-idêntica onde o contrato é
+recusa (ou degradação honesta onde o contrato é degradar), com
+controles válidos byte-idênticos; `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
+no worktree dedicado, sem `package-lock.json` versionado, e este
+handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-017-local-layers-reverification`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 96 (a detalhar na definição dela):
-reverificação item a item dos elegíveis locais das Camadas 1/2 em
-`docs/11`/`docs/25` (os pendentes conhecidos são gated — decomposição
-de texto livre por provider na GUB-004, quota oficial/preços/
-fallback executado na GUB-014 — ou externos — tracing distribuído e
-produtores autenticados na GUB-017), e, esgotadas as camadas locais
-elegíveis, as frentes gated (GUB-012, GUB-008, GUB-016, promoção do
-v2, integração CLI/vault do GUB-013), cada uma com definição e
-aprovação próprias.
+Sequência após a Frente 97 (a detalhar na definição dela): se o
+inventário demonstrar lacuna local, a correção dela na própria
+frente; esgotadas as camadas locais elegíveis sem lacuna, restam
+apenas as frentes gated (GUB-012, GUB-008, GUB-016, promoção do v2,
+integração CLI/vault do GUB-013), cada uma com definição e aprovação
+humanas próprias — nenhuma executável pela Trilha A sem aprovação.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
@@ -8390,7 +8449,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 96 (Camada 2f residual — seleção de `workspace context` antes da descoberta e reconferência de inode no discovery) → demais
+  para a Trilha A, Frente 97 (reverificação item a item dos elegíveis locais das Camadas 1/2 em `docs/11`/`docs/25`) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

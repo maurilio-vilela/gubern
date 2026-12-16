@@ -255,6 +255,21 @@ export async function discoverWorkspace(
       const fullPath = join(realDirectory, entry.name);
       let handle: Awaited<ReturnType<typeof open>> | undefined;
       try {
+        // Bind the open handle to the pre-open lstat (Frente 96): the
+        // realpath->open window must not silently inventory whatever the
+        // path was swapped to in between. Hardlinks stay allowed (pinned
+        // control); only drift between lstat, handle and post-read stat
+        // degrades, honestly, to unsupported + truncated.
+        const before = await lstat(fullPath);
+        if (before.isSymbolicLink()) {
+          inventory.skipped_symlinks += 1;
+          continue;
+        }
+        if (!before.isFile()) {
+          inventory.skipped_unsupported_files += 1;
+          inventory.truncated = true;
+          continue;
+        }
         const resolved = await realpath(fullPath);
         if (!isWithinRoot(root, resolved)) {
           inventory.skipped_symlinks += 1;
@@ -262,8 +277,16 @@ export async function discoverWorkspace(
         }
         handle = await open(fullPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
         const fileStat = await handle.stat();
-        if (!fileStat.isFile()) {
+        if (!fileStat.isFile() || fileStat.dev !== before.dev || fileStat.ino !== before.ino
+          || fileStat.nlink !== before.nlink || fileStat.size !== before.size) {
           inventory.skipped_unsupported_files += 1;
+          inventory.truncated = true;
+          continue;
+        }
+        const resolvedAfter = await realpath(fullPath);
+        if (resolvedAfter !== resolved || !isWithinRoot(root, resolvedAfter)) {
+          inventory.skipped_unsupported_files += 1;
+          inventory.truncated = true;
           continue;
         }
         if (fileStat.size > MAX_FILE_BYTES || totalBytes + fileStat.size > MAX_TOTAL_BYTES) {
@@ -273,6 +296,14 @@ export async function discoverWorkspace(
         }
         const bytes = await handle.readFile();
         if (bytes.byteLength !== fileStat.size) {
+          inventory.skipped_unsupported_files += 1;
+          inventory.truncated = true;
+          continue;
+        }
+        const afterRead = await handle.stat();
+        if (!afterRead.isFile() || afterRead.dev !== fileStat.dev || afterRead.ino !== fileStat.ino
+          || afterRead.nlink !== fileStat.nlink || afterRead.size !== fileStat.size
+          || afterRead.mtimeMs !== fileStat.mtimeMs || afterRead.ctimeMs !== fileStat.ctimeMs) {
           inventory.skipped_unsupported_files += 1;
           inventory.truncated = true;
           continue;
