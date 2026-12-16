@@ -3,7 +3,7 @@ import { connect } from 'node:net';
 import type { OwnerRuntimeProfile } from './owner-runtime-profile.js';
 import { assertNoCredentialMounts, findHomeCredentials } from './credential-paths.js';
 import { ownerRuntimeExecutionPlan, type OwnerRuntimeWorker } from './owner-runtime-home.js';
-import type { OwnerQuotaGate } from './owner-runtime-quota.js';
+import type { QuotaDecision } from './owner-runtime-quota.js';
 import type { RuntimeExecutionHost, RuntimeExecutionOptions } from './runtime-adapter.js';
 import { runSandboxedCommand, type RunnerResult } from './sandbox-runner.js';
 
@@ -28,10 +28,16 @@ export function detectUidFirewall(port = 22, timeoutMs = 3000): Promise<boolean>
   });
 }
 
+/** O que o host usa da quota: o `OwnerQuotaGate` em memória ou o `DurableOwnerQuotaGate`. */
+export interface OwnerQuotaController {
+  recordStart(profileId: string, taskId: string, executionId: string, automatic: boolean): QuotaDecision | Promise<QuotaDecision>;
+  recordFinish(profileId: string, executionId: string): void | Promise<void>;
+}
+
 export interface OwnerRuntimeHostOptions {
   readonly profile: OwnerRuntimeProfile;
   readonly worker: OwnerRuntimeWorker;
-  readonly quota: OwnerQuotaGate;
+  readonly quota: OwnerQuotaController;
   /** Turno sem humano no meio (conta para `max_auto_turns`). */
   readonly automatic?: boolean;
   /** Injetáveis só para testes. */
@@ -79,7 +85,7 @@ export class OwnerRuntimeExecutionHost implements RuntimeExecutionHost {
       throw new Error(`HOME do perfil de dono contém credenciais alheias ao runtime (${credentials.join(', ')}): execução recusada.`);
     }
     const executionId = `exec-${randomUUID()}`;
-    const decision = quota.recordStart(profile.id, quotaTaskKey(options.task.task_id), executionId, this.#options.automatic ?? false);
+    const decision = await quota.recordStart(profile.id, quotaTaskKey(options.task.task_id), executionId, this.#options.automatic ?? false);
     if (!decision.allowed) {
       throw new Error(`Quota do perfil de dono: ${decision.reason}${decision.retry_after ? ` até ${decision.retry_after}` : ''}.`);
     }
@@ -91,7 +97,7 @@ export class OwnerRuntimeExecutionHost implements RuntimeExecutionHost {
         owner_plan: plan,
       });
     } finally {
-      quota.recordFinish(profile.id, executionId);
+      await quota.recordFinish(profile.id, executionId);
     }
   }
 }

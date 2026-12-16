@@ -9282,3 +9282,20 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Impacto:** nenhum estado real, rede ou CLI; `src/cli.ts` intacto. Pedido à Trilha A quando livre:
   comandos `gubern approval list/decide` sobre `DurableApprovalFlow`.
 - **Próxima frente:** GUB-008/GUB-014 quota durável entre processos e classificador de falhas de provedor.
+
+## Trilha B — quota do perfil de dono durável entre processos (2026-12-16)
+
+- **Entrega:** branch `feat/human-durable-quota`. `src/durable-owner-quota.ts` (`DurableOwnerQuotaGate`),
+  `OwnerQuotaGate.isRunning`, `OwnerQuotaController` no `OwnerRuntimeExecutionHost`,
+  `test/durable-owner-quota.test.ts` (6 testes) e `docs/51` §17.
+- **Decisão:** eventos `owner.quota.*` no Event Ledger com o instante do relógio da quota; o estado é
+  reconstruído reaplicando-os no `OwnerQuotaGate` (regras num só lugar). Inícios concorrentes são
+  ordenados pelo lock do ledger; quem perde recebe a negação. Execução órfã liberada por
+  `recoverStale` (registrada); fim tardio recusado. Nunca troca de perfil, conta ou credencial.
+- **Não feito (deliberado):** classificador do sinal de quota esgotada do CLI — o formato nunca foi
+  observado numa execução real e não é presumido; fica pendente em docs/51 §15 até haver amostra.
+- **Validações:** `npm run check` verde (1615 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** nenhum estado real, VPS ou CLI tocado; `src/cli.ts` intacto. Ligar `recoverStale` ao
+  supervisor e usar o gate durável no `runtime run` dependem da CLI (Trilha A).
+- **Próxima frente:** GUB-018/GUB-022 Fatia 1 (P3 do dossiê) — desenho e núcleo de rotinas e agentes
+  persistentes governados.

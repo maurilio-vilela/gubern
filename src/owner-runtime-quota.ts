@@ -97,6 +97,11 @@ export class OwnerQuotaGate {
     });
   }
 
+  /** Se a execução está registrada como em andamento no perfil. */
+  public isRunning(profileId: string, executionId: string): boolean {
+    return this.#profiles.get(profileId)?.running.has(executionId) ?? false;
+  }
+
   /** Decide se uma nova execução pode começar. `automatic` = turno sem humano no meio. */
   public canStart(profileId: string, taskId: string, automatic: boolean): QuotaDecision {
     const now = this.#now();
