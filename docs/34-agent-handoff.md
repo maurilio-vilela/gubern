@@ -6108,3 +6108,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   (`api.anthropic.com` tunelado, `example.com` recusado).
 - **Próximo:** Fatia 7 (worker `gubern-claude-worker` + host de dono no adapter) e Fatia 8 (VPS:
   proxy como usuário próprio, firewall só para o proxy, tarefa real de ponta a ponta).
+
+## Trilha B — GUB-008 Fatia 7: worker v2 sobre o Claude Code e host de dono (2026-12-16)
+
+- **Entrega:** `workers/gubern-claude-worker/gubern-claude-worker`, `src/owner-runtime-host.ts`,
+  worker opcional no `ownerRuntimeExecutionPlan`, testes `claude-worker` (4) e
+  `owner-runtime-host` (5), `docs/51` §15. Sem mudança em `src/cli.ts` nem `src/runtime-adapter.ts`
+  (o host entra pelo construtor do adapter e pelo terceiro parâmetro de `runCli`).
+- **Validações:** `npm run check` verde (445 + 40, 0 falhas).
+- **Próximo:** Fatia 8 no VPS (proxy como usuário próprio, firewall só para o proxy, worker em
+  `/usr/local/bin`, tarefa real pelo `runtime run` com o host de dono, checklist `docs/42` §6).
