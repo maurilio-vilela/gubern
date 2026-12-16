@@ -7775,94 +7775,196 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   corrida e artefato coerentemente re-forjado seguem os resíduos das
   Frentes 72–89; frentes gated seguem pendentes de aprovação própria.
 
+### Registro da Frente 91 (conformidade HELP/docs↔CLI e códigos de saída remanescentes dos somente leitura + caos offline da árvore de skill instalada)
+
+- Branch: `feat/gub-017-help-exit-conformance`; worktree:
+  `.Codex/worktrees/feat-gub-017-help-exit-conformance`, a partir da
+  `main` integrada então vigente (`c6cbe22`, Frente 90). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
+  e este handoff somente no fechamento sob rebase + merge lock;
+  `src/cli.ts` reivindicado no claim da Trilha A.
+- (1) Conformidade HELP↔handlers (`test/help-exit-conformance.test.ts`,
+  4 testes): os exemplos do bloco `Example:` do HELP são extraídos do
+  próprio texto em tempo de execução, os opcionais entre colchetes são
+  expandidos para a flag real e cada linha executável roda, na ordem,
+  contra fixture íntegra temporária (quatro workspaces com grants exatos
+  do Context Bridge, artefatos do produtor, proposta de decomposição,
+  sessão v2 `running` semeada pela API de store, repositório Git real do
+  workspace `firmvs`), provando exit 0 com as opções anunciadas aceitas —
+  inclusive a cadeia escritora completa do bridge
+  (`request`→`review`→`plan`→`comment`→leitores), `worktree create`,
+  `report`, `runtime recover`, criação/`decompose --apply`/`revise` de
+  planos. Duas exceções nomeadas e contadas no teste: `runtime
+  retry|auto-retry` despacham worker e exigem host/fake injetado no
+  processo (a aceitação de `--profile`/confirmações segue provada pelas
+  suítes dedicadas `runtime-restart`/`runtime-effect-identity`; a matriz
+  de opções dos escritores é a Frente 92) e `runner doctor` vale como
+  controle gated pelo probe real (exit 0 ou o skip honesto
+  `Sandbox indisponível` com `stdout` vazio, padrão da Frente 90).
+  Drift de texto demonstrado e corrigido no HELP (`src/cli.ts`), sem
+  mudar nenhuma saída válida: `--profile` omitia `runtime auto-retry`;
+  `--file` omitia `plan decompose`; `--task` omitia os comandos `route`
+  (alvo, não só filtro de histórico); `workspace inspect` se declarava
+  `(read-only source scan)` sem mencionar o snapshot/evento de
+  descoberta que grava no estado local. Teste dedicado fixa as quatro
+  descrições contra os handlers.
+- (2) Códigos de saída remanescentes dos somente leitura (mesma suíte):
+  matriz de entidade bem-formada mas inexistente (`plan show`,
+  `task show`, `review show`, `plan risk`, `integration evaluate`) e de
+  pré-condições ausentes (`workspace validate` desconhecido e software
+  sem Git, `workspace inspect|context` de workspace desconhecido,
+  `route resolve` perfil não catalogado e `--task` sem plano,
+  `route budget` sem `--task` e sem reserva) provando exit 1, `stdout`
+  vazio, diagnóstico em `stderr` e árvore byte-idêntica. Controle honesto
+  pinado: `integration evaluate` sem evidência imprime o veredito JSON
+  em `stdout` e só então sai com exit 1, sem escrever — semântica
+  existente preservada. Nenhum fail-open novo encontrado neste item.
+- (3) Caos offline da árvore de skill (`test/skill-tree-chaos.test.ts`,
+  9 testes): symlink de arquivo/diretório interno e da raiz, árvore
+  ausente, troca por arquivo, `SKILL.md` ausente, caminhos sensíveis
+  (`.env`, `.envrc`, nome com `secret`, diretório `.ssh`), `.git`,
+  hard link, FIFO, profundidade excessiva e skill/workspace não
+  registrados fecham `skill verify` com exit 1, `stdout` vazio, estado
+  byte-idêntico e nenhum evento `skill.integrity.checked` novo.
+  Fail-opens demonstrados por sonda sobre a CLI compilada e corrigidos
+  no ponto mínimo: (a) `skill verify` chamava
+  `ensureStateInsideProject` (mkdir) antes de carregar o registry — em
+  projeto fresco sem `.gubern/`, o vetor criava o estado e só então
+  falhava; o handler não prepara mais estado (o caminho válido, confere
+  ou diverge, já o faz via `recordLocalEvent`); (b) `.envrc` escapava de
+  `sensitivePath` e entrava no digest enquanto `.env` é bloqueado —
+  `.envrc` entrou em `BLOCKED_BASENAMES` (`src/skill-integrity.ts`).
+  Controles pinados como estão: digest divergente registra o evento
+  com `matches: false` e emite as linhas em `stdout` antes do exit 1
+  (nenhuma divergência passa); diretórios vazios e modos de arquivo
+  fora do digest; auditoria best-effort de `recordLocalEvent` (o
+  `verify` íntegro pode retornar 0 com aviso se o append ao ledger
+  falhar — lacuna de observabilidade do mecanismo compartilhado,
+  registrada como resíduo, não corrigida só neste handler).
+- Ajuste de tolerância na suíte da Frente 90
+  (`test/command-output-conformance.test.ts`): o caminho íntegro do
+  `runner doctor` sonda o probe real duas vezes (padrão e
+  `--output json`); sob a carga paralela atual a segunda sonda falhou
+  fechada em duas rodadas completas (classe S12/B11). A mesma
+  tolerância honesta do probe (exit 0 com JSON parseável ou
+  `Sandbox indisponível` com `stdout` vazio) passou a valer para as
+  duas sondas; o vetor inválido continua exigido sempre, antes do
+  probe. Nenhuma afirmação de conformidade foi afrouxada.
+- Validações: suítes novas isoladas 13/13; `npm run check` verde com
+  1457 testes na fase paralela + 40 na serial (1497 no total, 0 falhas,
+  0 skips; baseline pré-frente 1484) após as duas rodadas do flake do
+  probe descritas acima; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado; `package-lock.json`
+  do `npm install` local removido sem commit. Nenhum teste novo sobe
+  sandbox real além do probe já tratado (`runner doctor`); o Git real
+  dos exemplos (`workspace validate`, `worktree create`) segue o padrão
+  já exercitado em paralelo por `test/cli.test.ts`, sem registro na
+  lista serial de `scripts/run-tests.mjs`.
+- Impacto de segurança/autorização e multi-workspace: correções
+  fail-closed de ordem de validação e de bloqueio de caminho sensível,
+  mais texto do HELP — nenhum grant, credencial, rede, provider,
+  `.gubern/` real ou host externo foi lido ou gravado; `skill verify`
+  continua metadata-only e sem instalar/executar skills, agora sem
+  criar estado sob erro; nenhum acesso cross-workspace novo.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do handoff
+  (Frente 91 já exatamente definida), estado git/PRs e coord; inventário
+  HELP→handlers, caminhos de erro e `computeSkillDigest` delegado ao
+  `explore` free (`deepseek-v4.1-flash-free`) em sessão nova; sondas
+  executadas pelo agente principal sobre a CLI compilada (fixtures
+  temporárias) antes de qualquer escrita; implementação sequencial no
+  worktree dedicado (correções em `src/cli.ts`/`src/skill-integrity.ts`,
+  duas suítes novas, tolerância na suíte da Frente 90, ponteiros
+  `docs/11`/`25` e este registro), auditoria do diff e gates pelo agente
+  principal. Nenhum segredo foi lido ou delegado.
+- Riscos residuais: exemplos `runtime retry|auto-retry` do HELP não
+  executados nesta frente (exigem host injetado; cobertura dedicada
+  existente e matriz de escritores na Frente 92); auditoria
+  best-effort de `recordLocalEvent` compartilhada por todo o CLI;
+  digest sem diretórios vazios/modos; leitores fora da enumeração 2f
+  ainda sem caos dedicado (`plan decompose --file` como entrada,
+  fontes de `workspace inspect|context`) sem fail-open demonstrado no
+  inventário estático; probe de sandbox do `runner doctor` segue
+  flaky sob carga paralela (classe documentada); condições de corrida
+  e artefato coerentemente re-forjado seguem os resíduos das Frentes
+  72–90; frentes gated seguem pendentes de aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 91 — Camada 2 item g
-(2/2): conformidade HELP/docs↔CLI e códigos de saída remanescentes dos
-comandos somente leitura + caos offline da árvore de skill instalada,
-GUB-017 (com GUB-011 no último item)**:
-(1) conformidade HELP↔handlers — executar deterministicamente cada linha
-de exemplo de uso do bloco de exemplos do HELP (`src/cli.ts`) contra
-fixture íntegra temporária e provar exit 0 com as opções anunciadas
-aceitas; qualquer drift demonstrado é corrigido no ponto mínimo (texto do
-HELP ou handler), com o vetor fixado em teste, sem mudar nenhuma saída
-válida. Cruzar também as afirmações de opções/saída dos exemplos com os
-conjuntos fechados já pinados nas Frentes 73/90, sem duplicá-las.
-(2) códigos de saída e diagnósticos remanescentes — matriz dos caminhos
-de erro dos comandos somente leitura ainda não cobertos pelas suítes de
-caos (Frentes 72, 76–89), pela Frente 73 (códigos básicos) nem pela
-Frente 90 (opções/`--output`): entidade bem-formada mas inexistente nos
-comandos `show`/`status`/`risk`/`evaluate`, pré-condições ausentes
-divulgadas pelo diagnóstico (sem duplicar os vetores já pinados), e
-probe indisponível onde aplicável — cada vetor provando exit não-zero,
-`stdout` vazio, diagnóstico em `stderr` e estado byte-idêntico (ou a
-semântica honesta existente, pinada como controle quando for degradação
-explícita sem valores forjados).
-(3) caos offline da árvore de skill instalada lida por `skill verify`
-(`computeSkillDigest`, `src/skill-integrity.ts`) — leitor fora da
-enumeração de artefatos persistidos da Frente 90, agora exercitado no
-mesmo padrão sobre cópias temporárias: symlink de diretório/arquivo,
-digest divergente do pin, árvore ausente/incompleta e arquivo trocado
-provando o comportamento fail-closed real (sondar antes de afirmar,
-inclusive quanto ao evento metadata-only `skill.integrity.checked`,
-cuja semântica existente — registrar antes do erro de divergência — deve
-ser pinada como controle ou corrigida somente se um vetor demonstrar
-fail-open).
+A próxima workstream exata da Trilha A é a **Frente 92 — Camada 2 item g
+(restante): matriz de conformidade de opções/`--output` e códigos de
+saída dos comandos escritores locais, GUB-017**:
+(1) inventário handler a handler dos escritores locais — `gate check`,
+`runner run`, `runtime run|recover|retry|auto-retry` e
+`runtime supervisor start|stop`, `plan` criação/`revise`/
+`decompose --apply`, escritores `bridge
+request|request-review|request-plan|request-comment`,
+`route reserve|release|consume`, `task ready|queue|cancel`,
+`review run`, `worktree create|remove` e `report` — registrando para
+cada um o conjunto fechado de opções aceitas, os valores de `--output`
+admitidos e a ordem de validação em relação a preparação de estado,
+leitura de entidade/perfil e qualquer spawn/escrita. Hipóteses a sondar
+antes de afirmar (registradas nas Frentes 90/91, não presumidas):
+`makePlan` não tem whitelist fechada de opções (opção global estranha
+pode ser ignorada enquanto plano+evento são gravados?);
+`runtime retry|auto-retry` validam `--profile`/confirmações antes ou
+depois de carregar a sessão; escritores de rota e do bridge sob
+`--output` inválido/opção estranha após a autorização.
+(2) matriz determinística sobre fixtures temporárias (íntegra e fresca
+sem `.gubern/`): vetor inválido (valor de `--output` não suportado,
+opção global não prevista, opção obrigatória ausente/malformada) prova
+exit não-zero, `stdout` vazio (ou a semântica honesta existente,
+pinada como controle quando houver saída antes do erro por desenho),
+diagnóstico exato em `stderr` e árvore byte-idêntica — em projeto
+fresco, nenhum `.gubern/` criado; caminho válido permanece
+byte-idêntico, com dispatch exercitado somente pelo fake/host injetado
+das suítes existentes, nunca por provider/sandbox real novo.
 Decisões de entrada obrigatórias (registrar antes de escrever código):
-(1) inventário primeiro — mapa exemplo-do-HELP→comando→opções aceitas e
-sondas dos caminhos de erro, sem presumir cobertura das frentes
-anteriores; (2) tudo somente sobre cópias em diretório temporário de
-teste, nunca sobre `.gubern/` real, exemplos do repositório ou árvore de
-skill real; (3) nenhuma saída válida muda (texto padrão byte-idêntico,
-JSON com as mesmas chaves) — correção somente de drift/fail-open
-demonstrado, no ponto mínimo; (4) divergência apenas de texto de
-diagnóstico/ergonomia sem efeito fail-closed possível é registrada como
-resíduo, não corrigida por padrão.
+(1) inventário e sondas primeiro — mapa comando→opções→ordem de
+validação, sem presumir a cobertura das Frentes 73/90/91; (2) tudo
+sobre cópias temporárias, nunca estado real; (3) nenhuma saída válida
+muda (texto byte-idêntico, JSON com as mesmas chaves) — correção
+somente de drift/fail-open demonstrado, no ponto mínimo (padrão das
+Frentes 90/91: validar opções antes de preparar estado, ler entidade
+ou despachar); (4) divergência apenas de ergonomia sem efeito
+fail-closed possível é resíduo pinado, não correção por padrão.
 Escopo dentro: inventário registrado neste handoff, suíte(s) nova(s)
-offline(s) e determinística(s) (se subir `git`/sandbox reais — não
-esperado além do probe já tratado — registrar na lista serial de
-`scripts/run-tests.mjs` quando esse arquivo estiver livre dos claims da
-Trilha B), correções mínimas somente se demonstradas, ponteiros em
-`docs/11` (GUB-011/GUB-017), `docs/25` e este handoff com o registro da
-frente e a seguinte exatamente definida.
-Escopo fora: matriz de `--output`/opções dos comandos escritores
-(`gate check`, `runner run`, `runtime run|retry|auto-retry`,
-`plan` criação/`revise`/`decompose --apply`, escritores `bridge
-request*`, `route reserve|release|consume`) — a validação existe por
-handler, mas a matriz comando a comando é frente posterior nomeada na
-definição da Frente 92 ao concluir a 91; caos dos demais leitores fora
-da enumeração 2f (`plan decompose --file`, fontes de `workspace
-inspect|context`) salvo se o inventário da 91 demonstrar fail-open
-local; novo comando/formato; edição dos exemplos versionados de
-`config/` salvo drift demonstrado; os `claimed_paths` vigentes da
-Trilha B (em particular `scripts/validate-blueprint.sh`, somente
-executar) e as frentes gated.
-Critérios de aceite: cada exemplo do HELP executado com exit 0 na
-fixture íntegra (ou drift corrigido e pinado); cada vetor de erro
-remanescente provando exit não-zero com `stdout` vazio e estado
-byte-idêntico (ou controle honesto pinado); caos da árvore de skill
-pinando o comportamento real de `skill verify` sob adulteração;
-caminhos íntegros inalterados, inclusive em JSON; `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
-atualizado.
-Branch/worktree sugeridos: `feat/gub-017-help-exit-conformance`;
+offline(s) e determinística(s) (registrar na lista serial de
+`scripts/run-tests.mjs` somente se subir sandbox real novo e o arquivo
+estiver livre dos claims da Trilha B), correções mínimas somente se
+demonstradas em `src/cli.ts` (e no módulo dono apenas se o handler
+delegar a validação), ponteiros em `docs/11` (GUB-017 e os donos
+afetados), `docs/25` e este handoff com o registro da frente e a
+seguinte exatamente definida.
+Escopo fora: novos comandos/formatos; dispatch real, provider, rede ou
+credencial; matriz de ergonomia/observabilidade da Camada 2 item h;
+caos dedicado dos leitores `plan decompose --file` e fontes de
+`workspace inspect|context` salvo fail-open demonstrado; os
+`claimed_paths` vigentes da Trilha B (em particular
+`scripts/validate-blueprint.sh`, somente executar) e as frentes gated.
+Critérios de aceite: cada escritor da matriz provando vetor inválido
+fail-closed sem escrita nem criação de estado (ou controle honesto
+pinado com a justificativa); caminhos válidos inalterados, inclusive
+em JSON; correções mínimas somente sobre desvio demonstrado, fixadas
+em teste; `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem
+`package-lock.json` versionado, e este handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-017-writer-option-conformance`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 91 (a detalhar na definição dela): matriz de
-conformidade de opções/`--output` dos comandos escritores locais
-(Camada 2 item g restante) e Camada 2 item h (ergonomia e
-observabilidade da CLI local: comandos compostos de diagnóstico/status
-e cobertura de casos de borda agrupada por comando), cada frente
-substancial e definida uma a uma neste handoff; esgotadas as camadas 1
-e 2 locais elegíveis, as frentes gated (GUB-012, GUB-008, GUB-016,
-promoção do v2, integração CLI/vault do GUB-013), cada uma com definição
-e aprovação próprias.
+Sequência após a Frente 92 (a detalhar na definição dela): Camada 2
+item h — ergonomia e observabilidade da CLI local (comandos compostos
+de diagnóstico/status, formatos `--output json` consistentes nos
+comandos restantes e cobertura de casos de borda agrupada por comando),
+cada frente substancial e definida uma a uma neste handoff; esgotadas
+as camadas 1 e 2 locais elegíveis, as frentes gated (GUB-012, GUB-008,
+GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma com
+definição e aprovação próprias.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
@@ -7910,7 +8012,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 91 (conformidade HELP/docs↔CLI e códigos de saída remanescentes dos somente leitura + caos da árvore de skill, Camada 2g) → demais
+  para a Trilha A, Frente 92 (matriz de conformidade de opções/`--output` dos comandos escritores locais, Camada 2g restante) → Camada 2h → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

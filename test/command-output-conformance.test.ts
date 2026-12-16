@@ -375,8 +375,16 @@ test('comandos somente leitura com --output json: caminho íntegro lê e valor i
       // íntegro aceita somente exit 0 com JSON ou o skip honesto do probe.
       const probe = await runArgs(fixture, base);
       if (probe.code === 0) {
-        const json = await assertHealthy(fixture, [...base, '--output', 'json']);
-        assert.doesNotThrow(() => JSON.parse(json) as unknown, label + ' --output json não emitiu JSON parseável');
+        // Segunda sonda (`--output json`): sob carga paralela o probe pode
+        // falhar fechado entre uma chamada e outra (Frente 91) — vale a
+        // mesma tolerância honesta, nunca um exit 0 com saída errada.
+        const jsonRun = await runArgs(fixture, [...base, '--output', 'json']);
+        if (jsonRun.code === 0) {
+          assert.doesNotThrow(() => JSON.parse(jsonRun.run.output().stdout) as unknown, label + ' --output json não emitiu JSON parseável');
+        } else {
+          assert.match(jsonRun.run.output().stderr, /Sandbox indisponível/, label + ' --output json falhou fora do probe de sandbox: ' + jsonRun.run.output().stderr);
+          assert.equal(jsonRun.run.output().stdout, '');
+        }
       } else {
         assert.match(probe.run.output().stderr, /Sandbox indisponível/, label + ' falhou fora do probe de sandbox: ' + probe.run.output().stderr);
         assert.equal(probe.run.output().stdout, '');
