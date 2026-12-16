@@ -2,12 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { parse } from 'yaml';
 import { syncDirectory } from './durable-fs.js';
 import { readPrivateJsonRecords } from './local-records.js';
+import type { OwnerRuntimeExecutionPlan } from './owner-runtime-home.js';
 
 const execFileAsync = promisify(execFile);
 const PROFILE_FILE = 'runner-profiles.yaml';
@@ -101,6 +102,12 @@ export interface RunnerSpawnDependencies {
   readonly on_stdout?: (chunk: Buffer) => void;
   readonly abort_signal?: AbortSignal;
   readonly workspace_access?: 'read-write' | 'read-only';
+  /**
+   * Modo perfil de dono (ADR-0039, docs/51 §12). Ausente = caminho padrão, sem rede e com HOME=/tmp.
+   * Presente: o processo precisa rodar como o usuário dedicado do plano, o HOME dele é montado e a
+   * rede do namespace é compartilhada, contando com o firewall por UID declarado no plano.
+   */
+  readonly owner_plan?: OwnerRuntimeExecutionPlan;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -372,6 +379,57 @@ function baseSandboxArguments(worktreePath: string, workspaceAccess: 'read-write
   ];
 }
 
+const OWNER_RESERVED_ENV = new Set(['HOME', 'TMPDIR', 'PATH', 'LANG']);
+
+/**
+ * Argumentos de bwrap do perfil de dono: os mesmos do caminho padrão, sem `--unshare-net`, com o
+ * HOME do usuário dedicado montado em leitura/escrita, DNS do host em somente leitura e as
+ * variáveis do manifesto. Recusa planos que não batem com o perfil ou com o worktree.
+ */
+export function buildOwnerSandboxArguments(
+  worktreePath: string,
+  profile: RunnerProfile,
+  plan: OwnerRuntimeExecutionPlan,
+  workspaceAccess: 'read-write' | 'read-only' = 'read-write',
+): readonly string[] {
+  if (!isAbsolute(worktreePath)) throw new Error('Worktree precisa ser um caminho absoluto.');
+  if (plan.network !== 'uid_firewall_verified') throw new Error('Plano de dono sem firewall por UID verificado.');
+  const expected = [profile.executable, ...profile.args];
+  if (plan.argv.length !== expected.length || plan.argv.some((arg, index) => arg !== expected[index])) {
+    throw new Error('Plano de dono não corresponde ao perfil do runner.');
+  }
+  if (plan.bwrap_args[4] !== worktreePath) throw new Error('Plano de dono foi gerado para outro worktree.');
+  if (!/^\/home\/[a-z_][a-z0-9_-]{0,31}$/.test(plan.home) || plan.home !== `/home/${plan.unix_user}`) {
+    throw new Error('HOME do plano de dono inválido.');
+  }
+  const env: string[] = [];
+  for (const [key, value] of Object.entries(plan.environment)) {
+    if (OWNER_RESERVED_ENV.has(key) || !/^[A-Z][A-Z0-9_]{0,63}$/.test(key)) throw new Error(`Variável reservada no plano de dono: ${key}.`);
+    env.push('--setenv', key, value);
+  }
+  const base = baseSandboxArguments(worktreePath, workspaceAccess);
+  const args: string[] = [];
+  for (let i = 0; i < base.length; i += 1) {
+    const arg = base[i]!;
+    if (arg === '--unshare-net') continue;
+    if (arg === '--setenv' && base[i + 1] === 'HOME') {
+      args.push('--setenv', 'HOME', plan.home);
+      i += 2;
+      continue;
+    }
+    args.push(arg);
+    if (arg === '--tmpfs' && base[i + 1] === '/tmp') {
+      args.push('/tmp', '--bind', plan.home, plan.home);
+      i += 1;
+    }
+    if (arg === '--dir' && base[i + 1] === '/etc') {
+      args.push('/etc', '--ro-bind-try', '/etc/resolv.conf', '/etc/resolv.conf', '--ro-bind-try', '/etc/hosts', '/etc/hosts');
+      i += 1;
+    }
+  }
+  return [...args, ...env, '--', profile.executable, ...profile.args];
+}
+
 export function buildSandboxArguments(
   worktreePath: string,
   profile: RunnerProfile,
@@ -531,7 +589,13 @@ export async function runSandboxedCommand(
     throw new Error('Worktree precisa ser um diretório real, sem link simbólico.');
   }
   await assertRunnerWorkspaceSafe(canonicalWorktree);
-  const sandboxArguments = buildSandboxArguments(canonicalWorktree, profile, dependencies.workspace_access);
+  const ownerPlan = dependencies.owner_plan;
+  if (ownerPlan !== undefined && userInfo().username !== ownerPlan.unix_user) {
+    throw new Error('Perfil de dono exige que o runner rode como o usuário dedicado do plano.');
+  }
+  const sandboxArguments = ownerPlan === undefined
+    ? buildSandboxArguments(canonicalWorktree, profile, dependencies.workspace_access)
+    : buildOwnerSandboxArguments(canonicalWorktree, profile, ownerPlan, dependencies.workspace_access);
   const processCountBaseline = await getCurrentRealUidProcessCount();
   const spawnProcess = dependencies.spawn_process ?? spawn;
   const child = spawnProcess(tools.prlimit_path, buildPrlimitArguments(
@@ -542,7 +606,7 @@ export async function runSandboxedCommand(
     processCountBaseline,
   ), {
     cwd: canonicalWorktree,
-    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', TMPDIR: '/tmp', LANG: 'C.UTF-8' },
+    env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: ownerPlan?.home ?? '/tmp', TMPDIR: '/tmp', LANG: 'C.UTF-8' },
     detached: true,
     stdio: [dependencies.stdin_data === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     windowsHide: true,

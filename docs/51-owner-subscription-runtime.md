@@ -173,6 +173,24 @@ runbook do VPS.
   pausa até o reset informado (nunca encurtado) ou até `resume` do operador; nenhum fallback.
 - Runbook do VPS: [docs/52](52-owner-runtime-vps-runbook.md) (não executado).
 
-Pendente: integração com `sandbox-runner` (rede por UID em vez de `--unshare-net`, usuário
-dedicado) e com o scheduler/CLI quando a Trilha A liberar `src/task-scheduler.ts`/`src/cli.ts`;
+Pendente: integração com o scheduler/CLI quando a Trilha A liberar `src/task-scheduler.ts`/`src/cli.ts`;
 detecção do sinal de quota esgotada de cada CLI, que exige verificação em execução real.
+
+## 12. Fatia 4 implementada: modo dono no `sandbox-runner`
+
+- `runSandboxedCommand` aceita `owner_plan` (um `OwnerRuntimeExecutionPlan`). Sem ele, nada muda:
+  rede isolada e `HOME=/tmp`, como antes; o probe também não muda.
+- Com ele, `buildOwnerSandboxArguments` reaproveita os argumentos padrão (namespaces de usuário,
+  PID, IPC e UTS, `--cap-drop ALL`, `--clearenv`, sistema base somente leitura, `/tmp` em tmpfs,
+  limites do `prlimit`) e só muda quatro pontos: retira `--unshare-net`, monta
+  `/home/<unix_user>` em leitura/escrita, aponta `HOME` para ele, monta `/etc/resolv.conf` e
+  `/etc/hosts` em somente leitura e injeta as variáveis do manifesto (sem sobrescrever `HOME`,
+  `PATH`, `TMPDIR` ou `LANG`).
+- Falha fechada se o processo não roda como o `unix_user` do plano, se o plano não declara o
+  firewall por UID, se o argv do plano difere do perfil do runner, se o plano foi gerado para outro
+  worktree ou se o `HOME` não é `/home/<unix_user>`.
+- Verificado com `bwrap` real neste host: comando de teste dentro do sandbox enxergou o `HOME`
+  dedicado, a variável do manifesto e o DNS. Nenhum CLI de fornecedor foi executado.
+- Limite honesto: `firewall_verified` é uma declaração de quem monta o plano; o GUBERN não
+  inspeciona as regras do nftables (exigiria privilégio). Sem o firewall de fato, o namespace tem
+  a mesma rede do usuário dedicado.

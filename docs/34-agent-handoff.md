@@ -5470,3 +5470,18 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   0 skips); blueprint verde; `git diff --check` limpo.
 - **Regra nova:** arquivo de teste que suba sandbox real precisa entrar na lista de
   `scripts/run-tests.mjs`. A regra antiga de rerun direto de S12/B11/E12 fica como último recurso.
+
+## Trilha B — GUB-008 Fatia 4: modo dono no sandbox-runner (2026-12-16)
+
+- **Entrega:** branch `feat/human-gub008-owner-runner`. `runSandboxedCommand` aceita `owner_plan`
+  opcional; sem ele nada muda. Com ele: exige rodar como o `unix_user` do plano, retira
+  `--unshare-net`, monta só `/home/<unix_user>`, `HOME` aponta para ele, DNS em somente leitura,
+  env do manifesto; demais flags de isolamento e limites do `prlimit` mantidos.
+  `buildOwnerSandboxArguments` exportado; `test/owner-runtime-runner.test.ts` (4 testes);
+  `docs/51` §12 e nota no `docs/52` §5.
+- **Validações:** `npm run check` verde de primeira (360 + 40 testes, 0 falhas, 0 skips);
+  smoke com `bwrap` real (`/usr/bin/true`-like, sem CLI de fornecedor); blueprint verde.
+- **Risco residual:** `firewall_verified` é declarado, não inspecionado pelo GUBERN; sem firewall
+  real o namespace tem a rede do usuário dedicado.
+- **Próxima frente:** quota e plano no scheduler/CLI quando a Trilha A liberar esses arquivos;
+  preparação do VPS (`docs/52`) só com aprovação L4.
