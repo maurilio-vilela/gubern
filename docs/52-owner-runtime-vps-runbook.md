@@ -123,3 +123,32 @@ Verificações:
 Para desfazer: `systemctl disable --now gubern-egress`, remover a unit e `/etc/gubern`,
 `apparmor_parser -R /etc/apparmor.d/gubern-bwrap` e remover o arquivo, `userdel -r gubern-claude`
 (apaga também o login), `apt-get remove bubblewrap`.
+
+## 9. Fatia 8 — acréscimos para a prova de ponta a ponta (executados em 2026-12-16)
+
+Todos aditivos e restritos à pegada do GUBERN; nada existente é alterado:
+
+1. `/opt/gubern/node` (cópia do Node 22.24.0 já verificado) e `/opt/gubern/app` (build do GUBERN,
+   scripts e worker), de root, sem escrita para outros.
+2. `/usr/local/bin/gubern-claude-worker` (worker v2, `docs/51` §15), arquivo novo.
+3. `/etc/gubern/owner-runtime-profiles.yaml` (só o perfil Claude Code, com
+   `HTTPS_PROXY=http://127.0.0.1:18443`).
+4. Usuário de sistema `gubern-egress` (sem login, sem `HOME`) e serviço
+   `gubern-egress-proxy.service` com `scripts/egress-proxy.mjs` em `127.0.0.1:18443`, endurecido
+   por systemd (`ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`, sem capabilities).
+5. Tabela `inet gubern_egress` reescrita só para os dois UIDs do GUBERN: `gubern-claude` passa a
+   alcançar apenas o proxy em loopback (nem DNS nem internet direta); `gubern-egress` recebe a
+   regra pública anterior (DNS local e TCP 443 para endereços públicos).
+6. `/srv/gubern-owner` (projeto GUBERN do usuário dedicado, `0700`) com um repositório de teste
+   e um workspace `gubern` de `authority_domain: gubern_owner`.
+
+Execução (aprovada pelo dono): itens 1–6 aplicados; serviços do Swarm inalterados. Achados:
+- o host não tem rota IPv6 e `api.anthropic.com` resolve primeiro para IPv6: o proxy passou a tentar
+  os endereços já verificados em ordem (sem nova resolução);
+- depois de um crash do processo do GUBERN o lock do runner fica residual; o retry falha fechado
+  até o operador confirmar que não há processos e remover o lock (`docs/23`, `docs/35`).
+Prova e checklist: [docs/53](53-owner-runtime-phase-proof.md). Para desfazer a Fatia 8:
+`systemctl disable --now gubern-egress-proxy`, remover a unit, restaurar a regra anterior em
+`/etc/gubern/egress.nft` e `systemctl restart gubern-egress`, `userdel gubern-egress`, remover
+`/opt/gubern`, `/usr/local/bin/gubern-claude-worker`, `/etc/gubern/owner-runtime-profiles.yaml` e
+`/srv/gubern-owner`.

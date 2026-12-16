@@ -15,9 +15,10 @@ profiles:
     login_command: [auth, login, --claudeai]
     status_command: [auth, status, --json]
     quota_command: null
-    invocation_args: [-p, --output-format, stream-json, --verbose, --permission-mode, dontAsk, --strict-mcp-config, --no-session-persistence]
+    invocation_args: [-p, --output-format, stream-json, --verbose, --permission-mode, acceptEdits, --strict-mcp-config, --no-session-persistence]
     environment:
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      HTTPS_PROXY: "http://127.0.0.1:18443"
     egress_hosts: [api.anthropic.com, platform.claude.com, claude.ai]
     limits:
       max_concurrency: 1

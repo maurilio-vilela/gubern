@@ -42,3 +42,8 @@ ser autenticado no VPS.
   fornecedores; risco de comprometimento do VPS tratado como risco de conta.
 - O mesmo perfil se aplica ao Antigravity; o OpenCode não usa a assinatura da Anthropic.
 - A classe B continua bloqueada até as condições de `docs/51` §9.
+
+## Registro de implementação (2026-12-16)
+
+Implementado e provado no VPS do dono para o perfil Claude Code (GUB-008 Fatias 1–8): prova e
+checklist em [docs/53](../53-owner-runtime-phase-proof.md). Esta nota não altera a decisão.

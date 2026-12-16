@@ -55,6 +55,8 @@ required = [
     "scripts/owner-runtime-proof.mjs",
     "src/egress-proxy.ts", "test/egress-proxy.test.ts", "scripts/egress-proxy.mjs",
     "workers/gubern-claude-worker/gubern-claude-worker", "test/claude-worker.test.ts", "src/owner-runtime-host.ts", "test/owner-runtime-host.test.ts",
+    "scripts/owner-runtime-task.mjs",
+    "docs/53-owner-runtime-phase-proof.md",
     "contracts/context-bridge-work-request.schema.json", "config/bridge-work-request.example.json", "src/context-bridge-work-request.ts", "test/context-bridge-work-request.test.ts",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]

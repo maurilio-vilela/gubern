@@ -8942,3 +8942,20 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (445 + 40, 0 falhas).
 - **Próximo:** Fatia 8 no VPS (proxy como usuário próprio, firewall só para o proxy, worker em
   `/usr/local/bin`, tarefa real pelo `runtime run` com o host de dono, checklist `docs/42` §6).
+
+## Trilha B — GUB-008 Fatia 8: prova de ponta a ponta e encerramento do épico (2026-12-16)
+
+- **Entrega:** `scripts/owner-runtime-task.mjs` (`runner-profile`, `run`, `retry` pelo `runCli` real
+  com `OwnerRuntimeExecutionHost`), proxy com tentativa ordenada dos endereços verificados (host sem
+  IPv6), manifesto de exemplo com `acceptEdits` e `HTTPS_PROXY`, `docs/53` (prova e checklist),
+  `docs/52` §9, `docs/51` §16, nota na ADR-0039 e em `docs/02`.
+- **VPS `firmvs` (aprovado pelo dono):** `/opt/gubern`, `/usr/local/bin/gubern-claude-worker`,
+  `/etc/gubern/owner-runtime-profiles.yaml`, usuário `gubern-egress` + `gubern-egress-proxy.service`,
+  tabela `inet gubern_egress` reescrita (runtime só alcança o proxy), projeto `/srv/gubern-owner`.
+- **Prova:** tarefa L1 `succeeded` com o arquivo correto; SIGKILL → recover → retry com efeito
+  `unknown` reconciliado e não repetido; egress só `api.anthropic.com` e `platform.claude.com`;
+  nenhum padrão de credencial no estado.
+- **Validações:** `npm run check` verde (456 + 40, 0 falhas); blueprint verde.
+- **GUB-008:** concluída para o perfil Claude Code por assinatura do dono. Pendentes fora do épico:
+  opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
+  esgotada, Antigravity.
