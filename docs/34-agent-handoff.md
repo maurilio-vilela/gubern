@@ -2331,3 +2331,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Impacto:** eventos novos `agent.delegation_proposed`/`agent.delegation_resolved`; tarefas comuns e
   agentes sem subordinados seguem iguais.
 - **Próxima frente:** prova real no firmvs com um CEO e um gerente, ou execução automática de filhas aprovadas.
+
+## Trilha B — prova real da delegação no firmvs (2026-12-17)
+
+- **Entrega:** branch `docs/human-delegation-proof`; só documentação (docs/58 §13, parágrafo "Prova real").
+- **Execução aprovada pelo dono:** VPS em `e38df13` com backup; CEO propôs delegação ao gerente `cto`,
+  proposta pendente aprovada pelo dono, filha executada pelo `cto` alterando só o README.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
+- **Coordenação:** `src/cli.ts` e `src/cli-governance.ts` liberados para a Trilha A pelo dono.
+- **Próxima frente:** execução automática das filhas aprovadas (exige desenho).
