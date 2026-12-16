@@ -9299,3 +9299,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   supervisor e usar o gate durável no `runtime run` dependem da CLI (Trilha A).
 - **Próxima frente:** GUB-018/GUB-022 Fatia 1 (P3 do dossiê) — desenho e núcleo de rotinas e agentes
   persistentes governados.
+
+## Trilha B — GUB-018/GUB-022 Fatia 1: rotinas governadas (2026-12-16)
+
+- **Entrega:** branch `feat/human-routines-core`. `src/routine-schedule.ts` (cron estrito de 5 campos
+  no fuso IANA, horário de verão explícito), `src/routine-guards.ts` (chave idempotente de disparo,
+  pausa após 3 falhas, sobreposição, recuperação limitada, intervalo mínimo para rotina de agente,
+  horário silencioso), 12 testes, docs/57 e ADR-0044.
+- **Decisão:** rotina é fábrica de tarefas comuns do scheduler; autonomia fixada na criação e
+  desassistida (L3/L4 viram pedido de aprovação); rotina criada por agente nasce pausada.
+- **Validações:** `npm run check` verde (1627 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** só biblioteca pura e documentação; nenhum efeito em produção, `src/cli.ts` intacto.
+- **Próxima frente:** registro durável de rotinas e motor de disparo (docs/57 §8 item 1).
