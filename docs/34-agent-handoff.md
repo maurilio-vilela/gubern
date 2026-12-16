@@ -7421,118 +7421,228 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   nenhuma credencial/rede/provider; o caos rodou somente sobre cópias
   em diretório temporário de teste.
 
+### Registro da Frente 88 (caos offline sobre os catálogos YAML restantes)
+
+- Branch: `feat/gub-017-remaining-catalogs-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-017-remaining-catalogs-chaos`, a partir da
+  `main` integrada então vigente (`39f7148`, Frente 87). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `src/cli.ts` não
+  foi alterado.
+- Entrega: suíte determinística de caos/recuperação offline
+  (`test/remaining-catalogs-chaos.test.ts`, 126 testes) sobre os três
+  arquivos YAML locais restantes com loader próprio —
+  `.gubern/connectors.yaml` (`loadConnectorRegistry`),
+  `.gubern/bridge-access.yaml` (`loadContextBridgeAccess`) e
+  `config/model-routing.yaml` (`loadModelRoutingConfig`) — exercitada
+  somente pelos leitores somente leitura confirmados em inventário:
+  `connector list|validate` (texto; o comando chama
+  `ensureStateInsideProject` antes de ler, que só faz `mkdir` do diretório
+  de estado — no-op sobre o estado semeado, registrado como semântica),
+  `bridge capabilities|metrics|brief` (JSON; `brief` também texto; em
+  sucesso gravam um evento de auditoria no ledger por desenho, em
+  corrupção/negação falham antes de qualquer append) e
+  `route list|validate|resolve` (texto e `--output json`). Cada vetor
+  prova exit não-zero, `stdout` vazio, stderr sem a sentinela e a árvore
+  do projeto de teste byte-idêntica (hash, modo, `nlink` e links), com o
+  caminho íntegro lendo normalmente antes e depois da restauração.
+  Vetores estruturais por arquivo (symlink para fora do caminho, hardlink,
+  teto de tamanho do loader — 256 KiB estado, 128 KiB roteamento —,
+  diretório no lugar do arquivo, arquivo ausente) mais, nos arquivos da
+  raiz do estado, permissões `0644` (os loaders exigem `0600`, como o
+  `init` escreve) e, no roteamento, diretório `config/` como symlink
+  (recusado pelo loader). Vetores de conteúdo por parser: truncamento,
+  vazio, documento não-objeto/escalar, `version` divergente/string/ausente,
+  chave top-level extra/variante de caixa, campos removidos/extras,
+  ids/duplicatas, enums e domínios inválidos, credencial embutida em
+  `display_name`/candidate, chave YAML duplicada (topo e item) e tab.
+  Referências cruzadas confirmadas foram exercitadas na CLI: conector
+  para workspace inexistente/desabilitado e `authority_domain` divergente
+  do registry fecham `connector list|validate`; grant revogado/invertido/
+  de outra permissão e producer desabilitado negam todo leitor do bridge
+  sem emitir valores.
+- Inventário (hipóteses da definição confirmadas ou refutadas antes de
+  qualquer escrita; probes executados sobre os parsers compilados):
+  (a) REFUTADA — os três loaders já reusavam a infraestrutura estrita
+  (arquivo regular, `nlink=1`, abertura `O_NOFOLLOW` reconferida no handle
+  com dev/ino/tamanho/modo, teto de bytes, `uniqueKeys`); nenhum deles lia
+  via `readFile` simples. (b) CONFIRMADA em dois pontos, corrigidos no
+  ponto mínimo do parser e fixados por vetores: `parseConnectorRegistry`
+  ignorava chaves TOP-LEVEL extras (o conjunto fechado valia só por item;
+  agora o topo é exatamente `{version, connectors}`, como nos outros dois
+  catálogos) e `safeReference` de `model-routing.ts` aceitava candidate
+  com credencial userinfo (`https://user:pass@host/...` e a forma pura
+  `user:pass@host/...` passavam; o padrão de credencial agora também
+  rejeita segmento `segmento:segmento@`, a mesma forma que o
+  `display_name` de connectors já rejeita). (c) CONFIRMADA com precisão —
+  `connector list|validate` e `bridge capabilities|metrics` chamam
+  `ensureStateInsideProject` antes de ler; verificado que ela só cria o
+  diretório de estado se ausente (nenhum arquivo é criado/regravado),
+  logo, com o estado semeado presente, o snapshot byte-idêntico é
+  provável sem exercitar criação de estado sobre adulteração.
+  (d) `config/autonomy-policy.yaml` e `config/skills-registry.yaml`
+  seguem sem loader em `src/` (nenhum leitor somente leitura confirmado;
+  famílias excluídas, como os snapshots write-only de `discovery/`).
+  Modo do roteamento: `0644` versionado lê normalmente como controle
+  explícito — o loader não impõe modo e nenhum candidate carrega valor
+  de credencial no formato aceito; exigir `0600` seria falso positivo
+  sobre o arquivo shipped, na mesma assimetria da Frente 87.
+- Semânticas honestas pinadas como controles (não são fail-opens):
+  `parseContextBridgeAccess` é shape-only — um grant bem-formado para par
+  fantasma carrega no parser, mas todo leitor CLI resolve os dois
+  workspaces no registry (habilitados) e autoriza o par exato, logo o
+  grant fantasma sozinho nega o par real e, somado aos grants reais, nada
+  altera; `connectors: []` e listas de ações vazias são a forma descritiva
+  shipped; o mesmo `id` de conector em dois workspaces é escopado por
+  workspace por desenho; `candidates: []` em todos os perfis é a forma
+  shipped de `config/model-routing.yaml` e `route resolve` degrada
+  explicitamente (`unresolved` impresso + exit não-zero, sem candidate
+  forjado), não uma resolução falsa; um catálogo coerentemente
+  re-forjado na forma exata aceita é configuração do operador,
+  indistinguível para o leitor local — resíduo documentado, como nas
+  Frentes 79–87.
+- Validações: suíte nova isolada com 126/126 testes verdes;
+  `npm run check` verde com 1277 testes na fase paralela + 40 na serial
+  (1317 no total, 0 falhas, 0 skips; baseline pré-frente 1191); `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
+  dedicado; `package-lock.json` do `npm install` local removido sem
+  commit. Nenhum teste novo sobe sandbox/git reais (fase paralela de
+  `scripts/run-tests.mjs` por descoberta automática, sem registro).
+- Impacto de segurança/autorização e multi-workspace: as duas correções
+  são apertos fail-closed de forma em parsers locais (nenhum formato,
+  nome ou lifecycle de arquivo mudou; nenhum exemplo versionado foi
+  editado); nenhum grant, credencial, rede, provider, `.gubern/` real ou
+  config do repositório real foi lido ou gravado — o caos rodou somente
+  sobre cópias em diretório temporário de teste, e os caminhos de escrita
+  dos catálogos/roteamento não foram exercitados sobre adulteração.
+- Orquestração: sessão autônoma da Trilha A sem subagentes pagos —
+  leitura direta do handoff (Frente 88 já exatamente definida), do estado
+  git/PRs e dos três loaders, leitores CLI e suítes irmãs; probes de
+  inventário executados pelo agente principal sobre os parsers
+  compilados antes das correções; implementação sequencial no worktree
+  dedicado (parsers, suíte, ponteiros `docs/11`/`25` e este registro),
+  auditoria do diff e gates pelo agente principal. Nenhum segredo foi
+  lido ou delegado.
+- Riscos residuais: arquivo integralmente re-forjado com forma e
+  coerência válidas permanece indistinguível (resíduo acima); condições
+  de corrida entre a reconferência no handle e uma escrita local
+  concorrente seguem o mesmo modelo dos demais leitores de estado
+  (verificação pontual no open, sem lock); `config/autonomy-policy.yaml`
+  e `config/skills-registry.yaml` seguem sem leitor (nada a fechar);
+  frentes gated seguem pendentes de aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 88 — Camada 2 item f
-residual (caos/recuperação offline sobre os catálogos YAML locais
-restantes — `.gubern/connectors.yaml`, `.gubern/bridge-access.yaml` e
-`config/model-routing.yaml`, GUB-017 com GUB-014/GUB-015 conforme o
-inventário)**: suíte determinística de caos/recuperação offline, no
-padrão das Frentes 72 e 76–87, sobre os três arquivos YAML locais
-restantes com loader próprio e ainda sem suíte de caos dedicada —
-`.gubern/connectors.yaml` (`loadConnectorRegistry`), `.gubern/bridge-access.yaml`
-(`loadContextBridgeAccess`) e `config/model-routing.yaml`
-(`loadModelRoutingConfig`) — exercitada somente pelos leitores
-somente leitura que o inventário confirmar sobre estado adulterado,
-sem exercitar caminhos de escrita que regravem os catálogos/roteamento.
-Vetores conforme o inventário confirmar cada parser: YAML
-truncado/não-objeto, version divergente/ausente, campos
+A próxima workstream exata da Trilha A é a **Frente 89 — Camada 2 item f
+residual (caos/recuperação offline sobre os artefatos publicados do
+Context Bridge no workspace produtor — `.gubern/bridge/capabilities.json`
+e `.gubern/bridge/metrics.json`, GUB-015/GUB-017)**: suíte determinística
+de caos/recuperação offline, no padrão das Frentes 72 e 76–88, sobre os
+dois artefatos JSON publicados que `bridge capabilities|metrics|brief`
+leem da raiz do produtor (`readPublishedCapabilities`/
+`readPublishedMetrics` sobre `readPublishedArtifact` em
+`src/context-bridge.ts`) — superfíce ainda sem suíte de caos dedicada
+(a Frente 72 cobriu os registros de work-requests; a Frente 88 cobriu a
+policy `bridge-access.yaml` do consumidor, não os artefatos do produtor).
+Exercitada somente pelos leitores somente leitura que o inventário
+confirmar sobre estado adulterado, sem exercitar caminhos de escrita que
+regravem os artefatos publicados.
+Vetores conforme o inventário confirmar cada parser/loader: JSON
+truncado/não-objeto, `version` divergente/ausente, campos
 removidos/extras (conjunto fechado onde o inventário o confirmar),
-ids/perfis duplicados, enums e domínios inválidos, referências
-cruzadas divergentes (conector × workspace/authority_domain do
-registry, grants × workspace/permissão, rotas × perfil/capability),
-candidatos com credencial embutida ou referência opaca inválida onde
-o formato o confirmar, chave YAML duplicada, symlink, hardlink e
-permissões **somente onde o inventário confirmar o modo exigido** —
-atenção à assimetria confirmada na Frente 87: os arquivos da raiz do
-estado são escritos `0600` pelo `init` (modo exigível, como nos
-catálogos da Frente 86), enquanto `config/model-routing.yaml` vive
-na árvore do projeto versionável `0644` (sem impor `0600` sem
-confirmação). Cada vetor deve fechar toda leitura existente (exit
-não-zero, `stdout` vazio e estado byte-idêntico) ou degradar
-explicitamente sem emitir o item forjado como saudável, onde essa
-for a semântica confirmada pelo inventário para aquele arquivo;
-qualquer fail-open encontrado é corrigido no ponto mínimo do
-parser/leitor correspondente, com o vetor fixado no teste.
+`workspace_id` divergente do produtor esperado ou de outro workspace,
+`classification` fora do domínio aceito, `published_at`/
+`source_updated_at` inválidos ou não canônicos, `source_system` com
+forma de credencial onde o formato o confirmar, capabilities duplicadas
+ou com conteúdo inválido, métricas com `value` não numérico/URL ou
+`status`/`unit`/`period` inválidos, artefatos trocados entre si
+(capabilities onde se espera metrics e vice-versa), chave JSON/YAML
+duplicada, symlink, hardlink, permissões e diretórios (`.gubern/` e
+`.gubern/bridge/` do produtor exigem modo privado confirmado no loader)
+e teto de tamanho. Cada vetor deve fechar toda leitura existente (exit
+não-zero, `stdout` vazio e estado byte-idêntico, incluindo a árvore do
+produtor) ou degradar explicitamente sem emitir o item forjado como
+saudável, conforme a semântica que o inventário confirmar; qualquer
+fail-open encontrado é corrigido no ponto mínimo do parser/leitor
+correspondente, com o vetor fixado no teste.
 Hipóteses a confirmar ou refutar no inventário, sem presumir:
-(a) os três loaders já reusam a infraestrutura estrita dos leitores
-de estado/config (teto, `nlink=1`, reconferência no handle,
-`uniqueKeys`) ou ainda leem via `readFile` simples como o `readYaml`
-pré-Frente 87; (b) restam tolerâncias de borda análogas às das
-Frentes 79–87 (chave top-level extra ignorada, campo extra por item,
-referência cruzada só conferida em alguns comandos); (c) o comando
-`connector list|validate` chama `ensureStateInsideProject` antes de
-ler (prepara o estado) — o inventário deve registrar essa semântica
-e semear o estado presente para que o snapshot byte-idêntico seja
-provável sem exercitar criação de estado sobre adulteração;
-(d) `config/autonomy-policy.yaml` e `config/skills-registry.yaml`
-não têm loader em `src/` confirmado nesta leitura — famílias sem
-leitor somente leitura confirmado são excluídas com registro no
-inventário, como nos snapshots write-only de `discovery/`.
-Decisões de entrada obrigatórias da Frente 88 (registrar antes de
-escrever código): (1) inventário primeiro — mapear os três arquivos,
-os formatos que os exemplos versionados
-(`config/connectors.example.yaml`, `config/context-bridge-access.example.yaml`)
-e o `init` (roteamento gerado) efetivamente aceitam (chaves, enums,
-ids, unicidade, tetos, modo de arquivo esperado e se há escritor que
-imponha forma canônica), quais comandos somente leitura os leem
-sobre estado adulterado (texto e `--output json` onde existir) e se
-cada leitor falha fechado ou degrada por desenho, sem presumir a
-cobertura das suítes existentes nem das Frentes 72/76–87 (em
-especial: a Frente 72 cobriu os registros de work-requests do
-Context Bridge, não o catálogo `bridge-access.yaml`; a Frente 76
-cobriu reservas de orçamento, não o loader de `model-routing.yaml`);
-(2) caos somente sobre cópias em diretório temporário de teste,
-nunca sobre `.gubern/` real nem sobre a config do repositório real,
-sem rede/provider e sem executar caminhos que regravem os
-catálogos/roteamento sobre estado adulterado — semear os arquivos
-saudáveis em disco de teste no formato exato dos exemplos
-versionados/`init`; (3) nenhuma mudança de formato dos arquivos,
-de nome nem de lifecycle — correção somente se um vetor demonstrar
-fail-open, no menor ponto responsável; (4) arquivo integralmente
-re-forjado com forma e coerência válidas é indistinguível para o
-leitor local, como nas Frentes 79–87: documentar o resíduo e provar
-o bloqueio da adulteração pontual detectável em vez de exigir
-rejeição além do formato.
-Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s)
-(sugerido um único arquivo no padrão da Frente 86, decidido pelo
-inventário; se subir `git`/sandbox reais — não esperado, pois
-nenhum processo real é iniciado — registrar o arquivo na lista
-serial de `scripts/run-tests.mjs` quando esse arquivo estiver livre
-dos claims da Trilha B), correção mínima de fail-open somente se
-demonstrada, ponteiros em `docs/11` (GUB-017 e, conforme o
-inventário, GUB-014/GUB-015), `docs/25` e este handoff com o
+(a) o loader já reusa a infraestrutura estrita dos leitores confirmados
+nas Frentes 86–88 (arquivo regular, `nlink=1`, reconferência no handle,
+teto de 256 KiB, `uniqueKeys`) — leitura prévia indica que sim,
+incluindo exigência de modo privado nos dois diretórios, a confirmar;
+(b) restam tolerâncias de borda análogas às das Frentes 86–88 no parser
+de proveniência (válido em `parsePublishedProjectContext`/
+`parsePublishedMetrics`: vínculo `workspace_id`×esperado, timestamps,
+classificação, `source_system`, conjuntos fechados por item de
+capability/métrica) ou a adulteração é integralmente detectável;
+(c) `bridge capabilities|metrics|brief` gravam o evento de auditoria
+somente depois de ler e autorizar: sobre artefato adulterado devem
+falhar antes de qualquer append, tornando o snapshot byte-idêntico
+provável (inclusive do ledger do consumidor e da árvore do produtor) —
+confirmar comando a comando, incluindo chamar `ensureStateInsideProject`
+sobre o estado do consumidor;
+(d) o conteúdo é JSON lido duas vezes (`JSON.parse` + parser YAML com
+`uniqueKeys`): confirmar se chave duplicada no texto é detectável na
+prática e se sintaxe apenas-YAML é aceita ou recusada por desenho.
+Decisões de entrada obrigatórias da Frente 89 (registrar antes de
+escrever código): (1) inventário primeiro — mapear os dois artefatos,
+os formatos que `config/published-capabilities.example.json`/
+`published-metrics.example.json` e os testes de `context-bridge`
+efetivamente aceitam (chaves, enums, tetos, modos de diretório/arquivo
+esperados e se há escritor que imponha forma canônica), quais comandos
+somente leitura os leem sobre estado adulterado (texto e `--output json`
+onde existir) e se cada leitor falha fechado ou degrada por desenho, sem
+presumir a cobertura da Frente 72 (registros) nem da Frente 88 (policy);
+(2) caos somente sobre cópias em diretório temporário de teste, nunca
+sobre `.gubern/` real de nenhum workspace nem sobre os exemplos do
+repositório — semear os dois artefatos saudáveis em disco de teste no
+formato exato dos exemplos versionados, com grants exatos do consumidor
+já cobertos pela Frente 88; (3) nenhuma mudança de formato dos
+artefatos, de nome nem de lifecycle — correção somente se um vetor
+demonstrar fail-open, no menor ponto responsável; (4) arquivo
+integralmente re-forjado com forma e coerência válidas é
+indistinguível para o leitor local, como nas Frentes 79–88: documentar
+o resíduo e provar o bloqueio da adulteração pontual detectável em vez
+de exigir rejeição além do formato.
+Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
+um único arquivo no padrão da Frente 88, decidido pelo inventário; se
+subir `git`/sandbox reais — não esperado, pois nenhum processo real é
+iniciado — registrar o arquivo na lista serial de
+`scripts/run-tests.mjs` quando esse arquivo estiver livre dos claims da
+Trilha B), correção mínima de fail-open somente se demonstrada,
+ponteiros em `docs/11` (GUB-015/GUB-017), `docs/25` e este handoff com o
 registro da frente e a seguinte exatamente definida.
-Escopo fora: novo comando/fluxo de configuração, reparo/reescrita
-dos catálogos ou do roteamento sobre adulteração, mudança de
-formato/nome dos arquivos, edição dos exemplos versionados de
-`config/` salvo se o inventário demonstrar drift que a conformidade
-estrita deva corrigir (registrar o motivo), os snapshots write-only
-de `discovery/`, o log do supervisor, os arquivos já cobertos
-pelas Frentes 72 e 76–87 e as frentes gated.
+Escopo fora: novo comando/fluxo de publicação, reparo/reescrita dos
+artefatos sobre adulteração, mudança de formato/nome dos arquivos,
+edição dos exemplos versionados de `config/` salvo se o inventário
+demonstrar drift que a conformidade estrita deva corrigir (registrar o
+motivo), os registros de work-requests (Frente 72), a policy
+`bridge-access.yaml` (Frente 88), os snapshots write-only de
+`discovery/`, o log do supervisor e as frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 provando exit não-zero com `stdout` sem valores forjados e estado
-byte-idêntico (ou degradação explícita sem valores forjados, onde
-essa for a semântica confirmada pelo inventário), e o caminho íntegro
+byte-idêntico (ou degradação explícita sem valores forjados, onde essa
+for a semântica confirmada pelo inventário), e o caminho íntegro
 correspondente lendo normalmente, inclusive em JSON onde o comando o
 suportar, `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-remaining-catalogs-chaos`;
+Branch/worktree sugeridos: `feat/gub-015-published-artifacts-chaos`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 88 (a detalhar na definição dela): demais
-resíduos locais elegíveis da Camada 1/2f ainda abertos, com inventário
-prévio de leitor somente leitura para cada candidato (snapshots de
-`discovery/` e log do supervisor excluídos por serem write-only;
-catálogos/roteamento cobertos na Frente 88) → Camada 2 itens g/h →
-frentes gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração
-CLI/vault do GUB-013), cada uma com definição e aprovação próprias.
+Sequência após a Frente 89 (a detalhar na definição dela): inventário
+de encerramento da Camada 2 item f — confirmar se resta algum arquivo
+local persistido com leitor somente leitura ainda sem suíte de caos
+dedicada (snapshots de `discovery/` e log do supervisor excluídos por
+serem write-only; artefatos publicados cobertos na Frente 89); esgotada
+a fila com evidência, Camada 2 itens g/h → frentes gated (GUB-012,
+GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
+uma com definição e aprovação próprias.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
@@ -7580,8 +7690,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 88 (Camada 2 item f residual: caos offline sobre
-  `connectors.yaml`, `bridge-access.yaml` e `config/model-routing.yaml`) → demais
+  para a Trilha A, Frente 89 (Camada 2 item f residual: caos offline sobre os artefatos publicados `.gubern/bridge/capabilities.json`/`metrics.json` do produtor) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
