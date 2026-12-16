@@ -4684,3 +4684,28 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   segue bloqueada (`docs/51` §9).
 - **Próxima frente (não autorizada):** `HOME` mínimo versionado e montagem pelo bwrap, pausa por
   quota no scheduler e runbook do VPS (login do dono, usuário dedicado, firewall por UID).
+
+## Trilha B — GUB-008 Fatia 3: HOME do dono, plano de execução, quota e runbook (2026-12-16)
+
+- **Entrega:** branch `feat/human-gub008-owner-home`, só módulos novos (sem tocar
+  `sandbox-runner`, `task-scheduler`, `cli`, reservados ou sensíveis):
+  `config/owner-runtime-home/claude-code/settings.json` + `validateClaudeOwnerSettings` e
+  `ownerRuntimeExecutionPlan` (`src/owner-runtime-home.ts`), `OwnerQuotaGate`
+  (`src/owner-runtime-quota.ts`), runbook `docs/52-owner-runtime-vps-runbook.md` e `docs/51` §11.
+- **Decisões:** chaves do settings conferidas na documentação oficial (dontAsk, bypass desativado,
+  `denyInsteadOfPrompting`, `disableAllHooks`, sem MCP de projeto, `skipWebFetchPreflight`, env
+  sem credencial); o plano recusa executar sem firewall por UID verificado, monta só
+  `/home/<unix_user>` e o worktree e acrescenta `--setting-sources user --strict-mcp-config
+  --disable-slash-commands` (flags conferidas no `--help` 2.1.348) ou `--sandbox` no `agy`; a
+  quota aplica tetos por janela do operador, concorrência, turnos automáticos zerados por humano e
+  pausa sem fallback.
+- **Validações:** `npm run check` verde na terceira rodada (359 testes, 357 aprovados, 0 falhas,
+  2 skips); as duas primeiras falharam só nos probes preexistentes E12/B11, que passam isolados
+  (15/15 e 11/11). Blueprint verde, `git diff --check` limpo.
+- **Impacto:** nenhum VPS, login, rede, credencial ou `.gubern/`. Classe B segue bloqueada.
+- **Próxima frente (não autorizada):** integrar o plano ao `sandbox-runner` (usuário dedicado e
+  rede por UID no lugar de `--unshare-net`) e a quota ao scheduler/CLI quando a Trilha A liberar
+  os arquivos; preparar o VPS seguindo `docs/52` com aprovação L4.
+- **Alerta de CI:** os probes de sandbox (S12, E12, B11) falham com frequência no CI e localmente
+  sob carga; o `main` fica vermelho na maioria dos pushes. Recomenda-se frente própria de
+  estabilização ou separação desses probes do gate obrigatório.
