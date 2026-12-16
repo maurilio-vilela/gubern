@@ -7,6 +7,7 @@ gubern route list
 gubern route validate
 gubern route resolve <perfil-logico> [--task <task-id>] [--config <path>] [--output json]
 gubern route reserve <perfil-logico> --task <task-id> [--config <path>] [--output json]
+gubern route release <perfil-logico> --task <task-id> [--config <path>] [--output json]
 ```
 
 `config/model-routing.yaml` descreve cinco perfis lógicos e suas capabilities. Candidate
@@ -104,9 +105,10 @@ Decisões fixadas nesta fatia:
    contagem de candidates alterados) falha fechada sem registro novo. A leitura de
    registros recalcula o fingerprint a partir dos campos persistidos, de modo que um
    registro editado à mão é detectado e falha fechado em vez de ser confiado.
-4. **Nenhuma liberação nem consumo nesta fatia.** Sem release, expiração, baixa por uso,
-   teto efetivo, fallback executado ou dispatch: `status: "reserved_unverified"` e
-   `dispatch_authorized: false` são constantes do registro. Reservar não autoriza executar.
+4. **Sem consumo nesta fatia.** Sem expiração, baixa por uso, teto efetivo, fallback
+   executado ou dispatch: `status: "reserved_unverified"` e `dispatch_authorized: false`
+   são constantes do registro. Reservar não autoriza executar. A liberação explícita
+   local é o verbo separado `route release` (seção seguinte).
 
 Saída: texto revisável ou `--output json` com o registro persistido
 (`reserved_unverified`, teto declarado, `cost_verification`/`quota_state` `unverified`)
@@ -116,14 +118,71 @@ reserva e o Event Ledger: uma falha de I/O entre os dois pode deixar o registro 
 o evento correspondente (ou o aviso de `recordLocalEvent`), inspecionável por
 `ledger gaps`/`alerts` — nunca o inverso silencioso de um evento sem registro.
 
+## Baixa local auditável da reserva (`route release`, GUB-014)
+
+`route release` é o verbo explícito e singular que libera localmente uma reserva persistida
+pela seção anterior quando o trabalho não será mais despachado contra aquele teto declarado,
+fechando o ciclo de vida local da reserva sem nenhum efeito financeiro, sem selecionar
+provider/modelo e sem dispatch (`src/route-budget-reservation.ts`, mesma família do motor da
+reserva). Nunca é expiração automática por tempo nesta fatia e nunca é `route resolve` com
+outra flag.
+
+Decisões fixadas nesta fatia:
+
+1. **Compatibilidade de replay da reserva é inviolável.** A baixa é um **registro separado**
+   vinculado à reserva persistida por `reservation_id` + fingerprint canônico
+   `gubern.route-reservation.v1`: registros `reserved_unverified` já persistidos continuam
+   validando e replaying byte-idênticos, o arquivo da reserva nunca é reescrito pela baixa e
+   a listagem de reservas continua ignorando os arquivos de baixa (prefixo `release-`, que
+   nunca casa o padrão de ID da reserva). Um campo aditivo versionado no mesmo registro foi
+   descartado justamente porque mudaria o replay da reserva antiga.
+2. **Baixa explícita e singular por reserva, sem resolução fresca.** O vínculo é somente o
+   par tarefa+perfil (ID determinístico `routeBudgetReservationId`) e o fingerprint
+   persistido: a baixa **não** exige envelope atual, resolução fresca nem presença do perfil
+   no catálogo — um envelope revisado ou um catálogo alterado não bloqueiam liberar o teto
+   antigo (é justamente o uso). Somente a reserva existente do mesmo par pode ser liberada;
+   sem reserva, nada é criado — nem estado em projeto vazio — e nenhuma reserva de outra
+   tarefa/perfil é liberada por inferência.
+3. **Persistência privada e idempotência auditáveis.** Um único arquivo JSON `0600`
+   (`release-<release_id>.json`) no mesmo diretório privado `route-reservations/` (`0700`),
+   publicado sem sobrescrever (temporário `0600` + hard link + fsync de arquivo e
+   diretório), mais um único evento metadata-only `route.budget_released` no Event Ledger
+   (chave `route-release:<release_id>`, onde o ID é o SHA-256 de
+   `gubern.route-release.v1|<reservation_id>|<fingerprint>`). O registro guarda somente
+   metadados (perfil, capability, workspace/`task_id`, risco, `reservation_id`, fingerprint,
+   `status: "released_unverified"`, `cost_verification`/`quota_state: "unverified"`,
+   `released_at`, `dispatch_authorized: false`): nenhuma referência de candidate, nenhum
+   provider/modelo concreto e nenhum consumo. Repetir a mesma baixa devolve o registro
+   existente **sem duplicar arquivo nem evento**; fingerprint divergente — contra a reserva
+   persistida ou contra uma baixa já persistida — falha fechado sem escrita, e a leitura
+   recalcula os vínculos (ID da reserva a partir de tarefa+perfil e ID da baixa a partir de
+   reserva+fingerprint), de modo que um registro editado à mão é detectado e falha fechado.
+4. **Nenhuma inferência nem reutilização.** A baixa não consome, não transfere nem reaproveita
+   teto de outra reserva, não altera envelopes de tarefa nem a resolução de rotas e não tem
+   TTL/expiração automática. Uma nova reserva para o mesmo par após a baixa só ocorre pelo
+   `route reserve` existente em invocação nova e explícita; o replay da reserva antiga
+   continua devolvendo o registro original byte-idêntico e **não desfaz** a baixa persistida
+   (as duas leituras são independentes e auditáveis). Como na reserva, não há transação ACID
+   entre o arquivo da baixa e o Event Ledger: uma falha de I/O entre os dois pode deixar o
+   registro sem o evento correspondente (ou o aviso de `recordLocalEvent`), inspecionável por
+   `ledger gaps`/`alerts`.
+
+Saída: texto revisável ou `--output json` com o registro de baixa persistido
+(`released_unverified`, `cost_verification`/`quota_state` `unverified`) acrescido de
+`release_created`/`release_replayed`; nenhum candidate ref aparece em nenhum formato. Opções
+fechadas (`--config`/`--task`/`--output json`, cada uma no máximo uma vez); perfil inválido,
+Task ID inválido, `--output` diferente de `json`, opção estranha/repetida e ausência de
+reserva falham antes de qualquer escrita, com exit não-zero e stdout vazio.
+
 ## Limites
 
 - Validação local não confirma que provider/runtime está instalado, habilitado, autenticado ou
   suporta a capability. Não chama API e não seleciona modelo.
 - Nenhum dispatch ou fallback executado acontece: `route resolve` apenas ordena as
-  referências opacas do catálogo e declara motivos, e `route reserve` persiste somente o
-  registro local do teto **declarado** (`unverified`), sem release/expiração/baixa nem
-  seleção de provider/modelo; nenhum dos dois contata provider algum.
+  referências opacas do catálogo e declara motivos, `route reserve` persiste somente o
+  registro local do teto **declarado** (`unverified`) e `route release` persiste somente a
+  baixa explícita desse registro — sem expiração/TTL, sem consumo/baixa por uso e sem
+  seleção de provider/modelo; nenhum dos três contata provider algum.
 - Não adicionar IDs de modelo sem verificar a interface e documentação oficial do provider no
   momento da integração.
 - Quota oficial, uso observado, custo estimado e billing oficial são métricas distintas; este

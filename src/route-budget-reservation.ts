@@ -10,13 +10,18 @@ import type { RouteResolution } from './route-resolution.js';
 // auditable record of the *declared* ceiling of one task envelope for one
 // already-resolved logical profile. It is not official quota, an invoice or
 // a price guarantee, selects no concrete provider/model, persists no opaque
-// candidate reference and authorizes no dispatch, release, expiry or debit.
+// candidate reference and authorizes no dispatch, expiry or debit.
 // Capability support, provider enablement, quota and cost stay `unverified`.
-// See docs/29.
+// The explicit local release (Frente 59) is a *separate* record bound to this
+// reservation by id+fingerprint; it never rewrites the reservation and also
+// authorizes no dispatch. See docs/29.
 
 export const ROUTE_RESERVATION_EVENT_TYPE = 'route.budget_reserved';
+export const ROUTE_RELEASE_EVENT_TYPE = 'route.budget_released';
 
 const DIRECTORY = 'route-reservations';
+const RELEASE_FILE_PREFIX = 'release-';
+const RELEASE_ID_PATTERN = /^release-[a-f0-9]{64}$/;
 const MAX_RECORD_BYTES = 64 * 1024;
 const ID_PATTERN = /^[a-f0-9]{64}$/;
 const PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -314,6 +319,191 @@ export async function reserveRouteBudget(
       }
       await rm(temporary, { force: true });
       return { record: existing, created: false };
+    }
+    await syncDirectory(directory);
+    await rm(temporary, { force: true });
+    await syncDirectory(directory);
+    return { record: validated, created: true };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+// --- Local release (GUB-014, Frente 59) -----------------------------------
+//
+// Explicit, singular, auditable release of one persisted reservation. The
+// release is a separate metadata-only record (`release-<release_id>.json` in
+// the same private `route-reservations/` directory) bound to the reservation
+// by `reservation_id` + its v1 fingerprint: Frente 57 records keep validating
+// and replaying byte-identically, and reservation listings ignore release
+// files (the `release-` prefix never matches the reservation id pattern).
+// The binding is the *persisted* reservation, never a fresh resolution: a
+// revised envelope or a changed catalog must not block releasing the old
+// declared ceiling. No expiry/TTL, no partial debit, no transfer, no
+// provider/model selection and no dispatch in this slice.
+
+export interface RouteBudgetReleaseRecord {
+  readonly schema_version: 1;
+  readonly release_id: string;
+  readonly reservation_id: string;
+  readonly fingerprint_sha256: string;
+  readonly logical_profile: string;
+  readonly capability: string;
+  readonly workspace_id: string;
+  readonly task_id: string;
+  readonly risk_level: string;
+  readonly status: 'released_unverified';
+  readonly cost_verification: 'unverified';
+  readonly quota_state: 'unverified';
+  readonly declared_ceiling_is_not_official_quota: true;
+  readonly released_at: string;
+  readonly dispatch_authorized: false;
+}
+
+export interface RouteBudgetReleaseResult {
+  readonly record: RouteBudgetReleaseRecord;
+  readonly created: boolean;
+}
+
+// Deterministic key of a release: bound to exactly one persisted reservation
+// (its id and its v1 fingerprint), so a divergent ceiling can never reuse the
+// release id of the reservation it diverges from.
+export function routeBudgetReleaseId(reservationId: string, fingerprintSha256: string): string {
+  if (!ID_PATTERN.test(reservationId)) throw new Error('Reserva de orçamento inválida para baixa de orçamento de rota.');
+  if (!/^[a-f0-9]{64}$/.test(fingerprintSha256)) throw new Error('Fingerprint de reserva inválido para baixa de orçamento de rota.');
+  return sha256('gubern.route-release.v1|' + reservationId + '|' + fingerprintSha256);
+}
+
+// Pure projection of a persisted reservation into its release record.
+// Fail-closed: the reservation is fully revalidated (strict keys, patterns
+// and fingerprint recomputation), so a tampered or divergent record is
+// refused here and the input is never mutated.
+export function buildRouteBudgetRelease(input: {
+  readonly reservation: RouteBudgetReservationRecord;
+  readonly released_at: string;
+}): RouteBudgetReleaseRecord {
+  if (!Number.isFinite(Date.parse(input.released_at))) throw new Error('Timestamp da baixa inválido.');
+  const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
+  return {
+    schema_version: 1,
+    release_id: routeBudgetReleaseId(reservation.reservation_id, reservation.fingerprint_sha256),
+    reservation_id: reservation.reservation_id,
+    fingerprint_sha256: reservation.fingerprint_sha256,
+    logical_profile: reservation.logical_profile,
+    capability: reservation.capability,
+    workspace_id: reservation.workspace_id,
+    task_id: reservation.task_id,
+    risk_level: reservation.risk_level,
+    status: 'released_unverified',
+    cost_verification: 'unverified',
+    quota_state: 'unverified',
+    declared_ceiling_is_not_official_quota: true,
+    released_at: input.released_at,
+    dispatch_authorized: false,
+  };
+}
+
+const RELEASE_RECORD_KEYS = new Set([
+  'schema_version', 'release_id', 'reservation_id', 'fingerprint_sha256', 'logical_profile',
+  'capability', 'workspace_id', 'task_id', 'risk_level', 'status', 'cost_verification',
+  'quota_state', 'declared_ceiling_is_not_official_quota', 'released_at', 'dispatch_authorized',
+]);
+
+function parseStoredRelease(fileId: string, value: unknown): RouteBudgetReleaseRecord {
+  const fail = (): never => { throw new Error('Registro de baixa de orçamento de rota inválido: ' + fileId + '.'); };
+  if (!RELEASE_ID_PATTERN.test(fileId)) fail();
+  if (!isRecord(value) || Object.keys(value).some((key) => !RELEASE_RECORD_KEYS.has(key))) fail();
+  const stored = value as Record<string, unknown>;
+  if (stored.schema_version !== 1) fail();
+  if (typeof stored.release_id !== 'string' || RELEASE_FILE_PREFIX + stored.release_id !== fileId) fail();
+  if (typeof stored.reservation_id !== 'string' || !ID_PATTERN.test(stored.reservation_id)) fail();
+  if (typeof stored.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(stored.fingerprint_sha256)) fail();
+  if (routeBudgetReleaseId(stored.reservation_id as string, stored.fingerprint_sha256 as string) !== stored.release_id) fail();
+  if (typeof stored.logical_profile !== 'string' || !PROFILE_PATTERN.test(stored.logical_profile)) fail();
+  if (typeof stored.capability !== 'string' || !CAPABILITY_PATTERN.test(stored.capability)) fail();
+  if (typeof stored.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(stored.workspace_id)) fail();
+  if (typeof stored.task_id !== 'string' || !TASK_ID_PATTERN.test(stored.task_id)) fail();
+  if (typeof stored.risk_level !== 'string' || !RISK_LEVELS.has(stored.risk_level)) fail();
+  if (routeBudgetReservationId(stored.task_id as string, stored.logical_profile as string) !== stored.reservation_id) fail();
+  if (stored.status !== 'released_unverified') fail();
+  if (stored.cost_verification !== 'unverified' || stored.quota_state !== 'unverified') fail();
+  if (stored.declared_ceiling_is_not_official_quota !== true) fail();
+  if (stored.dispatch_authorized !== false) fail();
+  if (typeof stored.released_at !== 'string' || !Number.isFinite(Date.parse(stored.released_at))) fail();
+  return value as unknown as RouteBudgetReleaseRecord;
+}
+
+export async function listRouteBudgetReleases(
+  stateDirectory: string,
+): Promise<readonly RouteBudgetReleaseRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, RELEASE_ID_PATTERN, MAX_RECORD_BYTES);
+  return entries
+    .map(({ id, value }) => parseStoredRelease(id, value))
+    .sort((a, b) => a.release_id.localeCompare(b.release_id));
+}
+
+// Persists a release without ever overwriting anything: the bound reservation
+// must exist in the store with the same fingerprint (absent or divergent
+// fails closed before any directory is created), an existing release for the
+// same reservation is an idempotent replay, and a second release with a
+// divergent fingerprint fails closed. Publication is the same private
+// temporary-file + hard-link pattern as the reservation itself.
+export async function releaseRouteBudget(
+  stateDirectory: string,
+  record: RouteBudgetReleaseRecord,
+): Promise<RouteBudgetReleaseResult> {
+  const validated = parseStoredRelease(RELEASE_FILE_PREFIX + record.release_id, record);
+  const reservations = await listRouteBudgetReservations(stateDirectory);
+  const reservation = reservations.find((candidate) => candidate.reservation_id === validated.reservation_id);
+  if (!reservation) {
+    throw new Error('Reserva de orçamento não encontrada para baixa: ' + validated.reservation_id + '.');
+  }
+  if (reservation.fingerprint_sha256 !== validated.fingerprint_sha256
+    || reservation.logical_profile !== validated.logical_profile
+    || reservation.capability !== validated.capability
+    || reservation.workspace_id !== validated.workspace_id
+    || reservation.task_id !== validated.task_id
+    || reservation.risk_level !== validated.risk_level) {
+    throw new Error('Baixa divergente da reserva persistida: fingerprint difere da reserva já persistida (' + validated.reservation_id + ').');
+  }
+  const existingReleases = await listRouteBudgetReleases(stateDirectory);
+  const existing = existingReleases.find((candidate) => candidate.reservation_id === validated.reservation_id);
+  if (existing) {
+    if (existing.fingerprint_sha256 !== validated.fingerprint_sha256 || existing.release_id !== validated.release_id) {
+      throw new Error('Baixa divergente da reserva persistida: fingerprint difere da baixa já persistida (' + validated.reservation_id + ').');
+    }
+    return { record: existing, created: false };
+  }
+  const directory = await reservationsDirectory(stateDirectory);
+  const target = join(directory, RELEASE_FILE_PREFIX + validated.release_id + '.json');
+  const temporary = join(directory, '.' + RELEASE_FILE_PREFIX + validated.release_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+    await handle.writeFile(JSON.stringify(validated, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await link(temporary, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const raced = (await listRouteBudgetReleases(stateDirectory))
+        .find((candidate) => candidate.reservation_id === validated.reservation_id);
+      if (!raced) throw new Error('Baixa de orçamento de rota já existe mas não pôde ser lida: ' + validated.reservation_id + '.');
+      if (raced.fingerprint_sha256 !== validated.fingerprint_sha256 || raced.release_id !== validated.release_id) {
+        throw new Error('Baixa divergente da reserva persistida: fingerprint difere da baixa já persistida (' + validated.reservation_id + ').');
+      }
+      await rm(temporary, { force: true });
+      return { record: raced, created: false };
     }
     await syncDirectory(directory);
     await rm(temporary, { force: true });
