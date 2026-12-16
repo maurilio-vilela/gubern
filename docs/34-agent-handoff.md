@@ -9381,3 +9381,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1670 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** novos comandos locais; nenhum comando existente mudou; tarefas de rotina ficam `queued`.
 - **Próxima frente:** agente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
+
+## Trilha B — GUB-022 Fatia 5: laço de disparo das rotinas no supervisor (2026-12-16)
+
+- **Entrega:** branch `feat/human-routine-ticker`. `src/routine-ticker.ts` (`RoutineTicker`), `onTick` no `runtime supervisor run`,
+  status em `routine list`, 4 testes novos, docs/57 §12 e docs/41 §13.
+- **Decisão:** reaproveita o gancho `onTick` do supervisor de backoff (processo único, lock, intervalo,
+  parada graciosa); backoff intocado; só cria tarefas `queued`; falha contada no status sem derrubar o laço.
+- **Validações:** `npm run check` verde (1674 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** `runtime supervisor start` passa a disparar rotinas aprovadas; nenhum comando existente mudou de contrato.
+- **Próxima frente:** `gubern memory` (docs/58 §8) e depois o endpoint HTTP do webhook.

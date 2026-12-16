@@ -72,6 +72,7 @@ required = [
     "src/execution-prompt.ts", "test/execution-prompt.test.ts",
     "src/agent-memory.ts", "test/agent-memory.test.ts",
     "src/cli-governance.ts", "test/cli-governance.test.ts",
+    "src/routine-ticker.ts", "test/routine-ticker.test.ts",
     "src/durable-owner-quota.ts", "test/durable-owner-quota.test.ts",
     "docs/56-interactive-approval-flow.md", "docs/adr/ADR-0043-interactive-approval-flow.md", "src/approval-flow.ts",
     "test/approval-flow.test.ts",
