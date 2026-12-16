@@ -162,10 +162,9 @@ offline — na Frente 104, somente depois de a Trilha B liberar os paths proibit
 
 **Próxima frente exata — nenhuma na Camada 3 (esgotada):** todos os itens elegíveis dos Blocos A
 e B foram entregues. A sessão seguinte para em checkpoint estável, sem PR aberta, até o operador
-definir nova fila local ou aprovar uma frente gated específica. Permanece aberta uma única
-pendência de integração da Trilha A para a Trilha B: aplicar
-`.Codex/coord/c3-5-cli-wiring.patch` (comando `gubern coherence`) quando `src/cli.ts` for
-liberado; isso não autoriza a Trilha A a tocar o path reivindicado.
+definir nova fila local ou aprovar uma frente gated específica. A pendência de integração da
+Trilha A (`.Codex/coord/c3-5-cli-wiring.patch`, comando `gubern coherence`) foi aplicada pela
+Trilha B em 2026-12-17; não resta pendência entre as trilhas.
 
 **Texto preservado desde a Frente 97 (gates e proposta do GUB-013; nenhuma aprovação
 registrada):**
@@ -2302,3 +2301,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1705 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** campo opcional novo em runner-profiles (retrocompatível); tarefa comum roda igual a antes.
 - **Próxima frente:** delegação pelo agente em execução (`gubern delegate` via proposta do worker) ou prova real da conversa no firmvs.
+
+## Trilha B — C3-5: `gubern coherence` ligado na CLI (2026-12-17)
+
+- **Entrega:** branch `feat/human-coherence-cli`. Patch da Trilha A (`.Codex/coord/c3-5-cli-wiring.patch`)
+  aplicado sem alteração em `src/cli.ts`; `test/coherence-cli.test.ts` (3 testes: estado ausente sem
+  criar nada, leitura real em texto/json sem gravar, opções inválidas falham fechado com stdout vazio).
+- **Validações:** `npm run check` verde (1732 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** comando novo somente leitura; nenhum estado, evento ou reparo.
