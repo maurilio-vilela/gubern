@@ -24,7 +24,7 @@ import { assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRe
 import { inspectRecoveryState, type LocalLockDiagnostic, type RecoveryInspection } from './recovery-inspection.js';
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
-import { retrieveWorkspaceContext } from './workspace-context.js';
+import { retrieveWorkspaceContext, validateWorkspaceContextSelectionShape } from './workspace-context.js';
 import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
 import { evaluateAuditGaps } from './audit-gaps.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
@@ -5035,6 +5035,10 @@ async function retrieveWorkspace(workspaceId: string, files: string[], configArg
   const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
   if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
   const rootPath = await resolveWorkspace(workspace, io.env);
+  // Shape validation before the full scan (Frente 96): count/duplicates/
+  // relative-path/sensitive/extension need no inventory; membership and
+  // the 64 KiB ceiling still do and stay in retrieveWorkspaceContext.
+  validateWorkspaceContextSelectionShape(files);
   const manifest = await discoverWorkspace({
     id: workspace.id,
     displayName: workspace.display_name,

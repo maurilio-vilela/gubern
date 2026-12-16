@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { runCli } from '../src/cli.js';
+import { discoverWorkspace } from '../src/workspace-discovery.js';
 
 // Offline chaos suite over the two remaining local readers without a
 // dedicated suite (GUB-017, Frente 94): `plan decompose --file <path>`
@@ -53,6 +54,24 @@ import { runCli } from '../src/cli.js';
 //   snapshot before the event attempt; event failure is a stderr
 //   warning with exit 0, as in every writer) are residuals of the
 //   earlier fronts, not changed here.
+// Frente 96 residuals closed here:
+// - `workspace context` shape-invalid selections (no `--file`, >10,
+//   duplicates, non-relative/backslash/dot-segment/sensitive/bad-
+//   extension paths) were only refused after a full discovery scan;
+//   shape now validates before discovery (inventory membership and the
+//   64 KiB ceiling still require the fresh inventory, by design).
+// - discovery's `realpath` -> `open` race read without rechecking
+//   dev/ino on the open handle (every other loader reconfers); the
+//   handle is now bound to the pre-open `lstat` (dev/ino/nlink/size,
+//   resolved path, and a post-read handle stat), degrading drift to
+//   `skipped_unsupported` + `truncated: true` instead of silently
+//   inventorying whatever the path then pointed at. Pre-fix probe with
+//   an in-place writer intermittently inventoried the truncate instant
+//   (0-byte file, sha256 of empty input); the committed probe uses
+//   atomic rename-swap, whose invariant (bind A/B or degrade) is sound.
+//   Residual: an in-place rewrite landing entirely after the post-read
+//   stat still presents the previous coherent bytes — inherent to
+//   reading the operator's own live tree without a prior inventory.
 // Everything runs over copies in a test temp directory; no real
 // proposal, workspace source or state is ever touched.
 
@@ -447,6 +466,91 @@ test('workspace context refuses invalid selections with empty stdout and no stat
     assert.notEqual(code, 0, args.join(' ') + ' aceito: ' + run.output().stdout);
     assert.equal(run.output().stdout, '');
     assert.deepEqual(await snapshotTree(fixture.root), before);
+  }
+});
+
+test('workspace context: shape-invalid selections refuse before discovery runs (front 96)', async (t) => {
+  if (process.platform !== 'linux' || process.getuid?.() === 0) return t.skip('Linux non-root only');
+  const fixture = await makeFixture(t);
+  // Root unreadable: discovery would fail on readdir(root) before any
+  // selection check. A shape diagnostic therefore proves the shape
+  // validation now runs before the scan (membership/size still need it).
+  await chmod(fixture.workspaceRoot, 0o000);
+  const vectors: readonly (readonly [readonly string[], RegExp])[] = [
+    [['workspace', 'context', 'firmvs'], /Informe ao menos um --file/],
+    [['workspace', 'context', 'firmvs', '--file', 'docs/guide.md', '--file', 'docs/guide.md'], /Não repita o mesmo caminho/],
+    [['workspace', 'context', 'firmvs',
+      '--file', 'docs/a.md', '--file', 'docs/b.md', '--file', 'docs/c.md', '--file', 'docs/d.md',
+      '--file', 'docs/e.md', '--file', 'docs/f.md', '--file', 'docs/g.md', '--file', 'docs/h.md',
+      '--file', 'docs/i.md', '--file', 'docs/j.md', '--file', 'docs/k.md'], /limite é de 10 arquivos/],
+    [['workspace', 'context', 'firmvs', '--file', '../outside.md'], /Caminho inválido/],
+    [['workspace', 'context', 'firmvs', '--file', '/absolute.md'], /Caminho inválido/],
+    [['workspace', 'context', 'firmvs', '--file', 'docs\\win.md'], /Caminho inválido/],
+    [['workspace', 'context', 'firmvs', '--file', 'docs/./guide.md'], /Caminho inválido/],
+    [['workspace', 'context', 'firmvs', '--file', ' docs/guide.md'], /Caminho inválido/],
+    [['workspace', 'context', 'firmvs', '--file', 'docs/my-secret-notes.md'], /Arquivos sensíveis/],
+    [['workspace', 'context', 'firmvs', '--file', 'docs/guide.exe'], /Somente arquivos textuais/],
+  ];
+  try {
+    for (const [args, pattern] of vectors) {
+      const { run, code } = await runArgs(fixture, args);
+      assert.notEqual(code, 0, args.join(' ') + ' aceito sob raiz ilegível');
+      assert.equal(run.output().stdout, '', args.join(' ') + ' emitiu stdout');
+      assert.match(run.output().stderr, pattern, args.join(' ') + ' -> ' + run.output().stderr);
+    }
+    await assert.rejects(lstat(join(fixture.root, '.gubern')), /ENOENT/, 'estado criado sob seleção de forma inválida');
+  } finally {
+    await chmod(fixture.workspaceRoot, 0o755);
+  }
+  // Control: with the root readable again, a valid selection still works.
+  const { run, code } = await runArgs(fixture, ['workspace', 'context', 'firmvs', '--file', 'docs/guide.md']);
+  assert.equal(code, 0, run.output().stderr);
+  assert.equal(JSON.parse(run.output().stdout).files[0].path, 'docs/guide.md');
+});
+
+test('workspace discovery: concurrent rename-swap never inventories the wrong inode (front 96)', async (t) => {
+  const fixture = await makeFixture(t);
+  const target = join(fixture.workspaceRoot, 'docs', 'target.md');
+  const staging = join(fixture.workspaceRoot, 'swap-staging.md');
+  const contentA = '# Target\n' + 'a'.repeat(32 * 1024) + '\n';
+  const contentB = '# Target\n' + 'b'.repeat(32 * 1024) + '\n';
+  await writeFile(target, contentA);
+  const shaOf = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+  const allowed = new Set([shaOf(contentA), shaOf(contentB)]);
+  // Atomic rename-swap is the reachable realpath->open race: every state
+  // of the path is coherent (A or B), so a correct inventory either binds
+  // one of them or degrades drift to absent + truncated. (In-place
+  // rewrite can still present a coherent instant-empty file between
+  // truncate and write; that residual is documented in the handoff.)
+  let stop = false;
+  const writer = (async () => {
+    let turn = false;
+    while (!stop) {
+      turn = !turn;
+      await writeFile(staging, turn ? contentA : contentB).catch(() => undefined);
+      await rename(staging, target).catch(() => undefined);
+    }
+  })();
+  try {
+    for (let round = 0; round < 12; round += 1) {
+      const manifest = await discoverWorkspace({
+        id: 'firmvs', displayName: 'FIRMVS ERP', kind: 'business_operations',
+        authorityDomain: 'product_workspace', policy: 'probe-policy', defaultBranch: 'main',
+        contextSources: ['AGENTS.md', 'docs/**'], rootPath: fixture.workspaceRoot,
+      });
+      const entry = manifest.context_files.find((file) => file.path === 'docs/target.md');
+      if (entry) {
+        assert.ok(allowed.has(entry.sha256),
+          'inventário misturou conteúdo de duas escritas: ' + entry.sha256);
+        assert.equal(entry.size_bytes, Buffer.byteLength(contentA));
+      } else {
+        assert.equal(manifest.inventory.truncated, true,
+          'alvo sumiu do inventário sem truncamento honesto');
+      }
+    }
+  } finally {
+    stop = true;
+    await writer;
   }
 });
 

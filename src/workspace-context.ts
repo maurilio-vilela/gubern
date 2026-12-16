@@ -57,6 +57,12 @@ function validateRelativePath(filePath: string): void {
   }
   if (!TEXT_EXTENSIONS.has(extension)) throw new Error('Somente arquivos textuais permitidos podem ser recuperados.');
 }
+export function validateWorkspaceContextSelectionShape(selectedPaths: readonly string[]): void {
+  if (selectedPaths.length === 0) throw new Error('Informe ao menos um --file para recuperar contexto.');
+  if (selectedPaths.length > MAX_SELECTED_FILES) throw new Error('O limite é de 10 arquivos por recuperação.');
+  if (new Set(selectedPaths).size !== selectedPaths.length) throw new Error('Não repita o mesmo caminho em --file.');
+  for (const filePath of selectedPaths) validateRelativePath(filePath);
+}
 function redactSecrets(value: string): { content: string; redactions: number } {
   let content = value;
   let redactions = 0;
@@ -74,12 +80,12 @@ function redactSecrets(value: string): { content: string; redactions: number } {
 }
 
 export async function retrieveWorkspaceContext(input: WorkspaceContextInput): Promise<WorkspaceContextBundle> {
-  if (input.selectedPaths.length === 0) throw new Error('Informe ao menos um --file para recuperar contexto.');
-  if (input.selectedPaths.length > MAX_SELECTED_FILES) throw new Error('O limite é de 10 arquivos por recuperação.');
-  if (new Set(input.selectedPaths).size !== input.selectedPaths.length) throw new Error('Não repita o mesmo caminho em --file.');
+  // Shape first (same diagnostics as the CLI pre-discovery check, Frente 96);
+  // inventory membership and the 64 KiB ceiling below still require the
+  // freshly discovered inventory.
+  validateWorkspaceContextSelectionShape(input.selectedPaths);
   const root = await realpath(input.rootPath);
   const selected = input.selectedPaths.map((filePath) => {
-    validateRelativePath(filePath);
     const discovered = input.discoveredFiles.find((entry) => entry.path === filePath);
     if (!discovered) throw new Error('O arquivo solicitado não consta no inventário atual de contexto permitido: ' + filePath);
     if (discovered.size_bytes > MAX_FILE_BYTES) throw new Error('O arquivo excede o limite de 64 KiB para recuperação: ' + filePath);
