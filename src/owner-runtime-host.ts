@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { connect } from 'node:net';
 import type { OwnerRuntimeProfile } from './owner-runtime-profile.js';
+import { assertNoCredentialMounts, findHomeCredentials } from './credential-paths.js';
 import { ownerRuntimeExecutionPlan, type OwnerRuntimeWorker } from './owner-runtime-home.js';
 import type { OwnerQuotaGate } from './owner-runtime-quota.js';
 import type { RuntimeExecutionHost, RuntimeExecutionOptions } from './runtime-adapter.js';
@@ -36,6 +37,7 @@ export interface OwnerRuntimeHostOptions {
   /** Injetáveis só para testes. */
   readonly detect_firewall?: () => Promise<boolean>;
   readonly run?: typeof runSandboxedCommand;
+  readonly audit_home?: (home: string) => Promise<readonly string[]>;
 }
 
 /** IDs de tarefa do GUBERN (`task_<uuid>`) no formato aceito pelo controle de quota. */
@@ -69,6 +71,12 @@ export class OwnerRuntimeExecutionHost implements RuntimeExecutionHost {
     const expected = [options.profile.executable, ...options.profile.args];
     if (expected.length !== plan.argv.length || expected.some((arg, index) => arg !== plan.argv[index])) {
       throw new Error('Perfil do runner não corresponde ao plano do perfil de dono.');
+    }
+    // O HOME dedicado é montado inteiro: ele só pode conter o login do próprio runtime.
+    assertNoCredentialMounts(plan.bwrap_args, [plan.home], plan.home);
+    const credentials = await (this.#options.audit_home ?? findHomeCredentials)(plan.home);
+    if (credentials.length > 0) {
+      throw new Error(`HOME do perfil de dono contém credenciais alheias ao runtime (${credentials.join(', ')}): execução recusada.`);
     }
     const executionId = `exec-${randomUUID()}`;
     const decision = quota.recordStart(profile.id, quotaTaskKey(options.task.task_id), executionId, this.#options.automatic ?? false);

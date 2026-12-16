@@ -19,7 +19,7 @@ async function claudeProfile(): Promise<OwnerRuntimeProfile> {
   return profiles.find((profile) => profile.runtime === 'claude-code')!;
 }
 
-async function setup(overrides: { firewall?: boolean; fail?: boolean; maxExecutions?: number } = {}) {
+async function setup(overrides: { firewall?: boolean; fail?: boolean; maxExecutions?: number; credentials?: readonly string[] } = {}) {
   const profile = await claudeProfile();
   const quota = new OwnerQuotaGate({ now: () => new Date('2026-12-16T06:00:00.000Z') });
   quota.register(profile, [{ window_id: 'five-hours', window_ms: 5 * 60 * 60 * 1000, max_executions: overrides.maxExecutions ?? 10 }]);
@@ -28,6 +28,7 @@ async function setup(overrides: { firewall?: boolean; fail?: boolean; maxExecuti
   const host = new OwnerRuntimeExecutionHost({
     profile, worker: WORKER, quota,
     detect_firewall: async () => overrides.firewall ?? true,
+    audit_home: async () => overrides.credentials ?? [],
     run: (async (_worktree: string, _profile: unknown, _tools: unknown, deps: RunnerSpawnDependencies) => {
       calls.push(deps);
       if (overrides.fail) throw new Error('spawn failed');
@@ -102,4 +103,12 @@ test('detectUidFirewall treats accepted or refused loopback connections as no fi
   server.close();
   await once(server, 'close');
   assert.equal(await detectUidFirewall(port, 2000), false);
+});
+
+test('host refuses when the dedicated HOME holds credentials other than the runtime login', async () => {
+  const { host, quota, calls, options, plan } = await setup({ credentials: ['.ssh', '.aws'] });
+  await assert.rejects(host.execute(options, 'x', new AbortController().signal, () => undefined), /credenciais alheias.*\.ssh, \.aws/);
+  assert.equal(calls.length, 0);
+  assert.equal(quota.auditLog.length, 0, 'refused before taking a quota slot');
+  assert.equal(plan.home, '/home/' + plan.unix_user);
 });
