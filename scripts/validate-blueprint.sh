@@ -63,6 +63,8 @@ required = [
     "src/egress-proxy.ts", "test/egress-proxy.test.ts", "scripts/egress-proxy.mjs",
     "workers/gubern-claude-worker/gubern-claude-worker", "test/claude-worker.test.ts", "src/owner-runtime-host.ts", "test/owner-runtime-host.test.ts",
     "src/credential-paths.ts", "test/credential-paths.test.ts", "THIRD_PARTY_NOTICES.md",
+    "docs/56-interactive-approval-flow.md", "docs/adr/ADR-0043-interactive-approval-flow.md", "src/approval-flow.ts",
+    "test/approval-flow.test.ts",
     "scripts/owner-runtime-task.mjs",
     "docs/53-owner-runtime-phase-proof.md",
     "contracts/context-bridge-work-request.schema.json", "config/bridge-work-request.example.json", "src/context-bridge-work-request.ts", "test/context-bridge-work-request.test.ts",

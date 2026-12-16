@@ -547,6 +547,27 @@ function approvalActionHash(
   });
 }
 
+/**
+ * Hash que fixa uma ação antes da aprovação: pedido, política, grant e payload canonicalizados.
+ * Usado pelo fluxo de aprovação interativa para guardar no ledger só o vínculo, nunca o grant.
+ */
+export function authorizationBindingHash(
+  requestInput: AuthorizationRequest,
+  policyInput: AuthorizationPolicy,
+  grantInput: AuthorizationGrant,
+): string {
+  const request = parseRequest(requestInput);
+  const policy = parsePolicy(policyInput);
+  const grant = parseGrant(grantInput);
+  return sha256Canonical({
+    version: 1,
+    request_hash: sha256Canonical(request),
+    policy_hash: sha256Canonical(policy),
+    grant_hash: sha256Canonical(grant),
+    payload_hash: authorizationPayloadHash(request.payload),
+  });
+}
+
 export function createHumanApproval(input: CreateHumanApprovalInput): HumanApproval {
   const request = parseRequest(input.request);
   const policy = parsePolicy(input.policy);
