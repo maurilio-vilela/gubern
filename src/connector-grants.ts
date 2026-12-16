@@ -118,7 +118,7 @@ export interface ConnectorGrantResult {
 export interface ConnectorGrantAuditEvent {
   readonly sequence: number;
   readonly at: string;
-  readonly operation: 'issue' | 'revoke' | 'expire';
+  readonly operation: 'issue' | 'check' | 'revoke' | 'expire';
   readonly grant_id: string | null;
   readonly connection_id: string | null;
   readonly workspace_id: string | null;
@@ -302,15 +302,62 @@ export class ConnectorGrantStore {
   }
 
   public issue(issuanceInput: unknown, connector: ConnectorDefinition, approvalInput?: unknown): ConnectorGrantResult {
+    return this.evaluateIssue(issuanceInput, connector, approvalInput, true);
+  }
+
+  /**
+   * Avalia a emissão com as mesmas regras de `issue`, sem gravar: devolve `issued` com o registro
+   * que seria criado. Usado pela camada durável, que só aplica o registro depois de persistido.
+   */
+  public checkIssue(issuanceInput: unknown, connector: ConnectorDefinition, approvalInput?: unknown): ConnectorGrantResult {
+    return this.evaluateIssue(issuanceInput, connector, approvalInput, false);
+  }
+
+  public get(grantId: string): ConnectorGrantRecord | null {
+    return this.#grants.get(grantId) ?? null;
+  }
+
+  /**
+   * Aplica um grant já persistido e verificado pela camada durável. Não reavalia a aprovação
+   * (que valia quando foi gravada) e não notifica consumidores. Devolve false se o ID já existe.
+   */
+  public restoreIssued(record: ConnectorGrantRecord): boolean {
+    if (this.#grants.has(record.grant_id) || this.#grants.size >= MAX_GRANTS) return false;
+    this.#grants.set(record.grant_id, Object.freeze({
+      ...record,
+      provider_scopes: Object.freeze([...record.provider_scopes]),
+      revoked_at: null,
+      revoked_by: null,
+      revocation_reason: null,
+    }));
+    return true;
+  }
+
+  /**
+   * Aplica uma revogação já persistida e notifica os consumidores (invalidação entre processos).
+   * Devolve null se o grant não existe ou já estava revogado; senão, o número de falhas de listener.
+   */
+  public restoreRevoked(grantId: string, revokedAt: string, revokedBy: string, reason: GrantRevocationReason): number | null {
+    const existing = this.#grants.get(grantId);
+    if (!existing || existing.revoked_at !== null) return null;
+    if (!validTimestamp(revokedAt) || !validId(revokedBy) || !(GRANT_REVOCATION_REASONS as readonly string[]).includes(reason)) {
+      throw new Error('Revogação persistida inválida.');
+    }
+    this.#grants.set(grantId, Object.freeze({ ...existing, revoked_at: revokedAt, revoked_by: revokedBy, revocation_reason: reason }));
+    return this.notify(grantId);
+  }
+
+  private evaluateIssue(issuanceInput: unknown, connector: ConnectorDefinition, approvalInput: unknown, commit: boolean): ConnectorGrantResult {
     const now = this.#now();
+    const operation = commit ? 'issue' : 'check';
     let issuance: ConnectorGrantIssuance;
     try { issuance = parseIssuance(issuanceInput); }
     catch (error) {
-      return this.result('issue', false, error instanceof PlaintextSecretError ? 'plaintext_secret_denied' : 'invalid_issuance', null, null, null, now);
+      return this.result(operation, false, error instanceof PlaintextSecretError ? 'plaintext_secret_denied' : 'invalid_issuance', null, null, null, now);
     }
     const hash = authorizationPayloadHash(issuance as unknown as Record<string, unknown>);
     const deny = (reason: ConnectorGrantReason): ConnectorGrantResult =>
-      this.result('issue', false, reason, issuance, issuance.requested_by, hash, now);
+      this.result(operation, false, reason, issuance, issuance.requested_by, hash, now);
 
     if (connector.id !== issuance.connection_id) return deny('connector_mismatch');
     if (connector.status !== 'proposed') return deny('connector_deprecated');
@@ -320,7 +367,7 @@ export class ConnectorGrantStore {
     const existing = this.#grants.get(issuance.grant_id);
     if (existing) {
       if (existing.issuance_hash !== hash) return deny('grant_conflict');
-      const record = this.result('issue', true, 'already_issued', issuance, issuance.requested_by, hash, now);
+      const record = this.result(operation, true, 'already_issued', issuance, issuance.requested_by, hash, now);
       return { ...record, grant: existing };
     }
 
@@ -370,8 +417,8 @@ export class ConnectorGrantStore {
       revoked_by: null,
       revocation_reason: null,
     });
-    this.#grants.set(record.grant_id, record);
-    return { ...this.result('issue', true, 'issued', issuance, approval.approved_by, hash, now), grant: record };
+    if (commit) this.#grants.set(record.grant_id, record);
+    return { ...this.result(operation, true, 'issued', issuance, approval.approved_by, hash, now), grant: record };
   }
 
   /** Revogação terminal: invalida os consumidores antes de retornar; uma falha de listener não desfaz a revogação. */

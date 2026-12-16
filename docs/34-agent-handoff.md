@@ -9006,3 +9006,17 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   Camada 3 definida pelo operador. O pedido da Trilha B de opção de CLI em
   `runtime run|retry` para o `OwnerRuntimeExecutionHost` (quando `src/cli.ts` estiver
   livre) permanece registrado e será avaliado após o Bloco A da Camada 3.
+
+## Trilha B — GUB-012/GUB-013 Fatia 2: grants duráveis, prova do aprovador e vault (2026-12-16)
+
+- **Entrega:** `src/durable-connector-grants.ts` (Event Ledger como fonte da verdade; `sync()`
+  antes de cada decisão aplica revogações de outros processos e invalida o cache do gateway;
+  replay rejeita `connector.grant.issued` sem assinatura válida), `src/approver-signature.ts`
+  (registro de chaves Ed25519, assinatura sobre o hash canônico da aprovação; interoperável com
+  `openssl pkeyutl -sign -rawin`), `src/secret-vault.ts` (lease redigido, vault padrão recusa),
+  `checkIssue`/`restore*` em `src/connector-grants.ts`, `docs/54`, ADR-0040.
+- **Validações:** `npm run check` verde (1521 + 40, 0 falhas); blueprint verde; teste com
+  revogação gravada por outro processo do sistema.
+- **Sem** `src/cli.ts`, rede, OAuth, cofre real ou edição de `src/event-ledger.ts` (só import).
+- **Pendente:** cofre cifrado (ADR-0004), comandos `gubern grant ...`, assinatura no
+  `HumanApproval` das ações do gateway, índice incremental do `sync()`.
