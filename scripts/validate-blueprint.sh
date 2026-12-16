@@ -67,6 +67,8 @@ required = [
     "src/routine-schedule.ts", "src/routine-guards.ts", "test/routine-schedule.test.ts", "test/routine-guards.test.ts",
     "src/routine-registry.ts", "src/routine-engine.ts", "test/routine-engine.test.ts",
     "src/routine-webhook.ts", "test/routine-webhook.test.ts",
+    "docs/58-persistent-agents-and-delegation.md", "docs/adr/ADR-0045-persistent-agents-and-delegation.md",
+    "src/agent-roster.ts", "src/agent-delegation.ts", "test/agent-roster.test.ts", "test/agent-delegation.test.ts",
     "src/durable-owner-quota.ts", "test/durable-owner-quota.test.ts",
     "docs/56-interactive-approval-flow.md", "docs/adr/ADR-0043-interactive-approval-flow.md", "src/approval-flow.ts",
     "test/approval-flow.test.ts",

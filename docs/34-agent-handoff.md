@@ -9335,3 +9335,14 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1643 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** sem endpoint HTTP ainda (Trilha A); cofre padrão `UnavailableSecretVault` recusa tudo.
 - **Próxima frente:** agentes persistentes CEO/gestor sobre as rotinas (GUB-018/019, docs/57 §8 item 4).
+
+## Trilha B — GUB-018/GUB-019 Fatia 1: agentes persistentes e delegação (2026-12-16)
+
+- **Entrega:** branch `feat/human-agent-delegation`. `src/agent-roster.ts` (`DurableAgentRoster`),
+  `src/agent-delegation.ts` (`DelegationBook`), 8 testes, docs/58 e ADR-0045.
+- **Decisão:** só o patrocinador humano registra/aposenta agentes (cadastro imutável, ids não voltam);
+  delegação só para subordinado direto, nunca amplia risco nem orçamento, herda restrições; evento
+  antes da tarefa para o ledger decidir disputas de orçamento.
+- **Validações:** `npm run check` verde (1651 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** biblioteca; sem CLI nem execução de agente ainda; `src/cli.ts` intacto.
+- **Próxima frente:** montador único de prompt por tipo de execução (docs/58 §6 item 1).

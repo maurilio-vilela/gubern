@@ -1,0 +1,67 @@
+# 58 — Agentes persistentes e delegação governada (GUB-018/GUB-019 Fatia 1)
+
+Status: aceito (ADR-0045); quadro durável e delegação entregues. Execução dos agentes (montador de
+prompt, memória, conversa do CEO) fica para as fatias seguintes (§6).
+
+## 1. Problema
+
+O CEO conversacional (GUB-018) e os departamentos (GUB-019) precisam de agentes que existam além de uma
+execução e que repartam trabalho. Agentes de referência auditados (dossiê
+`refs/abacusai-bot-gubern-dossier.md` Bloco 3 e §4) mostram persona e registro de bots úteis, mas
+subagentes que rodam sem gate de permissão e cadastro em JSON solto. No GUBERN, quem pode o quê é
+decidido fora do agente e fica auditável.
+
+## 2. Quadro de agentes (`src/agent-roster.ts`)
+
+- Perfil: `agent_id`, `role` (`ceo`, `manager`, `specialist`), `sponsor_id` (dono humano), `domain`
+  (`tenant`, `product_master`, `gubern_owner`), `workspace_id`, `department_id`, `reports_to`,
+  `max_risk_level`, `max_task_cost` + `currency`, `max_turns` (≤ 100) e `persona` (≤ 1000 caracteres).
+- Eventos `agent.registered` e `agent.retired` no Event Ledger; replay valida cada um contra o quadro
+  naquele ponto. Evento forjado vira rejeição de auditoria.
+- Só o patrocinador humano (`actor_type: owner`, `actor_id === sponsor_id`) registra ou aposenta. Nenhum
+  agente altera o próprio cadastro nem o de outro (`agent_cannot_modify_own_policy`).
+- Cadastro imutável: mudar política é aposentar e registrar um novo `agent_id`; ids nunca voltam.
+  Não se aposenta quem ainda tem subordinados ativos.
+- Hierarquia: um CEO ativo por workspace e domínio; gestor responde ao CEO; especialista a um gestor do
+  mesmo departamento; chefe sempre no mesmo workspace e domínio. Subordinado nunca tem risco máximo
+  nem teto de custo por tarefa acima do chefe.
+- Persona molda tom e foco, sem efeito de autorização; passa pelo filtro de valores suspeitos do ledger.
+
+## 3. Delegação (`src/agent-delegation.ts`)
+
+| Regra | Comportamento |
+|---|---|
+| Quem delega | o responsável pela tarefa mãe: o destinatário da delegação que a criou, ou o CEO para tarefa raiz |
+| Para quem | só um subordinado direto ativo, no mesmo workspace; especialista não delega |
+| Estado da mãe | `queued` ou `running` |
+| Risco | ≤ risco da mãe, ≤ teto de quem delega e de quem recebe |
+| Orçamento | ≤ teto por tarefa de quem recebe; soma das filhas ≤ custo máximo da mãe; mesma moeda; tempo ≤ o da mãe |
+| Fan-out | no máximo 10 filhas por tarefa |
+| Herança | workspace, todas as restrições da mãe (acrescidas das novas), perfil de runtime e prazo |
+
+- A filha é uma tarefa `queued` comum (`requested_by: agent:<quem delegou>`), com Task ID derivado de
+  (mãe, `request_id`): autorização, quota, aprovação L3/L4 e auditoria seguem o caminho normal.
+- O evento `agent.delegated` vem antes da tarefa: o replay decide disputas de orçamento entre
+  delegações concorrentes; quem perde recebe `lost_race` e não cria tarefa. Mesma `request_id` com o
+  mesmo conteúdo é idempotente (recria a tarefa ausente); com outro conteúdo, `request_conflict`.
+- O ledger guarda só ids, risco e orçamento da delegação; objetivo e critérios ficam no plano da tarefa.
+
+## 4. Segurança e multi-tenant
+
+- Domínios de autoridade não se cruzam: chefe e subordinado no mesmo domínio e workspace.
+- A identidade de quem delega (`from_agent`) e do dono que registra vêm da borda autenticada; o replay
+  confere o ator gravado no ledger.
+- Sem telemetria externa; nenhuma ferramenta nova é concedida por delegação.
+
+## 5. Testes
+
+`test/agent-roster.test.ts` (3) e `test/agent-delegation.test.ts` (5): hierarquia e tetos, patrocinador,
+eventos forjados, herança, idempotência, risco, orçamento compartilhado e corrida de delegações.
+
+## 6. Fatias seguintes
+
+1. Montador único de prompt por tipo de execução (persona como tom, contexto mínimo em execução
+   desassistida, sem instruções do dono quando há conteúdo externo).
+2. Memória particionada por workspace e departamento, com portão de segredo e escrita auditável.
+3. Agente persistente dono de rotinas (docs/57) e conversa do CEO (GUB-018).
+4. CLI `gubern agent ...` e `gubern delegate ...` (Trilha A).
