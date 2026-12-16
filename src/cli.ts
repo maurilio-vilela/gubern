@@ -15,7 +15,7 @@ import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
-import { ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetReservation, reserveRouteBudget } from './route-budget-reservation.js';
+import { ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetRelease, buildRouteBudgetReservation, listRouteBudgetReservations, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
 import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
@@ -113,6 +113,7 @@ const HELP = [
   '  route validate          Validate routing policy metadata; does not dispatch',
   '  route resolve <profile> Resolve a logical profile against the local catalog (read-only; never dispatches or reserves)',
   '  route reserve <profile> Persist a local metadata-only budget reservation for a task (declared ceiling; unverified quota/cost; never dispatches)',
+  '  route release <profile> Release a persisted local budget reservation for a task (explicit; unverified; never dispatches)',
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  bridge brief <producer>        Read published capabilities and metrics for a workspace (both exact grants required)',
@@ -2075,7 +2076,8 @@ async function routeResolveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // (sem candidate refs, sem provider/modelo concreto) e um evento no ledger.
 // Repetir a mesma reserva devolve o registro existente sem duplicar arquivo
 // nem evento; divergência para a mesma chave falha fechada. Reservar não
-// autoriza dispatch, release, expiração nem baixa por uso; ver docs/29.
+// autoriza dispatch, expiração nem baixa por uso; a liberação explícita é o
+// verbo separado `route release`; ver docs/29.
 async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (args.positionals.length !== 2) {
     throw new GubernError('Uso inválido. Execute gubern route reserve <perfil-logico> --task <task-id> [--output json].');
@@ -2154,17 +2156,102 @@ async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     + ' | tempo máx. ' + result.record.budget.max_runtime_seconds + 's'
     + ' | chamadas máx. ' + (result.record.budget.max_model_calls ?? 'não declarado')
     + ' | custo: unverified | quota: unverified\n');
-  io.stdout('Teto declarado não é quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há release, expiração nem baixa nesta fatia.\n');
+  io.stdout('Teto declarado não é quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há expiração nem baixa por uso; a liberação explícita é o verbo route release.\n');
+}
+
+// `route release` (GUB-014, Frente 59) é o verbo explícito e singular que
+// libera localmente uma reserva persistida pela Frente 57 quando o trabalho
+// não será mais despachado contra aquele teto declarado: a baixa é um
+// registro separado vinculado à reserva por id+fingerprint persistidos (sem
+// resolução fresca, sem tocar o envelope nem o catálogo), nunca reescreve a
+// reserva e nunca autoriza dispatch; ver docs/29.
+async function routeReleaseCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern route release <perfil-logico> --task <task-id> [--output json].');
+  }
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'task')) {
+    throw new GubernError('route release aceita somente --config, --task e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
+  const profile = args.positionals[1]!;
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) throw new GubernError('Perfil lógico inválido.');
+  const taskId = option(args, 'task');
+  if (taskId === undefined) {
+    throw new GubernError('route release exige --task <task-id>: a baixa é singular por reserva de uma tarefa.');
+  }
+  if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const reservationId = routeBudgetReservationId(taskId, profile);
+  let stored;
+  try {
+    stored = (await listRouteBudgetReservations(project.stateDirectory))
+      .find((candidate) => candidate.reservation_id === reservationId);
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : String(error));
+  }
+  if (!stored) {
+    throw new GubernError('Reserva de orçamento não encontrada para baixa: tarefa ' + taskId + ', perfil ' + profile + '.');
+  }
+  let release;
+  try {
+    release = buildRouteBudgetRelease({ reservation: stored, released_at: new Date().toISOString() });
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : String(error));
+  }
+  await ensureStateInsideProject(project);
+  let result;
+  try {
+    result = await releaseRouteBudget(project.stateDirectory, release);
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : String(error));
+  }
+  if (result.created) {
+    await recordLocalEvent(project, {
+      event_type: ROUTE_RELEASE_EVENT_TYPE,
+      workspace_id: result.record.workspace_id,
+      correlation_id: result.record.task_id,
+      idempotency_key: 'route-release:' + result.record.release_id,
+      payload: {
+        logical_profile: result.record.logical_profile,
+        capability: result.record.capability,
+        risk_level: result.record.risk_level,
+        reservation_id: result.record.reservation_id,
+        fingerprint_sha256: result.record.fingerprint_sha256,
+        cost_verification: 'unverified',
+        quota_state: 'unverified',
+      },
+    }, io);
+  }
+  if (output === 'json') {
+    io.stdout(JSON.stringify({
+      ...result.record,
+      release_created: result.created,
+      release_replayed: !result.created,
+    }, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Baixa de reserva de orçamento local | perfil ' + result.record.logical_profile
+    + ' | capability ' + result.record.capability
+    + ' | estado ' + result.record.status
+    + (result.created ? ' | criada' : ' | já existente (replay idempotente)') + '\n');
+  io.stdout('Tarefa: ' + result.record.task_id + ' | workspace ' + result.record.workspace_id
+    + ' | risco ' + result.record.risk_level + ' | reserva ' + result.record.reservation_id
+    + ' | baixa ' + result.record.release_id + '\n');
+  io.stdout('Reserva original preservada sem reescrita; custo: unverified | quota: unverified.\n');
+  io.stdout('Teto declarado liberado continua não sendo quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há expiração nem baixa por uso.\n');
 }
 
 async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (args.positionals[0] === 'resolve') { await routeResolveCommand(args, io); return; }
   if (args.positionals[0] === 'reserve') { await routeReserveCommand(args, io); return; }
+  if (args.positionals[0] === 'release') { await routeReleaseCommand(args, io); return; }
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
   if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
-    throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico> ou route reserve <perfil-logico> --task <task-id>.');
+    throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico>, route reserve <perfil-logico> --task <task-id> ou route release <perfil-logico> --task <task-id>.');
   }
   const routes = await loadModelRoutingConfig(project.projectRoot);
   if (operation === 'validate') {

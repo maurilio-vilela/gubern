@@ -2776,6 +2776,179 @@ test('route reserve persists one metadata-only declared-ceiling record, replays 
   assert.deepEqual(await readdir(reservationDirectory), names);
 });
 
+test('route release persists one explicit auditable release, preserves the reservation, replays idempotently, and fails closed before writing', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const routingYaml = [
+    'version: 1',
+    'routes:',
+    '  architecture-planning:',
+    '    capability: high_reasoning',
+    '    candidates: []',
+    '    require_independent_review: true',
+    '  complex-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-complex]',
+    '    require_independent_review: true',
+    '  routine-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-a, adapter-b]',
+    '  tests-and-documentation:',
+    '    capability: coding_and_validation',
+    '    candidates: []',
+    '  independent-review:',
+    '    capability: code_review_and_security_analysis',
+    '    candidates: []',
+    '    require_different_runtime_or_model: true',
+    'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled',
+    '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data',
+    '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials',
+    '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason',
+    '',
+  ].join('\n');
+  await writeFile(join(root, 'config', 'model-routing.yaml'), routingYaml);
+  const state = join(root, '.gubern');
+  const taskId = 'task_11111111-1111-4111-8111-111111111111';
+  const otherTaskId = 'task_22222222-2222-4222-8222-222222222222';
+
+  // Inválidos e baixa sem reserva falham fechados em projeto vazio: nenhum
+  // estado é criado e nenhum evento é registrado.
+  for (const [args, pattern] of [
+    [['route', 'release', 'routine-engineering'], /exige --task/],
+    [['route', 'release'], /Uso inválido/],
+    [['route', 'release', 'routine-engineering', 'extra', '--task', taskId], /Uso inválido/],
+    [['route', 'release', 'Routine_Engineering', '--task', taskId], /Perfil lógico inválido/],
+    [['route', 'release', 'routine-engineering', '--task', 'not-a-task-id'], /Task ID inválido/],
+    [['route', 'release', 'routine-engineering', '--task', taskId, '--workspace', 'firmvs'], /route release aceita somente/],
+    [['route', 'release', 'routine-engineering', '--task', taskId, '--output', 'yaml'], /--output aceita somente o valor json/],
+    [['route', 'release', 'routine-engineering', '--task', taskId, '--task', taskId], /só pode ser informada uma vez/],
+    [['route', 'release', 'routine-engineering', '--task', taskId], /Reserva de orçamento não encontrada para baixa/],
+    [['route', 'release', 'unknown-profile', '--task', taskId], /Reserva de orçamento não encontrada para baixa/],
+  ] as const) {
+    const rejected = capture(root, env);
+    assert.equal(await runCli([...args], rejected.io), 1, JSON.stringify(args));
+    assert.match(rejected.output().stderr, pattern, JSON.stringify(args));
+    assert.equal(rejected.output().stdout, '');
+    await assert.rejects(stat(state));
+  }
+
+  // Reserva válida pela Frente 57 (fixture), com os bytes capturados.
+  await mkdir(join(state, 'plans'), { recursive: true, mode: 0o700 });
+  const putPlan = async (id: string) => {
+    const content = JSON.stringify({
+      task_id: id, workspace_id: 'firmvs', objective: 'Release a declared budget ceiling locally',
+      status: 'draft', dependencies: [], context_refs: [], constraints: [],
+      acceptance_criteria: ['metadata-only reservation'], risk_level: 'L2',
+      budget: { max_estimated_cost: 10, currency: 'USD', max_runtime_seconds: 600, max_model_calls: 5 },
+      created_at: '2026-12-15T10:00:00.000Z',
+    }) + '\n';
+    await writeFile(join(state, 'plans', id + '.json'), content, { mode: 0o600 });
+    return content;
+  };
+  await putPlan(taskId);
+  const reserved = capture(root, env);
+  assert.equal(await runCli(['route', 'reserve', 'routine-engineering', '--task', taskId, '--output', 'json'], reserved.io), 0, reserved.output().stderr);
+  const reservationRecord = JSON.parse(reserved.output().stdout) as Record<string, unknown>;
+  const reservationDirectory = join(state, 'route-reservations');
+  const reservationName = reservationRecord.reservation_id as string + '.json';
+  const reservationPath = join(reservationDirectory, reservationName);
+  const reservationBytesBefore = await readFile(reservationPath, 'utf8');
+  assert.deepEqual(await readdir(reservationDirectory), [reservationName]);
+
+  // Baixa válida em texto: um único registro de baixa privado no mesmo
+  // diretório, reserva original byte-idêntica e o evento conferido.
+  const releasedText = capture(root, env);
+  assert.equal(await runCli(['route', 'release', 'routine-engineering', '--task', taskId], releasedText.io), 0, releasedText.output().stderr);
+  assert.match(releasedText.output().stdout, /estado released_unverified \| criada/);
+  assert.match(releasedText.output().stdout, /Reserva original preservada sem reescrita/);
+  assert.match(releasedText.output().stdout, /custo: unverified \| quota: unverified/);
+  assert.doesNotMatch(releasedText.output().stdout, /adapter-a|adapter-b/);
+  const namesAfterRelease = (await readdir(reservationDirectory)).sort();
+  assert.equal(namesAfterRelease.length, 2);
+  const releaseName = namesAfterRelease.find((name) => name.startsWith('release-'))!;
+  assert.match(releaseName, /^release-[a-f0-9]{64}\.json$/);
+  assert.equal((await stat(join(reservationDirectory, releaseName))).mode & 0o077, 0);
+  const releaseRecord = JSON.parse(await readFile(join(reservationDirectory, releaseName), 'utf8')) as Record<string, unknown>;
+  assert.equal(releaseRecord.reservation_id, reservationRecord.reservation_id);
+  assert.equal(releaseRecord.fingerprint_sha256, reservationRecord.fingerprint_sha256);
+  assert.equal(releaseRecord.logical_profile, 'routine-engineering');
+  assert.equal(releaseRecord.capability, 'coding_and_tool_use');
+  assert.equal(releaseRecord.workspace_id, 'firmvs');
+  assert.equal(releaseRecord.task_id, taskId);
+  assert.equal(releaseRecord.risk_level, 'L2');
+  assert.equal(releaseRecord.status, 'released_unverified');
+  assert.equal(releaseRecord.cost_verification, 'unverified');
+  assert.equal(releaseRecord.quota_state, 'unverified');
+  assert.equal(releaseRecord.dispatch_authorized, false);
+  assert.doesNotMatch(JSON.stringify(releaseRecord), /adapter-a|adapter-b|selected_candidate|fallback/);
+  assert.equal(await readFile(reservationPath, 'utf8'), reservationBytesBefore);
+  const ledgerAfterRelease = await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8');
+  const releaseEvents = ledgerAfterRelease.split('\n').filter((line) => line.includes('route.budget_released'));
+  assert.equal(releaseEvents.length, 1);
+  assert.match(releaseEvents[0]!, /route-release:/);
+  assert.doesNotMatch(releaseEvents[0]!, /adapter-a|Release a declared/);
+
+  // Repetição idêntica da baixa: mesmo registro, sem novo arquivo nem evento.
+  const replay = capture(root, env);
+  assert.equal(await runCli(['route', 'release', 'routine-engineering', '--task', taskId, '--output', 'json'], replay.io), 0, replay.output().stderr);
+  const replayed = JSON.parse(replay.output().stdout) as Record<string, unknown>;
+  assert.equal(replayed.release_id, releaseRecord.release_id);
+  assert.equal(replayed.released_at, releaseRecord.released_at);
+  assert.equal(replayed.release_created, false);
+  assert.equal(replayed.release_replayed, true);
+  assert.deepEqual((await readdir(reservationDirectory)).sort(), namesAfterRelease);
+  assert.equal((await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8')).split('\n').filter((line) => line.includes('route.budget_released')).length, 1);
+
+  // Reserva antiga continua replaying idêntico depois da baixa: o replay do
+  // reserve devolve o registro original sem novo arquivo/evento e não desfaz
+  // a baixa persistida.
+  const reserveReplay = capture(root, env);
+  assert.equal(await runCli(['route', 'reserve', 'routine-engineering', '--task', taskId, '--output', 'json'], reserveReplay.io), 0, reserveReplay.output().stderr);
+  const reserveReplayed = JSON.parse(reserveReplay.output().stdout) as Record<string, unknown>;
+  assert.equal(reserveReplayed.reservation_id, reservationRecord.reservation_id);
+  assert.equal(reserveReplayed.fingerprint_sha256, reservationRecord.fingerprint_sha256);
+  assert.equal(reserveReplayed.created_at, reservationRecord.created_at);
+  assert.equal(reserveReplayed.reservation_created, false);
+  assert.equal(reserveReplayed.reservation_replayed, true);
+  assert.equal(await readFile(reservationPath, 'utf8'), reservationBytesBefore);
+  assert.deepEqual((await readdir(reservationDirectory)).sort(), namesAfterRelease);
+  const ledgerFinal = await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8');
+  assert.equal(ledgerFinal.split('\n').filter((line) => line.includes('route.budget_reserved')).length, 1);
+  assert.equal(ledgerFinal.split('\n').filter((line) => line.includes('route.budget_released')).length, 1);
+
+  // Baixa de outra tarefa/perfil sem reserva: falha fechada sem escrita nem
+  // evento novo.
+  for (const args of [
+    ['route', 'release', 'routine-engineering', '--task', otherTaskId],
+    ['route', 'release', 'architecture-planning', '--task', taskId],
+  ]) {
+    const rejected = capture(root, env);
+    assert.equal(await runCli([...args], rejected.io), 1, JSON.stringify(args));
+    assert.match(rejected.output().stderr, /Reserva de orçamento não encontrada para baixa/);
+    assert.equal(rejected.output().stdout, '');
+  }
+  assert.deepEqual((await readdir(reservationDirectory)).sort(), namesAfterRelease);
+  assert.equal((await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8')).split('\n').filter((line) => line.includes('route.budget_released')).length, 1);
+
+  // Reserva adulterada à mão: a baixa falha fechada sem evento novo.
+  const tamperedReservation = { ...reservationRecord } as Record<string, unknown>;
+  delete tamperedReservation.reservation_created;
+  delete tamperedReservation.reservation_replayed;
+  tamperedReservation.budget = { ...(reservationRecord.budget as Record<string, unknown>), max_estimated_cost: 999 };
+  await writeFile(reservationPath, JSON.stringify(tamperedReservation, null, 2) + '\n', { mode: 0o600 });
+  const tampered = capture(root, env);
+  assert.equal(await runCli(['route', 'release', 'routine-engineering', '--task', taskId], tampered.io), 1);
+  assert.match(tampered.output().stderr, /Registro de reserva de orçamento de rota inválido/);
+  assert.equal(tampered.output().stdout, '');
+  assert.equal((await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8')).split('\n').filter((line) => line.includes('route.budget_released')).length, 1);
+});
+
 test('plan decompose is read-only, evaluates a structured proposal without persisting, and fails closed on invalid input', async (t) => {
   const root = await setup(t);
   const routingYaml = [
