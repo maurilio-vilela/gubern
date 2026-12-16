@@ -14,7 +14,7 @@ import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.
 import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
-import { agentCommand, memoryCommand, routineCommand, type GovernanceContext } from './cli-governance.js';
+import { agentCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
 import { RoutineTicker } from './routine-ticker.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
@@ -122,6 +122,10 @@ const HELP = [
   '  memory write            Write an owner note to a workspace shared memory partition (--as)',
   '  memory show             Show the notes an agent you sponsor can read (read-only)',
   '  memory remove <note>    Remove an owner note from shared memory (--as)',
+  '  vault init-key <path>   Create the vault master key (0600) outside the project',
+  '  vault list              List vault entries, metadata only (read-only; needs GUBERN_VAULT_KEY_FILE)',
+  '  vault generate <ref>    Generate a random secret, store it encrypted and show it once (--as)',
+  '  vault remove <ref>      Remove a vault entry (--as)',
   '  routine list            List governed routines, status and runs (read-only)',
   '  routine create          Create an owner routine from a definition file (--as)',
   '  routine approve <id>    Approve a routine proposed by an agent',
@@ -2458,9 +2462,9 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // byte-idêntico nos caminhos íntegros (catálogo presente, vazio ou não).
 // `gubern agent` e `gubern routine` (docs/57 §11, docs/58 §9): a lógica vive em
 // `cli-governance.ts`; aqui só o projeto, o estado e o registro de workspaces.
-async function governanceCommand(command: 'agent' | 'routine' | 'memory', args: ParsedArgs, io: CliIO): Promise<void> {
+async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vault', args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  const readOnly = args.positionals[0] === 'list' || args.positionals[0] === 'show';
+  const readOnly = ['list', 'show', 'init-key'].includes(args.positionals[0] ?? '');
   if (readOnly) await assertStateInsideProjectReadOnly(project);
   else await ensureStateInsideProject(project);
   const workspaces = await loadWorkspaces(project);
@@ -2470,8 +2474,10 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory', args: 
     cwd: io.cwd,
     enabledWorkspaces: new Set(workspaces.filter((item) => item.enabled).map((item) => item.id)),
     stdout: io.stdout,
+    vaultKeyPath: io.env.GUBERN_VAULT_KEY_FILE,
   };
   if (command === 'agent') await agentCommand(args, ctx);
+  else if (command === 'vault') await vaultCommand(args, ctx);
   else if (command === 'memory') await memoryCommand(args, ctx);
   else await routineCommand(args, ctx);
 }
@@ -5864,7 +5870,7 @@ export async function runCli(
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
-    if (command === 'agent' || command === 'routine' || command === 'memory') { await governanceCommand(command, args, io); return 0; }
+    if (command === 'agent' || command === 'routine' || command === 'memory' || command === 'vault') { await governanceCommand(command, args, io); return 0; }
     if (command === 'integration') { await integrationCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }

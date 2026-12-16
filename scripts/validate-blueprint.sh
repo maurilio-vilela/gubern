@@ -73,6 +73,7 @@ required = [
     "src/agent-memory.ts", "test/agent-memory.test.ts",
     "src/cli-governance.ts", "test/cli-governance.test.ts",
     "src/routine-ticker.ts", "test/routine-ticker.test.ts",
+    "src/file-secret-vault.ts", "test/file-secret-vault.test.ts", "docs/adr/ADR-0046-encrypted-file-vault.md",
     "src/durable-owner-quota.ts", "test/durable-owner-quota.test.ts",
     "docs/56-interactive-approval-flow.md", "docs/adr/ADR-0043-interactive-approval-flow.md", "src/approval-flow.ts",
     "test/approval-flow.test.ts",

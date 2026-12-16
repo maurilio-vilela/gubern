@@ -125,8 +125,8 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
   entra no prompt de agente por esta via.
 - `webhookHttpStatus`: 202 disparado, 429 ocupado/limitado, 413 corpo grande, 401 para todo o resto —
   a resposta pública não distingue rotina inexistente de assinatura inválida.
-- Pendente: o endpoint HTTP que recebe as entregas (Control Plane/CLI, Trilha A) e o cofre cifrado
-  real; até lá o padrão é `UnavailableSecretVault`, que recusa tudo.
+- Pendente: o endpoint HTTP que recebe as entregas. O cofre cifrado real já existe
+  (`FileSecretVault`, ADR-0046); o segredo do webhook usa o domínio `tenant` no escopo.
 
 ## 11. CLI `gubern routine` (Fatia 4, entregue)
 
