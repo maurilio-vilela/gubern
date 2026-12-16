@@ -194,3 +194,15 @@ detecção do sinal de quota esgotada de cada CLI, que exige verificação em ex
 - Limite honesto: `firewall_verified` é uma declaração de quem monta o plano; o GUBERN não
   inspeciona as regras do nftables (exigiria privilégio). Sem o firewall de fato, o namespace tem
   a mesma rede do usuário dedicado.
+
+## 13. Fatia 5: prova real no VPS
+
+Primeira execução real do perfil `claude-owner-subscription`: GUBERN no VPS do dono, como o
+usuário dedicado, Claude Code 2.1.348 com login da assinatura, sandbox no modo dono atrás do
+firewall por UID, tarefa só de leitura concluída (registro completo em `docs/52` §8). Mudanças de
+código decorrentes: o manifesto aceita o executável em `/home/<unix_user>/.local/bin/<binário>`
+(local do instalador nativo, dentro do `HOME` já montado) e recusa `stream-json` sem `--verbose`;
+`scripts/owner-runtime-proof.mjs` reproduz a prova e recusa rodar se o loopback for alcançável.
+
+Continua pendente: ligar quota e plano ao scheduler e à CLI; filtro por nome de host (proxy
+CONNECT), porque o firewall atual libera qualquer endereço público na porta 443; Antigravity.

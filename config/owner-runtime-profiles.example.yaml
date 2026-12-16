@@ -8,14 +8,14 @@ profiles:
     runtime: claude-code
     owner_id: owner-user
     unix_user: gubern-claude
-    executable: /usr/local/bin/claude
+    executable: /home/gubern-claude/.local/bin/claude
     verified_version: 2.1.348
     credential_custody: cli_managed
     workspace_ids: [gubern]
     login_command: [auth, login, --claudeai]
     status_command: [auth, status, --json]
     quota_command: null
-    invocation_args: [-p, --output-format, stream-json, --permission-mode, dontAsk, --strict-mcp-config, --no-session-persistence]
+    invocation_args: [-p, --output-format, stream-json, --verbose, --permission-mode, dontAsk, --strict-mcp-config, --no-session-persistence]
     environment:
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
     egress_hosts: [api.anthropic.com, platform.claude.com, claude.ai]

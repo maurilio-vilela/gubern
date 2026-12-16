@@ -88,7 +88,7 @@
         },
         "executable": {
           "type": "string",
-          "pattern": "^/(usr|bin|sbin)/(?:[^/]+/)*(claude|agy)$"
+          "pattern": "^(?:/(usr|bin|sbin)/(?:[^/]+/)*|/home/[a-z_][a-z0-9_-]{0,31}/\\.local/bin/)(claude|agy)$"
         },
         "verified_version": {
           "type": "string",
