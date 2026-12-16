@@ -9413,3 +9413,14 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1680 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** novo comando local e novo arquivo de estado `vault/secrets.json`; nenhum contrato existente mudou.
 - **Próxima frente:** `gubern routine serve` (endpoint do webhook em loopback) usando este cofre.
+
+## Trilha B — GUB-022 Fatia 6: endpoint do webhook `gubern routine serve` (2026-12-17)
+
+- **Entrega:** branch `feat/human-routine-serve`. `src/routine-webhook-server.ts`, comando
+  `routine serve` em `src/cli-governance.ts`, opção `--port`, 3 testes novos e docs/57 §13.
+- **Decisão:** só 127.0.0.1 (internet só por proxy reverso com TLS, decisão do dono); corpo de até
+  256 KiB contado na leitura; timeouts contra conexão lenta; uma entrega por vez; resposta pública sem
+  motivo; segredo resolvido no `FileSecretVault`.
+- **Validações:** `npm run check` verde (NNNN testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** novo comando de longa duração; nenhum contrato existente mudou. Nada foi exposto à rede.
+- **Próxima frente:** agente persistente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
