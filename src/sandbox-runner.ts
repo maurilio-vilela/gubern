@@ -45,6 +45,12 @@ export interface RunnerProfile {
   readonly protocol_version?: 1 | 2;
   /** Opt-in de retry automático (ADR-0030); ausente significa desabilitado. Somente perfis v2 são elegíveis. */
   readonly automatic_retry?: AutomaticRetryPolicy;
+  /**
+   * Declaração do dono sobre o que o runtime deste perfil lê (docs/58 §12): `none` quando o perfil não
+   * dá ao runtime ferramenta web nem rede além do modelo. Ausente vale `reads` (conservador). O GUBERN
+   * não verifica os argumentos do CLI; a declaração é responsabilidade de quem configura o perfil.
+   */
+  readonly external_content?: 'none' | 'reads';
   readonly timeout_seconds: number;
   readonly cpu_seconds: number;
   readonly memory_mb: number;
@@ -160,13 +166,16 @@ export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
       'id', 'executable', 'args', 'timeout_seconds', 'cpu_seconds', 'memory_mb',
       'process_limit', 'file_size_mb', 'max_output_bytes',
     ]);
-    const optional = new Set(['protocol_version', 'automatic_retry']);
+    const optional = new Set(['protocol_version', 'automatic_retry', 'external_content']);
     if (Object.keys(item).some((key) => !allowed.has(key) && !optional.has(key))
       || [...allowed].some((key) => !Object.hasOwn(item, key))) {
       throw new Error('Perfil runner ' + index + ' contém campos ausentes ou não reconhecidos.');
     }
     if (item.protocol_version !== undefined && item.protocol_version !== 1 && item.protocol_version !== 2) {
       throw new Error('Versão de protocolo inválida no perfil runner ' + index + '.');
+    }
+    if (item.external_content !== undefined && item.external_content !== 'none' && item.external_content !== 'reads') {
+      throw new Error('external_content inválido no perfil runner ' + index + ': use none ou reads.');
     }
     let automaticRetry: AutomaticRetryPolicy | undefined;
     if (item.automatic_retry !== undefined) {
@@ -211,6 +220,7 @@ export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
       args: [...args],
       ...(item.protocol_version !== undefined ? { protocol_version: item.protocol_version as 1 | 2 } : {}),
       ...(automaticRetry !== undefined ? { automatic_retry: automaticRetry } : {}),
+      ...(item.external_content !== undefined ? { external_content: item.external_content as 'none' | 'reads' } : {}),
       timeout_seconds: item.timeout_seconds,
       cpu_seconds: item.cpu_seconds,
       memory_mb: item.memory_mb,

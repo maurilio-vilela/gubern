@@ -2,6 +2,8 @@ version: 1
 # Copie para .gubern/runner-profiles.yaml e ajuste após verificar os binários locais.
 # O arquivo local precisa ter permissões 0600. Não inclua tokens ou segredos nos args.
 # process_limit é margem acima da contagem existente do UID real; não é cgroup pids.max.
+# external_content (opcional): none | reads. Ausente vale reads. Use none só se o perfil não der ao
+# runtime ferramenta web nem rede além do modelo; aí a memória do agente entra no prompt (docs/58 §12).
 profiles:
   - id: node-tests
     executable: /usr/bin/npm
