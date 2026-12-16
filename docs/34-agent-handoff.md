@@ -6040,3 +6040,18 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   real o namespace tem a rede do usuário dedicado.
 - **Próxima frente:** quota e plano no scheduler/CLI quando a Trilha A liberar esses arquivos;
   preparação do VPS (`docs/52`) só com aprovação L4.
+
+## Trilha B — GUB-008 Fatia 5: prova real no VPS (2026-12-16)
+
+- **Entrega:** branch `feat/human-gub008-vps-proof`. VPS `firmvs` preparado com ações aditivas
+  aprovadas pelo dono (bubblewrap, usuário `gubern-claude`, AppArmor `gubern-bwrap`, nftables
+  `inet gubern_egress` + `gubern-egress.service`, Claude Code e Node 22 no `HOME` dedicado).
+  Login feito pelo dono. Primeira execução real concluída pelo runner no modo dono (`docs/52` §8).
+- **Código:** manifesto aceita `/home/<unix_user>/.local/bin/<binário>`; recusa `stream-json` sem
+  `--verbose` (achado da execução real); `scripts/owner-runtime-proof.mjs`.
+- **Validações:** `npm run check` verde (399 + 40, 0 falhas, 0 skips); prova real `completed`, exit 0,
+  2 turnos; firewall verificado dentro e fora do sandbox; serviços do Swarm 1/1.
+- **Riscos:** firewall libera qualquer IP público na 443 (falta proxy por nome de host); VPS
+  comprometido = acesso à sessão da assinatura; perfil AppArmor libera `userns` do `bwrap` para
+  qualquer usuário do host.
+- **Regra:** nada no `firmvs` além dos itens de `docs/52` §8 sem nova aprovação do dono.
