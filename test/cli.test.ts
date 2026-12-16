@@ -2256,6 +2256,153 @@ test('Context Bridge request opens a local work request only with the exact crea
   assert.match(verify.output().stdout, /Integridade OK: 2 evento\(s\) verificado\(s\)\./);
 });
 
+test('Context Bridge requests lists addressed work requests read-only only with the exact read grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const stateDirectory = join(root, '.gubern');
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+  const requests = async (extra: string[] = [], producer = 'dialogix', consumer = 'firmvs') => {
+    const run = capture(root, env);
+    const args = ['bridge', 'requests', producer, '--workspace', consumer, ...extra];
+    return { run, code: await runCli(args, run.io) };
+  };
+  const assertDenied = (run: ReturnType<typeof capture>, code: number) => {
+    assert.equal(code, 1);
+    assert.match(run.output().stderr, /Acesso ao Context Bridge negado/);
+    assert.equal(run.output().stdout, '');
+  };
+
+  // Projeto sem estado: nega sem criar .gubern.
+  const empty = await requests();
+  assertDenied(empty.run, empty.code);
+  await assert.rejects(stat(stateDirectory), { code: 'ENOENT' });
+
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const grantFile = async (grants: Array<{ consumer: string; producer: string; permission: string; status?: string }>) => {
+    const lines = ['version: 1', 'grants:'];
+    for (const grant of grants) {
+      lines.push('  - consumer_workspace_id: ' + grant.consumer, '    producer_workspace_id: ' + grant.producer,
+        '    permission: ' + grant.permission, '    status: ' + (grant.status ?? 'approved'));
+    }
+    await writeFile(join(stateDirectory, 'bridge-access.yaml'), lines.join('\n') + '\n', { mode: 0o600 });
+  };
+  const recordsDirectory = join(stateDirectory, 'bridge-work-requests');
+
+  // O grant de create nunca autoriza a leitura; revogado/invertido/fantasma negam.
+  await grantFile([{ consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' }]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await requests()));
+  await grantFile([{ consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.read', status: 'revoked' }]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await requests()));
+  await grantFile([{ consumer: 'dialogix', producer: 'firmvs', permission: 'project.work_request.read' }]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await requests()));
+  const ghost = await requests([], 'dialogix', 'fantasma');
+  assertDenied(ghost.run, ghost.code);
+  assertDenied(...((r) => [r.run, r.code] as const)(await requests([], 'firmvs', 'firmvs')));
+  await assert.rejects(stat(recordsDirectory), { code: 'ENOENT' });
+
+  // Com os grants exatos, inválidos falham fechados sem saída nem escrita.
+  await grantFile([
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.read' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' },
+    { consumer: 'dialogix', producer: 'firmvs', permission: 'project.work_request.create' },
+  ]);
+  const missingWorkspace = capture(root, env);
+  assert.equal(await runCli(['bridge', 'requests', 'dialogix'], missingWorkspace.io), 1);
+  assert.match(missingWorkspace.output().stderr, /Informe --workspace/);
+  assert.equal(missingWorkspace.output().stdout, '');
+  const unknownOption = await requests(['--title', 'x']);
+  assert.equal(unknownOption.code, 1);
+  assert.match(unknownOption.run.output().stderr, /bridge requests aceita somente --config, --workspace e --output json/);
+  const badOutput = await requests(['--output', 'yaml']);
+  assert.equal(badOutput.code, 1);
+  assert.match(badOutput.run.output().stderr, /bridge requests aceita somente --output json/);
+  const repeatedWorkspace = capture(root, env);
+  assert.equal(await runCli(['bridge', 'requests', 'dialogix', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeatedWorkspace.io), 1);
+  assert.match(repeatedWorkspace.output().stderr, /só pode ser informada uma vez/);
+  await assert.rejects(stat(recordsDirectory), { code: 'ENOENT' });
+
+  // Grant aprovado mas nenhum pedido do par: zero honesto, exit 0, sem criar o diretório.
+  const zero = await requests(['--output', 'json']);
+  assert.equal(zero.code, 0, zero.run.output().stderr);
+  assert.deepEqual(JSON.parse(zero.run.output().stdout), {
+    consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix', request_count: 0, requests: [],
+  });
+  await assert.rejects(stat(recordsDirectory), { code: 'ENOENT' });
+
+  // Três pedidos abertos pelo verbo existente: dois do par consultado, um do par invertido.
+  const open = async (producer: string, consumer: string, title: string) => {
+    const run = capture(root, env);
+    const code = await runCli(['bridge', 'request', producer, '--workspace', consumer, '--title', title], run.io);
+    assert.equal(code, 0, run.output().stderr);
+  };
+  await open('dialogix', 'firmvs', 'Pedido A SENTINELA-WR63');
+  await open('dialogix', 'firmvs', 'Pedido B SENTINELA-WR63');
+  await open('firmvs', 'dialogix', 'Pedido invertido SENTINELA-WR63');
+
+  const snapshot = async () => {
+    const files = new Map<string, string>();
+    files.set('bridge-access.yaml', await readFile(join(stateDirectory, 'bridge-access.yaml'), 'utf8'));
+    files.set('events/ledger.ndjson', await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8'));
+    for (const name of (await readdir(recordsDirectory)).sort()) {
+      files.set('bridge-work-requests/' + name, await readFile(join(recordsDirectory, name), 'utf8'));
+    }
+    return files;
+  };
+  const before = await snapshot();
+
+  // Texto: somente o par exato, com estado persistido e nenhum pedido invertido.
+  const listed = await requests();
+  assert.equal(listed.code, 0, listed.run.output().stderr);
+  assert.match(listed.run.output().stdout, /consumer=firmvs producer=dialogix \| 2 pedido\(s\)/);
+  assert.match(listed.run.output().stdout, /Pedido A SENTINELA-WR63/);
+  assert.match(listed.run.output().stdout, /Pedido B SENTINELA-WR63/);
+  assert.equal(listed.run.output().stdout.includes('Pedido invertido SENTINELA-WR63'), false);
+  assert.match(listed.run.output().stdout, /pending_local_review/);
+  assert.match(listed.run.output().stdout, /nenhum pedido foi aceito/);
+
+  // JSON: contagem e registros integrais do par, proveniência preservada.
+  const listedJson = await requests(['--output', 'json']);
+  assert.equal(listedJson.code, 0, listedJson.run.output().stderr);
+  const parsed = JSON.parse(listedJson.run.output().stdout) as {
+    consumer_workspace_id: string; producer_workspace_id: string; request_count: number;
+    requests: Array<Record<string, unknown>>;
+  };
+  assert.equal(parsed.consumer_workspace_id, 'firmvs');
+  assert.equal(parsed.producer_workspace_id, 'dialogix');
+  assert.equal(parsed.request_count, 2);
+  assert.deepEqual(parsed.requests.map((record) => record.title).sort(),
+    ['Pedido A SENTINELA-WR63', 'Pedido B SENTINELA-WR63']);
+  for (const record of parsed.requests) {
+    assert.equal(record.status, 'pending_local_review');
+    assert.equal(record.dispatch_authorized, false);
+    assert.equal(record.plan_created, false);
+  }
+
+  // Leitura pura: nenhum persistido mudou (nem ledger, nem registros, nem policy).
+  assert.deepEqual(await snapshot(), before);
+  assert.deepEqual(await readdir(producerRoot), []);
+
+  // Registro adulterado de outro par falha fechado antes de qualquer saída.
+  const names = await readdir(recordsDirectory);
+  for (const name of names) {
+    const path = join(recordsDirectory, name);
+    const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    if (stored.title === 'Pedido invertido SENTINELA-WR63') {
+      await writeFile(path, JSON.stringify({ ...stored, title: 'Título adulterado WR63' }) + '\n');
+    }
+  }
+  const tampered = await requests();
+  assert.equal(tampered.code, 1);
+  assert.equal(tampered.run.output().stdout, '');
+  assert.match(tampered.run.output().stderr, /work request do Context Bridge inválido/);
+});
+
 
 test('worktree create isolates a plan in its own branch and remove keeps the branch', async (t) => {
   const root = await setup(t);
