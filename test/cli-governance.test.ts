@@ -121,3 +121,48 @@ test('routine commands fail closed on bad input', async (t) => {
   assert.match((await cli(root, ['routine', 'list', '--output', 'yaml'])).stderr, /json/);
   assert.match((await cli(root, ['routine', 'frobnicate'])).stderr, /Uso inválido/);
 });
+
+test('memory: the sponsoring owner writes shared notes, sees what the agent sees and removes them', async (t) => {
+  const root = await project(t);
+  assert.equal((await cli(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'owner-user'])).code, 0);
+  await writeFile(join(root, 'note.md'), 'Releases só às terças, com changelog revisado.\n');
+  const base = ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'rule', '--title', 'Janela de release', '--file', 'note.md'];
+  const written = await cli(root, [...base, '--as', 'owner-user']);
+  assert.equal(written.code, 0, written.stderr);
+  const noteId = /note-[0-9a-f]{32}/.exec(written.stdout)![0];
+
+  const shown = JSON.parse((await cli(root, ['memory', 'show', '--agent', 'ceo', '--as', 'owner-user', '--output', 'json'])).stdout);
+  assert.equal(shown.notes.length, 1);
+  assert.equal(shown.notes[0].text, 'Releases só às terças, com changelog revisado.');
+  assert.equal(shown.notes[0].partition.department_id, 'shared');
+  assert.deepEqual(shown.tampered, []);
+  assert.match((await cli(root, ['memory', 'show', '--agent', 'ceo', '--as', 'owner-user'])).stdout, /Janela de release/);
+
+  // Só o patrocinador: outro dono não grava nem vê.
+  assert.match((await cli(root, [...base, '--as', 'other-owner'])).stderr, /recusada/);
+  assert.match((await cli(root, ['memory', 'show', '--agent', 'ceo', '--as', 'other-owner'])).stderr, /patrocinador/);
+  assert.match((await cli(root, ['memory', 'remove', noteId, '--as', 'other-owner'])).stderr, /recusada/);
+
+  assert.equal((await cli(root, ['memory', 'remove', noteId, '--as', 'owner-user'])).code, 0);
+  assert.equal(JSON.parse((await cli(root, ['memory', 'show', '--agent', 'ceo', '--as', 'owner-user', '--output', 'json'])).stdout).notes.length, 0);
+});
+
+test('memory commands fail closed on secrets, bad input and missing identity', async (t) => {
+  const root = await project(t);
+  assert.equal((await cli(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'owner-user'])).code, 0);
+  const write = (file: string, extra: string[] = []) => cli(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern',
+    '--kind', 'fact', '--title', 'Acesso', '--file', file, '--as', 'owner-user', ...extra]);
+  // Credencial falsa montada em tempo de execução (scanners de segredo tratam literais como vazamento).
+  await writeFile(join(root, 'secret.md'), ['pass', 'word'].join('') + ': ' + 'y'.repeat(12) + '\n');
+  assert.match((await write('secret.md')).stderr, /credencial/);
+  await writeFile(join(root, 'ok.md'), 'texto\n');
+  assert.match((await cli(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'fact', '--title', 'x', '--file', 'ok.md'])).stderr, /--as/);
+  assert.match((await cli(root, ['memory', 'write', '--domain', 'nowhere', '--workspace', 'gubern', '--kind', 'fact', '--title', 'x', '--file', 'ok.md', '--as', 'owner-user'])).stderr, /--domain/);
+  assert.match((await cli(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'off', '--kind', 'fact', '--title', 'x', '--file', 'ok.md', '--as', 'owner-user'])).stderr, /desabilitado/);
+  assert.match((await write('ok.md', ['--agent', 'ceo'])).stderr, /não aceita --agent/);
+  assert.match((await cli(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'gossip', '--title', 'x', '--file', 'ok.md', '--as', 'owner-user'])).stderr, /Tipo de nota/);
+  assert.match((await cli(root, ['memory', 'show', '--agent', 'ghost', '--as', 'owner-user'])).stderr, /desconhecido/);
+  assert.match((await cli(root, ['memory', 'remove', 'note-' + '0'.repeat(32), '--as', 'owner-user'])).stderr, /desconhecida/);
+  const events = await readEventLedger(join(root, '.gubern'));
+  assert.equal(events.filter((e) => e.event.event_type.startsWith('memory.')).length, 0, 'no memory event reached the ledger');
+});
