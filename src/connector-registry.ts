@@ -93,7 +93,17 @@ export function parseConnectorRegistry(value: unknown): readonly ConnectorDefini
 }
 
 export async function loadConnectorRegistry(stateDirectory: string): Promise<readonly ConnectorDefinition[]> {
-  const root = await realpath(stateDirectory);
+  // Frente 93: leitores somente leitura (`connector list|validate`) não
+  // criam mais o diretório de estado; diretório ausente é o mesmo
+  // diagnóstico amigável de arquivo ausente, nunca ENOENT cru do realpath.
+  let root;
+  try { root = await realpath(stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error('Registry de conectores não encontrado. Execute gubern init e configure .gubern/' + REGISTRY_FILE + '.');
+    }
+    throw error;
+  }
   const path = join(root, REGISTRY_FILE);
   let before;
   try { before = await lstat(path); }

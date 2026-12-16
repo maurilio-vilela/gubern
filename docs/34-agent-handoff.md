@@ -7971,76 +7971,174 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   corrida e artefato coerentemente re-forjado seguem os resíduos das
   Frentes 72–91; frentes gated seguem pendentes de aprovação própria.
 
+### Registro da Frente 93 (ergonomia e observabilidade da CLI local: `status` composto e `--output json` no connector, GUB-017)
+
+- Branch: `feat/gub-017-cli-ergonomics-observability`; worktree:
+  `.Codex/worktrees/feat-gub-017-cli-ergonomics-observability`, a partir da
+  `main` integrada então vigente (`53cedce`, Frente 92). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
+  e este handoff somente no fechamento sob rebase + merge lock;
+  `src/cli.ts` e `src/connector-registry.ts` reivindicados no claim da
+  Trilha A.
+- Inventário handler a handler delegado ao `explore` free
+  (`deepseek-v4.1-flash-free`) em sessão nova e sondas sobre a CLI
+  compilada (projetos fresco e rico em diretório temporário) antes de
+  qualquer escrita: (i) não existia visão única somente leitura —
+  `doctor` não cobre ledger/gaps/custo, `alerts` exige `--stale-after` e
+  relê sessões de runtime além da inspeção, e `ledger gaps|freshness` e
+  `runtime cost` cada um relê fontes sobrepostas; (ii) `connector
+  list|validate` eram os únicos leitores estruturados somente em texto e
+  o caminho válido criava `.gubern/` via `ensureStateInsideProject` antes
+  de o loader falhar por catálogo ausente (demonstrado em projeto
+  fresco); (iii) os comandos já-JSON que rejeitam `--output`
+  (`plan list|show`, `task show`, `review show`, `report show`,
+  `runtime status`) seguem pinados como controle das Frentes 75/90 —
+  divergência cosmética sem lacuna demonstrada, não alterados.
+- Entrega em `src/cli.ts`: (a) novo comando de topo `gubern status
+  --stale-after <s> [--output json]`, somente leitura, que valida opções
+  fechadas e limiar antes de ler, usa `assertStateInsideProjectReadOnly`
+  e lê cada fonte existente uma única vez — registry/workspaces como o
+  `doctor`, uma inspeção de recuperação cujas sessões são reusadas (sem
+  a segunda leitura de sessões que `alerts` faz), planos, ledger
+  verificado e sessões — compondo os mesmos avaliadores puros de
+  `ledger gaps`, `ledger freshness`, `alerts` e `runtime cost`, mais
+  contadores de tarefas por status e o resumo/head do ledger já
+  verificados; achados são exit 0, opção ou fonte inválida falha fechado
+  sem stdout parcial (tudo é computado antes de imprimir), projeto sem
+  estado relata zeros com `state_present: false`, JSON com
+  `read_only: true` e custo herdado do relatório de origem
+  (`unverified`, nunca billing oficial); nenhum evento, transição ou
+  lock é criado/alterado/removido. (b) `connector list|validate` com
+  conjunto fechado `--config`/`--output`, mensagem própria por operação,
+  assertiva somente leitura no lugar de `ensureStateInsideProject` e
+  projeção JSON aditiva dos mesmos valores (`connectors[]` /
+  `entries`, `read_only: true`); texto padrão byte-idêntico nos caminhos
+  íntegros. Em `src/connector-registry.ts`: diretório de estado ausente
+  devolve o mesmo diagnóstico amigável de catálogo ausente, nunca o
+  ENOENT cru do `realpath` (o loader agora é alcançável sem o antigo
+  `mkdir` prévio do handler).
+- Suíte nova `test/cli-ergonomics-observability.test.ts` (6 testes):
+  `status` fresco com zeros exatos (chaves JSON fechadas, `by_status`
+  com os 8 estados, nenhuma criação de estado), matriz de vetor
+  inválido do `status` em projeto fresco (exit não-zero, `stdout` vazio,
+  árvore byte-idêntica), `status` rico com valores conferidos contra os
+  comandos irmãos (`ledger gaps`, `runtime cost`, `ledger summary`,
+  `alerts` salvo `evaluated_at`, `doctor`), fonte corrompida (ledger e
+  plano) fechando sem stdout parcial, connector com texto byte-idêntico
+  ao contrato anterior (strings capturadas da CLI pré-edição), JSON
+  aditivo, catálogo vazio e projeto fresco sem criar estado. A matriz
+  da Frente 90 (`test/command-output-conformance.test.ts`) foi
+  atualizada: connector entra em `JSON_SUPPORTED`, sai de
+  `OUTPUT_REJECTED` e o vetor fresco passa a esperar o diagnóstico do
+  loader sem criação de estado. Exemplos `status` e `connector` foram
+  acrescentados ao HELP e são executados pela suíte da Frente 91;
+  `README.md` (vocabulário e prosa), `docs/11` (GUB-017) e `docs/25`
+  (GUB-017/GUB-012) atualizados como ponteiros.
+- Validações: suítes focadas (`cli-ergonomics-observability`,
+  `command-output-conformance`, `help-exit-conformance`,
+  `contract-conformance`) 28/28; `npm run check` verde com 1467 testes
+  na fase paralela + 40 na serial (1507 no total, 0 falhas, 0 skips;
+  baseline pré-frente 1501); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado; `package-lock.json`
+  do `npm install` local removido sem commit.
+- Impacto de segurança/autorização e multi-workspace: entrega somente
+  leitura sobre o estado do projeto configurado, exatamente como
+  `doctor`/`alerts`/`ledger gaps`/`runtime cost`; nenhum grant,
+  credencial, rede, provider, evento ou host externo foi usado ou
+  criado; nenhum filtro de workspace foi adicionado e nenhum acesso
+  cross-workspace novo existe (o `status` não resolve raízes de
+  workspace além do `stat` já feito pelo `doctor`). O custo composto é
+  o relatório `worker_reported`/`unverified` de origem, sem nenhuma
+  verificação nova de preço ou billing.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do
+  handoff (Frente 93 já exatamente definida), estado git/PRs e coord;
+  inventário delegado ao `explore` free em sessão nova, sem leitura de
+  segredos; sondas e implementação sequenciais do agente principal no
+  worktree dedicado (duas correções mínimas em `src/cli.ts`, uma no
+  loader do connector, suíte nova, atualização da matriz da Frente 90
+  e ponteiros), auditoria do diff e gates pelo agente principal.
+- Riscos residuais: `alerts` segue relendo sessões além da inspeção
+  (o `status` não corrige o comando irmão, apenas não repete o
+  padrão); `alerts.evaluated_at` embutido no JSON composto é o
+  instante da composição, como no comando de origem; leitores
+  `plan decompose --file` e fontes de `workspace inspect|context`
+  seguem sem caos dedicado (definidos como Frente 94); o vetor de
+  entidade inexistente após a preparação do estado em escritores
+  segue o comportamento pinado da Frente 92; condições de corrida e
+  artefato coerentemente re-forjado seguem os resíduos das Frentes
+  72–92; frentes gated seguem pendentes de aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 93 — Camada 2 item h:
-ergonomia e observabilidade da CLI local, GUB-017**:
-(1) inventário dos comandos somente leitura restantes sem `--output json`
-e das inconsistências de formato entre comandos irmãos (históricos,
-diagnósticos e listas), registrando para cada um o formato atual, as
-chaves emitidas e os casos de borda já cobertos pelas suítes das
-Frentes 72–92; hipóteses a sondar antes de afirmar (não presumidas):
-comandos de diagnóstico/status compostos existentes (`doctor`,
-`alerts`, `recovery plan`, `ledger freshness|gaps|trace`) podem não
-compor uma visão única de estado local; escritores validados na
-Frente 92 seguem sem formato JSON (texto é o contrato atual — qualquer
-`--output json` novo é mudança de contrato a decidir explicitamente,
-não correção de drift).
-(2) implementar somente o que o inventário demonstrar como lacuna de
-observabilidade local retrocompatível: projeção `--output json`
-aditiva nos comandos somente leitura que ainda não a aceitam (mesmos
-valores do texto, `read_only: true`, sem segunda leitura de estado),
-e/ou comando composto de diagnóstico/status somente leitura que
-reúna contadores já existentes sem novas fontes de verdade — cada
-peça com matriz própria de vetor inválido (padrão das Frentes
-90/91/92: exit não-zero, `stdout` vazio, sem escrita nem criação de
-estado em projeto fresco) e controle válido byte-idêntico no formato
-texto existente.
+A próxima workstream exata da Trilha A é a **Frente 94 — Camada 2f
+(residuais das Frentes 90–93): caos offline dos leitores `plan
+decompose --file` e das fontes de `workspace inspect|context`,
+GUB-004/GUB-015/GUB-017**:
+(1) inventário e sondas primeiro, sobre cópias temporárias: para
+`plan decompose --file <path>` (sem `--apply`), mapear arquivo da
+proposta → validação (`loadPlanDecompositionProposal` e avaliador) →
+emissão, sondando proposta ausente/fora do projeto, JSON truncado,
+forma adulterada (campos extras, tipos, limites, referências),
+symlink/hardlink/modo/teto de tamanho quando aplicável, e provando
+para cada vetor inválido exit não-zero, `stdout` vazio e árvore
+byte-idêntica (nenhum plano/evento criado); para `workspace inspect`
+e `workspace context`, mapear fontes allowlisted → descoberta/leitura
+(`discoverWorkspace`/`retrieveWorkspaceContext`) → escrita somente no
+caminho válido (snapshot/evento de descoberta e evento de contexto),
+sondando arquivo-fonte ausente, ilegível, symlink, crescimento além
+dos limites de tamanho/quantidade e raiz do workspace inválida,
+provando recusa fechada antes de snapshot/evento sob vetor inválido;
+(2) corrigir somente fail-open demonstrado, no ponto mínimo do dono
+(`src/plan-decomposition.ts`, `src/workspace-discovery.ts`,
+`src/workspace-context.ts` ou o handler correspondente em
+`src/cli.ts`), preservando byte a byte os caminhos válidos existentes;
+sem fail-open demonstrado, a suíte pina o comportamento atual como
+controle honesto, como nas Frentes 86–89.
 Decisões de entrada obrigatórias (registrar antes de escrever código):
-(1) inventário e sondas primeiro — mapa comando→formato atual→chaves→
-lacuna demonstrada, sem presumir a cobertura das Frentes 72–92;
-(2) tudo sobre cópias temporárias, nunca estado real; (3) formato
-texto existente byte-idêntico e JSON aditivo somente onde a lacuna
-estiver demonstrada — divergência apenas de ergonomia sem efeito
-fail-closed ou de observabilidade demonstrável é resíduo pinado, não
-correção por padrão; (4) nenhum comando composto novo lê fontes que
-os comandos existentes não leiam, nem escreve estado/evento.
+(1) inventário e sondas primeiro — mapa fonte→leitor→escrita só no
+caminho válido, sem presumir a cobertura das Frentes 72–93;
+(2) tudo sobre cópias temporárias, nunca estado real nem fontes do
+repositório como alvo; (3) `plan decompose --apply` fora do escopo
+destes vetores (caminho escritor já coberto pelas Frentes 58/92),
+salvo se uma sonda demonstrar escrita sob vetor inválido antes da
+confirmação — nesse caso, registrar e tratar na mesma frente;
+(4) nenhum novo comando, flag ou formato; divergência sem efeito
+fail-closed demonstrável é resíduo pinado, não correção por padrão.
 Escopo dentro: inventário registrado neste handoff, suíte(s) nova(s)
-offline(s) e determinística(s) (registrar na lista serial de
-`scripts/run-tests.mjs` somente se subir sandbox real novo e o arquivo
-estiver livre dos claims da Trilha B), projeções JSON aditivas nos
-handlers somente leitura afetados e o módulo dono apenas quando o
-handler delegar a projeção, ponteiros em `docs/11` (GUB-017 e os
-donos afetados), `docs/25` e este handoff com o registro da frente e
-a seguinte exatamente definida.
-Escopo fora: novos comandos escritores; dispatch real, provider, rede
-ou credencial; mudanças de formato texto ou de chaves JSON existentes;
-caos dedicado dos leitores `plan decompose --file` e fontes de
-`workspace inspect|context` salvo fail-open demonstrado; os
+offline(s) e determinística(s) de caos/recuperação sobre os dois
+leitores (registrar na lista serial de `scripts/run-tests.mjs`
+somente se subir sandbox real novo e o arquivo estiver livre dos
+claims da Trilha B), correções mínimas de fail-open demonstrado nos
+módulos donos acima, ponteiros em `docs/11` (GUB-004/GUB-015/GUB-017),
+`docs/25` e este handoff com o registro da frente e a seguinte
+exatamente definida.
+Escopo fora: dispatch real, provider, rede ou credencial; mudanças
+de formato de saída ou de chaves JSON existentes; items gated e os
 `claimed_paths` vigentes da Trilha B (em particular
-`scripts/validate-blueprint.sh`, somente executar) e as frentes gated.
-Critérios de aceite: cada novo formato/comando provado por matriz de
-vetor inválido fail-closed sem escrita nem criação de estado e por
-controle válido com os mesmos valores do formato existente; texto
-padrão byte-idêntico nos comandos tocados; `npm run check`,
+`scripts/validate-blueprint.sh`, somente executar).
+Critérios de aceite: cada vetor inválido provado com exit não-zero,
+`stdout` vazio e estado byte-idêntico (sem plano, snapshot ou evento
+criado sob vetor inválido); controles válidos byte-idênticos ao
+comportamento anterior; `npm run check`,
 `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
 worktree dedicado, sem `package-lock.json` versionado, e este handoff
 atualizado.
-Branch/worktree sugeridos: `feat/gub-017-cli-ergonomics-observability`;
+Branch/worktree sugeridos: `feat/gub-017-decompose-workspace-chaos`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 93 (a detalhar na definição dela): restam na
-fila local do sprint os itens substanciais ainda não entregues das
-Camadas 1/2 locais elegíveis nomeados no sprint (núcleo funcional
-pendente verificado em `docs/11`/`25` e neste handoff, um a um);
-esgotadas as camadas 1 e 2 locais elegíveis, as frentes gated
-(GUB-012, GUB-008, GUB-016, promoção do v2, integração CLI/vault do
-GUB-013), cada uma com definição e aprovação próprias.
+Sequência após a Frente 94 (a detalhar na definição dela): verificar
+um a um os itens substanciais ainda não entregues das Camadas 1/2
+locais elegíveis nomeados no sprint em `docs/11`/`25` e neste
+handoff (em especial o planner completo de GUB-004), esgotadas as
+camadas 1 e 2 locais elegíveis as frentes gated (GUB-012, GUB-008,
+GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma
+com definição e aprovação próprias.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
@@ -8088,7 +8186,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 93 (Camada 2h — ergonomia e observabilidade da CLI local) → demais
+  para a Trilha A, Frente 94 (Camada 2f residual — caos offline de `plan decompose --file` e das fontes de `workspace inspect|context`) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

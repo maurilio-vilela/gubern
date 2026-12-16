@@ -354,6 +354,10 @@ const JSON_SUPPORTED: ReadonlyArray<readonly string[]> = [
   ['gate', 'checks'],
   ['review', 'list'],
   ['review', 'history'],
+  // Frente 93: `connector list|validate` passaram a aceitar a projeção;
+  // a matriz de valores/escritas vive em cli-ergonomics-observability.
+  ['connector', 'list'],
+  ['connector', 'validate'],
   ['skill', 'list'],
   ['skill', 'validate'],
   ['route', 'list'],
@@ -495,8 +499,8 @@ const OUTPUT_REJECTED: ReadonlyArray<{ readonly args: readonly string[]; readonl
   { args: ['review', 'show', FAKE_ID, '--output', 'json'], stderr: /^Erro: review show aceita somente --config\./ },
   { args: ['report', 'show', FAKE_ID, '--output', 'yaml'], stderr: /^Erro: report show aceita somente --config\./ },
   { args: ['runtime', 'status', FAKE_ID, '--output', 'json'], stderr: /^Erro: runtime status aceita somente --config\./ },
-  { args: ['connector', 'list', '--output', 'json'], stderr: /^Erro: Uso inválido\. Execute gubern connector list ou connector validate\./ },
-  { args: ['connector', 'validate', '--output', 'yaml'], stderr: /^Erro: Uso inválido\. Execute gubern connector list ou connector validate\./ },
+  // `connector list|validate --output` saiu desta lista na Frente 93
+  // (projeção JSON aditiva; matriz própria na suíte de ergonomia).
   { args: ['skill', 'verify', 'firmvs', 'nope', '--output', 'json'], stderr: /^Erro: Uso inválido\. Execute gubern skill list, skill validate ou skill verify <workspace> <name>\./ },
 ];
 
@@ -527,10 +531,12 @@ test('projeto fresco sem .gubern/: vetor inválido não cria estado em nenhum co
     { args: ['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--output', 'yaml'], stderr: /^Erro: bridge brief aceita somente --output json\./ },
     { args: ['workspace', 'inspect', 'firmvs', '--output', 'json'], stderr: /^Erro: workspace inspect aceita somente --config\./ },
     { args: ['workspace', 'context', 'firmvs', '--file', 'AGENTS.md', '--output', 'yaml'], stderr: /^Erro: workspace context aceita somente --config e --file\./ },
-    // Antes da correção, estes dois criavam `.gubern/` (mkdir em
-    // `ensureStateInsideProject`) antes de validar a opção.
-    { args: ['connector', 'list', '--output', 'json'], stderr: /^Erro: Uso inválido\. Execute gubern connector list ou connector validate\./ },
-    { args: ['connector', 'validate', '--output', 'yaml'], stderr: /^Erro: Uso inválido\. Execute gubern connector list ou connector validate\./ },
+    // Frente 93: `connector list --output json` é caminho válido que, sem
+    // `.gubern/`, falha com o diagnóstico do loader sem criar estado;
+    // valor inválido recusa com a mensagem própria do comando.
+    { args: ['connector', 'list', '--output', 'json'], stderr: /^Erro: Registry de conectores não encontrado\. Execute gubern init e configure \.gubern\/connectors\.yaml\./ },
+    { args: ['connector', 'validate', '--output', 'json'], stderr: /^Erro: Registry de conectores não encontrado\. Execute gubern init e configure \.gubern\/connectors\.yaml\./ },
+    { args: ['connector', 'validate', '--output', 'yaml'], stderr: /^Erro: connector validate aceita somente --output json\./ },
     { args: ['skill', 'verify', 'firmvs', 'nope', '--output', 'json'], stderr: /^Erro: Uso inválido\. Execute gubern skill list, skill validate ou skill verify <workspace> <name>\./ },
     { args: ['plan', 'list', '--output', 'json'], stderr: /^Erro: plan list aceita somente --config, --status e --workspace\./ },
     { args: ['task', 'show', FAKE_ID, '--output', 'json'], stderr: /^Erro: task show aceita somente --config\./ },

@@ -74,6 +74,7 @@ const HELP = [
   'Commands:',
   '  init                    Initialize GUBERN in the current directory',
   '  doctor                  Validate Node.js, configuration and workspace registry',
+  '  status                  Show composed read-only local status (workspaces, tasks, recovery, ledger, alerts, cost)',
   '  workspace list          List configured workspaces and local availability',
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan; discovery snapshot/event written to local state)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
@@ -167,7 +168,7 @@ const HELP = [
   '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
-  '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness and alerts)',
+  '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness, alerts and status)',
   '  --event-type <type>     Filter ledger list by exact event type (e.g. task.plan.created)',
   '  --correlation <id>      Trace ledger events by exact correlation ID (required by ledger trace)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
@@ -188,6 +189,7 @@ const HELP = [
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
   '  gubern doctor [--output json]',
+  '  gubern status --stale-after 3600 [--output json]',
   '  gubern ledger list --limit 20 [--workspace firmvs] [--event-type task.plan.created] [--output json]',
   '  gubern ledger summary --workspace firmvs [--output json]',
   '  gubern ledger freshness --stale-after 3600 [--output json]',
@@ -231,6 +233,8 @@ const HELP = [
   '  gubern workspace validate firmvs [--output json]',
   '  gubern skill list [--workspace firmvs] [--output json]',
   '  gubern skill validate [--output json]',
+  '  gubern connector list [--output json]',
+  '  gubern connector validate [--output json]',
   '  gubern route list [--output json]',
   '  gubern route validate [--output json]',
   '  gubern plan "Implement contact search" --workspace dialogix --risk L1 --accept "Results are company-scoped" [--output json]',
@@ -1273,6 +1277,116 @@ async function alertsCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (report.total_alerts === 0) io.stdout('  Nenhum alerta operacional local.\n');
 }
 
+// `status` (GUB-017, Frente 93 — Camada 2 item h) é a visão composta
+// somente leitura do estado local: valida opções fechadas e limiar antes
+// de ler, usa a assertiva somente leitura sem criar estado e lê cada
+// fonte existente uma única vez — registry/workspaces (como `doctor`),
+// inspeção de recuperação (sessões reusadas dela, sem a segunda leitura
+// de `alerts`), planos, ledger verificado e sessões — compondo os mesmos
+// avaliadores puros de `ledger gaps`, `ledger freshness`, `alerts` e
+// `runtime cost`. Nenhuma fonte de verdade nova, nenhum evento, transição
+// ou lock criado/alterado/removido; achados são exit 0 e somente opção ou
+// fonte inválida falham fechado, sem stdout parcial (tudo é computado
+// antes de imprimir). Projeto sem estado relata zeros honestos com
+// `state_present: false`. O custo sai rotulado `unverified` pelo relatório
+// de origem, nunca como billing oficial.
+async function statusCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 0
+    || [...args.options.keys()].some((key) => !['config', 'stale-after', 'output'].includes(key))) {
+    throw new GubernError('status aceita somente --config, --stale-after e --output json.');
+  }
+  const staleAfter = option(args, 'stale-after');
+  if (staleAfter === undefined) {
+    throw new GubernError('status exige --stale-after <segundos>.');
+  }
+  const threshold = parseNumber(staleAfter, Number.NaN, 'stale-after');
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
+    throw new GubernError('--stale-after precisa ser um inteiro entre 1 e 31536000 segundos.');
+  }
+  const output = jsonOutputOption(args, 'status');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const workspaces = await loadWorkspaces(project);
+  const statuses: Array<{ id: string; status: string }> = [];
+  for (const workspace of workspaces.filter((item) => item.enabled)) {
+    statuses.push({ id: workspace.id, status: await workspaceStatus(workspace, io.env) });
+  }
+  const inspection = await loadRecoveryDiagnosis(project.stateDirectory);
+  const recovery: RecoveryInspection = inspection ?? { runtime: [], runner: [], gates: [], reviews: [], locks: [] };
+  const plans = await listTaskPlans(project.stateDirectory);
+  const records = await readEventLedger(project.stateDirectory);
+  const sessions = inspection?.runtime ?? await listRuntimeSessionRecords(project.stateDirectory);
+  validateRuntimeAttemptChains(sessions);
+  const now = new Date();
+  const gaps = evaluateAuditGaps({ plans, records, sessions });
+  const sources = summarizeSourceFreshness(records, now, threshold);
+  const alerts = evaluateOperationalAlerts({
+    recovery, gaps, sources, now, staleAfterSeconds: threshold,
+  });
+  const cost = buildRuntimeCostReport(sessions);
+  const pending = pendingRecoveryEntries(recovery);
+  const pendingCounts = {
+    runtime: pending.filter((entry) => entry.kind === 'runtime').length,
+    runner: pending.filter((entry) => entry.kind === 'runner').length,
+    gates: pending.filter((entry) => entry.kind === 'gate').length,
+    reviews: pending.filter((entry) => entry.kind === 'review').length,
+  };
+  const tasksByStatus: Record<string, number> = {};
+  for (const status of TASK_ENVELOPE_STATUSES) tasksByStatus[status] = 0;
+  for (const plan of plans) tasksByStatus[plan.status] = (tasksByStatus[plan.status] ?? 0) + 1;
+  if (output === 'json') {
+    io.stdout(JSON.stringify({
+      node_version: process.versions.node,
+      configuration_valid: true,
+      registry_workspaces: workspaces.length,
+      workspaces: statuses,
+      tasks: { total: plans.length, by_status: tasksByStatus },
+      recovery: {
+        state_present: inspection !== undefined,
+        pending_counts: pendingCounts,
+        pending_total: pending.length,
+        locks_total: recovery.locks.length,
+      },
+      ledger: {
+        events_checked: records.length,
+        head_hash: records.at(-1)?.record_hash ?? null,
+        summary: summarizeEventRecords(records),
+      },
+      gaps,
+      freshness: { stale_after_seconds: threshold, sources },
+      alerts,
+      cost,
+      read_only: true,
+    }, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Status local (somente leitura):\n');
+  io.stdout('Node.js: ' + process.versions.node + ' | Configuração: válida | Registry: '
+    + workspaces.length + ' workspace(s)\n');
+  for (const entry of statuses) {
+    io.stdout((entry.status === 'ready' ? 'OK ' : 'WARN ') + entry.id + ': ' + entry.status + '\n');
+  }
+  if (statuses.length === 0) io.stdout('Workspaces habilitados: nenhum.\n');
+  io.stdout('Tarefas: ' + plans.length + ' ('
+    + TASK_ENVELOPE_STATUSES.map((status) => status + ' ' + String(tasksByStatus[status])).join(', ') + ')\n');
+  io.stdout('Recuperação: pendentes runtime ' + pendingCounts.runtime
+    + ', runner ' + pendingCounts.runner + ', gates ' + pendingCounts.gates
+    + ', revisões ' + pendingCounts.reviews + ' (total ' + pending.length
+    + '); locks ' + recovery.locks.length
+    + '; estado local ' + (inspection !== undefined ? 'presente' : 'ausente') + '.\n');
+  const staleSources = sources.filter((source) => source.status !== 'fresh').length;
+  io.stdout('Ledger: ' + records.length + ' evento(s) verificado(s); hash atual: '
+    + (records.at(-1)?.record_hash ?? 'ledger vazio')
+    + '; lacunas de auditoria: ' + gaps.total_gaps + '.\n');
+  io.stdout('Alertas (limiar de stale: ' + threshold + 's): ' + alerts.total_alerts
+    + ' alerta(s); fontes: ' + sources.length + ' (' + staleSources + ' não frescas).\n');
+  io.stdout('Custo reportado pelo worker: ' + cost.sessions_in_scope
+    + ' sessão(ões) no escopo de ' + cost.sessions_checked
+    + ' verificada(s); complete: ' + String(cost.complete)
+    + ' (cost_verification: unverified; official_billing: false).\n');
+  io.stdout('Status somente leitura: nenhum arquivo, evento, transição ou lock foi criado, alterado ou removido.\n');
+}
+
 const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function loadTaskPlan(project: ProjectConfig, taskId: string): Promise<{ task_id: string; workspace_id: string }> {
@@ -2291,14 +2405,24 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout('Listagem exibe metadados; não instala, carrega ou executa skills.\n');
 }
 
+// `connector list|validate` (GUB-017, Frente 93) são leitores do catálogo
+// local: conjunto fechado `--config`/`--output` validado antes de ler e
+// assertiva somente leitura — antes, o caminho válido chamava
+// `ensureStateInsideProject` e criava `.gubern/` em projeto fresco antes
+// de o loader falhar por catálogo ausente. `--output json` projeta os
+// mesmos valores do texto padrão, sem segunda leitura; o texto permanece
+// byte-idêntico nos caminhos íntegros (catálogo presente, vazio ou não).
 async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
-  if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
-    || args.options.size > (args.options.has('config') ? 1 : 0)) {
+  if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1) {
     throw new GubernError('Uso inválido. Execute gubern connector list ou connector validate.');
   }
-  await ensureStateInsideProject(project);
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+    throw new GubernError('connector ' + operation + ' aceita somente --config e --output json.');
+  }
+  const output = jsonOutputOption(args, 'connector ' + operation);
+  await assertStateInsideProjectReadOnly(project);
   const connectors = await loadConnectorRegistry(project.stateDirectory);
   const workspaces = await loadWorkspaces(project);
   for (const connector of connectors) {
@@ -2309,7 +2433,25 @@ async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
   }
   if (operation === 'validate') {
+    if (output === 'json') {
+      io.stdout(JSON.stringify({ entries: connectors.length, read_only: true }, null, 2) + '\n');
+      return;
+    }
     io.stdout('Catálogo local de conectores válido: ' + connectors.length + ' definição(ões) proposta(s). Nenhuma conexão, autenticação ou grant foi testado.\n');
+    return;
+  }
+  if (output === 'json') {
+    io.stdout(JSON.stringify({
+      connectors: connectors.map((connector) => ({
+        id: connector.id,
+        workspace_id: connector.workspace_id,
+        interface: connector.interface,
+        authority_domain: connector.authority_domain,
+        risk_level: connector.risk_level,
+        status: connector.status,
+      })),
+      read_only: true,
+    }, null, 2) + '\n');
     return;
   }
   if (connectors.length === 0) {
@@ -5363,6 +5505,7 @@ export async function runCli(
       await doctor(option(args, 'config'), io, output);
       return 0;
     }
+    if (command === 'status') { await statusCommand(args, io); return 0; }
     if (command === 'workspace' && args.positionals.join(' ') === 'list') {
       if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
         throw new GubernError('workspace list aceita somente --config e --output json.');
