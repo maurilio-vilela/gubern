@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -267,6 +268,7 @@ interface Workspace {
   authority_domain: 'product_workspace' | 'gubern_owner';
   enabled: boolean;
   connected_workspaces?: string[];
+  context_bridge_scopes?: string[];
 }
 interface ProjectConfig {
   projectRoot: string;
@@ -399,29 +401,54 @@ function validateRisk(value: string | undefined): 'L0' | 'L1' | 'L2' | 'L3' | 'L
   }
   return value as 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
 }
+// Frente 87 (GUB-017): teto e conjuntos fechados para os dois arquivos de
+// configuração que todo comando carrega. O modo do arquivo NÃO é contrato
+// do leitor: `init` escreve 0600, mas o registry versionado do repositório
+// é 100644 e nenhum dos dois arquivos carrega valor de credencial (nomes
+// de variáveis de ambiente e caminhos relativos) — impor 0600 seria falso
+// positivo sobre clones legítimos.
+const MAX_PROJECT_CONFIG_BYTES = 256 * 1024;
+const CONFIG_FIELDS = new Set(['version', 'workspace_registry', 'state_dir', 'default_workspace']);
+function meaningfulSegments(pathText: string): string[] {
+  return pathText.split(/[\\/]/).filter((segment) => segment !== '' && segment !== '.');
+}
 function validateConfig(value: unknown, source: string): { workspaceRegistry: string; stateDir: string; defaultWorkspace?: string | null } {
   if (!isRecord(value) || value.version !== 1) throw new GubernError(source + ': esperado objeto com version: 1.');
+  for (const field of Object.keys(value)) {
+    if (!CONFIG_FIELDS.has(field)) throw new GubernError(source + ': campo desconhecido: ' + field + '.');
+  }
   const registry = requireText(value.workspace_registry, source + ': workspace_registry');
   const stateDir = requireText(value.state_dir, source + ': state_dir');
-  if (isAbsolute(registry) || registry.split(/[\\/]/).includes('..')) {
+  if (isAbsolute(registry) || registry.split(/[\\/]/).includes('..') || meaningfulSegments(registry).length === 0) {
     throw new GubernError(source + ': workspace_registry deve permanecer relativo à raiz do projeto.');
   }
-  if (isAbsolute(stateDir) || stateDir.split(/[\\/]/).includes('..')) {
-    throw new GubernError(source + ': state_dir deve permanecer dentro da raiz do projeto.');
+  if (isAbsolute(stateDir) || stateDir.split(/[\\/]/).includes('..') || meaningfulSegments(stateDir).length === 0) {
+    throw new GubernError(source + ': state_dir deve ser um diretório dedicado dentro da raiz do projeto.');
   }
   const defaultWorkspace = value.default_workspace;
-  if (defaultWorkspace !== undefined && defaultWorkspace !== null && typeof defaultWorkspace !== 'string') {
-    throw new GubernError(source + ': default_workspace deve ser texto ou null.');
+  if (defaultWorkspace !== undefined && defaultWorkspace !== null && (typeof defaultWorkspace !== 'string' || defaultWorkspace.trim() === '')) {
+    throw new GubernError(source + ': default_workspace deve ser texto não vazio ou null.');
   }
   return { workspaceRegistry: registry, stateDir, ...(defaultWorkspace === undefined ? {} : { defaultWorkspace: defaultWorkspace as string | null }) };
 }
+const REGISTRY_FIELDS = new Set(['version', 'platform', 'workspaces']);
+const WORKSPACE_FIELDS = new Set([
+  'id', 'display_name', 'kind', 'root_path_env', 'default_branch', 'context_sources',
+  'policy', 'authority_domain', 'enabled', 'connected_workspaces', 'context_bridge_scopes',
+]);
 function validateRegistry(value: unknown, source: string): Workspace[] {
   if (!isRecord(value) || value.version !== 1 || value.platform !== 'gubern' || !Array.isArray(value.workspaces)) {
     throw new GubernError(source + ': esperado version: 1, platform: gubern e workspaces em lista.');
   }
+  for (const field of Object.keys(value)) {
+    if (!REGISTRY_FIELDS.has(field)) throw new GubernError(source + ': campo desconhecido no registry: ' + field + '.');
+  }
   const ids = new Set<string>();
   const workspaces = value.workspaces.map((item, index) => {
     if (!isRecord(item)) throw new GubernError(source + ': workspaces[' + index + '] deve ser objeto.');
+    for (const field of Object.keys(item)) {
+      if (!WORKSPACE_FIELDS.has(field)) throw new GubernError(source + ': campo desconhecido em workspaces[' + index + ']: ' + field + '.');
+    }
     const id = requireText(item.id, source + ': workspace id');
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || ids.has(id)) throw new GubernError(source + ': id inválido ou duplicado: ' + id + '.');
     ids.add(id);
@@ -433,14 +460,29 @@ function validateRegistry(value: unknown, source: string): Workspace[] {
     const authority: Workspace['authority_domain'] = authorityValue;
     if (typeof item.enabled !== 'boolean') throw new GubernError(source + ': enabled precisa ser boolean para ' + id + '.');
     const rootEnv = requireText(item.root_path_env, source + ': root_path_env');
-    if (!/^GUBERN_WORKSPACE_[A-Z0-9_]+$/.test(rootEnv)) throw new GubernError(source + ': root_path_env inválida para ' + id + '.');
-    if (!Array.isArray(item.context_sources) || item.context_sources.some((entry) => typeof entry !== 'string')) {
-      throw new GubernError(source + ': context_sources precisa ser lista de textos para ' + id + '.');
+    // Frente 87: o nome da variável é derivado do id (forma de todas as
+    // entradas versionadas e de todos os seeds). Um nome divergente
+    // apontava status/resolução para a variável de outro workspace.
+    const expectedRootEnv = 'GUBERN_WORKSPACE_' + id.toUpperCase().replace(/-/g, '_');
+    if (rootEnv !== expectedRootEnv) throw new GubernError(source + ': root_path_env deve ser ' + expectedRootEnv + ' para ' + id + '.');
+    if (!Array.isArray(item.context_sources)
+      || item.context_sources.some((entry) => typeof entry !== 'string' || entry.trim() === '')
+      || new Set(item.context_sources).size !== item.context_sources.length) {
+      throw new GubernError(source + ': context_sources precisa ser lista de textos não vazios e únicos para ' + id + '.');
+    }
+    let contextBridgeScopes: string[] | undefined;
+    if (item.context_bridge_scopes !== undefined) {
+      if (!Array.isArray(item.context_bridge_scopes)
+        || item.context_bridge_scopes.some((entry) => typeof entry !== 'string' || entry.trim() === '')
+        || new Set(item.context_bridge_scopes).size !== item.context_bridge_scopes.length) {
+        throw new GubernError(source + ': context_bridge_scopes inválido para ' + id + '.');
+      }
+      contextBridgeScopes = item.context_bridge_scopes as string[];
     }
     let connectedWorkspaces: string[] | undefined;
     if (item.connected_workspaces !== undefined) {
       if (!Array.isArray(item.connected_workspaces)
-        || item.connected_workspaces.some((entry) => typeof entry !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(entry))
+        || item.connected_workspaces.some((entry) => typeof entry !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(entry) || entry === id)
         || new Set(item.connected_workspaces).size !== item.connected_workspaces.length) {
         throw new GubernError(source + ': connected_workspaces inválido para ' + id + '.');
       }
@@ -457,6 +499,7 @@ function validateRegistry(value: unknown, source: string): Workspace[] {
       authority_domain: authority,
       enabled: item.enabled,
       ...(connectedWorkspaces ? { connected_workspaces: connectedWorkspaces } : {}),
+      ...(contextBridgeScopes ? { context_bridge_scopes: contextBridgeScopes } : {}),
     };
   });
   for (const workspace of workspaces) {
@@ -467,9 +510,27 @@ function validateRegistry(value: unknown, source: string): Workspace[] {
   return workspaces;
 }
 async function readYaml(filePath: string): Promise<unknown> {
-  let text: string;
-  try { text = await readFile(filePath, 'utf8'); }
+  // Frente 87: mesmo rigor estrutural dos catálogos da raiz do estado
+  // (Frente 86) menos o modo — arquivo regular único, sem symlink,
+  // aberto com O_NOFOLLOW e reconferido no handle, até 256 KiB.
+  let before;
+  try { before = await lstat(filePath); }
   catch (error) { throw new GubernError('Não foi possível ler ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > MAX_PROJECT_CONFIG_BYTES) {
+    throw new GubernError('Arquivo de configuração inválido (use arquivo regular único de até 256 KiB): ' + filePath + '.');
+  }
+  let handle;
+  try { handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch (error) { throw new GubernError('Não foi possível ler ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
+  let text: string;
+  try {
+    const after = await handle.stat();
+    if (!after.isFile() || after.nlink !== 1 || after.dev !== before.dev || after.ino !== before.ino
+      || after.size > MAX_PROJECT_CONFIG_BYTES) {
+      throw new GubernError('Arquivo de configuração mudou durante a leitura: ' + filePath + '.');
+    }
+    text = await handle.readFile('utf8');
+  } finally { await handle.close(); }
   try { return parse(text, { uniqueKeys: true }); }
   catch (error) { throw new GubernError('YAML inválido em ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
 }
@@ -485,7 +546,14 @@ async function loadProject(cwd: string, configArg?: string): Promise<ProjectConf
   };
 }
 async function loadWorkspaces(project: ProjectConfig): Promise<Workspace[]> {
-  return validateRegistry(await readYaml(project.workspaceRegistryPath), project.workspaceRegistryPath);
+  const workspaces = validateRegistry(await readYaml(project.workspaceRegistryPath), project.workspaceRegistryPath);
+  // Frente 87: default_workspace órfão era aceito aqui e só falhava
+  // muito depois, no ponto de uso; a configuração é inconsistente já
+  // no carregamento — fecha todo leitor que carrega o registry.
+  if (project.defaultWorkspace != null && !workspaces.some((workspace) => workspace.id === project.defaultWorkspace)) {
+    throw new GubernError('default_workspace não está no registry de workspaces: ' + project.defaultWorkspace + '.');
+  }
+  return workspaces;
 }
 async function resolveWorkspace(workspace: Workspace, env: NodeJS.ProcessEnv): Promise<string> {
   const root = env[workspace.root_path_env];
