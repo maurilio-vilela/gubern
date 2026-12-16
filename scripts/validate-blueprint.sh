@@ -45,6 +45,7 @@ required = [
     "docs/54-durable-grants-and-vault.md", "docs/adr/ADR-0040-durable-grants-approver-proof.md",
     "src/durable-connector-grants.ts", "src/approver-signature.ts", "src/secret-vault.ts",
     "test/durable-connector-grants.test.ts", "test/approver-signature.test.ts", "test/secret-vault.test.ts",
+    "docs/55-remote-control-plane-design.md", "docs/adr/ADR-0041-remote-control-plane.md",
     "docs/49-provider-worker-egress-design.md", "docs/adr/ADR-0038-provider-worker-egress-policy.md",
     "contracts/egress-policy.schema.json", "src/egress-policy.ts", "test/egress-policy.test.ts",
     "docs/50-provider-compatibility-spike.md",
