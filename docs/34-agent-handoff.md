@@ -8167,6 +8167,106 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   como Frente 95); frentes gated seguem pendentes de aprovação
   própria.
 
+### Registro da Frente 95 (nenhum escritor local cria estado sob entidade inexistente ou pré-condição ausente, GUB-017)
+
+- Branch: `feat/gub-017-writers-no-state-on-missing-entity`; worktree:
+  `.Codex/worktrees/feat-gub-017-writers-no-state-on-missing-entity`, a
+  partir da `main` integrada então vigente (`3951b54`, Frente 94).
+  Nenhum `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`,
+  `docs/25` e este handoff somente no fechamento sob rebase + merge
+  lock.
+- Inventário handler a handler delegado ao `explore` free
+  (`deepseek-v4.1-flash-free`) em sessão nova e sondas sobre a CLI
+  compilada em projeto fresco temporário (sem `.gubern/`) antes de
+  qualquer escrita: mapa vetor→preparação→recusa refeito sem presumir
+  a cobertura das Frentes 90–94. Quinze vetores bem-formados com
+  entidade inexistente (e IDs malformados) criavam `.gubern/` antes de
+  recusar: `runner run`, `gate check`, `report <task>`,
+  `review run --report`, `task ready|queue|cancel`,
+  `worktree create|remove`, `runtime run|recover|retry|auto-retry`
+  (inclusive `recover` com confirmação inválida),
+  `runtime supervisor stop`, `bridge capabilities|metrics`
+  (produtor/consumidor inexistente) e `plan` create com
+  `--depends-on` inexistente.
+- Correções mínimas somente em `src/cli.ts`: novo helper
+  `readRuntimeSessionRecordOrMissing` (ENOENT de estado ausente vira o
+  mesmo diagnóstico `Runtime Session não encontrada`; formato
+  inválido e demais erros propagam como antes) e reordenação
+  validar-antes-de-preparar em cada handler demonstrado —
+  `runner run`/`gate check` após plano+fila elegível (o catálogo de
+  gates é lido em seguida, como antes), `report` após o plano,
+  `review run` após tarefa/reviewer/perfil/relatório,
+  `task ready|queue|cancel` com `getTaskPlan` (mesmo leitor da
+  transição) antes da preparação, `worktree create|remove` após
+  `loadTaskPlan`+workspace, `runtime run` após `prepareRuntimeStart`,
+  `retry`/`auto-retry` após sessão+preparo, `recover` com confirmação
+  e sessão validadas antes (`recoverRuntimeSession` revalida ambos ao
+  gravar; precedência confirmação>entidade preservada),
+  `supervisor stop` recusando sem estado com o mesmo diagnóstico de
+  `requestSupervisorStop` (com estado, a preparação é no-op e os
+  diagnósticos originais permanecem), `capabilities|metrics` sem a
+  preparação prematura (permanece a pós-leitura para o evento de
+  auditoria) e `plan` create com `validateNewDependencies` antes da
+  preparação. Nenhum comando, flag ou formato novo; caminhos válidos
+  byte-idênticos (a preparação só é alcançada com estado já existente,
+  onde é no-op; as suítes próprias dos handlers seguem verdes sem
+  alteração).
+- Diagnósticos alterados somente nos vetores frescos corrigidos:
+  `gate check` sem tarefa agora responde `Plano não encontrado`
+  (antes o erro de registry, artefato da preparação prematura) e
+  `task ready|queue|cancel` agora responde `Plano não encontrado`
+  (antes o ENOENT cru do lock em `plans/`); todas as demais mensagens
+  dos vetores sondados são idênticas às anteriores, inclusive
+  `supervisor stop` e `recover`.
+- Controles pinados sem alteração de código: `bridge
+  request|request-review|request-comment|request-plan` em projeto
+  fresco (grant/workspace negam antes de qualquer preparação; com
+  grant válido o estado já existe por definição, logo nenhuma
+  criação é observável), `route release|consume`, `plan revise`,
+  `skill verify`, `plan` create com workspace inexistente e
+  `workspace inspect|context` inexistente; `init` e
+  `runtime supervisor start|run` são criação legítima por desenho
+  (`start` válido cria o estado para o loop; havendo supervisor vivo,
+  o estado já existe). O `recordLocalEvent` best-effort segue resíduo
+  compartilhado fora do escopo, conforme a decisão de entrada (3) da
+  frente.
+- Suíte nova `test/writer-missing-entity-conformance.test.ts`
+  (3 testes): 24 vetores frescos corrigidos (entidade inexistente e
+  IDs malformados) e 11 controles frescos já fechados, todos com exit
+  não-zero, `stdout` vazio, árvore byte-idêntica e `.gubern/` ausente;
+  fixture íntegra com controles válidos (`plan` create, dependência
+  existente, `task ready`, `worktree create|remove` criam estado como
+  antes) e ausentes sobre estado existente sem mutação. Ponteiros em
+  `docs/11` (GUB-017) e `docs/25` (GUB-017) atualizados como
+  cláusulas.
+- Validações: suíte focada 3/3; relacionadas (`cli` + Frentes 90/92 +
+  recovery + supervisor) 148/148; `npm run check` verde com 1494
+  testes na fase paralela + 40 na serial (1534 no total, 0 falhas,
+  0 skips; baseline pré-frente 1531);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
+  no worktree dedicado; `package-lock.json` do `npm install` local
+  removido sem commit.
+- Impacto de segurança/autorização e multi-workspace: nenhum acesso
+  cross-workspace novo, nenhum grant, credencial, rede ou provider;
+  apenas a ordem de validação local antes da preparação de estado,
+  com os mesmos leitores e diagnósticos nos caminhos alcançáveis.
+  Nenhum isolamento entre workspaces foi alterado.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do
+  handoff (Frente 95 já exatamente definida), estado git/PRs e coord;
+  inventário delegado ao `explore` free em sessão nova, sem leitura
+  de segredos; sondas e implementação sequenciais do agente principal
+  no worktree dedicado, auditoria do diff e gates pelo principal.
+- Riscos residuais: pré-leituras duplicadas em `recover`/`retry`/
+  `auto-retry` (padrão já existente de revalidação no ponto de
+  escrita); `supervisor start` mantém a preparação antes das
+  checagens de instância/executável (criação legítima; com supervisor
+  vivo o estado já existe); `bridge request-review` mantém a
+  preparação após o grant e antes da existência do pedido —
+  inalcançável sem estado porque o grant vive no estado, pinado como
+  controle fresco; `recordLocalEvent` best-effort inalterado;
+  frentes gated seguem pendentes de aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
@@ -8182,58 +8282,64 @@ nunca simulada no código vigente (dependeria de provider — gated).
 Os pendentes locais de GUB-014 são gated (quota oficial, teto com
 preços, fallback executado) e os de GUB-017, externos (tracing
 distribuído, produtores autenticados). A próxima workstream exata da
-Trilha A é portanto o resíduo nomeado nas Frentes 92/93 — **Frente
-95 — Camada 2g residual: nenhum escritor local cria estado sob
-entidade inexistente ou pré-condição ausente, GUB-017**:
-(1) inventário e sondas primeiro, sobre projeto fresco temporário
-(sem `.gubern/`), comando escritor a comando escritor: para cada
-escritor local, vetores bem-formados porém inexistentes (Task ID,
-UUID de sessão/run/check/review/report, workspace, perfil, arquivo)
-e pré-condições ausentes nomeadas (ex.: dependência inexistente no
-`plan` create via `validateNewDependencies`), provando onde a
-preparação de estado (`ensureStateInsideProject` e afins) nasce
-antes da recusa;
-(2) corrigir somente onde demonstrado, no ponto mínimo do handler
-correspondente em `src/cli.ts` (existência/pré-condição validada
-antes da preparação do estado), preservando a precedência já pinada
-opção/confirmação inválida > entidade inexistente (Frente 92) e os
-caminhos válidos byte a byte; onde a preparação for semanticamente
-necessária à própria leitura da entidade, pinar como controle com a
-justificativa registrada.
+Trilha A é portanto o resíduo nomeado na Frente 94 — **Frente
+96 — Camada 2f residual: seleção de `workspace context` validada
+antes da descoberta e reconferência de inode no discovery,
+GUB-015/GUB-017**:
+(1) sondas primeiro, sobre projeto/workspace temporários: seleção
+sintaticamente inválida de `workspace context` (item não-UTF-8,
+duplicado, fora do inventário, >64 KiB, ausência de `--file`)
+atualmente só é recusada depois de a descoberta varrer a árvore
+inteira (sem escrita nesse caminho — resíduo de ordem pinado na
+Frente 94); demonstrar onde a validação de forma pode subir sem
+mudar nenhum diagnóstico nem saída válida — o pertencimento ao
+inventário continua exigindo a descoberta fresca, por desenho;
+(2) discovery em `src/workspace-discovery.ts`: a corrida
+`realpath`→`open` lê sem reconferir inode/dev no handle aberto
+(resíduo pinado na Frente 94); demonstrar o vetor alcançável
+offline e, só onde demonstrado, reconferir `dev`/`ino`/`nlink`/
+tamanho no handle como os demais loaders de artefato, degradando
+para `skipped_unsupported` + `truncated: true` honesto em
+divergência (mesmo padrão do crescimento stat→leitura da
+Frente 94).
 Decisões de entrada obrigatórias (registrar antes de escrever
-código): (1) inventário e sondas primeiro — mapa
-vetor→preparação→recusa por escritor, sem presumir a lista das
-Frentes 90–94; (2) tudo sobre cópias temporárias em projeto fresco,
-nunca estado real; (3) a auditoria best-effort de
-`recordLocalEvent` é resíduo compartilhado registrado desde a
-Frente 91 e fica fora das correções (só registrar se uma sonda a
-tocar); (4) nenhum comando, flag ou formato novo.
-Escopo dentro: inventário registrado neste handoff, suíte nova
-offline e determinística sobre os vetores demonstrados, correções
-mínimas de ordem nos handlers donos, ponteiros em `docs/11`
-(GUB-017), `docs/25` e este handoff com o registro da frente e a
-seguinte exatamente definida.
+código): (1) sondas primeiro — mapa vetor→ordem→recusa nos dois
+donos, sem presumir o resíduo; (2) tudo sobre cópias temporárias,
+nunca o workspace/estado real; (3) hardlink dentro da árvore do
+workspace segue controle por desenho (raiz do operador, conteúdo
+re-vinculado por SHA-256 no contexto) e não é corrigido;
+(4) nenhum comando, flag ou formato novo, e nenhum diagnóstico ou
+chave de saída existente muda nos caminhos válidos ou já recusados.
+Escopo dentro: inventário registrado neste handoff, correção
+mínima nos donos demonstrada por sonda (`src/workspace-discovery.ts`
+e, só se a fiação exigir, `src/workspace-context.ts`/`src/cli.ts`),
+vetores novos na suíte da Frente 94
+(`test/plan-decompose-workspace-chaos.test.ts`) ou suíte irmã,
+ponteiros em `docs/11` (GUB-015/GUB-017), `docs/25` e este handoff
+com o registro da frente e a seguinte exatamente definida.
 Escopo fora: dispatch real, provider, rede ou credencial; retry
-automático e demais gates humanos; mudanças de formato de saída ou
-de chaves JSON existentes; items gated e os `claimed_paths` vigentes
-da Trilha B (em particular `scripts/validate-blueprint.sh`, somente
-executar).
+automático e demais gates humanos; mudanças de formato de saída;
+items gated e os `claimed_paths` vigentes da Trilha B (em
+particular `scripts/validate-blueprint.sh`, somente executar).
 Critérios de aceite: cada vetor demonstrado provado com exit
-não-zero, `stdout` vazio e árvore byte-idêntica (`.gubern/` continua
-ausente em projeto fresco sob vetor inválido); controles válidos
-byte-idênticos ao comportamento anterior; `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
-atualizado.
-Branch/worktree sugeridos: `feat/gub-017-writers-no-state-on-missing-entity`;
+não-zero, `stdout` vazio e árvore byte-idêntica (em `workspace
+context`, nenhum snapshot nem evento sob seleção inválida), com a
+recusa de forma provada antes da varredura onde (1) a demonstrar;
+controles válidos byte-idênticos ao comportamento anterior
+(inventário, truncamentos honestos e seleção saudável inalterados);
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem
+`package-lock.json` versionado, e este handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-017-workspace-discovery-residuals`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 95 (a detalhar na definição dela): fechar os
-resíduos pinados da Frente 94 (validação da seleção de `workspace
-context` antes da descoberta completa; reconferência de inode na
-descoberta), reverificar um a um os itens das Camadas 1/2 locais
-elegíveis em `docs/11`/`25`, e, esgotadas as camadas locais
+Sequência após a Frente 96 (a detalhar na definição dela):
+reverificação item a item dos elegíveis locais das Camadas 1/2 em
+`docs/11`/`docs/25` (os pendentes conhecidos são gated — decomposição
+de texto livre por provider na GUB-004, quota oficial/preços/
+fallback executado na GUB-014 — ou externos — tracing distribuído e
+produtores autenticados na GUB-017), e, esgotadas as camadas locais
 elegíveis, as frentes gated (GUB-012, GUB-008, GUB-016, promoção do
 v2, integração CLI/vault do GUB-013), cada uma com definição e
 aprovação próprias.
@@ -8284,7 +8390,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 95 (Camada 2g residual — escritores locais sem criar estado sob entidade inexistente) → demais
+  para a Trilha A, Frente 96 (Camada 2f residual — seleção de `workspace context` antes da descoberta e reconferência de inode no discovery) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
