@@ -1596,3 +1596,15 @@ Nenhuma alegação das §§1–15 muda: a qualificação e a prova valem
 **somente neste arranjo**, o journal é cooperação e não prova isolada,
 GUB-005 permanece parcial e a promoção do v2, GUB-008, GUB-012,
 GUB-013 e GUB-016 seguem frentes separadas com aprovações próprias.
+
+## 16. Estabilização dos probes S12/E12/B11 na suíte (2026-12-16)
+
+A falha intermitente registrada na §14.3 (probe fechado sob carga paralela do mesmo UID) passou a
+deixar o `main` vermelho na maioria dos pushes da CI. A causa é a da §14.3: o `node --test`
+executava todos os arquivos em paralelo, e os processos dos outros arquivos consumiam a margem
+fixa de 8 tasks do teto `--nproc` derivado. Correção, só no harness: `npm test` passa a usar
+`scripts/run-tests.mjs`, que roda primeiro todos os arquivos exceto os três com sandbox real e,
+depois, esses três em série (`--test-concurrency=1`). Nenhum teste foi removido ou marcado como
+skip, e a margem, os argumentos de `bwrap`/`prlimit` e o fail-closed do probe não mudam
+(ADR-0034 continua valendo). Num host com outros processos ativos do mesmo UID o flake ainda
+pode ocorrer, como previsto no limite best-effort de `docs/21`.

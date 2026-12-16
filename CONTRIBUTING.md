@@ -18,7 +18,12 @@ bash ./scripts/validate-blueprint.sh
 ```
 
 `npm run check` runs TypeScript typechecking, builds the CLI and runs the Node `node:test`
-suite. The blueprint script validates JSON contracts, YAML examples and required project
+suite through `scripts/run-tests.mjs` in two phases: every test file in parallel except the
+three that start real `bwrap`/`prlimit` sandboxes, then those three serially
+(`runtime-backoff-supervisor`, `runtime-effect-identity`, `runtime-real-bridge`). Their probe's
+`--nproc` ceiling is the UID's task count plus a fixed margin (ADR-0034), so concurrent test
+processes used to make S12/E12/B11 fail closed intermittently. A new test file that starts a real
+sandbox must be added to that list. The blueprint script validates JSON contracts, YAML examples and required project
 documents. The project does not currently define a separate formatter or linter command.
 
 ## Change workflow

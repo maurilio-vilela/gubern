@@ -4892,3 +4892,16 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Alerta de CI:** os probes de sandbox (S12, E12, B11) falham com frequência no CI e localmente
   sob carga; o `main` fica vermelho na maioria dos pushes. Recomenda-se frente própria de
   estabilização ou separação desses probes do gate obrigatório.
+
+## Trilha B — estabilização dos probes de sandbox S12/E12/B11 (2026-12-16)
+
+- **Entrega:** branch `fix/human-sandbox-probe-serial`. `npm test` usa `scripts/run-tests.mjs`:
+  fase paralela com todos os arquivos exceto `runtime-backoff-supervisor`,
+  `runtime-effect-identity` e `runtime-real-bridge`, depois esses três em série. Registro em
+  `CONTRIBUTING.md` e `docs/43` §16.
+- **Causa:** processos de teste concorrentes consumiam a margem fixa do teto `--nproc` do probe
+  (ADR-0034, `docs/43` §14.3). Nenhum teste removido ou pulado; limites de produção inalterados.
+- **Validações:** `npm run check` verde em três rodadas locais seguidas (322 + 40 testes, 0 falhas,
+  0 skips); blueprint verde; `git diff --check` limpo.
+- **Regra nova:** arquivo de teste que suba sandbox real precisa entrar na lista de
+  `scripts/run-tests.mjs`. A regra antiga de rerun direto de S12/B11/E12 fica como último recurso.
