@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { appendLedgerEvent, readEventLedger, type LedgerPayloadValue, type LedgerRecord } from './event-ledger.js';
 import { assertTimeZone, parseCron, type CronSchedule } from './routine-schedule.js';
 import { agentRoutineAllowed, routineRunKey, type RoutineRunOutcome } from './routine-guards.js';
@@ -19,10 +20,15 @@ export const ROUTINE_RESUMED_EVENT = 'routine.resumed';
 export const ROUTINE_FIRED_EVENT = 'routine.fired';
 export const ROUTINE_SKIPPED_EVENT = 'routine.skipped';
 export const ROUTINE_RUN_FINISHED_EVENT = 'routine.run_finished';
+export const ROUTINE_TRIGGERED_EVENT = 'routine.triggered';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const OUTCOMES: readonly RoutineRunOutcome[] = ['succeeded', 'failed', 'timed_out', 'cancelled'];
 const MAX_ROUTINES = 500;
+const SECRET_REF = /^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$/;
+const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
+/** Intervalo mínimo entre execuções por webhook de rotina criada por agente. */
+export const MIN_AGENT_WEBHOOK_INTERVAL_MS = 10 * 60_000;
 
 export type RoutineStatus = 'pending_approval' | 'active' | 'paused';
 export type RoutineCreatorType = 'owner' | 'agent';
@@ -41,8 +47,11 @@ export interface RoutineTemplate {
 export interface RoutineDefinition {
   readonly routine_id: string;
   readonly workspace_id: string;
-  readonly schedule: string;
+  /** Agenda cron; `null` para rotina só por webhook. */
+  readonly schedule: string | null;
   readonly time_zone: string;
+  /** Segredo HMAC do webhook no cofre; `null`/ausente desliga o gatilho externo. */
+  readonly webhook_secret_ref?: string | null;
   readonly created_by_type: RoutineCreatorType;
   readonly created_by: string;
   readonly template: RoutineTemplate;
@@ -51,13 +60,15 @@ export interface RoutineDefinition {
 export interface RoutineRun {
   readonly run_key: string;
   readonly task_id: string;
+  /** Horário agendado ou instante assinado do webhook. */
   readonly scheduled_at_ms: number;
+  readonly trigger: 'schedule' | 'webhook';
   outcome: RoutineRunOutcome | null;
 }
 
 export interface RoutineState {
   readonly definition: RoutineDefinition;
-  readonly cron: CronSchedule;
+  readonly cron: CronSchedule | null;
   status: RoutineStatus;
   pause_reason: RoutinePauseReason | null;
   /** Instante a partir do qual a rotina dispara (aprovação, criação humana ou retomada). */
@@ -102,11 +113,14 @@ export function routineTaskId(runKey: string): string {
 }
 
 /** Valida a definição inteira, inclusive o template como envelope de tarefa. */
-export function validateRoutineDefinition(definition: RoutineDefinition, nowMs: number): CronSchedule {
+export function validateRoutineDefinition(definition: RoutineDefinition, nowMs: number): CronSchedule | null {
   if (!ID.test(definition.routine_id) || !ID.test(definition.created_by)) throw new Error('Rotina ou criador inválido.');
   if (definition.created_by_type !== 'owner' && definition.created_by_type !== 'agent') throw new Error('Tipo de criador inválido.');
   assertTimeZone(definition.time_zone);
-  const cron = parseCron(definition.schedule);
+  const secretRef = definition.webhook_secret_ref ?? null;
+  if (secretRef !== null && (typeof secretRef !== 'string' || !SECRET_REF.test(secretRef))) throw new Error('webhook_secret_ref inválido.');
+  if (definition.schedule === null && secretRef === null) throw new Error('Rotina precisa de agenda ou webhook.');
+  const cron = definition.schedule === null ? null : parseCron(definition.schedule);
   const t = definition.template;
   validateTaskEnvelope({
     task_id: 'task_00000000-0000-5000-8000-000000000000',
@@ -122,7 +136,7 @@ export function validateRoutineDefinition(definition: RoutineDefinition, nowMs: 
     created_at: new Date(nowMs).toISOString(),
     ...(t.runtime_profile === undefined ? {} : { runtime_profile: t.runtime_profile }),
   });
-  if (definition.created_by_type === 'agent' && !agentRoutineAllowed(cron, definition.time_zone, nowMs)) {
+  if (definition.created_by_type === 'agent' && cron !== null && !agentRoutineAllowed(cron, definition.time_zone, nowMs)) {
     throw new Error('Rotina criada por agente dispara com intervalo menor que o mínimo permitido.');
   }
   return cron;
@@ -135,6 +149,7 @@ function definitionPayload(d: RoutineDefinition): Record<string, LedgerPayloadVa
     workspace_id: d.workspace_id,
     schedule: d.schedule,
     time_zone: d.time_zone,
+    webhook_ref: d.webhook_secret_ref ?? null,
     created_by_type: d.created_by_type,
     created_by: d.created_by,
     objective: t.objective,
@@ -156,12 +171,17 @@ function definitionFromPayload(p: Readonly<Record<string, LedgerPayloadValue>>):
   if (modelCalls !== null && typeof modelCalls !== 'number') throw new Error('budget_max_model_calls inválido.');
   if (profile !== null && typeof profile !== 'string') throw new Error('runtime_profile inválido.');
   const creator = str(p, 'created_by_type');
+  const schedule = p.schedule;
+  // Rotinas gravadas antes do webhook (Fatia 2) não têm o campo: ausente equivale a `null`.
+  const secretRef = p.webhook_ref ?? null;
+  if ((schedule !== null && typeof schedule !== 'string') || (secretRef !== null && typeof secretRef !== 'string')) throw new Error('Gatilho inválido.');
   if (creator !== 'owner' && creator !== 'agent') throw new Error('Tipo de criador inválido.');
   return {
     routine_id: str(p, 'routine_id'),
     workspace_id: str(p, 'workspace_id'),
-    schedule: str(p, 'schedule'),
+    schedule,
     time_zone: str(p, 'time_zone'),
+    webhook_secret_ref: secretRef,
     created_by_type: creator,
     created_by: str(p, 'created_by'),
     template: {
@@ -179,6 +199,26 @@ function definitionFromPayload(p: Readonly<Record<string, LedgerPayloadValue>>):
       ...(profile === null ? {} : { runtime_profile: profile }),
     },
   };
+}
+
+/** Run key de uma entrega de webhook: derivada do nonce, no mesmo formato da run key agendada. */
+export function webhookRunKey(routineId: string, nonce: string): string {
+  if (!ID.test(routineId) || !NONCE.test(nonce)) throw new Error('Rotina ou nonce inválido.');
+  return 'routine-run-' + createHash('sha256').update('webhook\n' + routineId + '\n' + nonce).digest('hex').slice(0, 24);
+}
+
+/** Motivo para recusar uma nova execução por webhook no estado atual, ou `null` se aceitável. */
+export function webhookRunRejection(routine: RoutineState, runKey: string, nonce: string, signedAtMs: number): string | null {
+  if (routine.status !== 'active') return 'inactive';
+  if (!routine.definition.webhook_secret_ref) return 'not_webhook';
+  if (!Number.isFinite(signedAtMs) || webhookRunKey(routine.definition.routine_id, nonce) !== runKey) return 'malformed';
+  if (routine.runs.some((r) => r.run_key === runKey)) return 'replay';
+  if (routine.runs.some((r) => r.outcome === null)) return 'busy';
+  if (routine.definition.created_by_type === 'agent') {
+    const last = routine.runs.filter((r) => r.trigger === 'webhook').at(-1);
+    if (last && signedAtMs - last.scheduled_at_ms < MIN_AGENT_WEBHOOK_INTERVAL_MS) return 'rate_limited';
+  }
+  return null;
 }
 
 export class DurableRoutineRegistry {
@@ -270,6 +310,26 @@ export class DurableRoutineRegistry {
     await this.append(ROUTINE_SKIPPED_EVENT, 'system', 'gubern-routine-engine', 'routine-skipped:' + runKey, {
       routine_id: routineId, run_key: runKey, scheduled_at: new Date(scheduledAtMs).toISOString(), reason,
     }, false);
+  }
+
+  /**
+   * Registra uma execução por webhook já verificada (assinatura, janela e segredo). Devolve
+   * `duplicate: true` quando a mesma entrega (mesmo nonce) já tinha sido registrada.
+   */
+  public async recordTriggered(routineId: string, nonce: string, signedAtMs: number, bodySha256: string): Promise<{ readonly run: RoutineRun; readonly duplicate: boolean }> {
+    const runKey = webhookRunKey(routineId, nonce);
+    const result = await appendLedgerEvent(this.#stateDirectory, {
+      event_type: ROUTINE_TRIGGERED_EVENT,
+      workspace_id: this.require(routineId).definition.workspace_id,
+      actor_type: 'system',
+      actor_id: 'gubern-routine-webhook',
+      idempotency_key: 'routine-triggered:' + runKey,
+      payload: { routine_id: routineId, run_key: runKey, task_id: routineTaskId(runKey), nonce, signed_at: new Date(signedAtMs).toISOString(), delivery_digest: bodySha256 },
+    });
+    await this.sync();
+    const run = this.require(routineId).runs.find((r) => r.run_key === runKey);
+    if (!run) throw new Error('Execução por webhook recusada pelo replay.');
+    return { run, duplicate: result.duplicate };
   }
 
   public async recordFinished(routineId: string, runKey: string, outcome: RoutineRunOutcome): Promise<void> {
@@ -387,17 +447,26 @@ export class DurableRoutineRegistry {
         case ROUTINE_SKIPPED_EVENT: {
           const scheduled = Date.parse(str(p, 'scheduled_at'));
           const runKey = str(p, 'run_key');
-          if (record.event.actor.type !== 'system' || routine.status !== 'active' || routineRunKey(routineId, scheduled) !== runKey
+          if (record.event.actor.type !== 'system' || routine.status !== 'active' || routine.cron === null || routineRunKey(routineId, scheduled) !== runKey
             || routine.active_since_ms === null || scheduled <= routine.active_since_ms
             || (routine.last_handled_ms !== null && scheduled <= routine.last_handled_ms)) return 'invalid_slot';
           if (type === ROUTINE_FIRED_EVENT) {
             if (str(p, 'task_id') !== routineTaskId(runKey)) return 'invalid_task';
-            routine.runs.push({ run_key: runKey, task_id: routineTaskId(runKey), scheduled_at_ms: scheduled, outcome: null });
+            routine.runs.push({ run_key: runKey, task_id: routineTaskId(runKey), scheduled_at_ms: scheduled, trigger: 'schedule', outcome: null });
           } else {
             if (str(p, 'reason') !== 'overlap') return 'malformed';
             routine.skipped.add(runKey);
           }
           routine.last_handled_ms = scheduled;
+          return null;
+        }
+        case ROUTINE_TRIGGERED_EVENT: {
+          const runKey = str(p, 'run_key');
+          const signedAt = Date.parse(str(p, 'signed_at'));
+          const reason = webhookRunRejection(routine, runKey, str(p, 'nonce'), signedAt);
+          if (record.event.actor.type !== 'system' || reason !== null) return reason ?? 'invalid_actor';
+          if (str(p, 'task_id') !== routineTaskId(runKey) || !/^[0-9a-f]{64}$/.test(str(p, 'delivery_digest'))) return 'malformed';
+          routine.runs.push({ run_key: runKey, task_id: routineTaskId(runKey), scheduled_at_ms: signedAt, trigger: 'webhook', outcome: null });
           return null;
         }
         case ROUTINE_RUN_FINISHED_EVENT: {
