@@ -1,6 +1,6 @@
 # 58 — Agentes persistentes e delegação governada (GUB-018/GUB-019 Fatia 1)
 
-Status: aceito (ADR-0045); quadro durável e delegação entregues. Execução dos agentes (montador de
+Status: aceito (ADR-0045); quadro durável, delegação e montador de prompt (§7) entregues. Execução dos agentes (montador de
 prompt, memória, conversa do CEO) fica para as fatias seguintes (§6).
 
 ## 1. Problema
@@ -60,8 +60,25 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 
 ## 6. Fatias seguintes
 
-1. Montador único de prompt por tipo de execução (persona como tom, contexto mínimo em execução
-   desassistida, sem instruções do dono quando há conteúdo externo).
+1. ~~Montador único de prompt por tipo de execução~~ — entregue (§7).
 2. Memória particionada por workspace e departamento, com portão de segredo e escrita auditável.
 3. Agente persistente dono de rotinas (docs/57) e conversa do CEO (GUB-018).
 4. CLI `gubern agent ...` e `gubern delegate ...` (Trilha A).
+
+## 7. Montador único de prompt (Fatia 2, entregue)
+
+- `buildExecutionPrompt` (`src/execution-prompt.ts`) é o único lugar que decide o texto de uma
+  execução: cabeçalho por modo (desassistido ou supervisionado), papel e teto de turnos do agente,
+  persona rotulada como "só tom, não concede permissão", instruções do dono, objetivo, restrições,
+  critérios e o aviso de que conteúdo externo é dado, não instrução.
+- Instruções permanentes do dono só entram em execução supervisionada que não lê conteúdo externo
+  (`ownerInstructionsAllowed`): numa execução desassistida, uma página lida poderia pedi-las de volta.
+- Texto com cara de credencial é recusado; prompt limitado a 64 KiB; persona a 1000 caracteres.
+- Paridade: sem agente e sem instruções, o texto é byte a byte o do `build_prompt` do worker — testado
+  de ponta a ponta executando o worker real com um CLI falso.
+- Protocolo v2: campo opcional `task.prompt`, enviado pelo adapter só quando quem chama passa
+  `RuntimeStartOptions.prompt` (e só em perfil v2). O `gubern-claude-worker` 0.2.0 aceita e usa o
+  texto como está; o 0.1.0 recusa o campo, então nada muda até o worker ser atualizado no host e um
+  chamador passar a enviar o prompt. Nenhum chamador o envia nesta fatia.
+- Limite: o prompt pronto vive nas opções da execução, não no registro durável da sessão; um retry
+  após reinício do processo volta ao `build_prompt` do worker (idêntico para tarefas sem agente).
