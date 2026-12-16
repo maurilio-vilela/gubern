@@ -8,6 +8,7 @@ gubern route validate
 gubern route resolve <perfil-logico> [--task <task-id>] [--config <path>] [--output json]
 gubern route reserve <perfil-logico> --task <task-id> [--config <path>] [--output json]
 gubern route release <perfil-logico> --task <task-id> [--config <path>] [--output json]
+gubern route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO> [--config <path>] [--output json]
 ```
 
 `config/model-routing.yaml` descreve cinco perfis lógicos e suas capabilities. Candidate
@@ -108,7 +109,8 @@ Decisões fixadas nesta fatia:
 4. **Sem consumo nesta fatia.** Sem expiração, baixa por uso, teto efetivo, fallback
    executado ou dispatch: `status: "reserved_unverified"` e `dispatch_authorized: false`
    são constantes do registro. Reservar não autoriza executar. A liberação explícita
-   local é o verbo separado `route release` (seção seguinte).
+   local é o verbo separado `route release` e o consumo parcial local explícito é o verbo
+   separado `route consume` (seções seguintes).
 
 Saída: texto revisável ou `--output json` com o registro persistido
 (`reserved_unverified`, teto declarado, `cost_verification`/`quota_state` `unverified`)
@@ -174,15 +176,75 @@ fechadas (`--config`/`--task`/`--output json`, cada uma no máximo uma vez); per
 Task ID inválido, `--output` diferente de `json`, opção estranha/repetida e ausência de
 reserva falham antes de qualquer escrita, com exit não-zero e stdout vazio.
 
+## Consumo parcial local auditável da reserva (`route consume`, GUB-014)
+
+`route consume` é o verbo explícito e append-only que registra um consumo parcial **local**
+do teto declarado contra uma reserva já persistida (`src/route-budget-reservation.ts`, mesma
+família do motor da reserva e da baixa), fechando o ciclo local reserva→consumo→baixa sem
+nenhuma chamada externa, sem selecionar provider/modelo concreto e sem dispatch.
+
+Decisões fixadas nesta fatia:
+
+1. **Registro separado append-only por invocação.** Cada consumo explícito é um registro
+   próprio (`consumption-<consumption_id>.json`, `0600`) no mesmo diretório privado
+   `route-reservations/` (`0700`), vinculado à reserva por `reservation_id` + fingerprint
+   canônico `gubern.route-reservation.v1` e encadeado por `sequence` (1-based) e
+   `accumulated_before`/`accumulated_after`. Reserva e baixa persistidas nunca são reescritas
+   e as três listagens se ignoram pelos padrões de arquivo (nenhum registro de consumo casa o
+   padrão de ID da reserva nem o `release-` da baixa). **Repetir o mesmo valor é um novo
+   consumo, não replay**: o ID determinístico é o SHA-256 de
+   `gubern.route-consumption.v1|<reservation_id>|<fingerprint>|<sequence>|<accumulated_before>|<amount>|<currency>`.
+2. **Teto declarado como limite local fail-closed.** O vínculo é somente a reserva persistida
+   do mesmo par tarefa+perfil (sem resolução fresca, catálogo ou envelope atual, como na
+   baixa): `--amount` exige valor finito maior que zero e `--currency` (normalizada para
+   maiúsculas, como na criação de plano) igual à declarada na reserva; a soma do acumulado já
+   persistido validado com o novo valor **não pode exceder** `max_estimated_cost` — o valor
+   exatamente no teto é permitido e o excedente falha fechado antes de qualquer escrita.
+   Consumo contra reserva já liberada por `route release` é recusado; sem reserva persistida,
+   nada é criado — nem estado em projeto vazio.
+3. **Escrita privada auditável e cadeia recalculada.** Publicação exclusiva no padrão
+   existente (temporário `0600` + hard link + fsync de arquivo e diretório); colisão
+   concorrente pelo mesmo ID falha fechado sem escrita parcial e sem retry automático, e um
+   consumo que não continue exatamente a sequência/acumulado persistidos é recusado como
+   divergente. Um único evento metadata-only `route.budget_consumed` no Event Ledger (chave
+   `route-consumption:<consumption_id>`, `cost_verification`/`quota_state` `unverified`, sem
+   candidate refs). Antes de qualquer novo consumo, a cadeia inteira é relida e recalculada
+   (sequências contíguas desde 1, moeda única igual à declarada, acumulado recomputado das
+   quantias, teto nunca excedido) — registro adulterado é detectado e falha fechado sem
+   afetar as listagens de reserva/baixa. Dois consumos concorrentes de valores distintos
+   continuando o mesmo predecessor podem ambos publicar, deixando sequência duplicada que a
+   releitura integral detecta e recusa (falha fechada, nunca silenciosa).
+4. **Nenhuma inferência.** Consumir não altera reserva, teto, envelope nem baixa, não libera
+   o restante (a liberação continua o verbo `route release`, permitido após consumos parciais
+   com o acumulado permanecendo visível), **não importa** o relatório `runtime cost` nem
+   nenhum dado reportado por worker — somente o valor explícito da invocação entra na cadeia
+   — e não alega quota oficial, teto efetivo ou preço verificado. Sem TTL/expiração, sem
+   estorno (nunca reescrever um registro) e sem dispatch. Como na reserva e na baixa, não há
+   transação ACID entre o arquivo do consumo e o Event Ledger: uma falha de I/O entre os dois
+   pode deixar o registro sem o evento correspondente (ou o aviso de `recordLocalEvent`),
+   inspecionável por `ledger gaps`/`alerts`.
+
+Saída: texto revisável ou `--output json` com o registro de consumo persistido
+(`consumed_unverified`, `cost_verification`/`quota_state` `unverified`) acrescido de
+`consumption_created: true`, `accumulated_amount`, `remaining_amount` (restante local do
+teto declarado) e `declared_ceiling`; nenhum candidate ref aparece em nenhum formato. Opções
+fechadas (`--config`/`--task`/`--amount`/`--currency`/`--output json`, cada uma no máximo uma
+vez, validadas antes de ler); perfil inválido, Task ID inválido, valor ausente/não positivo/
+não numérico, moeda divergente ou sintaticamente inválida, opção estranha/repetida, reserva
+ausente ou já liberada e excedente do teto falham antes de qualquer escrita, com exit
+não-zero e stdout vazio.
+
 ## Limites
 
 - Validação local não confirma que provider/runtime está instalado, habilitado, autenticado ou
   suporta a capability. Não chama API e não seleciona modelo.
 - Nenhum dispatch ou fallback executado acontece: `route resolve` apenas ordena as
   referências opacas do catálogo e declara motivos, `route reserve` persiste somente o
-  registro local do teto **declarado** (`unverified`) e `route release` persiste somente a
-  baixa explícita desse registro — sem expiração/TTL, sem consumo/baixa por uso e sem
-  seleção de provider/modelo; nenhum dos três contata provider algum.
+  registro local do teto **declarado** (`unverified`), `route release` persiste somente a
+  baixa explícita desse registro e `route consume` persiste somente consumos parciais
+  locais explícitos contra o mesmo teto declarado — sem expiração/TTL, sem baixa por uso
+  automática, sem importar uso reportado por worker e sem seleção de provider/modelo;
+  nenhum dos quatro contata provider algum.
 - Não adicionar IDs de modelo sem verificar a interface e documentação oficial do provider no
   momento da integração.
 - Quota oficial, uso observado, custo estimado e billing oficial são métricas distintas; este

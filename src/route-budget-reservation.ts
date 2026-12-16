@@ -14,14 +14,19 @@ import type { RouteResolution } from './route-resolution.js';
 // Capability support, provider enablement, quota and cost stay `unverified`.
 // The explicit local release (Frente 59) is a *separate* record bound to this
 // reservation by id+fingerprint; it never rewrites the reservation and also
-// authorizes no dispatch. See docs/29.
+// authorizes no dispatch. Partial local consumption (Frente 61) is likewise
+// a separate append-only record per explicit invocation, bounded fail-closed
+// by the same persisted declared ceiling. See docs/29.
 
 export const ROUTE_RESERVATION_EVENT_TYPE = 'route.budget_reserved';
 export const ROUTE_RELEASE_EVENT_TYPE = 'route.budget_released';
+export const ROUTE_CONSUMPTION_EVENT_TYPE = 'route.budget_consumed';
 
 const DIRECTORY = 'route-reservations';
 const RELEASE_FILE_PREFIX = 'release-';
 const RELEASE_ID_PATTERN = /^release-[a-f0-9]{64}$/;
+const CONSUMPTION_FILE_PREFIX = 'consumption-';
+const CONSUMPTION_ID_PATTERN = /^consumption-[a-f0-9]{64}$/;
 const MAX_RECORD_BYTES = 64 * 1024;
 const ID_PATTERN = /^[a-f0-9]{64}$/;
 const PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -509,6 +514,323 @@ export async function releaseRouteBudget(
     await rm(temporary, { force: true });
     await syncDirectory(directory);
     return { record: validated, created: true };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+// --- Partial local consumption (GUB-014, Frente 61) ------------------------
+//
+// Explicit, append-only partial consumption of the *declared* ceiling
+// against one persisted reservation. Each invocation is a distinct record
+// (`consumption-<consumption_id>.json` in the same private directory), bound
+// to the reservation by id + v1 fingerprint and chained by sequence and
+// accumulated amount: replaying the same value is a new consumption, never a
+// replay. The binding is the persisted reservation (no fresh resolution, no
+// catalog, no envelope), the accumulated validated total plus the new amount
+// may reach but never exceed the declared ceiling, and a released reservation
+// refuses consumption. Nothing here imports worker-reported usage, selects a
+// provider/model, releases the remainder or authorizes dispatch; the release
+// stays the separate `route release` verb. See docs/29.
+
+export interface RouteBudgetConsumptionRecord {
+  readonly schema_version: 1;
+  readonly consumption_id: string;
+  readonly reservation_id: string;
+  readonly fingerprint_sha256: string;
+  readonly logical_profile: string;
+  readonly capability: string;
+  readonly workspace_id: string;
+  readonly task_id: string;
+  readonly risk_level: string;
+  readonly sequence: number;
+  readonly amount: number;
+  readonly currency: string;
+  readonly accumulated_before: number;
+  readonly accumulated_after: number;
+  readonly status: 'consumed_unverified';
+  readonly cost_verification: 'unverified';
+  readonly quota_state: 'unverified';
+  readonly declared_ceiling_is_not_official_quota: true;
+  readonly consumed_at: string;
+  readonly dispatch_authorized: false;
+}
+
+export interface RouteBudgetConsumptionResult {
+  readonly record: RouteBudgetConsumptionRecord;
+  readonly accumulated_amount: number;
+  readonly remaining_amount: number;
+}
+
+interface ConsumptionIdFields {
+  readonly reservation_id: string;
+  readonly fingerprint_sha256: string;
+  readonly sequence: number;
+  readonly accumulated_before: number;
+  readonly amount: number;
+  readonly currency: string;
+}
+
+// Deterministic key of a consumption: reservation id + fingerprint, the
+// position in the consumption chain and the accumulated/value preimage, so a
+// hand-edited amount, sequence or accumulated total is detectable on reread.
+export function routeBudgetConsumptionId(fields: ConsumptionIdFields): string {
+  if (!ID_PATTERN.test(fields.reservation_id)) throw new Error('Reserva de orçamento inválida para consumo de orçamento de rota.');
+  if (!/^[a-f0-9]{64}$/.test(fields.fingerprint_sha256)) throw new Error('Fingerprint de reserva inválido para consumo de orçamento de rota.');
+  if (!Number.isInteger(fields.sequence) || fields.sequence < 1) throw new Error('Sequência de consumo inválida para consumo de orçamento de rota.');
+  if (typeof fields.accumulated_before !== 'number' || !Number.isFinite(fields.accumulated_before) || fields.accumulated_before < 0) throw new Error('Acumulado de consumo inválido para consumo de orçamento de rota.');
+  if (typeof fields.amount !== 'number' || !Number.isFinite(fields.amount) || fields.amount <= 0) throw new Error('Valor de consumo inválido para consumo de orçamento de rota.');
+  if (!/^[A-Z]{3}$/.test(fields.currency)) throw new Error('Moeda inválida para consumo de orçamento de rota.');
+  return sha256('gubern.route-consumption.v1|' + fields.reservation_id + '|' + fields.fingerprint_sha256
+    + '|' + String(fields.sequence) + '|' + String(fields.accumulated_before)
+    + '|' + String(fields.amount) + '|' + fields.currency);
+}
+
+const CONSUMPTION_RECORD_KEYS = new Set([
+  'schema_version', 'consumption_id', 'reservation_id', 'fingerprint_sha256', 'logical_profile',
+  'capability', 'workspace_id', 'task_id', 'risk_level', 'sequence', 'amount', 'currency',
+  'accumulated_before', 'accumulated_after', 'status', 'cost_verification', 'quota_state',
+  'declared_ceiling_is_not_official_quota', 'consumed_at', 'dispatch_authorized',
+]);
+
+function parseStoredConsumption(fileId: string, value: unknown): RouteBudgetConsumptionRecord {
+  const fail = (): never => { throw new Error('Registro de consumo de orçamento de rota inválido: ' + fileId + '.'); };
+  if (!CONSUMPTION_ID_PATTERN.test(fileId)) fail();
+  if (!isRecord(value) || Object.keys(value).some((key) => !CONSUMPTION_RECORD_KEYS.has(key))) fail();
+  const stored = value as Record<string, unknown>;
+  if (stored.schema_version !== 1) fail();
+  if (typeof stored.consumption_id !== 'string' || CONSUMPTION_FILE_PREFIX + stored.consumption_id !== fileId) fail();
+  if (typeof stored.reservation_id !== 'string' || !ID_PATTERN.test(stored.reservation_id)) fail();
+  if (typeof stored.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(stored.fingerprint_sha256)) fail();
+  if (typeof stored.logical_profile !== 'string' || !PROFILE_PATTERN.test(stored.logical_profile)) fail();
+  if (typeof stored.capability !== 'string' || !CAPABILITY_PATTERN.test(stored.capability)) fail();
+  if (typeof stored.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(stored.workspace_id)) fail();
+  if (typeof stored.task_id !== 'string' || !TASK_ID_PATTERN.test(stored.task_id)) fail();
+  if (typeof stored.risk_level !== 'string' || !RISK_LEVELS.has(stored.risk_level)) fail();
+  if (routeBudgetReservationId(stored.task_id as string, stored.logical_profile as string) !== stored.reservation_id) fail();
+  if (typeof stored.sequence !== 'number' || !Number.isInteger(stored.sequence) || stored.sequence < 1) fail();
+  if (typeof stored.amount !== 'number' || !Number.isFinite(stored.amount) || stored.amount <= 0) fail();
+  if (typeof stored.currency !== 'string' || !/^[A-Z]{3}$/.test(stored.currency)) fail();
+  if (typeof stored.accumulated_before !== 'number' || !Number.isFinite(stored.accumulated_before) || stored.accumulated_before < 0) fail();
+  if (typeof stored.accumulated_after !== 'number' || !Number.isFinite(stored.accumulated_after)
+    || stored.accumulated_after !== (stored.accumulated_before as number) + (stored.amount as number)) fail();
+  if (routeBudgetConsumptionId({
+    reservation_id: stored.reservation_id as string,
+    fingerprint_sha256: stored.fingerprint_sha256 as string,
+    sequence: stored.sequence as number,
+    accumulated_before: stored.accumulated_before as number,
+    amount: stored.amount as number,
+    currency: stored.currency as string,
+  }) !== stored.consumption_id) fail();
+  if (stored.status !== 'consumed_unverified') fail();
+  if (stored.cost_verification !== 'unverified' || stored.quota_state !== 'unverified') fail();
+  if (stored.declared_ceiling_is_not_official_quota !== true) fail();
+  if (stored.dispatch_authorized !== false) fail();
+  if (typeof stored.consumed_at !== 'string' || !Number.isFinite(Date.parse(stored.consumed_at))) fail();
+  return value as unknown as RouteBudgetConsumptionRecord;
+}
+
+// Revalidates the consumption chain of one reservation from already-parsed
+// records: contiguous sequences from 1, echoes bound to the reservation,
+// one currency (the declared one) and an accumulated total recomputed from
+// the amounts, reaching but never exceeding the declared ceiling. Returns
+// the next sequence and accumulated-before for a new consumption.
+function validateConsumptionChain(
+  reservation: RouteBudgetReservationRecord,
+  consumptions: readonly RouteBudgetConsumptionRecord[],
+): { readonly sequence: number; readonly accumulated_before: number } {
+  const fail = (): never => { throw new Error('Registro de consumo de orçamento de rota inválido: cadeia de consumos da reserva ' + reservation.reservation_id + '.'); };
+  const ordered = [...consumptions].sort((a, b) => a.sequence - b.sequence);
+  let accumulated = 0;
+  for (let index = 0; index < ordered.length; index += 1) {
+    const record = ordered[index]!;
+    if (record.sequence !== index + 1) fail();
+    if (record.reservation_id !== reservation.reservation_id
+      || record.fingerprint_sha256 !== reservation.fingerprint_sha256
+      || record.logical_profile !== reservation.logical_profile
+      || record.capability !== reservation.capability
+      || record.workspace_id !== reservation.workspace_id
+      || record.task_id !== reservation.task_id
+      || record.risk_level !== reservation.risk_level) fail();
+    if (record.currency !== reservation.budget.currency) fail();
+    if (record.accumulated_before !== accumulated) fail();
+    if (record.accumulated_after !== accumulated + record.amount) fail();
+    accumulated = record.accumulated_after;
+    if (accumulated > reservation.budget.max_estimated_cost) fail();
+  }
+  return { sequence: ordered.length + 1, accumulated_before: accumulated };
+}
+
+// Pure projection of one explicit consumption against a persisted
+// reservation. Fail-closed: the reservation and every existing consumption
+// of its chain are fully revalidated, the currency is normalized and must
+// equal the declared one, the amount must be finite and positive, and the
+// accumulated total may reach but never exceed the declared ceiling.
+export function buildRouteBudgetConsumption(input: {
+  readonly reservation: RouteBudgetReservationRecord;
+  readonly consumptions: readonly RouteBudgetConsumptionRecord[];
+  readonly amount: number;
+  readonly currency: string;
+  readonly consumed_at: string;
+}): RouteBudgetConsumptionRecord {
+  if (!Number.isFinite(Date.parse(input.consumed_at))) throw new Error('Timestamp do consumo inválido.');
+  const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
+  if (typeof input.amount !== 'number' || !Number.isFinite(input.amount) || input.amount <= 0) {
+    throw new Error('Valor de consumo inválido: informe um valor finito maior que zero.');
+  }
+  if (typeof input.currency !== 'string') throw new Error('Moeda inválida para consumo de orçamento de rota.');
+  const currency = input.currency.toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Moeda inválida para consumo de orçamento de rota.');
+  if (currency !== reservation.budget.currency) {
+    throw new Error('Moeda divergente do teto declarado da reserva (' + reservation.reservation_id + ').');
+  }
+  const existing = input.consumptions
+    .map((record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record))
+    .filter((record) => record.reservation_id === reservation.reservation_id);
+  if (existing.length !== input.consumptions.length) {
+    throw new Error('Consumo divergente da reserva persistida: consumo de outra reserva na cadeia (' + reservation.reservation_id + ').');
+  }
+  const next = validateConsumptionChain(reservation, existing);
+  const accumulatedAfter = next.accumulated_before + input.amount;
+  if (accumulatedAfter > reservation.budget.max_estimated_cost) {
+    throw new Error('Consumo excede o teto declarado da reserva (' + reservation.reservation_id + ').');
+  }
+  return {
+    schema_version: 1,
+    consumption_id: routeBudgetConsumptionId({
+      reservation_id: reservation.reservation_id,
+      fingerprint_sha256: reservation.fingerprint_sha256,
+      sequence: next.sequence,
+      accumulated_before: next.accumulated_before,
+      amount: input.amount,
+      currency,
+    }),
+    reservation_id: reservation.reservation_id,
+    fingerprint_sha256: reservation.fingerprint_sha256,
+    logical_profile: reservation.logical_profile,
+    capability: reservation.capability,
+    workspace_id: reservation.workspace_id,
+    task_id: reservation.task_id,
+    risk_level: reservation.risk_level,
+    sequence: next.sequence,
+    amount: input.amount,
+    currency,
+    accumulated_before: next.accumulated_before,
+    accumulated_after: accumulatedAfter,
+    status: 'consumed_unverified',
+    cost_verification: 'unverified',
+    quota_state: 'unverified',
+    declared_ceiling_is_not_official_quota: true,
+    consumed_at: input.consumed_at,
+    dispatch_authorized: false,
+  };
+}
+
+export async function listRouteBudgetConsumptions(
+  stateDirectory: string,
+): Promise<readonly RouteBudgetConsumptionRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, CONSUMPTION_ID_PATTERN, MAX_RECORD_BYTES);
+  const records = entries
+    .map(({ id, value }) => parseStoredConsumption(id, value))
+    .sort((a, b) => a.reservation_id.localeCompare(b.reservation_id) || a.sequence - b.sequence);
+  // Chain arithmetic per reservation, without trusting any single record: a
+  // missing link surfaces as a sequence gap and an edited accumulated total
+  // no longer recomputes from the amounts.
+  let currentReservationId: string | undefined;
+  let expectedSequence = 1;
+  let accumulated = 0;
+  let currency: string | undefined;
+  for (const record of records) {
+    if (record.reservation_id !== currentReservationId) {
+      currentReservationId = record.reservation_id;
+      expectedSequence = 1;
+      accumulated = 0;
+      currency = record.currency;
+    }
+    if (record.sequence !== expectedSequence
+      || record.currency !== currency
+      || record.accumulated_before !== accumulated
+      || record.accumulated_after !== accumulated + record.amount) {
+      throw new Error('Registro de consumo de orçamento de rota inválido: ' + record.consumption_id + '.');
+    }
+    accumulated = record.accumulated_after;
+    expectedSequence += 1;
+  }
+  return records;
+}
+
+// Persists one consumption without ever overwriting anything and without
+// idempotent replay: the bound reservation must exist with the same
+// fingerprint and echoed fields, must not be released, and the record must
+// continue the persisted chain exactly (next sequence and accumulated-before
+// recomputed from the validated consumptions). Publication is the same
+// private temporary-file + hard-link pattern as reservation and release; a
+// concurrent collision on the same consumption id fails closed with no
+// partial write and no automatic retry.
+export async function consumeRouteBudget(
+  stateDirectory: string,
+  record: RouteBudgetConsumptionRecord,
+): Promise<RouteBudgetConsumptionResult> {
+  const validated = parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record);
+  const reservations = await listRouteBudgetReservations(stateDirectory);
+  const reservation = reservations.find((candidate) => candidate.reservation_id === validated.reservation_id);
+  if (!reservation) {
+    throw new Error('Reserva de orçamento não encontrada para consumo: ' + validated.reservation_id + '.');
+  }
+  if (reservation.fingerprint_sha256 !== validated.fingerprint_sha256
+    || reservation.logical_profile !== validated.logical_profile
+    || reservation.capability !== validated.capability
+    || reservation.workspace_id !== validated.workspace_id
+    || reservation.task_id !== validated.task_id
+    || reservation.risk_level !== validated.risk_level
+    || reservation.budget.currency !== validated.currency) {
+    throw new Error('Consumo divergente da reserva persistida: fingerprint difere da reserva já persistida (' + validated.reservation_id + ').');
+  }
+  const releases = await listRouteBudgetReleases(stateDirectory);
+  if (releases.some((candidate) => candidate.reservation_id === validated.reservation_id)) {
+    throw new Error('Reserva de orçamento já liberada não aceita consumo: ' + validated.reservation_id + '.');
+  }
+  const existing = (await listRouteBudgetConsumptions(stateDirectory))
+    .filter((candidate) => candidate.reservation_id === validated.reservation_id);
+  const next = validateConsumptionChain(reservation, existing);
+  if (validated.sequence !== next.sequence || validated.accumulated_before !== next.accumulated_before) {
+    throw new Error('Consumo divergente do acumulado persistido: sequência ou acumulado não continuam a cadeia já persistida (' + validated.reservation_id + ').');
+  }
+  if (validated.accumulated_after > reservation.budget.max_estimated_cost) {
+    throw new Error('Consumo excede o teto declarado da reserva (' + validated.reservation_id + ').');
+  }
+  const directory = await reservationsDirectory(stateDirectory);
+  const target = join(directory, CONSUMPTION_FILE_PREFIX + validated.consumption_id + '.json');
+  const temporary = join(directory, '.' + CONSUMPTION_FILE_PREFIX + validated.consumption_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+    await handle.writeFile(JSON.stringify(validated, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await link(temporary, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      throw new Error('Consumo de orçamento de rota já existe para esta sequência: ' + validated.consumption_id + '.');
+    }
+    await syncDirectory(directory);
+    await rm(temporary, { force: true });
+    await syncDirectory(directory);
+    return {
+      record: validated,
+      accumulated_amount: validated.accumulated_after,
+      remaining_amount: reservation.budget.max_estimated_cost - validated.accumulated_after,
+    };
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);

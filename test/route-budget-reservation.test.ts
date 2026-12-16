@@ -5,12 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveLogicalRoute } from '../src/route-resolution.js';
 import {
+  buildRouteBudgetConsumption,
   buildRouteBudgetRelease,
   buildRouteBudgetReservation,
+  consumeRouteBudget,
+  listRouteBudgetConsumptions,
   listRouteBudgetReleases,
   listRouteBudgetReservations,
   releaseRouteBudget,
   reserveRouteBudget,
+  routeBudgetConsumptionId,
   routeBudgetReleaseId,
   routeBudgetReservationFingerprint,
   routeBudgetReservationId,
@@ -371,6 +375,242 @@ test('budget release store fails closed on a tampered stored release', async (t)
   await assert.rejects(releaseRouteBudget(state, release), /Registro de baixa de orçamento de rota inválido/);
   // The reservation listing is unaffected by the tampered release file.
   assert.deepEqual(await listRouteBudgetReservations(state), [reservation]);
+});
+
+const CONSUMED_AT = '2026-12-16T04:30:00.000Z';
+
+test('budget consumption projects a separate chained record bound to the persisted reservation', () => {
+  const reservation = buildRouteBudgetReservation({ resolution: resolved(), reserved_at: RESERVED_AT });
+  const first = buildRouteBudgetConsumption({
+    reservation, consumptions: [], amount: 2.5, currency: 'usd', consumed_at: CONSUMED_AT,
+  });
+  assert.equal(first.schema_version, 1);
+  assert.equal(first.reservation_id, reservation.reservation_id);
+  assert.equal(first.fingerprint_sha256, reservation.fingerprint_sha256);
+  assert.equal(first.logical_profile, 'routine-engineering');
+  assert.equal(first.capability, 'coding_and_tool_use');
+  assert.equal(first.workspace_id, 'firmvs');
+  assert.equal(first.task_id, TASK);
+  assert.equal(first.risk_level, 'L2');
+  assert.equal(first.sequence, 1);
+  assert.equal(first.amount, 2.5);
+  assert.equal(first.currency, 'USD');
+  assert.equal(first.accumulated_before, 0);
+  assert.equal(first.accumulated_after, 2.5);
+  assert.equal(first.status, 'consumed_unverified');
+  assert.equal(first.cost_verification, 'unverified');
+  assert.equal(first.quota_state, 'unverified');
+  assert.equal(first.declared_ceiling_is_not_official_quota, true);
+  assert.equal(first.dispatch_authorized, false);
+  assert.equal(first.consumed_at, CONSUMED_AT);
+  assert.match(first.consumption_id, /^[a-f0-9]{64}$/);
+  assert.equal(routeBudgetConsumptionId({
+    reservation_id: first.reservation_id, fingerprint_sha256: first.fingerprint_sha256,
+    sequence: 1, accumulated_before: 0, amount: 2.5, currency: 'USD',
+  }), first.consumption_id);
+  assert.doesNotMatch(JSON.stringify(first), /adapter-a|adapter-b|selected_candidate|fallback/);
+
+  // A second partial consumption chains over the validated accumulated
+  // total; repeating the same value is a new consumption, never a replay.
+  const second = buildRouteBudgetConsumption({
+    reservation, consumptions: [first], amount: 2.5, currency: 'USD', consumed_at: '2026-12-16T04:45:00.000Z',
+  });
+  assert.equal(second.sequence, 2);
+  assert.equal(second.accumulated_before, 2.5);
+  assert.equal(second.accumulated_after, 5);
+  assert.notEqual(second.consumption_id, first.consumption_id);
+});
+
+test('budget consumption refuses non-positive amounts, divergent currency, ceiling excess and bad timestamps', () => {
+  const reservation = buildRouteBudgetReservation({ resolution: resolved(), reserved_at: RESERVED_AT });
+  const base = { reservation, consumptions: [] as const, consumed_at: CONSUMED_AT };
+  for (const amount of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => buildRouteBudgetConsumption({ ...base, amount, currency: 'USD' }),
+      /valor finito maior que zero/,
+      String(amount),
+    );
+  }
+  assert.throws(
+    () => buildRouteBudgetConsumption({ ...base, amount: 1, currency: 'BRL' }),
+    /Moeda divergente/,
+  );
+  assert.throws(
+    () => buildRouteBudgetConsumption({ ...base, amount: 1, currency: 'US' }),
+    /Moeda inválida/,
+  );
+  assert.throws(
+    () => buildRouteBudgetConsumption({ ...base, amount: 10.01, currency: 'USD' }),
+    /excede o teto declarado/,
+  );
+  // Exactly at the declared ceiling is allowed.
+  const atCeiling = buildRouteBudgetConsumption({ ...base, amount: 10, currency: 'USD' });
+  assert.equal(atCeiling.accumulated_after, 10);
+  assert.throws(
+    () => buildRouteBudgetConsumption({ reservation, consumptions: [atCeiling], amount: 0.01, currency: 'USD', consumed_at: CONSUMED_AT }),
+    /excede o teto declarado/,
+  );
+  assert.throws(
+    () => buildRouteBudgetConsumption({ ...base, amount: 1, currency: 'USD', consumed_at: 'not-a-date' }),
+    /Timestamp do consumo inválido/,
+  );
+  // A tampered existing consumption in the chain is refused, not trusted.
+  const tampered = { ...atCeiling, amount: 9 };
+  assert.throws(
+    () => buildRouteBudgetConsumption({ reservation, consumptions: [tampered], amount: 1, currency: 'USD', consumed_at: CONSUMED_AT }),
+    /Registro de consumo de orçamento de rota inválido/,
+  );
+});
+
+test('budget consumption store persists chained private records, preserves reservation and release bytes, and refuses excess', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'gubern-route-consume-'));
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(state, { recursive: true, force: true });
+  });
+  const reservation = buildRouteBudgetReservation({ resolution: resolved(), reserved_at: RESERVED_AT });
+  await reserveRouteBudget(state, reservation);
+  const directory = join(state, 'route-reservations');
+  const reservationPath = join(directory, reservation.reservation_id + '.json');
+  const reservationBytesBefore = await readFile(reservationPath, 'utf8');
+
+  const first = buildRouteBudgetConsumption({
+    reservation, consumptions: [], amount: 2.5, currency: 'USD', consumed_at: CONSUMED_AT,
+  });
+  const createdFirst = await consumeRouteBudget(state, first);
+  assert.deepEqual(createdFirst.record, first);
+  assert.equal(createdFirst.accumulated_amount, 2.5);
+  assert.equal(createdFirst.remaining_amount, 7.5);
+  const firstName = 'consumption-' + first.consumption_id + '.json';
+  assert.deepEqual((await readdir(directory)).sort(), [firstName, reservation.reservation_id + '.json'].sort());
+  assert.equal((await stat(join(directory, firstName))).mode & 0o077, 0);
+  const persisted = JSON.parse(await readFile(join(directory, firstName), 'utf8')) as Record<string, unknown>;
+  assert.equal(persisted.status, 'consumed_unverified');
+  assert.equal(persisted.accumulated_after, 2.5);
+  assert.doesNotMatch(JSON.stringify(persisted), /adapter-a|adapter-b/);
+
+  // Second consumption sums over the accumulated persisted total.
+  const second = buildRouteBudgetConsumption({
+    reservation, consumptions: [first], amount: 2.5, currency: 'USD', consumed_at: '2026-12-16T04:45:00.000Z',
+  });
+  const createdSecond = await consumeRouteBudget(state, second);
+  assert.equal(createdSecond.accumulated_amount, 5);
+  assert.equal(createdSecond.remaining_amount, 5);
+  assert.deepEqual(await listRouteBudgetConsumptions(state), [first, second]);
+  assert.deepEqual(await listRouteBudgetReservations(state), [reservation]);
+  assert.deepEqual(await listRouteBudgetReleases(state), []);
+  assert.equal(await readFile(reservationPath, 'utf8'), reservationBytesBefore);
+
+  // Exceeding the accumulated ceiling fails closed with no new file.
+  assert.throws(
+    () => buildRouteBudgetConsumption({ reservation, consumptions: [first, second], amount: 5.01, currency: 'USD', consumed_at: CONSUMED_AT }),
+    /excede o teto declarado/,
+  );
+  assert.equal((await readdir(directory)).length, 3);
+
+  // Exactly to the ceiling is allowed and leaves nothing remaining.
+  const third = buildRouteBudgetConsumption({
+    reservation, consumptions: [first, second], amount: 5, currency: 'USD', consumed_at: '2026-12-16T05:00:00.000Z',
+  });
+  const createdThird = await consumeRouteBudget(state, third);
+  assert.equal(createdThird.accumulated_amount, 10);
+  assert.equal(createdThird.remaining_amount, 0);
+  assert.deepEqual(await listRouteBudgetConsumptions(state), [first, second, third]);
+});
+
+test('budget consumption store refuses absent, released, divergent and stale-chain consumptions without writing', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'gubern-route-consume-refuse-'));
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(state, { recursive: true, force: true });
+  });
+  const reservation = buildRouteBudgetReservation({ resolution: resolved(), reserved_at: RESERVED_AT });
+  const first = buildRouteBudgetConsumption({
+    reservation, consumptions: [], amount: 2.5, currency: 'USD', consumed_at: CONSUMED_AT,
+  });
+
+  // No persisted reservation: fail closed and create nothing.
+  await assert.rejects(consumeRouteBudget(state, first), /não encontrada para consumo/);
+  await assert.rejects(stat(join(state, 'route-reservations')));
+
+  await reserveRouteBudget(state, reservation);
+  const directory = join(state, 'route-reservations');
+
+  // A hand-diverged echoed field is refused against the persisted reservation.
+  await assert.rejects(
+    consumeRouteBudget(state, { ...first, risk_level: 'L1' }),
+    /divergente da reserva persistida/,
+  );
+  assert.deepEqual(await readdir(directory), [reservation.reservation_id + '.json']);
+
+  // Stale chain: a second consumption built over the same snapshot as an
+  // already persisted one no longer continues the chain.
+  const rival = buildRouteBudgetConsumption({
+    reservation, consumptions: [], amount: 3, currency: 'USD', consumed_at: CONSUMED_AT,
+  });
+  await consumeRouteBudget(state, rival);
+  await assert.rejects(consumeRouteBudget(state, first), /divergente do acumulado persistido/);
+  assert.deepEqual(await listRouteBudgetConsumptions(state), [rival]);
+
+  // A released reservation refuses consumption, even a well-formed one built
+  // over the persisted chain.
+  const namesBefore = (await readdir(directory)).sort();
+  const release = buildRouteBudgetRelease({ reservation, released_at: RELEASED_AT });
+  await releaseRouteBudget(state, release);
+  const afterRelease = buildRouteBudgetConsumption({
+    reservation, consumptions: [rival], amount: 1, currency: 'USD', consumed_at: '2026-12-16T06:00:00.000Z',
+  });
+  await assert.rejects(consumeRouteBudget(state, afterRelease), /já liberada não aceita consumo/);
+  assert.deepEqual(await listRouteBudgetConsumptions(state), [rival]);
+  assert.equal((await readdir(directory)).length, namesBefore.length + 1);
+});
+
+test('budget consumption store fails closed on tampered consumption and tampered reservation without affecting other listings', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'gubern-route-consume-tamper-'));
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(state, { recursive: true, force: true });
+  });
+  const reservation = buildRouteBudgetReservation({ resolution: resolved(), reserved_at: RESERVED_AT });
+  await reserveRouteBudget(state, reservation);
+  const release = buildRouteBudgetRelease({ reservation, released_at: RELEASED_AT });
+  const first = buildRouteBudgetConsumption({
+    reservation, consumptions: [], amount: 2.5, currency: 'USD', consumed_at: CONSUMED_AT,
+  });
+  await consumeRouteBudget(state, first);
+  const directory = join(state, 'route-reservations');
+  const path = join(directory, 'consumption-' + first.consumption_id + '.json');
+  const tampered = { ...first, amount: 9.5, accumulated_after: 9.5 };
+  await writeFile(path, JSON.stringify(tampered, null, 2) + '\n', { mode: 0o600 });
+  await assert.rejects(listRouteBudgetConsumptions(state), /Registro de consumo de orçamento de rota inválido/);
+  await assert.rejects(consumeRouteBudget(state, first), /Registro de consumo de orçamento de rota inválido/);
+  // The reservation and (empty) release listings are unaffected by the
+  // tampered consumption file.
+  assert.deepEqual(await listRouteBudgetReservations(state), [reservation]);
+  assert.deepEqual(await listRouteBudgetReleases(state), []);
+
+  // Restoring the consumption, a tampered reservation is detected by the
+  // consumption path as well, and the release listing still parses.
+  await writeFile(path, JSON.stringify(first, null, 2) + '\n', { mode: 0o600 });
+  await releaseRouteBudget(state, release);
+  const reservationPath = join(directory, reservation.reservation_id + '.json');
+  await writeFile(reservationPath, JSON.stringify({ ...reservation, budget: { ...reservation.budget, max_estimated_cost: 999 } }, null, 2) + '\n', { mode: 0o600 });
+  await assert.rejects(consumeRouteBudget(state, first), /Registro de reserva de orçamento de rota inválido/);
+  assert.deepEqual(await listRouteBudgetReleases(state), [release]);
+  assert.deepEqual(await listRouteBudgetConsumptions(state), [first]);
+});
+
+test('budget consumption listing is empty without state and creates nothing', async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), 'gubern-route-consume-empty-'));
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(parent, { recursive: true, force: true });
+  });
+  const missing = join(parent, 'no-state');
+  assert.deepEqual(await listRouteBudgetConsumptions(missing), []);
+  await mkdir(join(parent, 'present'), { mode: 0o700 });
+  assert.deepEqual(await listRouteBudgetConsumptions(join(parent, 'present')), []);
+  await assert.rejects(stat(join(parent, 'no-state')));
 });
 
 test('budget reservation listing is empty without state and creates nothing', async (t) => {

@@ -4526,6 +4526,101 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   autoridade, grant, credencial, rede, provider ou escrita fora do worktree
   da frente.
 
+### Registro da Frente 61 (consumo parcial local auditável da reserva — GUB-014)
+
+- Branch: `feat/gub-014-route-consume`; worktree:
+  `.Codex/worktrees/sprint-gub014-route-consume`, a partir de
+  `origin/main` `2c2d58e` (merge da PR #95, Frente 60, já sobre a
+  estabilização serial dos probes da PR #94).
+- Definição/decisões de entrada (registradas antes do código, conforme a
+  definição da Frente 60): (1) registro separado append-only por invocação
+  — um `consumption-<consumption_id>.json` `0600` no mesmo diretório
+  privado `route-reservations/`, vinculado por `reservation_id`+
+  fingerprint `gubern.route-reservation.v1` e encadeado por
+  `sequence`/`accumulated_before`/`accumulated_after`; reserva e baixa
+  nunca são reescritas e as três listagens se ignoram pelos padrões de
+  arquivo; repetir o mesmo valor é consumo novo (sequência seguinte),
+  nunca replay; (2) teto declarado como limite local fail-closed —
+  vínculo somente com a reserva persistida do mesmo par tarefa+perfil (sem
+  resolução fresca, catálogo ou envelope), moeda normalizada igual à
+  declarada, valor finito positivo, acumulado validado + novo valor nunca
+  excede `max_estimated_cost` (exatamente no teto permitido), reserva já
+  liberada recusada e reserva ausente sem criar estado; (3) escrita
+  append-only auditável — ID determinístico
+  `gubern.route-consumption.v1|<reservation_id>|<fingerprint>|<sequence>|<accumulated_before>|<amount>|<currency>`,
+  publicação exclusiva (temporário `0600` + hard link + fsync; colisão pelo
+  mesmo ID falha fechada sem escrita parcial nem retry automático),
+  consumo que não continua exatamente a sequência/acumulado persistidos
+  recusado como divergente, cadeia inteira relida e recalculada antes de
+  qualquer novo consumo, e um único evento metadata-only
+  `route.budget_consumed` (chave `route-consumption:<consumption_id>`,
+  `cost_verification`/`quota_state` `unverified`, sem candidate refs);
+  (4) nenhuma inferência — consumir não altera reserva/teto/envelope/baixa,
+  não libera o restante (`route release` continua o verbo, permitido após
+  parciais), não importa `runtime cost` nem uso de worker e não alega
+  quota oficial, teto efetivo ou preço verificado.
+- Entrega: funções puras/store de consumo em
+  `src/route-budget-reservation.ts` (`buildRouteBudgetConsumption` com
+  revalidação integral da reserva e da cadeia existente,
+  `listRouteBudgetConsumptions` com recomputação de vínculos/sequência/
+  acumulado/moeda, `consumeRouteBudget` com recusa de ausente/liberada/
+  divergente/stale-chain e publicação exclusiva) e comando
+  `gubern route consume <perfil> --task <id> --amount <n> --currency <ISO> [--output json]`
+  em `src/cli.ts` (opções fechadas `--config`/`--task`/`--amount`/
+  `--currency`/`--output json`, cada uma no máximo uma vez e validadas
+  antes de ler; `--amount` em `ALLOWED_OPTIONS`; texto ou JSON com o
+  consumo novo, `accumulated_amount`, `remaining_amount` e
+  `declared_ceiling`, sempre `unverified`; ajuda da CLI). Testes novos em
+  `test/route-budget-reservation.test.ts` (6 puros/store: projeção
+  encadeada com normalização de moeda, recusas de valor/moeda/teto/
+  timestamp/cadeia adulterada, store com dois consumos + teto exato e
+  restante zero, ausente/liberada/divergente/stale-chain sem escrita,
+  adulteração de consumo e de reserva detectadas sem afetar as demais
+  listagens, listagem vazia sem criar estado; suíte do módulo com 17/17) e
+  integração em `test/cli.test.ts` (inválidos em projeto vazio sem criar
+  estado, divergente/excedente sem arquivo nem evento, texto/JSON com
+  acumulado e restante, reserva byte-idêntica, eventos conferidos, baixa
+  após parciais permitida e consumo pós-baixa recusado; suíte CLI com
+  84/84). Registro em `docs/29` (seção nova do consumo) e ponteiros em
+  `docs/11` (GUB-014), `docs/25`, `README.md` e ajuda da CLI. Nenhum
+  contrato em `contracts/` foi criado (consumo é registro interno
+  versionado em código, como reserva/baixa) e
+  `scripts/validate-blueprint.sh` ficou intacto (nenhum documento
+  obrigatório novo; arquivo quente só no fechamento sob merge lock).
+- Validação: após a implementação, `npm run check` verde com **381 testes
+  (341 paralelos + 40 seriais de sandbox real pelo novo
+  `scripts/run-tests.mjs`, 381 pass, 0 fail, 0 skips)**, typecheck e build
+  incluídos; `bash ./scripts/validate-blueprint.sh` e `git diff --check`
+  verdes no worktree dedicado, sem `package-lock.json` versionado.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 61 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B em idle após a
+  PR #94; mensagem `[ABERTA]` de 03:30 marcada `[LIDA]` e respondida no
+  inbox, com registro de que os testes novos não sobem bwrap/prlimit
+  reais) e somente os arquivos-alvo (`src/route-budget-reservation.ts`,
+  `src/cli.ts`, testes correspondentes, `docs/29`, `docs/11`, `docs/25`,
+  `README.md`); nenhum subagente pago e nenhum segredo lido ou delegado.
+  Nenhum `claimed_path` da Trilha B foi tocado (claim-human em idle de
+  qualquer forma); hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-014 permanece parcial — quota oficial,
+  teto efetivo com preços, fallback executado, seleção de provider/modelo
+  e dispatch seguem pendentes/gated, e nenhum valor consumido é quota
+  oficial. As somas são aritmética crua dos valores explícitos na ordem da
+  cadeia (sem arredondamento inventado por moeda). Dois consumos
+  concorrentes de valores distintos continuando o mesmo predecessor podem
+  ambos publicar, deixando sequência duplicada que a releitura integral
+  detecta e recusa nas operações seguintes (falha fechada, nunca
+  silenciosa) — registrado em `docs/29`. **PENDENTE DE APROVAÇÃO HUMANA
+  (preservados, não aprovados nem executados pela Trilha A):** fase 2
+  P1–P10 em perfil real fora do arranjo qualificado, Portão P8
+  (`automatic_retry` em perfil real), GUB-013 (integração CLI/vault),
+  GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016. Impacto de
+  segurança/autorização e multi-workspace: nenhum — consumo explícito do
+  operador local contra a própria reserva já persistida do mesmo
+  workspace da tarefa registrada; nenhuma autoridade, grant, credencial,
+  rede, provider ou escrita fora do worktree da frente foi criada.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -4533,87 +4628,84 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 61 — consumo parcial
-local auditável da reserva do teto declarado (GUB-014, Camada 1c)**: registrar
-localmente, como verbo explícito e separado, o consumo parcial do teto
-declarado contra uma reserva já persistida por `route reserve`, sem nenhuma
-chamada externa, seleção de provider/modelo ou dispatch. Forma proposta a
-fixar na frente: `gubern route consume <perfil> --task <task-id> --amount
-<n> --currency <ISO> [--output json]`, fechando o ciclo local
-reserva→consumo→baixa que as Frentes 57/59 deixaram aberto ("consumo/baixa
-parcial" fora de escopo até aqui). Os arquivos quentes compartilhados
+A próxima workstream exata da Trilha A é a **Frente 62 — registro local
+de work request via Context Bridge (GUB-015, Camada 1e)**: abrir localmente,
+como registro explícito e auditável, um work request de um workspace
+consumidor para um workspace produtor, seguindo o desenho de
+`docs/03-office-and-context-bridge.md` ("o Office pode abrir um work
+request; o líder do projeto avalia e transforma a solicitação em plano
+local"), sem gateway autenticado, sem rede e sem escrita implícita no
+produtor além do explicitamente desenhado. Forma proposta a fixar na
+frente: `gubern bridge request <producer> --workspace <consumer>
+--title <texto> [--output json]` (nome/flags exatos a confirmar contra a
+CLI vigente), fechando o ciclo local capabilities/metrics/brief → work
+request que a Frente 53 deixou pendente ("work requests seguem
+pendentes" em `docs/11`/`25`). Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 61 (registrar antes de escrever
-código): (1) registro separado e replay inviolável — cada consumo explícito
-é um registro próprio no mesmo diretório privado `route-reservations/`
-(`consumption-<consumption_id>.json`, `0600`), vinculado por
-`reservation_id`+fingerprint `gubern.route-reservation.v1`; reserva e baixa
-persistidas nunca são reescritas, e as três listagens se ignoram
-mutuamente pelos prefixos/padrões de arquivo (nenhum registro de consumo
-casa o padrão de ID da reserva nem o `release-` da baixa); (2) teto
-declarado como limite local fail-closed — o vínculo é a reserva persistida
-do mesmo par tarefa+perfil (sem resolução fresca, catálogo ou envelope
-atual, como na baixa), mas `--amount` exige moeda igual à declarada na
-reserva (comparação normalizada como na criação de plano), valor finito
-maior que zero, e a soma acumulada dos consumos já persistidos validados
-mais o novo valor **não pode exceder** `max_estimated_cost` declarado —
-exceder falha fechado antes de qualquer escrita (o valor exatamente no
-teto é permitido); consumo contra reserva já liberada por `route release`
-é recusado; sem reserva persistida, nada é criado, nem estado; (3) escrita
-append-only auditável por invocação — cada invocação explícita é um
-consumo distinto (repetir o mesmo valor é um novo consumo, não replay),
-com ID determinístico derivado de reserva+fingerprint+sequência de
-consumos já persistidos+acumulado+valor/moeda (preimagem exata a fixar na
-frente), publicação exclusiva no padrão existente (temporário `0600` +
-hard link + fsync; colisão concorrente pelo mesmo ID falha fechado sem
-escrita parcial, sem retry automático) e um único evento metadata-only
-`route.budget_consumed` (chave `route-consumption:<consumption_id>`,
-`cost_verification`/`quota_state` `unverified`, sem candidate refs);
-registros adulterados são detectados pela releitura integral (vínculos e
-acumulado recalculados) antes de qualquer novo consumo; (4) nenhuma
-inferência — consumir não altera reserva, teto, envelope ou baixa, não
-libera o restante (a liberação continua o verbo `route release`, permitido
-após consumos parciais com o acumulado permanecendo visível), não importa
-o relatório `runtime cost` da Frente 60 (nenhum dado de worker é somado
-automaticamente ao consumo) e não alega quota oficial, teto efetivo ou
-preço verificado.
-Escopo dentro (proposta a detalhar na frente): funções puras/store de
-consumo em `src/route-budget-reservation.ts` reutilizando a validação e o
-store existentes (construção fail-closed do registro, leitura integral
-com recomputação de vínculos/acumulado, listagem de consumos por reserva),
-comando `gubern route consume` em `src/cli.ts` (opções fechadas
-`--config`/`--task`/`--amount`/`--currency`/`--output json`, cada uma no
-máximo uma vez, validadas antes de ler; texto ou JSON com o consumo novo,
-o acumulado e o restante local do teto declarado, sempre `unverified`);
-testes puros/store e de CLI da matriz abaixo; seção nova em `docs/29` e
-ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md`, ajuda da CLI e
-este handoff; `scripts/validate-blueprint.sh` somente se arquivo
+Decisões de entrada obrigatórias da Frente 62 (registrar antes de escrever
+código): (1) permissão exacta — fixar se o work request usa uma permissão
+nova e separada (ex.: `project.work_requests.write`, com schema de acesso
+atualizado e grant exato consumidor→produtor exigido antes de qualquer
+leitura/escrita, no mesmo padrão fail-closed de capabilities/metrics) ou
+reutiliza grants existentes, justificando a escolha em `docs/36`/`docs/03`;
+grants continuam vazios por padrão e nenhuma leitura cross-workspace é
+inferida; (2) local de persistência e isolamento — fixar onde o registro
+mora (estado do consumidor com leitura posterior pelo produtor somente sob
+grant exato, ou artefato publicado no produtor somente por verbo explícito
+do produtor), mantendo isolamento estrito entre workspaces: consumidor sem
+grant não cria nem lê, produtor outro que o endereçado não vê o registro,
+e nenhum caminho resolve para fora do estado/workspace esperado; (3)
+conteúdo metadata-only limitado — somente metadados delimitados (IDs dos
+workspaces, título/resumo com limites de tamanho e caracteres validados,
+estado inicial honesto como `recorded_unverified`/`pending_local_review`
+a fixar, timestamps persistidos, `dispatch_authorized: false` ou equivalente
+explícito), sem payload livre sensível, segredo, candidate ref ou instrução
+executável, e sem transformar o pedido em plano/dispatch (a transformação
+em plano local do líder é frente posterior); (4) idempotência e auditoria
+— replay/divergência fixados (registro único por chave determinística ou
+evento append-only por invocação com sequência, a decidir na frente),
+publicação privada `0600` no padrão existente quando aplicável, e um único
+evento metadata-only no ledger local do lado que persiste (tipo/chave a
+fixar, sem texto livre do título no payload se este puder conter dado
+sensível — somente identificadores/contadores), com adulteração detectada
+na releitura; (5) nenhuma inferência — abrir o pedido não concede grant,
+não publica capabilities/metrics novas, não cria tarefa/plano, não
+despacha nem alega entrega; métricas continuam dado reportado `unverified`.
+Escopo dentro (proposta a detalhar na frente): contrato/schema somente se
+a persistência introduzir registro novo (com exemplo seguro em `config/`
+se aplicável), funções puras/store do work request reutilizando a validação
+de acesso do Context Bridge (`src/context-bridge-access.ts`) e os stores
+privados existentes, comando `gubern bridge request` em `src/cli.ts`
+(opções fechadas validadas antes de ler/escrever; texto ou JSON com o
+registro e a proveniência), testes puros/store e de CLI da matriz abaixo,
+seção nova em `docs/36` (ou no documento do Context Bridge indicado pela
+frente) e ponteiros em `docs/11` (GUB-015), `docs/25`, `README.md`, ajuda
+da CLI e este handoff; `scripts/validate-blueprint.sh` somente se arquivo
 obrigatório novo for introduzido, sob merge lock e respeitando os
 `claimed_paths` vigentes.
-Escopo fora: quota oficial e teto efetivo com preços, seleção de
-provider/modelo concreto, fallback executado, dispatch, expiração/TTL,
-consumo derivado/importado de sessões de runtime ou do `runtime cost`,
-estorno de consumo (correção é novo registro apenas se a frente desenhar
-explicitamente — nunca reescrever registro) e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (puros/store: consumo
-parcial válido acumulado em sequência com vínculos recomputados, valor no
-teto exato permitido, excedente recusado sem escrita, moeda divergente e
-valor não positivo/não numérico recusados, reserva liberada e reserva
-ausente recusadas sem criar estado, reserva/baixa/consumo adulterados
-detectados sem afetar as demais listagens, reserva e baixa byte-idênticas
-após consumos; CLI: inválidos/opção estranha/repetida falham fechados sem
-escrita, consumo válido persiste um único registro `0600` com o evento
-conferido, segundo consumo parcial soma sobre o acumulado persistido),
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e
+Escopo fora: gateway autenticado/multiusuário, rede/egress, grants reais
+(GUB-012/GUB-013), transformação do pedido em plano/tarefa (GUB-004),
+dispatch/provider (GUB-008), publicação de novos artefatos de
+capabilities/metrics, comentários/status do produtor além do estado
+inicial fixado, expiração/TTL e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (puros/store: registro
+válido com proveniência exata, sem grant exato recusado sem escrita,
+produtor/consumidor trocados ou outro workspace recusados, título
+vazio/oversize/caracteres inválidos recusados, replay/divergência conforme
+a decisão fixada, adulteração do registro ou do acesso detectada sem
+afetar capabilities/metrics/brief; CLI: inválidos/opção estranha/repetida
+falham fechados sem criar estado, pedido válido persiste um único registro
+privado com o evento conferido, `bridge capabilities/metrics/brief`
+inalterados), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado com o registro da frente e a
 seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-014-route-consume`, worktree sob
+Branch/worktree sugeridos: `feat/gub-015-bridge-work-request`, worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
@@ -4659,8 +4751,8 @@ respeitando os `claimed_paths` vigentes da Trilha B em
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 61 (GUB-014 consumo parcial local auditável da
-  reserva do teto declarado, somente local) → demais
+  para a Trilha A, Frente 62 (GUB-015 registro local de work request via
+  Context Bridge, somente local) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
