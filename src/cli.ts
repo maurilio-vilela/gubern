@@ -16,7 +16,7 @@ import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
-import { ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetReleases, listRouteBudgetReservations, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
+import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetReleases, listRouteBudgetReservations, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
 import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestComment, authorizeContextBridgeWorkRequestCommentRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestPlanRead, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, authorizeContextBridgeWorkRequestReviewRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
@@ -117,7 +117,7 @@ const HELP = [
   '  route list              List logical model routes without candidate IDs',
   '  route validate          Validate routing policy metadata; does not dispatch',
   '  route resolve <profile> Resolve a logical profile against the local catalog (read-only; never dispatches or reserves)',
-  '  route reserve <profile> Persist a local metadata-only budget reservation for a task (declared ceiling; unverified quota/cost; never dispatches)',
+  '  route reserve <profile> Persist a local metadata-only budget reservation for a task (declared ceiling; optional --ttl-seconds local expiry; unverified quota/cost; never dispatches)',
   '  route release <profile> Release a persisted local budget reservation for a task (explicit; unverified; never dispatches)',
   '  route consume <profile> Record an explicit partial consumption of a persisted declared ceiling (append-only; unverified; never dispatches)',
   '  route budget <profile>  Project the effective declared ceiling of a persisted reservation (read-only; unverified; never dispatches)',
@@ -289,7 +289,7 @@ const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
-  'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment',
+  'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -2606,14 +2606,18 @@ async function routeResolveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // (sem candidate refs, sem provider/modelo concreto) e um evento no ledger.
 // Repetir a mesma reserva devolve o registro existente sem duplicar arquivo
 // nem evento; divergência para a mesma chave falha fechada. Reservar não
-// autoriza dispatch, expiração nem baixa por uso; a liberação explícita é o
-// verbo separado `route release`; ver docs/29.
+// autoriza dispatch nem baixa por uso; a liberação explícita é o verbo
+// separado `route release`. Opcionalmente, `--ttl-seconds` (Frente 99)
+// persiste a janela determinística local `expires_at`: reserva expirada
+// não aceita consumo nem baixa nova e é apenas classificada como expirada
+// pela projeção somente leitura, sem nenhuma escrita automática; ver
+// docs/29.
 async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (args.positionals.length !== 2) {
-    throw new GubernError('Uso inválido. Execute gubern route reserve <perfil-logico> --task <task-id> [--output json].');
+    throw new GubernError('Uso inválido. Execute gubern route reserve <perfil-logico> --task <task-id> [--ttl-seconds <segundos>] [--output json].');
   }
-  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'task')) {
-    throw new GubernError('route reserve aceita somente --config, --task e --output json.');
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'task' && key !== 'ttl-seconds')) {
+    throw new GubernError('route reserve aceita somente --config, --task, --ttl-seconds e --output json.');
   }
   const output = option(args, 'output');
   if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
@@ -2624,6 +2628,17 @@ async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     throw new GubernError('route reserve exige --task <task-id>: sem tarefa não há teto declarado e nada se reserva.');
   }
   if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
+  const ttlText = option(args, 'ttl-seconds');
+  let ttlSeconds: number | undefined;
+  if (ttlText !== undefined) {
+    if (!/^[0-9]+$/.test(ttlText)) {
+      throw new GubernError('--ttl-seconds deve ser um número inteiro de segundos entre 1 e ' + ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS + '.');
+    }
+    ttlSeconds = Number(ttlText);
+    if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS) {
+      throw new GubernError('--ttl-seconds deve ser um número inteiro de segundos entre 1 e ' + ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS + '.');
+    }
+  }
   const project = await loadProject(io.cwd, option(args, 'config'));
   const routes = await loadModelRoutingConfig(project.projectRoot);
   const route = routes.find((candidate) => candidate.profile === profile);
@@ -2636,7 +2651,11 @@ async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
   let record;
   try {
-    record = buildRouteBudgetReservation({ resolution, reserved_at: new Date().toISOString() });
+    record = buildRouteBudgetReservation({
+      resolution,
+      reserved_at: new Date().toISOString(),
+      ...(ttlSeconds !== undefined ? { ttl_seconds: ttlSeconds } : {}),
+    });
   } catch (error) {
     throw new GubernError(error instanceof Error ? error.message : String(error));
   }
@@ -2662,6 +2681,9 @@ async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
         timeout_seconds: result.record.budget.max_runtime_seconds,
         max_model_calls: result.record.budget.max_model_calls,
         candidate_count: result.record.candidate_count,
+        ...(result.record.expires_at !== undefined
+          ? { ttl_seconds: result.record.ttl_seconds, expires_at: result.record.expires_at }
+          : {}),
         cost_verification: 'unverified',
         quota_state: 'unverified',
         fingerprint_sha256: result.record.fingerprint_sha256,
@@ -2686,7 +2708,13 @@ async function routeReserveCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     + ' | tempo máx. ' + result.record.budget.max_runtime_seconds + 's'
     + ' | chamadas máx. ' + (result.record.budget.max_model_calls ?? 'não declarado')
     + ' | custo: unverified | quota: unverified\n');
-  io.stdout('Teto declarado não é quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há expiração nem baixa por uso; a liberação explícita é o verbo route release.\n');
+  if (result.record.expires_at !== undefined) {
+    io.stdout('Expiração local determinística: expira em ' + result.record.expires_at
+      + ' | ttl ' + result.record.ttl_seconds + 's | reserva expirada não aceita consumo nem baixa nova e é apenas classificada em route budget, sem escrita automática.\n');
+    io.stdout('Teto declarado não é quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há baixa por uso; a liberação explícita antes da expiração é o verbo route release.\n');
+  } else {
+    io.stdout('Teto declarado não é quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e sem TTL informado não há expiração nem baixa por uso; a liberação explícita é o verbo route release.\n');
+  }
 }
 
 // `route release` (GUB-014, Frente 59) é o verbo explícito e singular que
@@ -2770,7 +2798,7 @@ async function routeReleaseCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     + ' | risco ' + result.record.risk_level + ' | reserva ' + result.record.reservation_id
     + ' | baixa ' + result.record.release_id + '\n');
   io.stdout('Reserva original preservada sem reescrita; custo: unverified | quota: unverified.\n');
-  io.stdout('Teto declarado liberado continua não sendo quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há expiração nem baixa por uso.\n');
+  io.stdout('Teto declarado liberado continua não sendo quota oficial, fatura nem garantia de preço. Nenhum candidate/provider/modelo foi persistido ou selecionado, nenhum dispatch foi autorizado e não há baixa por uso; reserva com TTL expirada não aceita baixa nova e é apenas classificada em route budget.\n');
 }
 
 // `route consume` (GUB-014, Frente 61) é o verbo explícito e append-only que
@@ -2933,7 +2961,7 @@ async function routeBudgetCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
   let projection;
   try {
-    projection = buildRouteBudgetStatus({ reservation: stored, releases, consumptions });
+    projection = buildRouteBudgetStatus({ reservation: stored, releases, consumptions, evaluated_at: new Date().toISOString() });
   } catch (error) {
     throw new GubernError(error instanceof Error ? error.message : String(error));
   }
@@ -2954,6 +2982,13 @@ async function routeBudgetCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (projection.release_id !== null) {
     io.stdout('Baixa local: ' + projection.release_id + ' | liberada em: ' + projection.released_at + '\n');
   }
+  if (projection.expires_at !== null) {
+    io.stdout('Expiração local determinística: expira em ' + projection.expires_at
+      + ' | ttl ' + projection.ttl_seconds + 's | avaliada em ' + projection.evaluated_at + ' | '
+      + (projection.status === 'expired'
+        ? 'expirada: restante do teto declarado liberado e não consumível; consumo e baixa nova recusados.\n'
+        : 'não expirada no momento da avaliação.\n'));
+  }
   io.stdout('Projeção somente leitura dos registros locais persistidos: nenhum arquivo, evento, reserva, baixa ou consumo foi criado ou alterado. Teto declarado continua não sendo quota oficial, fatura nem garantia de preço; nenhum dado de worker foi importado, nenhum candidate/provider/modelo foi persistido ou selecionado e nenhum dispatch foi autorizado.\n');
 }
 
@@ -2967,7 +3002,7 @@ async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const operation = args.positionals[0];
   if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
     || [...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
-    throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico>, route reserve <perfil-logico> --task <task-id>, route release <perfil-logico> --task <task-id>, route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO> ou route budget <perfil-logico> --task <task-id>.');
+    throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico>, route reserve <perfil-logico> --task <task-id> [--ttl-seconds <segundos>], route release <perfil-logico> --task <task-id>, route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO> ou route budget <perfil-logico> --task <task-id>.');
   }
   const output = jsonOutputOption(args, 'route ' + operation);
   const routes = await loadModelRoutingConfig(project.projectRoot);

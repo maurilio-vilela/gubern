@@ -10,17 +10,28 @@ import type { RouteResolution } from './route-resolution.js';
 // auditable record of the *declared* ceiling of one task envelope for one
 // already-resolved logical profile. It is not official quota, an invoice or
 // a price guarantee, selects no concrete provider/model, persists no opaque
-// candidate reference and authorizes no dispatch, expiry or debit.
+// candidate reference and authorizes no dispatch or debit.
 // Capability support, provider enablement, quota and cost stay `unverified`.
 // The explicit local release (Frente 59) is a *separate* record bound to this
 // reservation by id+fingerprint; it never rewrites the reservation and also
 // authorizes no dispatch. Partial local consumption (Frente 61) is likewise
 // a separate append-only record per explicit invocation, bounded fail-closed
-// by the same persisted declared ceiling. See docs/29.
+// by the same persisted declared ceiling. Optional deterministic local
+// expiry (Frente 99, `--ttl-seconds`) is additive only: `ttl_seconds` and the
+// canonical `expires_at` (= created_at + ttl) persist on the reservation,
+// legacy records without them keep validating and replaying byte-identically,
+// an expired reservation accepts no new consumption or release, and the
+// read-only projection merely classifies it expired without writing. See
+// docs/29.
 
 export const ROUTE_RESERVATION_EVENT_TYPE = 'route.budget_reserved';
 export const ROUTE_RELEASE_EVENT_TYPE = 'route.budget_released';
 export const ROUTE_CONSUMPTION_EVENT_TYPE = 'route.budget_consumed';
+
+// Optional local TTL bounds (Frente 99): whole seconds, at least one second
+// (a zero TTL would persist an already-expired reservation) and at most one
+// year, so `expires_at` always stays a representable canonical timestamp.
+export const ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS = 31_536_000;
 
 const DIRECTORY = 'route-reservations';
 const RELEASE_FILE_PREFIX = 'release-';
@@ -63,6 +74,10 @@ export interface RouteBudgetReservationRecord {
   readonly require_different_runtime_or_model: boolean;
   readonly fingerprint_sha256: string;
   readonly created_at: string;
+  // Optional deterministic local expiry (Frente 99): both fields are present
+  // together or both absent; legacy Frente 57 records carry neither.
+  readonly ttl_seconds?: number;
+  readonly expires_at?: string;
   readonly dispatch_authorized: false;
 }
 
@@ -141,6 +156,7 @@ export function routeBudgetReservationFingerprint(fields: ReservationFingerprint
 export function buildRouteBudgetReservation(input: {
   readonly resolution: RouteResolution;
   readonly reserved_at: string;
+  readonly ttl_seconds?: number;
 }): RouteBudgetReservationRecord {
   const { resolution } = input;
   if (resolution.status !== 'resolved_unverified') {
@@ -155,6 +171,12 @@ export function buildRouteBudgetReservation(input: {
   if (!CAPABILITY_PATTERN.test(resolution.capability)) throw new Error('Capability do perfil inválida para reserva de orçamento de rota.');
   if (!RISK_LEVELS.has(resolution.risk_level)) throw new Error('Nível de risco da tarefa inválido para reserva de orçamento de rota.');
   if (!Number.isFinite(Date.parse(input.reserved_at))) throw new Error('Timestamp da reserva inválido.');
+  if (input.ttl_seconds !== undefined
+    && (!Number.isInteger(input.ttl_seconds) || input.ttl_seconds < 1
+      || input.ttl_seconds > ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS)) {
+    throw new Error('TTL da reserva inválido: informe um número inteiro de segundos entre 1 e '
+      + ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS + '.');
+  }
   const budget = resolution.budget;
   if (budget.source !== 'task_envelope'
     || budget.max_estimated_cost === null || budget.currency === null
@@ -206,15 +228,36 @@ export function buildRouteBudgetReservation(input: {
     require_different_runtime_or_model: resolution.require_different_runtime_or_model,
     fingerprint_sha256: routeBudgetReservationFingerprint(fields),
     created_at: input.reserved_at,
+    ...(input.ttl_seconds !== undefined
+      ? {
+        ttl_seconds: input.ttl_seconds,
+        expires_at: new Date(Date.parse(input.reserved_at) + input.ttl_seconds * 1000).toISOString(),
+      }
+      : {}),
     dispatch_authorized: false,
   };
+}
+
+// Pure deterministic expiry classification (Frente 99): a reservation is
+// expired at instant `at` when it carries `expires_at` and that instant is
+// at or past it (`expires_at <= at`, the same boundary the local grant
+// evaluators use). Reservations without TTL never expire. This only
+// classifies; it never mutates the record or any persisted state.
+export function routeBudgetReservationExpiredAt(
+  record: RouteBudgetReservationRecord,
+  at: string,
+): boolean {
+  if (!Number.isFinite(Date.parse(at))) throw new Error('Timestamp de avaliação da reserva inválido.');
+  if (record.expires_at === undefined) return false;
+  return Date.parse(record.expires_at) <= Date.parse(at);
 }
 
 const RECORD_KEYS = new Set([
   'schema_version', 'reservation_id', 'logical_profile', 'capability', 'workspace_id', 'task_id',
   'risk_level', 'budget', 'cost_verification', 'quota_state', 'declared_ceiling_is_not_official_quota',
   'status', 'resolution_status', 'candidate_count', 'require_independent_review',
-  'require_different_runtime_or_model', 'fingerprint_sha256', 'created_at', 'dispatch_authorized',
+  'require_different_runtime_or_model', 'fingerprint_sha256', 'created_at', 'ttl_seconds', 'expires_at',
+  'dispatch_authorized',
 ]);
 
 function parseStoredRecord(id: string, value: unknown): RouteBudgetReservationRecord {
@@ -235,6 +278,25 @@ function parseStoredRecord(id: string, value: unknown): RouteBudgetReservationRe
   if (typeof stored.candidate_count !== 'number' || !Number.isInteger(stored.candidate_count) || stored.candidate_count < 1) fail();
   if (typeof stored.require_independent_review !== 'boolean' || typeof stored.require_different_runtime_or_model !== 'boolean') fail();
   if (typeof stored.created_at !== 'string' || !Number.isFinite(Date.parse(stored.created_at))) fail();
+  // Optional expiry (Frente 99): `ttl_seconds` and `expires_at` appear
+  // together or not at all (legacy records carry neither). `expires_at`
+  // must be the canonical `toISOString()` instant exactly `ttl_seconds`
+  // after `created_at`, so a hand-edited expiry or TTL is detected on
+  // reread instead of silently trusted. The v1 fingerprint deliberately
+  // stays over the ceiling fields only: legacy records keep validating
+  // and replaying byte-identically, and replay divergence on TTL is
+  // checked explicitly in `reserveRouteBudget`.
+  const hasTtl = 'ttl_seconds' in stored;
+  const hasExpiresAt = 'expires_at' in stored;
+  if (hasTtl !== hasExpiresAt) fail();
+  if (hasTtl) {
+    if (typeof stored.ttl_seconds !== 'number' || !Number.isInteger(stored.ttl_seconds)
+      || stored.ttl_seconds < 1 || stored.ttl_seconds > ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS) fail();
+    if (typeof stored.expires_at !== 'string' || !Number.isFinite(Date.parse(stored.expires_at))
+      || new Date(Date.parse(stored.expires_at)).toISOString() !== stored.expires_at) fail();
+    if (Date.parse(stored.expires_at as string)
+      !== Date.parse(stored.created_at as string) + (stored.ttl_seconds as number) * 1000) fail();
+  }
   if (typeof stored.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(stored.fingerprint_sha256)) fail();
   if (!isRecord(stored.budget) || Object.keys(stored.budget).some((key) => !['source', 'max_estimated_cost', 'currency', 'max_runtime_seconds', 'max_model_calls', 'cost_verification'].includes(key))) fail();
   const budget = stored.budget as Record<string, unknown>;
@@ -295,8 +357,12 @@ async function reservationsDirectory(stateDirectory: string): Promise<string> {
 // content is written to a private temporary file, synced, and published by
 // hard link, which fails when the target already exists. An identical
 // replay returns the stored record (`created: false`); the same key with a
-// divergent fingerprint fails closed. There is no release, expiry or debit
-// in this slice: reserving never authorizes execution.
+// divergent fingerprint — or a divergent TTL window (Frente 99: a replay
+// with the same TTL at a later instant returns the stored `expires_at`
+// untouched, a different or newly added/removed TTL fails closed) — fails
+// closed. Reserving never authorizes execution, and expiry is only ever a
+// deterministic classification of the persisted window: nothing is
+// released, debited or rewritten automatically when it passes.
 export async function reserveRouteBudget(
   stateDirectory: string,
   record: RouteBudgetReservationRecord,
@@ -322,6 +388,9 @@ export async function reserveRouteBudget(
       if (existing.fingerprint_sha256 !== validated.fingerprint_sha256) {
         throw new Error('Reserva divergente para a mesma tarefa e perfil: fingerprint difere da reserva já persistida (' + validated.reservation_id + ').');
       }
+      if ((existing.ttl_seconds ?? null) !== (validated.ttl_seconds ?? null)) {
+        throw new Error('Reserva divergente para a mesma tarefa e perfil: TTL difere da reserva já persistida (' + validated.reservation_id + ').');
+      }
       await rm(temporary, { force: true });
       return { record: existing, created: false };
     }
@@ -346,8 +415,13 @@ export async function reserveRouteBudget(
 // files (the `release-` prefix never matches the reservation id pattern).
 // The binding is the *persisted* reservation, never a fresh resolution: a
 // revised envelope or a changed catalog must not block releasing the old
-// declared ceiling. No expiry/TTL, no partial debit, no transfer, no
-// provider/model selection and no dispatch in this slice.
+// declared ceiling. No partial debit, no transfer, no provider/model
+// selection and no dispatch in this slice. Deterministic expiry (Frente
+// 99) is enforced by the store for *new* releases only: a release persisted
+// while the reservation was valid stays an idempotent replay even after
+// the window passes, but no new release may be created at or after
+// `expires_at`. The pure builder stays a projection (it cannot see the
+// persisted releases), so the store is the expiry authority here.
 
 export interface RouteBudgetReleaseRecord {
   readonly schema_version: 1;
@@ -487,6 +561,9 @@ export async function releaseRouteBudget(
     }
     return { record: existing, created: false };
   }
+  if (routeBudgetReservationExpiredAt(reservation, validated.released_at)) {
+    throw new Error('Reserva de orçamento expirada não aceita baixa nova: ' + validated.reservation_id + '.');
+  }
   const directory = await reservationsDirectory(stateDirectory);
   const target = join(directory, RELEASE_FILE_PREFIX + validated.release_id + '.json');
   const temporary = join(directory, '.' + RELEASE_FILE_PREFIX + validated.release_id + '.' + randomUUID() + '.tmp');
@@ -531,7 +608,9 @@ export async function releaseRouteBudget(
 // replay. The binding is the persisted reservation (no fresh resolution, no
 // catalog, no envelope), the accumulated validated total plus the new amount
 // may reach but never exceed the declared ceiling, and a released reservation
-// refuses consumption. Nothing here imports worker-reported usage, selects a
+// refuses consumption. Deterministic expiry (Frente 99) likewise refuses any
+// consumption at or after the persisted `expires_at`, in both the pure
+// builder and the store. Nothing here imports worker-reported usage, selects a
 // provider/model, releases the remainder or authorizes dispatch; the release
 // stays the separate `route release` verb. The read-only `route budget`
 // projection (Frente 67) composes those persisted records without writing
@@ -679,6 +758,9 @@ export function buildRouteBudgetConsumption(input: {
 }): RouteBudgetConsumptionRecord {
   if (!Number.isFinite(Date.parse(input.consumed_at))) throw new Error('Timestamp do consumo inválido.');
   const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
+  if (routeBudgetReservationExpiredAt(reservation, input.consumed_at)) {
+    throw new Error('Reserva de orçamento expirada não aceita consumo: ' + reservation.reservation_id + '.');
+  }
   if (typeof input.amount !== 'number' || !Number.isFinite(input.amount) || input.amount <= 0) {
     throw new Error('Valor de consumo inválido: informe um valor finito maior que zero.');
   }
@@ -800,6 +882,9 @@ export async function consumeRouteBudget(
   if (releases.some((candidate) => candidate.reservation_id === validated.reservation_id)) {
     throw new Error('Reserva de orçamento já liberada não aceita consumo: ' + validated.reservation_id + '.');
   }
+  if (routeBudgetReservationExpiredAt(reservation, validated.consumed_at)) {
+    throw new Error('Reserva de orçamento expirada não aceita consumo: ' + validated.reservation_id + '.');
+  }
   const existing = (await listRouteBudgetConsumptions(stateDirectory))
     .filter((candidate) => candidate.reservation_id === validated.reservation_id);
   const next = validateConsumptionChain(reservation, existing);
@@ -845,19 +930,32 @@ export async function consumeRouteBudget(
 // Pure, read-only composition of the already-persisted reservation, releases
 // and consumptions of one exact task+profile pair: declared ceiling,
 // locally accumulated amount, remaining amount and a derived state
-// (`reserved`, `partially_consumed`, `fully_consumed` or `released`), always
-// `unverified`. It writes nothing, imports no worker-reported usage, makes no
-// fresh resolution and selects no provider/model. Every input record is
-// revalidated here (strict parsers), the consumption chain is recomputed
-// (contiguous sequence, coherent accumulated totals, declared currency,
-// echoes bound to the selected reservation, never over the ceiling), at most
-// one release may be bound to the reservation (fingerprint and echoed fields
-// equal to the persisted reservation) and no consumption may be posted after
-// that release. Any divergence fails closed before any projection is
-// returned; records of other task+profile pairs are parsed but never summed
-// into this scope. See docs/29.
+// (`reserved`, `partially_consumed`, `fully_consumed`, `expired` or
+// `released`), always `unverified`. It writes nothing, imports no
+// worker-reported usage, makes no fresh resolution and selects no
+// provider/model. Every input record is revalidated here (strict parsers),
+// the consumption chain is recomputed (contiguous sequence, coherent
+// accumulated totals, declared currency, echoes bound to the selected
+// reservation, never over the ceiling), at most one release may be bound
+// to the reservation (fingerprint and echoed fields equal to the persisted
+// reservation) and no consumption may be posted after that release. Any
+// divergence fails closed before any projection is returned; records of
+// other task+profile pairs are parsed but never summed into this scope.
+//
+// Deterministic expiry (Frente 99) is classified against the explicit
+// `evaluated_at` instant (the CLI passes the current instant; the builder
+// defaults to it): `expired` is the purely temporal fact
+// (`expires_at <= evaluated_at`), while the derived `status` keeps
+// precedence `released` > `expired` > `fully_consumed` >
+// `partially_consumed` > `reserved` — a release persisted while valid is a
+// fact expiry cannot rewrite. `remaining_amount` stays the arithmetic
+// remainder of the declared ceiling in every state; when `status` is
+// `expired` that remainder is freed (no longer consumable) and the report
+// says so instead of presenting it as available. A consumption or release
+// timestamped at/after `expires_at` cannot be produced by the writers, so
+// its presence fails the projection closed. See docs/29.
 
-export type RouteBudgetStatus = 'reserved' | 'partially_consumed' | 'fully_consumed' | 'released';
+export type RouteBudgetStatus = 'reserved' | 'partially_consumed' | 'fully_consumed' | 'expired' | 'released';
 
 export interface RouteBudgetStatusProjection {
   readonly reservation_id: string;
@@ -875,6 +973,10 @@ export interface RouteBudgetStatusProjection {
   readonly consumption_count: number;
   readonly release_id: string | null;
   readonly released_at: string | null;
+  readonly ttl_seconds: number | null;
+  readonly expires_at: string | null;
+  readonly expired: boolean;
+  readonly evaluated_at: string;
   readonly cost_verification: 'unverified';
   readonly quota_state: 'unverified';
   readonly declared_ceiling_is_not_official_quota: true;
@@ -885,7 +987,10 @@ export function buildRouteBudgetStatus(input: {
   readonly reservation: RouteBudgetReservationRecord;
   readonly releases: readonly RouteBudgetReleaseRecord[];
   readonly consumptions: readonly RouteBudgetConsumptionRecord[];
+  readonly evaluated_at?: string;
 }): RouteBudgetStatusProjection {
+  const evaluatedAt = input.evaluated_at ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(evaluatedAt))) throw new Error('Timestamp de avaliação da projeção de orçamento inválido.');
   const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
   const fail = (): never => { throw new Error('Registro de orçamento de rota inválido: projeção do teto declarado da reserva ' + reservation.reservation_id + '.'); };
   const releases = input.releases
@@ -906,15 +1011,22 @@ export function buildRouteBudgetStatus(input: {
   const chain = validateConsumptionChain(reservation, consumptions);
   if (release !== undefined
     && consumptions.some((record) => Date.parse(record.consumed_at) > Date.parse(release.released_at))) fail();
+  if (reservation.expires_at !== undefined
+    && consumptions.some((record) => Date.parse(record.consumed_at) >= Date.parse(reservation.expires_at!))) fail();
+  if (release !== undefined && reservation.expires_at !== undefined
+    && Date.parse(release.released_at) >= Date.parse(reservation.expires_at)) fail();
   const accumulated = chain.accumulated_before;
   const ceiling = reservation.budget.max_estimated_cost;
+  const expired = routeBudgetReservationExpiredAt(reservation, evaluatedAt);
   const status: RouteBudgetStatus = release !== undefined
     ? 'released'
-    : consumptions.length === 0
-      ? 'reserved'
-      : accumulated === ceiling
-        ? 'fully_consumed'
-        : 'partially_consumed';
+    : expired
+      ? 'expired'
+      : consumptions.length === 0
+        ? 'reserved'
+        : accumulated === ceiling
+          ? 'fully_consumed'
+          : 'partially_consumed';
   return {
     reservation_id: reservation.reservation_id,
     logical_profile: reservation.logical_profile,
@@ -931,6 +1043,10 @@ export function buildRouteBudgetStatus(input: {
     consumption_count: consumptions.length,
     release_id: release?.release_id ?? null,
     released_at: release?.released_at ?? null,
+    ttl_seconds: reservation.ttl_seconds ?? null,
+    expires_at: reservation.expires_at ?? null,
+    expired,
+    evaluated_at: evaluatedAt,
     cost_verification: 'unverified',
     quota_state: 'unverified',
     declared_ceiling_is_not_official_quota: true,
