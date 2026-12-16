@@ -111,10 +111,45 @@ export interface EgressAuditEvent {
   readonly policy_id: string | null;
   readonly destination_id: string | null;
   readonly grant_id: string | null;
-  readonly method: string | null;
+  readonly method: EgressMethod | 'CONNECT' | null;
   readonly host: string | null;
   readonly result: 'allow' | 'deny';
   readonly reason: EgressReason;
+}
+
+/**
+ * Modo CONNECT (ADR-0039): para runtimes que falam TLS de ponta a ponta com o fornecedor
+ * (perfil de assinatura do dono), o proxy só enxerga `host:porta`. Não há caminho, método,
+ * cabeçalho nem grant a avaliar: a credencial fica sob custódia do próprio CLI.
+ */
+export interface ConnectEgressHost {
+  readonly destination_id: string;
+  readonly host: string;
+  readonly port: number;
+}
+
+export interface ConnectEgressPolicy {
+  readonly policy_id: string;
+  readonly revision: number;
+  readonly workspace_id: string;
+  readonly profile_id: string;
+  readonly mode: 'connect';
+  readonly default_action: 'deny';
+  readonly hosts: readonly ConnectEgressHost[];
+}
+
+export interface ConnectEgressRequest {
+  readonly request_id: string;
+  readonly session_id: string;
+  readonly workspace_id: string;
+  readonly profile_id: string;
+  readonly authority: string;
+}
+
+export interface ConnectEgressInput {
+  readonly version: 1;
+  readonly policy: ConnectEgressPolicy;
+  readonly request: ConnectEgressRequest;
 }
 
 export interface EgressEvaluatorOptions {
@@ -205,6 +240,49 @@ function parseRequest(value: unknown): EgressRequest {
     throw new Error('Requisição de egress inválida.');
   }
   return value as unknown as EgressRequest;
+}
+
+function parseConnectPolicy(value: unknown): ConnectEgressPolicy {
+  if (!isRecord(value) || !hasExactKeys(value, [
+    'policy_id', 'revision', 'workspace_id', 'profile_id', 'mode', 'default_action', 'hosts',
+  ]) || !validId(value.policy_id) || !validInt(value.revision, 1, Number.MAX_SAFE_INTEGER)
+    || !validId(value.workspace_id) || !validId(value.profile_id) || value.mode !== 'connect'
+    || value.default_action !== 'deny' || !Array.isArray(value.hosts) || value.hosts.length > MAX_DESTINATIONS) {
+    throw new Error('Política CONNECT inválida.');
+  }
+  const hosts = value.hosts.map((entry): ConnectEgressHost => {
+    if (!isRecord(entry) || !hasExactKeys(entry, ['destination_id', 'host', 'port'])
+      || !validId(entry.destination_id) || !isAllowedEgressHost(entry.host) || entry.port !== 443) {
+      throw new Error('Host CONNECT inválido.');
+    }
+    return entry as unknown as ConnectEgressHost;
+  });
+  if (new Set(hosts.map((h) => h.destination_id)).size !== hosts.length
+    || new Set(hosts.map((h) => h.host)).size !== hosts.length) {
+    throw new Error('Host CONNECT duplicado.');
+  }
+  return value as unknown as ConnectEgressPolicy;
+}
+
+function parseConnectRequest(value: unknown): ConnectEgressRequest {
+  if (!isRecord(value) || !hasExactKeys(value, ['request_id', 'session_id', 'workspace_id', 'profile_id', 'authority'])
+    || !validId(value.request_id) || !validId(value.session_id) || !validId(value.workspace_id)
+    || !validId(value.profile_id) || typeof value.authority !== 'string' || value.authority.length > 260) {
+    throw new Error('Requisição CONNECT inválida.');
+  }
+  return value as unknown as ConnectEgressRequest;
+}
+
+interface AuditSubject {
+  readonly request_id: string | null;
+  readonly session_id: string | null;
+  readonly workspace_id: string | null;
+  readonly profile_id: string | null;
+  readonly policy_id: string | null;
+  readonly destination_id: string | null;
+  readonly grant_id: string | null;
+  readonly method: EgressMethod | 'CONNECT' | null;
+  readonly host: string | null;
 }
 
 function pathAllowed(path: string, prefixes: readonly string[]): boolean {
@@ -301,6 +379,48 @@ export class EgressPolicyEvaluator {
     return this.record('allowed', request, policy, destination, host, now);
   }
 
+  /**
+   * Decide um túnel CONNECT `host:porta`. Só host público exato da allowlist e porta 443.
+   * Nunca lança; o proxy precisa ainda validar o IP resolvido antes de conectar.
+   */
+  public evaluateConnect(input: unknown): EgressDecision {
+    const now = this.#now();
+    const empty: AuditSubject = {
+      request_id: null, session_id: null, workspace_id: null, profile_id: null, policy_id: null,
+      destination_id: null, grant_id: null, method: 'CONNECT', host: null,
+    };
+    if (!isRecord(input) || !hasExactKeys(input, ['version', 'policy', 'request']) || input.version !== 1) {
+      return this.append('invalid_input', empty, now);
+    }
+    let request: ConnectEgressRequest;
+    try { request = parseConnectRequest(input.request); }
+    catch { return this.append('invalid_input', empty, now); }
+    const base: AuditSubject = {
+      ...empty,
+      request_id: request.request_id,
+      session_id: request.session_id,
+      workspace_id: request.workspace_id,
+      profile_id: request.profile_id,
+    };
+    let policy: ConnectEgressPolicy;
+    try { policy = parseConnectPolicy(input.policy); }
+    catch { return this.append('policy_invalid', base, now); }
+    const withPolicy: AuditSubject = { ...base, policy_id: policy.policy_id };
+    if (request.workspace_id !== policy.workspace_id) return this.append('workspace_mismatch', withPolicy, now);
+    if (request.profile_id !== policy.profile_id) return this.append('profile_mismatch', withPolicy, now);
+
+    const match = /^([^:@\s/[\]]+):([0-9]{1,5})$/.exec(request.authority);
+    if (!match) return this.append('url_invalid', withPolicy, now);
+    const host = match[1]!.toLowerCase();
+    const port = Number(match[2]);
+    if (!isAllowedEgressHost(host)) return this.append('host_denied', withPolicy, now);
+    const entry = policy.hosts.find((candidate) => candidate.host === host);
+    if (!entry) return this.append('destination_not_allowed', { ...withPolicy, host }, now);
+    const subject: AuditSubject = { ...withPolicy, host, destination_id: entry.destination_id };
+    if (port !== entry.port) return this.append('port_mismatch', subject, now);
+    return this.append('allowed', subject, now);
+  }
+
   private record(
     reason: EgressReason,
     request: EgressRequest | null,
@@ -309,11 +429,7 @@ export class EgressPolicyEvaluator {
     host: string | null,
     now: Date,
   ): EgressDecision {
-    const sequence = this.#audit.length + 1;
-    const allowed = reason === 'allowed';
-    this.#audit.push(Object.freeze({
-      sequence,
-      decided_at: now.toISOString(),
+    return this.append(reason, {
       request_id: request?.request_id ?? null,
       session_id: request?.session_id ?? null,
       workspace_id: request?.workspace_id ?? null,
@@ -323,9 +439,19 @@ export class EgressPolicyEvaluator {
       grant_id: request?.grant_id ?? null,
       method: request && validMethod(request.method) ? request.method : null,
       host: host ?? destination?.host ?? null,
+    }, now);
+  }
+
+  private append(reason: EgressReason, subject: AuditSubject, now: Date): EgressDecision {
+    const sequence = this.#audit.length + 1;
+    const allowed = reason === 'allowed';
+    this.#audit.push(Object.freeze({
+      sequence,
+      decided_at: now.toISOString(),
+      ...subject,
       result: allowed ? 'allow' : 'deny',
       reason,
     }));
-    return Object.freeze({ allowed, reason, destination_id: destination?.destination_id ?? null, audit_sequence: sequence });
+    return Object.freeze({ allowed, reason, destination_id: subject.destination_id, audit_sequence: sequence });
   }
 }

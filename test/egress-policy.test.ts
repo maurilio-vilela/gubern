@@ -272,3 +272,71 @@ test('contract enumerates exactly the evaluator reasons', async () => {
   assert.equal(schema.$defs.destination.properties.port.const, 443);
   assert.deepEqual([...schema.$defs.request.required].sort(), Object.keys(request()).sort());
 });
+
+function connectInput(overrides: { policy?: Record<string, unknown>; request?: Record<string, unknown> } = {}): unknown {
+  return {
+    version: 1,
+    policy: {
+      policy_id: 'egress-connect',
+      revision: 1,
+      workspace_id: 'gubern',
+      profile_id: 'claude-owner-subscription',
+      mode: 'connect',
+      default_action: 'deny',
+      hosts: [{ destination_id: 'anthropic-api', host: 'api.anthropic.com', port: 443 }],
+      ...overrides.policy,
+    },
+    request: {
+      request_id: 'connect-1',
+      session_id: 'session-1',
+      workspace_id: 'gubern',
+      profile_id: 'claude-owner-subscription',
+      authority: 'api.anthropic.com:443',
+      ...overrides.request,
+    },
+  };
+}
+
+function connectDeny(reason: EgressReason, value: unknown): void {
+  const decision = new EgressPolicyEvaluator({ now: () => NOW }).evaluateConnect(value);
+  assert.equal(decision.allowed, false, `expected deny ${reason}`);
+  assert.equal(decision.reason, reason);
+}
+
+test('CONNECT mode allows only allowlisted host:443, case-insensitively, and never throws', () => {
+  const evaluator = new EgressPolicyEvaluator({ now: () => NOW });
+  assert.deepEqual({ ...evaluator.evaluateConnect(connectInput()) }, { allowed: true, reason: 'allowed', destination_id: 'anthropic-api', audit_sequence: 1 });
+  assert.equal(evaluator.evaluateConnect(connectInput({ request: { authority: 'API.Anthropic.com:443' } })).allowed, true);
+  connectDeny('invalid_input', null);
+  connectDeny('invalid_input', { ...(connectInput() as object), extra: 1 });
+  connectDeny('policy_invalid', connectInput({ policy: { default_action: 'allow' } }));
+  connectDeny('policy_invalid', connectInput({ policy: { mode: 'http' } }));
+  connectDeny('policy_invalid', connectInput({ policy: { hosts: [{ destination_id: 'x', host: '*.anthropic.com', port: 443 }] } }));
+  connectDeny('policy_invalid', connectInput({ policy: { hosts: [{ destination_id: 'x', host: 'api.anthropic.com', port: 8443 }] } }));
+  connectDeny('policy_invalid', connectInput({ policy: { hosts: [
+    { destination_id: 'a', host: 'api.anthropic.com', port: 443 }, { destination_id: 'b', host: 'api.anthropic.com', port: 443 },
+  ] } }));
+  connectDeny('workspace_mismatch', connectInput({ request: { workspace_id: 'other' } }));
+  connectDeny('profile_mismatch', connectInput({ request: { profile_id: 'other-profile' } }));
+  connectDeny('destination_not_allowed', connectInput({ request: { authority: 'statsig.anthropic.com:443' } }));
+  connectDeny('port_mismatch', connectInput({ request: { authority: 'api.anthropic.com:80' } }));
+  for (const authority of ['api.anthropic.com', 'user@api.anthropic.com:443', '[::1]:443', 'api.anthropic.com:443/x', ' api.anthropic.com:443']) {
+    connectDeny('url_invalid', connectInput({ request: { authority } }));
+  }
+  for (const authority of ['127.0.0.1:443', '169.254.169.254:443', 'localhost:443', 'metadata.google.internal:443']) {
+    connectDeny('host_denied', connectInput({ request: { authority } }));
+  }
+});
+
+test('CONNECT audit records host and CONNECT only, shares the sequence with HTTP decisions', () => {
+  const evaluator = new EgressPolicyEvaluator({ now: () => NOW });
+  evaluator.evaluate(input());
+  evaluator.evaluateConnect(connectInput());
+  evaluator.evaluateConnect(connectInput({ request: { authority: 'evil.example:443' } }));
+  assert.deepEqual(evaluator.auditLog.map((e) => [e.sequence, e.method, e.host, e.reason]), [
+    [1, 'POST', 'api.provider.example', 'allowed'],
+    [2, 'CONNECT', 'api.anthropic.com', 'allowed'],
+    [3, 'CONNECT', 'evil.example', 'destination_not_allowed'],
+  ]);
+  assert.ok(evaluator.auditLog.every((e) => Object.isFrozen(e)));
+});

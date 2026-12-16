@@ -1,6 +1,7 @@
 # 51 — Runtime por assinatura do dono no VPS (GUB-008, redesenho)
 
-- **Estado:** desenho aprovado pelo operador em 2026-12-16; nada implementado. Substitui a
+- **Estado:** desenho aprovado pelo operador em 2026-12-16. Fatia 2 implementada (seção 10):
+  modo CONNECT do avaliador e manifesto validado de perfil de dono; sem VPS, login ou execução. Substitui a
   recomendação de `docs/50` §4 (chave de API da Console como primeiro provider). A classe B
   continua bloqueada até as condições da seção 8.
 - **ADR:** [ADR-0039](adr/ADR-0039-owner-subscription-runtime.md)
@@ -124,3 +125,31 @@ quota de cada runtime como recurso escasso e pausa ao esgotá-la.
 4. `HOME` mínimo versionado (settings, permissões, MCP) e montagem pelo bwrap.
 5. Pausa por limite, teto de turnos e métrica de `usage` implementados.
 6. Checklist de `docs/42` §6 preenchido com evidência real e aprovação L4 da execução.
+
+## 10. Fatia 2 implementada (código local)
+
+- `EgressPolicyEvaluator.evaluateConnect` (`src/egress-policy.ts`, `contracts/egress-policy.schema.json`
+  `connect_*`): política `mode: connect`, default deny, hosts públicos exatos e únicos na porta
+  443; a autoridade `host:porta` é validada antes de qualquer decisão (sem userinfo, colchetes,
+  caminho ou espaço), com host normalizado para minúsculas e as mesmas recusas de IP literal,
+  metadata e nomes internos. Auditoria compartilhada, com `method: CONNECT` e só o host.
+- `parseOwnerRuntimeProfiles` e `ownerProfileConnectPolicy` (`src/owner-runtime-profile.ts`,
+  `contracts/owner-runtime-profile.schema.json`, `config/owner-runtime-profiles.example.yaml`):
+  - runtimes `claude-code` e `antigravity`; `credential_custody: cli_managed` obrigatório;
+  - comandos de login, status e quota fixados aos verificados no `--help` instalado (`claude
+    auth login --claudeai`, `claude auth status --json`; `agy login --no-browser`, `agy login
+    --status`, `agy usage --json`); quota do Claude Code fica `null` até ser verificada;
+  - executável do runtime sob `/usr`, `/bin` ou `/sbin`, versão fixada;
+  - um `unix_user` por perfil (nunca root) e um único `owner_id` no manifesto;
+  - argumentos proibidos (bypass de permissões, `--bare`, `setup-token`, canais remotos,
+    troca de conta, login/logout) e obrigatórios (modo print e `--output-format json|stream-json`);
+  - nenhuma variável de credencial (`*TOKEN*`, `*API_KEY*`, `*SECRET*`…) nem valor com
+    aparência de segredo; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` obrigatório no Claude Code;
+  - concorrência 1–2, até 10 turnos automáticos, `on_quota_exhausted: pause`;
+  - política CONNECT derivada só para workspaces do próprio perfil.
+- O `config/providers.example.yaml` (modo `native_cli_login`) continua como catálogo genérico de
+  contas; o manifesto de dono é o contrato executável deste perfil.
+
+Próximas fatias: proxy/firewall por UID efetivo, `HOME` mínimo versionado e montagem pelo bwrap,
+pausa por quota no scheduler, integração com a CLI (quando `src/cli.ts` estiver livre) e o
+runbook do VPS.
