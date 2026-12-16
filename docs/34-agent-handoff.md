@@ -5694,52 +5694,135 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   novo, nenhuma permissão/comando novo, nenhuma credencial/rede/provider; o schema ficou mais
   estrito e alinhado ao parser já existente, sem ampliar autoridade.
 
+### Registro da Frente 74 (ergonomia/observabilidade da CLI — `--output json` em doctor e ledger summary/freshness/list, GUB-017, Camada 2 item h)
+
+- Branch: `feat/gub-017-ledger-doctor-json`; worktree:
+  `.Codex/worktrees/feat-gub-017-ledger-doctor-json`, a partir de `origin/main`
+  (`ec0ed5c`, Frente 73/PR #111, já sobre a Fatia 7 da Trilha B, PR #112). Nenhum
+  `claimed_path` vigente da Trilha B foi tocado (`workers/gubern-claude-worker/`,
+  `src/owner-runtime-host.ts`, `src/owner-runtime-home.ts`, seus testes,
+  `config/owner-runtime-profiles.example.yaml`, `docs/51`,
+  `scripts/validate-blueprint.sh` e `scripts/run-tests.mjs` intactos).
+- Inventário (decisão de entrada 1): `doctor` aceitava somente `--config` e só
+  tinha texto; `ledger summary|freshness|list` aceitavam somente suas opções
+  próprias, mas já emitiam JSON por padrão (a saída padrão é esse JSON).
+  `gaps`/`trace`/`alerts`/`runtime cost`/`plan`/`route` já aceitavam
+  `--output json`. Nenhum dos quatro estava fora do escopo por já aceitar JSON
+  explícito — o trio aceita agora sem mudar nenhuma chave.
+- Entrega mínima em `src/cli.ts`: (i) `doctor [--config] [--output json]` projeta
+  os mesmos valores já computados para o texto, sem segunda leitura de estado —
+  `node_version`, `configuration_valid: true`, `registry_workspaces`, `workspaces`
+  (somente habilitados, com o mesmo `workspaceStatus`), `recovery` com
+  `inspected`/`state_present`, `pending_counts`, `pending_total`/`pending`
+  (teto de exibição de 30, o mesmo do texto), `locks_total`/`locks` (teto de 20,
+  o mesmo do texto; entradas com `kind`/`name`/`task_id`/`workspace_id`/`pid`/
+  `metadata` já persistidos/inspecionados) e `near_capacity`, mais
+  `read_only: true`; a inspeção de recuperação foi extraída para
+  `collectDoctorRecovery` e o texto padrão é impresso a partir do mesmo
+  relatório, byte-idêntico (inclui o ramo `WARN` de inspeção impossível, que no
+  JSON vira `inspected: false` com contadores zero honestos); (ii) o trio
+  `ledger summary|freshness|list` aceita `--output json` validado e imprime
+  exatamente o mesmo JSON da saída padrão — nenhuma chave nova, nenhum campo
+  derivado (os testes existentes fazem `deepEqual` da saída padrão); (iii) valor
+  diferente de `json` falha fechado antes de qualquer leitura/impressão
+  (exit 1, `stdout` vazio, `Erro:` em stderr), no padrão da Frente 73.
+- HELP/`README.md`: exemplos dos quatro comandos com `[--output json]` e
+  `ledger summary`/`ledger freshness` acrescentados ao vocabulário inicial do
+  README (ambos já constam do HELP; o conjunto planejado fixado na Frente 73
+  permanece `audit`/`run`/`wave status`). Vetor da Frente 73 que fixava a recusa
+  de JSON em `ledger summary` substituído por vetores de recusa de valor
+  `yaml` nos quatro comandos e por JSON parseável dos quatro na suíte de
+  conformidade.
+- Validação no worktree: testes focados `cli` + `contract-conformance`
+  (105/105); `npm run check` verde com **496 testes (456 paralelos + 40 seriais
+  de sandbox real pelo `scripts/run-tests.mjs`, 496 pass, 0 fail, 0 skips)**;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes, sem
+  `package-lock.json` versionado (removido sem commit, no padrão anterior).
+  Cobertura nova: `doctor --output json` sem estado (relatório completo,
+  `.gubern` não criado) e com estado (contadores 1/1/1/1, 4 pendentes, 3 locks
+  com pid/tarefas conferidos), inválidos de `doctor` sem stdout; equivalência
+  byte-idêntica default×explícito e vetor `yaml` nos três comandos ledger.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint —
+  leitura direta do handoff (Frente 74 já exatamente definida), estado git/PRs e
+  claims de `.Codex/coord/` e somente os arquivos-alvo; executada diretamente
+  pelo agente principal, sem delegar escritas, sem modelo pago e sem nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com fetch/rebase
+  e merge/pull sob merge lock.
+- Limites e riscos residuais: `doctor --output json` espelha os tetos de
+  exibição do texto (30 pendentes/20 locks) com os totais ao lado — quem
+  precisar da lista completa usa os históricos filtrados existentes; o trio
+  ledger não ganha o marcador `read_only` para não mudar nenhuma chave da saída
+  padrão (a honestidade está na projeção sem payload já existente). GUB-017
+  permanece parcial (tracing distribuído e produtores externos pendentes).
+  Demais comandos somente leitura ainda só têm texto — inventário e agrupamento
+  são a definição da Frente 75 abaixo.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada,
+  Fatias 1–7 integradas pela Trilha B) e GUB-016. Impacto de segurança/autorização e
+  multi-workspace: nenhum acesso cross-workspace novo, nenhum comando/permissão/escrita
+  novos (grants vazios por padrão), nenhuma credencial/rede/provider; `doctor` continua
+  somente leitura sem criar estado e sem executar agente/comando externo.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 74 — Camada 2:
-ergonomia e observabilidade da CLI local (item h da fila do sprint, GUB-017)**:
-`--output json` consistente somente leitura nos diagnósticos que hoje só têm texto —
-`doctor`, `ledger summary`, `ledger freshness` e `ledger list` — agrupado como uma única
-frente de observabilidade (não micro-PR de flag isolada), com saída texto padrão
-byte-idêntica à atual, chaves JSON estáveis com os marcadores de honestidade já usados
-pelos comandos irmãos (`read_only`, contadores e códigos estáveis; nenhum dado novo) e
-nenhum comando, permissão ou escrita novos. As fatias elegíveis da Camada 1, o item f
-(Frente 72) e o item g (Frente 73) estão entregues; a fila segue no endurecimento
-estrutural e na ergonomia local, sem tocar frentes gated.
-Decisões de entrada obrigatórias da Frente 74 (registrar antes de escrever código):
-(1) inventário primeiro — conferir no HELP e nos testes quais comandos somente leitura
-ainda recusam `--output` (hoje `doctor` aceita somente `--config`; `ledger summary`
-somente `--config`/`--workspace`; `ledger freshness`/`list` idem) e quais já retornam
-JSON (gaps/trace/alerts/cost/plan/route), sem presumir a lista; (2) o JSON deve ser
-projeção dos mesmos valores já computados para o texto (sem segunda leitura de estado,
-sem novos campos derivados nem arredondamento divergente); (3) opção inválida continua
-fail-closed antes de qualquer saída (exit 1, `stdout` vazio, `Erro:` em stderr), no
-mesmo padrão provado na Frente 73; (4) nenhum segredo, rede, provider, escrita fora dos
-diretórios temporários de teste nem toque em `.gubern/` real ou host externo.
-Escopo dentro: `--output json` aditivo em `doctor` e `ledger summary|freshness|list`
-em `src/cli.ts` com testes em `test/cli.test.ts` (JSON parseável com chaves estáveis,
-texto padrão inalterado, opção/fonte inválida fail-closed sem saída parcial; atualizar
-o vetor da Frente 73 que hoje fixa a recusa de JSON em `ledger summary`) e ponteiros em
-`docs/11` (GUB-017), `docs/25`, `README.md` (vocabulário dos quatro comandos) e HELP
-somente nesses quatro comandos; este handoff com o registro da frente e a seguinte
-exatamente definida. Se o inventário mostrar que algum dos quatro já aceita JSON na
-`main` então vigente, ele sai do escopo sem substituto cosmético.
+A próxima workstream exata da Trilha A é a **Frente 75 — Camada 2:
+demais lacunas do item h demonstradas pelo inventário (ergonomia/observabilidade da
+CLI local, GUB-017)**: estender `--output json` somente leitura, agrupado numa única
+frente, aos diagnósticos/consultas somente leitura que ainda só têm texto, com saída
+texto padrão byte-idêntica à atual, JSON como projeção dos mesmos valores já
+computados (sem segunda leitura de estado nem campos derivados novos além de totais/
+marcadores de honestidade já usados pelos irmãos) e nenhum comando, permissão ou
+escrita novos. As fatias elegíveis da Camada 1, o item f (Frente 72), o item g
+(Frente 73) e o primeiro grupo do item h (Frente 74: `doctor` + trio `ledger`) estão
+entregues; a fila segue no endurecimento estrutural e na ergonomia local, sem tocar
+frentes gated.
+Decisões de entrada obrigatórias da Frente 75 (registrar antes de escrever código):
+(1) inventário primeiro — conferir no HELP, no dispatch de `src/cli.ts` e nos testes
+quais comandos somente leitura ainda recusam `--output` e só têm texto (candidatos a
+conferir, sem presumir a lista: `workspace list|validate`, `ledger verify`,
+`recovery plan`, `runner doctor|profiles`, `runtime supervisor status` e os
+históricos/listas somente leitura ainda sem JSON), dividindo-os em (a) projeção pura
+dos valores já computados — entram no escopo agrupado — e (b) comandos cuja saída
+embute conteúdo de arquivo ou outra semântica (ex.: `workspace context`) — ficam fora
+com o motivo registrado, sem substituto cosmético; (2) o JSON deve ser projeção dos
+mesmos valores já computados para o texto (sem segunda leitura de estado, sem novos
+campos derivados nem arredondamento divergente; totais/marcadores `read_only` no
+padrão dos irmãos só onde não alterarem nenhuma chave de uma saída padrão que já seja
+JSON); (3) opção inválida continua fail-closed antes de qualquer saída (exit 1,
+`stdout` vazio, `Erro:` em stderr), no mesmo padrão provado nas Frentes 73/74;
+(4) nenhum segredo, rede, provider, escrita fora dos diretórios temporários de teste
+nem toque em `.gubern/` real ou host externo.
+Escopo dentro: `--output json` aditivo somente nos comandos do grupo (a) que o
+inventário confirmar, em `src/cli.ts`, com testes em `test/cli.test.ts` (JSON
+parseável com chaves estáveis, texto padrão byte-idêntico, estado byte-idêntico,
+opção/fonte inválida fail-closed sem saída parcial) e vetores correspondentes em
+`test/contract-conformance.test.ts` quando um vetor fixar recusa atual; ponteiros em
+`docs/11` (GUB-017), `docs/25`, `README.md` (vocabulário somente dos comandos do
+grupo) e HELP somente nesses comandos; este handoff com o registro da frente e a
+seguinte exatamente definida. Se o inventário mostrar que um comando já aceita JSON
+na `main` então vigente, ele sai do escopo sem substituto cosmético; se o grupo (a)
+ficar vazio, a frente não abre PR cosmética — registra o inventário e desvia para a
+próxima workstream da sequência abaixo.
 Escopo fora: novo comando composto de status, agregação nova de fontes, mudanças de
-texto padrão, provider/rede/egress, gateway autenticado, as frentes gated abaixo e
-flags triviais isoladas fora do grupo.
-Critérios de aceite: os quatro comandos com `--output json` parseável e marcadores de
-honestidade corretos, saída texto inalterada coberta pelos testes existentes,
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-017-ledger-doctor-json`;
+texto padrão, qualquer comando do grupo (b) sem redesenho próprio, provider/rede/
+egress, gateway autenticado, as frentes gated abaixo e flags triviais isoladas fora
+do grupo.
+Critérios de aceite: cada comando do grupo (a) com `--output json` parseável e
+marcadores de honestidade corretos, saída texto padrão byte-idêntica e estado
+inalterado cobertos pelos testes (existentes e novos), `npm run check`,
+`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
+dedicado, sem `package-lock.json` versionado, e este handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-017-readonly-json-diagnostics`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
-Sequência após a Frente 74 (a detalhar na definição dela): demais lacunas do item h
-somente se o inventário da 74 as demonstrar → frentes gated (GUB-012, GUB-008, GUB-016,
+Sequência após a Frente 75 (a detalhar na definição dela): esgotado o item h →
+resíduos locais elegíveis da Camada 1/2f ainda abertos nos backlog/docs então
+vigentes (sem inventar escopo gated) → frentes gated (GUB-012, GUB-008, GUB-016,
 promoção do v2, integração CLI/vault do GUB-013), cada uma com definição e aprovação
 próprias. Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
@@ -5787,8 +5870,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 74 (Camada 2: `--output json` consistente em
-  `doctor`/`ledger summary|freshness|list`) → demais
+  para a Trilha A, Frente 75 (Camada 2 item h restante: `--output json` nos demais
+  diagnósticos somente leitura que o inventário confirmar) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

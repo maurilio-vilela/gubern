@@ -276,8 +276,12 @@ test('códigos de saída da CLI: erro é 1 com stdout vazio e diagnóstico em st
     { args: ['ledger', 'trace'], stderr: /^Erro: ledger trace exige --correlation/ },
     { args: ['alerts'], stderr: /^Erro: alerts exige --stale-after/ },
     { args: ['workspace', 'validate', 'firmvs', '--bogus', 'x'], stderr: /^Erro: Opção desconhecida: --bogus\./ },
-    // ledger summary aceita somente --config/--workspace; --output json é recusado fechado (HELP não o anuncia).
-    { args: ['ledger', 'summary', '--output', 'json'], stderr: /^Erro: ledger summary aceita somente/ },
+    // Frente 74: --output só aceita o valor json nos quatro comandos; outro
+    // valor é recusado fechado antes de qualquer saída (stdout vazio).
+    { args: ['doctor', '--output', 'yaml'], stderr: /^Erro: doctor aceita somente --output json/ },
+    { args: ['ledger', 'summary', '--output', 'yaml'], stderr: /^Erro: ledger summary aceita somente --output json/ },
+    { args: ['ledger', 'freshness', '--stale-after', '60', '--output', 'yaml'], stderr: /^Erro: ledger freshness aceita somente --output json/ },
+    { args: ['ledger', 'list', '--output', 'yaml'], stderr: /^Erro: ledger list aceita somente --output json/ },
   ];
   for (const vector of vectors) {
     const root = await setupProject(t);
@@ -316,6 +320,20 @@ test('--output json documentado retorna JSON parseável com os marcadores de hon
   assert.equal(cost.read_only, true);
   const dag = await runJson(['plan', 'dag', '--output', 'json']);
   assert.ok(Array.isArray(dag.levels));
+  // Frente 74: doctor e o trio ledger aceitam --output json como projeção dos
+  // mesmos valores; o trio já emitia esse JSON por padrão (nenhuma chave nova).
+  const doctor = await runJson(['doctor', '--output', 'json']);
+  assert.equal(doctor.read_only, true);
+  assert.equal(doctor.configuration_valid, true);
+  assert.equal((doctor.recovery as Json).state_present, false);
+  const summary = await runJson(['ledger', 'summary', '--output', 'json']);
+  assert.equal(summary.total_events, 0);
+  const freshness = await runJson(['ledger', 'freshness', '--stale-after', '60', '--output', 'json']);
+  assert.equal(freshness.stale_after_seconds, 60);
+  assert.deepEqual(freshness.sources, []);
+  const listed = await runJson(['ledger', 'list', '--output', 'json']);
+  assert.equal(listed.total_events, 0);
+  assert.deepEqual(listed.records, []);
   const list = capture(root);
   assert.equal(await runCli(['plan', 'list'], list.io), 0);
   assert.equal(list.output.stdout, '[]\n');
