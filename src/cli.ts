@@ -15,7 +15,7 @@ import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
-import { ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRelease, buildRouteBudgetReservation, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetReleases, listRouteBudgetReservations, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
+import { ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetReleases, listRouteBudgetReservations, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
 import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
@@ -117,6 +117,7 @@ const HELP = [
   '  route reserve <profile> Persist a local metadata-only budget reservation for a task (declared ceiling; unverified quota/cost; never dispatches)',
   '  route release <profile> Release a persisted local budget reservation for a task (explicit; unverified; never dispatches)',
   '  route consume <profile> Record an explicit partial consumption of a persisted declared ceiling (append-only; unverified; never dispatches)',
+  '  route budget <profile>  Project the effective declared ceiling of a persisted reservation (read-only; unverified; never dispatches)',
   '  bridge capabilities <producer> Read explicitly published capabilities for a workspace',
   '  bridge metrics <producer>      Read explicitly published aggregate metrics for a workspace',
   '  bridge brief <producer>        Read published capabilities and metrics for a workspace (both exact grants required)',
@@ -2379,16 +2380,83 @@ async function routeConsumeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   io.stdout('Reserva, baixa e envelope preservados sem reescrita. Teto declarado continua não sendo quota oficial, fatura nem garantia de preço; nenhum dado de worker foi importado, nenhum candidate/provider/modelo foi persistido ou selecionado e nenhum dispatch foi autorizado. A liberação do restante é o verbo route release.\n');
 }
 
+// `route budget` (GUB-014, Frente 67) é a projeção somente leitura do teto
+// efetivo de uma reserva já persistida: compõe reserva/baixa/consumos do par
+// perfil+tarefa exato a partir somente das listagens validadas existentes
+// (nenhuma resolução fresca, nenhum catálogo, nenhum envelope), relata o
+// acumulado local, o restante do teto declarado e o estado derivado sempre
+// `unverified`, e nunca escreve registro, evento ou transição nem cria
+// estado em projeto vazio; ver docs/29.
+async function routeBudgetCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern route budget <perfil-logico> --task <task-id> [--output json].');
+  }
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'task')) {
+    throw new GubernError('route budget aceita somente --config, --task e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
+  const profile = args.positionals[1]!;
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) throw new GubernError('Perfil lógico inválido.');
+  const taskId = option(args, 'task');
+  if (taskId === undefined) {
+    throw new GubernError('route budget exige --task <task-id>: a projeção é singular por reserva de uma tarefa.');
+  }
+  if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const reservationId = routeBudgetReservationId(taskId, profile);
+  let stored;
+  let releases;
+  let consumptions;
+  try {
+    stored = (await listRouteBudgetReservations(project.stateDirectory))
+      .find((candidate) => candidate.reservation_id === reservationId);
+    releases = await listRouteBudgetReleases(project.stateDirectory);
+    consumptions = await listRouteBudgetConsumptions(project.stateDirectory);
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : String(error));
+  }
+  if (!stored) {
+    throw new GubernError('Reserva de orçamento não encontrada para projeção do teto declarado: tarefa ' + taskId + ', perfil ' + profile + '.');
+  }
+  let projection;
+  try {
+    projection = buildRouteBudgetStatus({ reservation: stored, releases, consumptions });
+  } catch (error) {
+    throw new GubernError(error instanceof Error ? error.message : String(error));
+  }
+  if (output === 'json') {
+    io.stdout(JSON.stringify(projection, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Projeção do teto declarado da reserva | perfil ' + projection.logical_profile
+    + ' | capability ' + projection.capability
+    + ' | estado ' + projection.status + '\n');
+  io.stdout('Tarefa: ' + projection.task_id + ' | workspace ' + projection.workspace_id
+    + ' | risco ' + projection.risk_level + ' | reserva ' + projection.reservation_id + '\n');
+  io.stdout('Teto declarado: ' + projection.declared_ceiling + ' ' + projection.currency
+    + ' | acumulado local: ' + projection.accumulated_amount + ' ' + projection.currency
+    + ' | restante do teto declarado: ' + projection.remaining_amount + ' ' + projection.currency
+    + ' | consumos locais: ' + projection.consumption_count
+    + ' | custo: unverified | quota: unverified\n');
+  if (projection.release_id !== null) {
+    io.stdout('Baixa local: ' + projection.release_id + ' | liberada em: ' + projection.released_at + '\n');
+  }
+  io.stdout('Projeção somente leitura dos registros locais persistidos: nenhum arquivo, evento, reserva, baixa ou consumo foi criado ou alterado. Teto declarado continua não sendo quota oficial, fatura nem garantia de preço; nenhum dado de worker foi importado, nenhum candidate/provider/modelo foi persistido ou selecionado e nenhum dispatch foi autorizado.\n');
+}
+
 async function routeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   if (args.positionals[0] === 'resolve') { await routeResolveCommand(args, io); return; }
   if (args.positionals[0] === 'reserve') { await routeReserveCommand(args, io); return; }
   if (args.positionals[0] === 'release') { await routeReleaseCommand(args, io); return; }
   if (args.positionals[0] === 'consume') { await routeConsumeCommand(args, io); return; }
+  if (args.positionals[0] === 'budget') { await routeBudgetCommand(args, io); return; }
   const project = await loadProject(io.cwd, option(args, 'config'));
   const operation = args.positionals[0];
   if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
-    throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico>, route reserve <perfil-logico> --task <task-id>, route release <perfil-logico> --task <task-id> ou route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO>.');
+    throw new GubernError('Uso inválido. Execute gubern route list, route validate, route resolve <perfil-logico>, route reserve <perfil-logico> --task <task-id>, route release <perfil-logico> --task <task-id>, route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO> ou route budget <perfil-logico> --task <task-id>.');
   }
   const routes = await loadModelRoutingConfig(project.projectRoot);
   if (operation === 'validate') {
