@@ -4481,7 +4481,15 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     const taskId = args.positionals[1]!;
     if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
     await assertStateInsideProjectReadOnly(project);
-    const plan = await getTaskPlan(project.stateDirectory, taskId);
+    // Frente 77 (GUB-004/GUB-017): o chaos offline demonstrou que ler só o
+    // envelope endereçado emitia saída com o grafo quebrado ou com outro
+    // plano adulterado, enquanto as listagens fechavam. Como `plan risk`,
+    // `task show` valida a listagem inteira (envelopes + grafo) antes de
+    // emitir o plano endereçado; `getTaskPlan` dos caminhos de escrita
+    // permanece inalterado.
+    const plans = await listTaskPlans(project.stateDirectory);
+    const plan = plans.find((item) => item.task_id === taskId);
+    if (!plan) throw new GubernError('Plano não encontrado: ' + taskId + '.');
     io.stdout(JSON.stringify({
       task_id: plan.task_id,
       workspace_id: plan.workspace_id,
@@ -4827,9 +4835,17 @@ function assertPlanReadOptions(args: ParsedArgs, command: string): void {
 }
 async function showPlanEnvelope(args: ParsedArgs, io: CliIO): Promise<void> {
   assertPlanReadOptions(args, 'plan show');
+  const taskId = args.positionals[1]!;
+  if (!TASK_ID_PATTERN.test(taskId)) throw new GubernError('Task ID inválido.');
   const project = await loadProject(io.cwd, option(args, 'config'));
   await assertStateInsideProjectReadOnly(project);
-  const plan = await getTaskPlan(project.stateDirectory, args.positionals[1]!);
+  // Frente 77 (GUB-004/GUB-017): mesma correção de borda do `task show` —
+  // a listagem inteira (envelopes + grafo) é validada antes de emitir o
+  // envelope endereçado, fechando grafo quebrado ou plano adulterado de
+  // outro workspace em vez de emitir saída parcial.
+  const plans = await listTaskPlans(project.stateDirectory);
+  const plan = plans.find((item) => item.task_id === taskId);
+  if (!plan) throw new GubernError('Plano não encontrado: ' + taskId + '.');
   io.stdout(JSON.stringify(plan, null, 2) + '\n');
 }
 async function listPlanEnvelopes(args: ParsedArgs, io: CliIO): Promise<void> {

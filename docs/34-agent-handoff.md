@@ -5938,62 +5938,178 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o caos rodou somente sobre cópias em diretório
   temporário de teste.
 
+### Registro da Frente 77 (caos offline sobre os planos persistidos)
+
+- Branch: `feat/gub-004-task-plan-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-004-task-plan-chaos`, a partir da `main`
+  integrada então vigente (`6ebfbc1`, Frente 76). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisão de entrada 1 cumprida antes de escrever a suíte):
+  os envelopes persistidos vivem em `plans/` sob o estado local — um
+  arquivo `<task_id>.json` por plano (diretório `0700`, arquivo `0600`,
+  não-symlink, ≤ 1 MiB), lidos por `listTaskPlans`
+  (`src/task-scheduler.ts`: cada nome `task_*.json` vira o `task_id`
+  esperado de `readPlanFile`/`validateTaskEnvelope` — identidade,
+  workspace, estado, risco, orçamento, dependências e metadado de
+  transição estritos — e `validateDependencyGraph` fecha grafo inteiro:
+  referência ausente, dependência cross-workspace ou ciclo) e pelo leitor
+  de envelope único `getTaskPlan` (só o arquivo endereçado).
+  `plan list`, `task list`, `plan dag` e `task scheduler` compõem suas
+  projeções (inclusive filtradas por `--workspace`/`--status`) somente
+  depois da listagem inteira validada; `plan risk` já seguia o mesmo
+  padrão. Os verbos de escrita (`plan`, `plan revise`, transições) não
+  foram exercitados sobre estado adulterado: o caos prova as leituras
+  somente leitura existentes, como nas Frentes 72 e 76.
+- Entrega: suíte nova determinística e offline
+  `test/task-plan-chaos.test.ts` (43 testes contando controles e
+  subtestes), no padrão das Frentes 72 e 76, semeando dois pares saudáveis
+  pelo próprio store API (`saveNewTaskPlan`) em diretório temporário de
+  teste (nunca sobre `.gubern/` real): firmvs com raiz `draft` e filho
+  `queued` dependente, e dialogix com cadeia própria alheia. Cada vetor
+  prova o caminho íntegro, aplica a corrupção e exige exit não-zero,
+  `stdout` vazio, estado byte-idêntico ao estado corrompido (nenhum
+  arquivo/evento criado, nenhum plano do outro workspace vazado em
+  `stdout`/`stderr`) e, após restaurar os bytes originais, o caminho
+  íntegro de novo — para as sete leituras firmvs (`plan list`
+  por workspace e por status, `task list`, `plan dag`,
+  `task scheduler`, `plan show`, `task show`). Vetores: envelope truncado,
+  vazio, não-objeto, acima de 1 MiB, campo obrigatório removido, campo
+  extra, status/risco/objetivo/critérios/`context_refs`/`workspace_id`
+  inválidos, `task_id` divergente do nome do arquivo, dependência
+  duplicada/autorreferência/formato inválido, `created_at` inválido,
+  orçamento com moeda/teto/tempo/campo extra/`max_model_calls` inválidos
+  e `last_transition` inconsistente; dependência para tarefa inexistente
+  ou removida, dependência cross-workspace, workspace da raiz adulterado
+  e ciclo no outro workspace quebrando o grafo; plano do outro workspace
+  com campo extra ou truncado e troca dos arquivos firmvs/dialogix
+  fechando inclusive as leituras filtradas; symlink, permissões amplas no
+  arquivo e no diretório, hardlink divergente, nome `task_*` inválido e
+  diretório com nome de plano; e, como controle, arquivos alheios
+  (`rascunho.json`, temporário, `notes.txt`) ignorados sem exposição nem
+  escrita.
+- Fail-open demonstrado e corrigido (decisão de entrada 3): com o grafo
+  quebrado (5 vetores) ou com plano do outro workspace adulterado
+  (2 vetores), as quatro listagens já fechavam fail-closed, mas
+  `plan show`/`task show` — leitores do envelope único via `getTaskPlan`
+  — emitiam o envelope endereçado com saída normal. Correção mínima na
+  borda CLI dos dois comandos (`src/cli.ts`, caminho reivindicado no
+  claim da Trilha A ao demonstrar o vetor): validar a listagem inteira
+  (`listTaskPlans`: envelopes + grafo) antes de emitir o envelope
+  endereçado, espelhando `plan risk`; plano ausente continua
+  `Plano não encontrado: <id>.` e a saída saudável é byte-idêntica à de
+  antes (provada pelo controle e pelos testes existentes de
+  `cli.test.ts`). Nenhum formato de envelope, semântica de
+  grafo/filtros/lifecycle nem `getTaskPlan` dos caminhos de escrita foi
+  alterado; decomposição automática de texto livre segue fora.
+- Validação no worktree: `npm run check` verde com **581 testes (541
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  581 pass, 0 fail, 0 skips)** — a suíte nova (43 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `test/cli.test.ts` focado
+  verde (97 testes) após a correção de borda; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 77 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/task-scheduler.ts`/`src/cli.ts`, suítes das
+  Frentes 72 e 76 como padrão); executada diretamente pelo agente
+  principal, sem delegar escritas, sem modelo pago e sem nenhum segredo
+  lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock, respeitando os
+  `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma cadeia integralmente re-forjada com
+  envelope e grafo coerentes é indistinguível de estado legítimo para
+  qualquer leitor local — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os
+  builders; `plan show`/`task show` de um plano saudável agora também
+  falham quando outro plano persistido está corrupto ou o grafo está
+  quebrado (mesma postura já adotada por `plan risk`): prefere-se não
+  emitir envelope algum a emitir um destacado de um grafo inválido.
+  GUB-004 permanece `[parcial]` no escopo local já entregue
+  (decomposição automática de texto livre pendente) e GUB-017 permanece
+  parcial (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler um envelope não ignora mais grafo quebrado), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 77 — Camada 2 item f
-residual (caos/recuperação offline sobre os planos persistidos,
-GUB-004/GUB-017)**: suíte determinística de caos/recuperação offline, no
-padrão das Frentes 72 e 76, sobre os envelopes persistidos em `plans/`
-lidos pelos comandos somente leitura existentes (`plan list|show|dag`,
-`task list|show|scheduler`) — corrupção, truncamento e adulteração
-cruzada (envelope adulterado, `task_id` divergente do nome do arquivo,
-status/risco/budget inválidos, dependência para tarefa inexistente ou
-adulterada quebrando o grafo, plano de outro workspace adulterado) devem
-fechar toda leitura existente do par afetado, inclusive as filtradas por
-`--workspace`/`--status`, com exit não-zero, `stdout` vazio e estado
-byte-idêntico, sem criar arquivo/evento e sem expor plano de outro
-workspace; qualquer fail-open encontrado é corrigido no ponto mínimo do
-leitor/validador correspondente, com o vetor fixado no teste.
-Decisões de entrada obrigatórias da Frente 77 (registrar antes de escrever
+A próxima workstream exata da Trilha A é a **Frente 78 — Camada 2 item f
+residual (caos/recuperação offline sobre as sessões de runtime persistidas,
+GUB-005/GUB-017)**: suíte determinística de caos/recuperação offline, no
+padrão das Frentes 72, 76 e 77, sobre os registros persistidos em
+`runtime-sessions/` lidos pelos comandos somente leitura existentes
+(`runtime list`, `runtime status`, `runtime cost` e os diagnósticos que
+carregam sessões já validadas, p. ex. `ledger gaps`/`alerts` no que toca
+às sessões) — corrupção, truncamento e adulteração cruzada (registro
+truncado/vazio/não-objeto, campo obrigatório removido ou extra,
+`session_id` divergente do nome do arquivo, fingerprint/`request_sha256`
+adulterados, cadeia de tentativas quebrada — `attempt_number`,
+`retry_of`/`attempt_id`, elo não-`interrupted` —, estado inválido,
+`workspace_id` adulterado, uso/custo reportado adulterado sem
+recalcular vínculos) devem fechar toda leitura existente da sessão/
+workspace afetado, inclusive as filtradas por `--workspace`/`--task`/
+`--status`, com exit não-zero, `stdout` vazio e estado byte-idêntico,
+sem criar arquivo/evento e sem expor sessão de outro workspace;
+qualquer fail-open encontrado é corrigido no ponto mínimo do
+leitor/validador correspondente (ou na borda CLI do comando afetado,
+com o motivo registrado e o caminho reivindicado no claim), com o
+vetor fixado no teste.
+Decisões de entrada obrigatórias da Frente 78 (registrar antes de escrever
 código): (1) inventário primeiro — mapear os arquivos persistidos em
-`plans/`, os leitores/validadores já existentes (validador do Task
-Envelope, listagens e projeção do grafo) e quais comandos somente leitura
-os exercitam, sem presumir cobertura das suítes existentes de plano/task;
+`runtime-sessions/`, os carregadores/validadores já existentes por
+versão de sessão (v1–v4, cadeias v2/v3/v4, reparo do ledger) e quais
+comandos somente leitura os exercitam sobre estado adulterado, sem
+presumir cobertura das suítes existentes de recovery/efeitos/supervisor;
 (2) caos somente sobre cópias em diretório temporário de teste, nunca
 sobre `.gubern/` real, sem rede/provider; (3) nenhuma mudança de formato
-do envelope, de semântica de grafo/filtros nem de lifecycle — correção
-somente se um vetor demonstrar fail-open, no menor ponto responsável;
-(4) decomposição automática de objetivos a partir de texto livre segue
-fora (pendente em GUB-004, sem desenho nesta frente).
-Escopo dentro: suíte nova `test/task-plan-chaos.test.ts` (offline,
+de sessão, de semântica de replay/cadeia/`blocked_by` nem de lifecycle —
+correção somente se um vetor demonstrar fail-open, no menor ponto
+responsável; (4) execução de `runtime run|recover|retry|auto-retry`
+sobre estado adulterado segue fora (o caos prova as leituras, como nas
+Frentes 72/76/77), e reconnect/resume (GUB-016), promoção do v2 e
+qualquer perfil real seguem fora, gated.
+Escopo dentro: suíte nova `test/runtime-session-chaos.test.ts` (offline,
 determinística; se subir bwrap/prlimit reais, registrar o arquivo na lista
 serial de `scripts/run-tests.mjs` quando esse arquivo estiver livre dos
 claims da Trilha B), correção mínima de fail-open somente se demonstrada,
-ponteiros em `docs/11` (GUB-004 e GUB-017), `docs/25` e este handoff com o
+ponteiros em `docs/11` (GUB-005 e GUB-017), `docs/25` e este handoff com o
 registro da frente e a seguinte exatamente definida.
-Escopo fora: novo comando/fluxo de plano, transição de estado, escrita de
-plano, reserva/seleção/dispatch, decomposição automática de texto livre,
-`src/cli.ts` salvo se o inventário demonstrar que a correção exige a borda
-CLI (registrar o motivo e reivindicar o caminho no claim), e as frentes
-gated.
+Escopo fora: novo comando/fluxo de runtime, `recover`/`retry`/dispatch,
+transição de estado, escrita/reparo de sessão, reconnect, promoção do
+v2, `src/cli.ts` salvo se o inventário demonstrar que a correção exige a
+borda CLI (registrar o motivo e reivindicar o caminho no claim), e as
+frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 cruzada provando exit não-zero com `stdout` vazio e estado byte-idêntico
 (e o caminho íntegro correspondente lendo normalmente, inclusive sob
 filtro), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-004-task-plan-chaos`; worktree sob
+Branch/worktree sugeridos: `feat/gub-005-runtime-session-chaos`; worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
-Sequência após a Frente 77 (a detalhar na definição dela): demais resíduos
+Sequência após a Frente 78 (a detalhar na definição dela): demais resíduos
 locais elegíveis da Camada 1/2f ainda abertos (p. ex. caos offline sobre
-sessões de runtime persistidas) → frentes gated (GUB-012, GUB-008, GUB-016,
-promoção do v2, integração CLI/vault do GUB-013), cada uma com definição e
-aprovação próprias. Os arquivos quentes compartilhados
+registros persistidos de gate checks/reviews) → frentes gated (GUB-012,
+GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
+uma com definição e aprovação próprias. Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
@@ -6040,8 +6156,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 77 (Camada 2 item f residual: caos offline sobre os
-  planos persistidos) → demais
+  para a Trilha A, Frente 78 (Camada 2 item f residual: caos offline sobre as
+  sessões de runtime persistidas) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
