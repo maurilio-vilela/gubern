@@ -9391,3 +9391,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1674 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** `runtime supervisor start` passa a disparar rotinas aprovadas; nenhum comando existente mudou de contrato.
 - **Próxima frente:** `gubern memory` (docs/58 §8) e depois o endpoint HTTP do webhook.
+
+## Trilha B — GUB-019: CLI `gubern memory` (2026-12-16)
+
+- **Entrega:** branch `feat/human-cli-memory`. `memoryCommand` em `src/cli-governance.ts`, despacho e HELP em `src/cli.ts`,
+  2 testes de ponta a ponta e docs/58 §10.
+- **Decisão:** dono grava/remove só na `shared` onde patrocina; `show` só para o patrocinador do agente;
+  texto por arquivo (fora do histórico do shell); regras e portão de segredo seguem na biblioteca.
+- **Validações:** `npm run check` verde (1676 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** novos comandos locais e opções `--domain`, `--kind`, `--agent`; nenhum contrato existente mudou.
+- **Próxima frente:** endpoint HTTP do webhook de rotinas (docs/57 §10).

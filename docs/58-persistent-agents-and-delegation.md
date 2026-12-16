@@ -63,7 +63,7 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 1. ~~Montador único de prompt por tipo de execução~~ — entregue (§7).
 2. ~~Memória particionada por workspace e departamento~~ — entregue (§8).
 3. Agente persistente dono de rotinas (docs/57) e conversa do CEO (GUB-018).
-4. ~~CLI `gubern agent ...`~~ — entregue (§9); `gubern delegate` e `gubern memory` seguem pendentes.
+4. ~~CLI `gubern agent ...`~~ — entregue (§9); ~~`gubern memory`~~ — entregue (§10); `gubern delegate` entra com o agente persistente.
 
 ## 7. Montador único de prompt (Fatia 2, entregue)
 
@@ -114,3 +114,19 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 
 `gubern delegate` fica de fora de propósito: delegar é ato de agente em execução, não do dono no
 console, e entra junto com o agente persistente (§6 item 3).
+
+## 10. CLI `gubern memory` (entregue)
+
+Console do dono sobre a memória particionada (§8). As regras continuam na biblioteca.
+
+- `memory write --domain <d> --workspace <ws> --kind <k> --title <t> --file <texto> --as <dono>`
+  grava só na partição `shared` do workspace, e só se `--as` patrocina um agente ativo ali. O texto
+  vem de arquivo dentro do projeto (sem link simbólico, até 64 KiB), não da linha de comando, para não
+  ficar no histórico do shell. O portão de segredo e os limites de tamanho se aplicam.
+- `memory show --agent <id> --as <dono> [--output json]` mostra exatamente o que o agente enxerga
+  (a própria partição mais `shared`), com notas adulteradas listadas à parte. Somente leitura, e só
+  para o patrocinador daquele agente.
+- `memory remove <note-id> --as <dono>` remove nota da `shared`; a remoção fica no ledger.
+
+O dono não escreve na partição de departamento de um agente: essas notas são do próprio agente,
+em execução. Pelo console o contexto é sempre supervisionado e sem conteúdo externo.
