@@ -2224,13 +2224,13 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
   const verifying = operation === 'verify';
   if ((!['list', 'validate'].includes(operation ?? '') && !verifying)
     || args.positionals.length !== (verifying ? 3 : 1)
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
     throw new GubernError('Uso inválido. Execute gubern skill list, skill validate ou skill verify <workspace> <name>.');
   }
+  await ensureStateInsideProject(project);
   const skills = await loadSkillRegistry(project.stateDirectory);
   const workspaceIds = new Set((await loadWorkspaces(project)).map((workspace) => workspace.id));
   const unknownWorkspace = skills.find((skill) => !workspaceIds.has(skill.workspace_id));
@@ -2287,12 +2287,12 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 
 async function connectorCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
   const operation = args.positionals[0];
   if (!['list', 'validate'].includes(operation ?? '') || args.positionals.length !== 1
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
     throw new GubernError('Uso inválido. Execute gubern connector list ou connector validate.');
   }
+  await ensureStateInsideProject(project);
   const connectors = await loadConnectorRegistry(project.stateDirectory);
   const workspaces = await loadWorkspaces(project);
   for (const connector of connectors) {
@@ -3719,6 +3719,13 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
       + ' gubern bridge request-comments <producer> --workspace <consumer> --request <request-id> [--output json] ou'
       + ' gubern bridge request-decision <producer> --workspace <consumer> --request <request-id> [--output json] ou'
       + ' gubern bridge request-plan-link <producer> --workspace <consumer> --request <request-id> [--output json].');
+  }
+  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
+    throw new GubernError(`bridge ${operation} aceita somente --config, --workspace e --output json.`);
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError(`bridge ${operation} aceita somente --output json.`);
   }
   const permission: ContextBridgePermission = operation === 'metrics' ? 'project.metrics.read' : 'project.capabilities.read';
   const denied = operation === 'metrics' ? 'Acesso às métricas do Context Bridge negado.' : 'Acesso ao pacote de capabilities negado.';
@@ -5327,10 +5334,16 @@ export async function runCli(
       return 0;
     }
     if (command === 'workspace' && args.positionals[0] === 'inspect' && args.positionals.length === 2) {
+      if ([...args.options.keys()].some((key) => key !== 'config')) {
+        throw new GubernError('workspace inspect aceita somente --config.');
+      }
       await inspectWorkspace(args.positionals[1]!, option(args, 'config'), io);
       return 0;
     }
     if (command === 'workspace' && args.positionals[0] === 'context' && args.positionals.length === 2) {
+      if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'file')) {
+        throw new GubernError('workspace context aceita somente --config e --file.');
+      }
       await retrieveWorkspace(args.positionals[1]!, repeated(args, 'file'), option(args, 'config'), io);
       return 0;
     }
