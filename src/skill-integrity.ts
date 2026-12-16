@@ -7,7 +7,7 @@ const MAX_FILES = 2048;
 const MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const MAX_DEPTH = 16;
 const BLOCKED_DIRECTORIES = new Set(['.ssh', '.aws', '.azure', '.kube', '.gnupg', '.docker', '.secrets', 'secrets', 'credentials']);
-const BLOCKED_BASENAMES = new Set(['.npmrc', '.netrc', '.pypirc', '.git-credentials', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa', 'authorized_keys', 'known_hosts', 'application_default_credentials.json', 'kubeconfig']);
+const BLOCKED_BASENAMES = new Set(['.npmrc', '.netrc', '.pypirc', '.git-credentials', '.envrc', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa', 'authorized_keys', 'known_hosts', 'application_default_credentials.json', 'kubeconfig']);
 
 export interface SkillDigest {
   readonly sha256: string;

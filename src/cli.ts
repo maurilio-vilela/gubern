@@ -75,7 +75,7 @@ const HELP = [
   '  init                    Initialize GUBERN in the current directory',
   '  doctor                  Validate Node.js, configuration and workspace registry',
   '  workspace list          List configured workspaces and local availability',
-  '  workspace inspect <id>  Discover allowlisted context files (read-only source scan)',
+  '  workspace inspect <id>  Discover allowlisted context files (read-only source scan; discovery snapshot/event written to local state)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
   '  workspace validate <id> Validate local workspace readiness (root, Git, state) without writing',
   '  ledger list              List recent local audit events, optionally filtered by --workspace/--event-type (read-only)',
@@ -159,10 +159,10 @@ const HELP = [
   '  --constraint <text>     Constraint for the plan (repeatable)',
   '  --context-ref <ref>     Allowed context reference (repeatable)',
   '  --depends-on <task-id>  Task dependency (repeatable; same workspace only)',
-  '  --profile <id>          Fixed local profile (runner/runtime run/runtime retry only)',
-  '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context)',
+  '  --profile <id>          Fixed local profile (runner run/runtime run/runtime retry/runtime auto-retry only)',
+  '  --file <path>           File in the latest allowlisted inventory (repeatable; workspace context) or decomposition proposal (plan decompose)',
   '  --limit <number>        Max rows: histories default 200, ledger default 20 (max: 200)',
-  '  --task <task-id>        Filter runtime/runner/gate/review histories by task ID',
+  '  --task <task-id>        Filter runtime/runner/gate/review histories by task ID; target task for route commands',
   '  --status <status>       Filter those histories, plan list and task list by exact domain status',
   '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
@@ -2148,8 +2148,9 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // opções e o workspace antes de ler, usa a assertiva somente leitura sem
   // criar estado e aplica `filterSkillEntries` sobre as skills já
   // validadas por `loadSkillRegistry`, preservando a recusa de skill com
-  // workspace não configurado. `verify` mantém a preparação de estado
-  // existente abaixo (registra evento no ledger).
+  // workspace não configurado. `verify` valida registry/workspace/árvore
+  // antes de qualquer escrita: o estado só é preparado por
+  // `recordLocalEvent`, depois do digest calculado (Frente 91).
   if (operation === 'list' && args.positionals.length === 1) {
     if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
       throw new GubernError('skill list aceita somente --config, --workspace e --output json.');
@@ -2201,8 +2202,8 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   // configurado e a saída existente. Em projeto vazio, `loadSkillRegistry`
   // retorna vazio sem estado (precedente de `skill list`) e o registry é
   // validado com 0 entradas; estado existente sem `skills.yaml` continua
-  // falhando fechado sem criar artefato. `verify` mantém a preparação de
-  // estado existente abaixo.
+  // falhando fechado sem criar artefato. `verify` segue a mesma ordem:
+  // nenhuma escrita antes da validação e do digest (Frente 91).
   if (operation === 'validate') {
     if (args.positionals.length !== 1) {
       throw new GubernError('Uso inválido. Execute gubern skill list, skill validate ou skill verify <workspace> <name>.');
@@ -2230,7 +2231,10 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     || args.options.size > (args.options.has('config') ? 1 : 0)) {
     throw new GubernError('Uso inválido. Execute gubern skill list, skill validate ou skill verify <workspace> <name>.');
   }
-  await ensureStateInsideProject(project);
+  // Sem preparação de estado aqui (Frente 91): registry ausente, skill não
+  // registrada, workspace desabilitado e erros de árvore falham fechados
+  // sem criar `.gubern/`. No caminho válido (confere ou diverge), o evento
+  // `skill.integrity.checked` prepara o estado via `recordLocalEvent`.
   const skills = await loadSkillRegistry(project.stateDirectory);
   const workspaceIds = new Set((await loadWorkspaces(project)).map((workspace) => workspace.id));
   const unknownWorkspace = skills.find((skill) => !workspaceIds.has(skill.workspace_id));
