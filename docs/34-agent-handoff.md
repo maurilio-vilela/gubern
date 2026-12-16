@@ -9323,3 +9323,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Impacto:** biblioteca sem laço ativo; `src/cli.ts` e `src/task-scheduler.ts` intactos.
 - **Pendente (Trilha A):** laço de tick no supervisor e CLI `gubern routine ...`.
 - **Próxima frente:** gatilho por webhook assinado (docs/57 §8 item 2).
+
+## Trilha B — GUB-022 Fatia 3: gatilho de rotina por webhook assinado (2026-12-16)
+
+- **Entrega:** branch `feat/human-routine-webhook`. `src/routine-webhook.ts` (`handleRoutineWebhook`,
+  `signRoutineWebhook`, `webhookHttpStatus`), agenda opcional e `webhook_secret_ref` no registro,
+  evento `routine.triggered`, 8 testes e docs/57 §10.
+- **Decisão:** HMAC-SHA256 com `routine_id` na mensagem, janela de ±5 min, nonce de uso único,
+  segredo só via cofre; evento antes da tarefa para o ledger decidir disputas; corpo nunca gravado nem
+  repassado à tarefa. Chaves do ledger evitam `secret`/`body` (`webhook_ref`, `delivery_digest`).
+- **Validações:** `npm run check` verde (1643 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** sem endpoint HTTP ainda (Trilha A); cofre padrão `UnavailableSecretVault` recusa tudo.
+- **Próxima frente:** agentes persistentes CEO/gestor sobre as rotinas (GUB-018/019, docs/57 §8 item 4).

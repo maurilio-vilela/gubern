@@ -1,6 +1,6 @@
 # 57 — Rotinas e agentes persistentes governados (GUB-018/GUB-022 Fatia 1)
 
-Status: desenho aceito (ADR-0044); núcleo puro (§4, §5), registro durável e motor de disparo (§9) entregues. Integração com o scheduler de
+Status: desenho aceito (ADR-0044); núcleo puro (§4, §5), registro durável e motor de disparo (§9) e gatilho por webhook assinado (§10) entregues. Integração com o scheduler de
 tarefas, o ledger e a CLI fica para as fatias seguintes (§8).
 
 ## 1. Problema
@@ -79,7 +79,7 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
 ## 8. Fatias seguintes
 
 1. ~~Registro durável de rotinas no ledger e motor de disparo (tick)~~ — entregue (§9).
-2. Gatilho por webhook assinado.
+2. ~~Gatilho por webhook assinado~~ — entregue (§10).
 3. CLI `gubern routine ...` (Trilha A, depende de `src/cli.ts`).
 4. Agentes persistentes CEO/gestor (GUB-018/019) sobre as rotinas.
 
@@ -103,3 +103,26 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
   processo cair entre os dois, o próximo tick adota a tarefa da mesma rotina e completa o evento.
 - O motor só cria tarefas `queued` com `requested_by: routine:<id>`; execução, quota, aprovação L3/L4
   e auditoria seguem o caminho normal. Pendente: o laço de tick no supervisor e a CLI (Trilha A).
+
+## 10. Gatilho por webhook assinado (Fatia 3, entregue)
+
+- Rotina pode ter agenda, webhook ou ambos (`schedule: null` = só webhook). O webhook é ligado por
+  `webhook_secret_ref`, resolvido no cofre (docs/54) com escopo `{grant_id: routine_id,
+  connection_id: 'routine-webhook', workspace_id, domain: 'tenant'}`; o segredo nunca fica na rotina
+  nem no ledger (no payload a referência aparece como `webhook_ref`).
+- Assinatura `v1=` + HMAC-SHA256 hex sobre
+  `gubern.routine-webhook.v1:<routine_id>.<timestamp>.<nonce>.<sha256 do corpo>`; comparação em tempo
+  constante. O `routine_id` na mensagem impede reaproveitar uma entrega em outra rotina.
+- Janela de ±5 min no timestamp (segundos Unix); corpo até 256 KiB; nonce `[A-Za-z0-9_-]{16,64}` de
+  uso único para sempre (a run key deriva dele e fica no ledger).
+- Estado: rotina ativa, sem execução aberta (senão `busy`), e rotina de agente com no mínimo 10 min
+  entre execuções por webhook (`rate_limited`). Rotina de agente pendente de aprovação é `inactive`.
+- O evento `routine.triggered` é gravado antes da tarefa: o replay do ledger decide disputas entre
+  entregas concorrentes e só a vencedora cria tarefa. Se o processo cair entre os dois, a reconciliação
+  do motor marca a execução como falha depois de 10 min.
+- O corpo não é gravado nem repassado à tarefa: só o digest (`delivery_digest`). Conteúdo externo não
+  entra no prompt de agente por esta via.
+- `webhookHttpStatus`: 202 disparado, 429 ocupado/limitado, 413 corpo grande, 401 para todo o resto —
+  a resposta pública não distingue rotina inexistente de assinatura inválida.
+- Pendente: o endpoint HTTP que recebe as entregas (Control Plane/CLI, Trilha A) e o cofre cifrado
+  real; até lá o padrão é `UnavailableSecretVault`, que recusa tudo.
