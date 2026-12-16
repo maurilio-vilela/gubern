@@ -2,13 +2,15 @@ import { constants as fsConstants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { LogicalModelRoute } from './model-routing.js';
-import { TASK_ENVELOPE_RISK_LEVELS, type TaskPlanBudget } from './task-scheduler.js';
+import { TASK_ENVELOPE_RISK_LEVELS, validateTaskEnvelope, type TaskPlan, type TaskPlanBudget } from './task-scheduler.js';
 
 // Structured plan decomposition proposal (GUB-004, local slice): a pure,
 // fail-closed evaluator over an operator-supplied structured proposal. Steps
-// keep symbolic keys (never Task IDs), dependencies are by key, and the
-// result is a reviewable proposal only: nothing is persisted, no envelope is
-// minted, no state is transitioned and nothing is dispatched. A logical
+// keep symbolic keys (never Task IDs), dependencies are by key, and evaluation
+// alone persists nothing, mints no envelope and dispatches nothing. Only the
+// explicit materialization builder below (`--apply` in the CLI) turns an
+// already-evaluated proposal into `draft` TaskPlan envelopes — still without
+// transitions, provider/model selection or dispatch (see docs/20). A logical
 // profile per step, when present, is resolved against the already-validated
 // local catalog only for its capability and policy flags, always
 // `unverified` (see docs/29); no concrete provider/model is selected.
@@ -276,6 +278,153 @@ export function evaluatePlanDecomposition(
     dispatch_authorized: false,
     envelope_persisted: false,
     task_ids_minted: false,
+  };
+}
+
+export interface PlanDecompositionMaterializedStep {
+  readonly key: string;
+  readonly task_id: string;
+  readonly level: number;
+  readonly status: 'draft';
+  readonly dependencies: readonly string[];
+  readonly risk_level: string;
+  readonly logical_profile: string | null;
+  readonly capability: string | null;
+  readonly capability_support: 'unverified' | 'absent';
+  readonly budget: TaskPlanBudget & {
+    readonly cost_verification: 'unverified';
+    readonly reservation: 'none';
+  };
+}
+
+export interface PlanDecompositionMaterialization {
+  readonly workspace_id: string;
+  readonly overall_risk_level: string;
+  readonly total_steps: number;
+  readonly level_count: number;
+  readonly levels: readonly (readonly string[])[];
+  readonly steps: readonly PlanDecompositionMaterializedStep[];
+  readonly task_ids_by_key: Readonly<Record<string, string>>;
+  readonly plans: readonly TaskPlan[];
+}
+
+const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// Builds the `draft` envelopes for an already-evaluated proposal (Frente 56):
+// pure and fail-closed — every envelope is constructed and validated against
+// the Task Envelope contract *before* the caller persists anything, so an
+// invalid mint, a mismatched evaluation or an inconsistent dependency fails
+// here with zero writes. Dependencies keep their declared order and are
+// remapped from symbolic keys to the minted Task IDs of the same workspace.
+// Caller persists in the returned topological order and must report a
+// possible mid-way I/O failure honestly (no ACID claim across plans/ledger).
+export function buildPlanDecompositionDrafts(
+  proposal: PlanDecompositionProposal,
+  decomposition: PlanDecomposition,
+  mintTaskId: () => string,
+  options: { readonly requested_by?: string; readonly created_at?: string } = {},
+): PlanDecompositionMaterialization {
+  if (decomposition.workspace_id !== proposal.workspace_id) {
+    fail('a avaliação não corresponde ao workspace da proposta.');
+  }
+  if (decomposition.dispatch_authorized !== false || decomposition.envelope_persisted !== false
+    || decomposition.task_ids_minted !== false) {
+    fail('a avaliação declara efeitos que esta materialização não aceita.');
+  }
+  const createdAt = options.created_at ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(createdAt))) fail('created_at inválido para materialização.');
+  const requestedBy = options.requested_by;
+  if (requestedBy !== undefined && !requestedBy.trim()) fail('requested_by não pode ser vazio.');
+
+  const proposalByKey = new Map(proposal.steps.map((step) => [step.key, step]));
+  if (decomposition.steps.length !== proposal.steps.length) {
+    fail('a avaliação não cobre todos os passos da proposta.');
+  }
+  const seenKeys = new Set<string>();
+  for (const step of decomposition.steps) {
+    const declared = proposalByKey.get(step.key);
+    if (!declared || seenKeys.has(step.key)) fail('a avaliação diverge dos passos da proposta.');
+    seenKeys.add(step.key);
+    if (declared.objective !== step.objective || declared.risk_level !== step.risk_level
+      || declared.dependencies.length !== step.dependencies.length
+      || declared.dependencies.some((dependency, index) => dependency !== step.dependencies[index])) {
+      fail('a avaliação diverge das dependências declaradas no passo ' + step.key + '.');
+    }
+  }
+  const flatLevels = decomposition.levels.flat();
+  if (flatLevels.length !== seenKeys.size || flatLevels.some((key) => !seenKeys.has(key))
+    || new Set(flatLevels).size !== flatLevels.length) {
+    fail('os níveis da avaliação divergem dos passos da proposta.');
+  }
+
+  const taskIdByKey = new Map<string, string>();
+  for (const step of decomposition.steps) {
+    const taskId = mintTaskId();
+    if (typeof taskId !== 'string' || !TASK_ID_PATTERN.test(taskId)) {
+      fail('identidade cunhada inválida para o passo ' + step.key + '.');
+    }
+    if ([...taskIdByKey.values()].includes(taskId)) {
+      fail('identidade cunhada duplicada para o passo ' + step.key + '.');
+    }
+    taskIdByKey.set(step.key, taskId);
+  }
+
+  const steps: PlanDecompositionMaterializedStep[] = decomposition.steps.map((step) => {
+    const declared = proposalByKey.get(step.key)!;
+    const dependencies = declared.dependencies.map((dependencyKey) => {
+      const dependencyId = taskIdByKey.get(dependencyKey);
+      if (!dependencyId) fail('dependência não remapeada ' + JSON.stringify(dependencyKey) + ' no passo ' + step.key + '.');
+      return dependencyId;
+    });
+    return {
+      key: step.key,
+      task_id: taskIdByKey.get(step.key)!,
+      level: step.level,
+      status: 'draft' as const,
+      dependencies,
+      risk_level: declared.risk_level,
+      logical_profile: declared.logical_profile,
+      capability: step.capability,
+      capability_support: step.capability_support,
+      budget: { ...declared.budget, cost_verification: 'unverified' as const, reservation: 'none' as const },
+    };
+  });
+  for (const step of steps) {
+    if (step.dependencies.includes(step.task_id)) {
+      fail('passo ' + step.key + ' dependeria de si mesmo após o remapeamento.');
+    }
+  }
+
+  const plans: TaskPlan[] = decomposition.steps.map((step) => {
+    const declared = proposalByKey.get(step.key)!;
+    const materialized = steps.find((item) => item.key === step.key)!;
+    const plan: TaskPlan = {
+      task_id: materialized.task_id,
+      workspace_id: proposal.workspace_id,
+      objective: declared.objective,
+      status: 'draft',
+      dependencies: [...materialized.dependencies],
+      context_refs: [],
+      constraints: [],
+      acceptance_criteria: [...declared.acceptance_criteria],
+      risk_level: declared.risk_level,
+      budget: { ...declared.budget },
+      created_at: createdAt,
+      ...(requestedBy === undefined ? {} : { requested_by: requestedBy }),
+    };
+    validateTaskEnvelope(plan, plan.task_id);
+    return plan;
+  });
+
+  return {
+    workspace_id: proposal.workspace_id,
+    overall_risk_level: decomposition.overall_risk_level,
+    total_steps: steps.length,
+    level_count: decomposition.level_count,
+    levels: decomposition.levels.map((level) => [...level]),
+    steps,
+    task_ids_by_key: Object.fromEntries(decomposition.steps.map((step) => [step.key, taskIdByKey.get(step.key)!])),
+    plans,
   };
 }
 

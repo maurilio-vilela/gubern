@@ -53,9 +53,10 @@ posicionais exatas são subcomandos. `plan list` aceita somente `--config`, `--s
 registry configurado, mesmo precedente de `ledger summary`): o filtro é somente leitura sobre
 os envelopes já validados, preserva a ordem de `created_at`/Task ID e não transiciona nem
 despacha nada. A primeira fatia local do planner GUB-004 é somente a projeção DAG somente
-leitura abaixo e este filtro de listagem; decomposição automática a partir de texto livre,
-persistência da proposta e qualquer dispatch continuam separados (a avaliação somente
-leitura de proposta estruturada está na seção de decomposição abaixo).
+leitura abaixo e este filtro de listagem; decomposição automática a partir de texto livre
+e qualquer dispatch continuam separados (a avaliação somente leitura de proposta
+estruturada e sua materialização explícita em planos `draft` com `--apply` estão na seção
+de decomposição abaixo).
 
 ## Dependências e integridade do DAG
 
@@ -95,12 +96,15 @@ worker, concorrência, lease, retry nem wave execution nesta versão.
 
 ## Decomposição estruturada proposta (`plan decompose`, GUB-004)
 
-`gubern plan decompose --file <path-dentro-do-projeto> [--config] [--output json]`
+`gubern plan decompose --file <path-dentro-do-projeto> [--config] [--apply] [--output json]`
 avalia uma proposta **estruturada e fornecida pelo operador** — nunca uma
-decomposição automática a partir de texto livre — e é somente leitura quanto
-ao estado: nunca cria `.gubern`, nunca persiste envelope, nunca cunha Task ID,
-nunca transiciona e nunca despacha. A criação posterior de cada passo continua
-pelo fluxo existente `gubern plan`, com revisão humana antes de `ready`/`queue`.
+decomposição automática a partir de texto livre. Sem `--apply`, a avaliação é
+somente leitura quanto ao estado: nunca cria `.gubern`, nunca persiste envelope,
+nunca cunha Task ID, nunca transiciona e nunca despacha; a criação posterior de
+cada passo continua pelo fluxo existente `gubern plan`, com revisão humana antes
+de `ready`/`queue`. Com a flag explícita `--apply` (ver **Materialização
+validada** abaixo), somente essa avaliação já validada vira planos `draft` —
+ainda sem transição, seleção de provider/modelo ou dispatch.
 
 A proposta é um JSON estrito de forma fechada (`version: 1`, `objective`,
 `workspace_id` e `steps` de 1 a 100; ver
@@ -126,6 +130,45 @@ selecionar provider/modelo concreto, nos termos de `docs/29`; o orçamento é
 ecoado apenas como teto declarado (`cost_verification: unverified`,
 `reservation: none`). `--output json` emite
 `{objective, workspace_id, overall_risk_level, total_steps, level_count, levels, steps, dispatch_authorized: false, envelope_persisted: false, task_ids_minted: false}`.
+
+### Materialização validada (`plan decompose --apply`, Frente 56)
+
+Decisões de entrada fixadas antes da escrita: **(1) validação completa antes
+de qualquer escrita** — a proposta inteira (parser estrito, ciclo,
+dependências, risco/orçamento pelo contrato do envelope, perfil lógico contra
+o catálogo local, `workspace_id` no registry configurado, além do grafo de
+planos já persistido quando ele existe) é avaliada antes de cunhar o primeiro
+Task ID; proposta inválida não cria estado nem envelope parcial conferível.
+**(2) Fronteira de escrita mínima e auditável** — cada passo vira um envelope
+`draft` no mesmo workspace, com `dependencies` já remapeadas das chaves
+simbólicas para os Task IDs cunhados (ordem das dependências declaradas
+preservada), `context_refs`/`constraints` vazios e o mesmo formato,
+persistência atômica por arquivo e evento metadata-only `task.plan.created`
+(mesma chave de idempotência `plan:<task-id>`) do fluxo `gubern plan`. O
+`logical_profile` avaliado **não** é persistido como `runtime_profile` (são
+conceitos distintos) nem seleciona provider/modelo. Não há transação ACID
+entre os vários planos nem entre planos e ledger: uma falha de I/O no meio é
+relatada com a contagem já persistida, sem alegar atomicidade, e o estado
+parcial resultante deve continuar visível em `ledger gaps`/`alerts`. Reaplicar
+a mesma proposta cunha IDs novos (não há idempotência alegada nesta fatia) e
+nunca envolve dispatch. **(3) Confirmação explícita por flag** — sem `--apply`
+nada é persistido nem cunhado; a flag é aceita somente sem valor (`--apply`),
+como `--apply=yes` ou `--apply yes`, exatamente uma vez — valor estranho,
+repetição ou opção desconhecida falham fechados antes de qualquer escrita.
+
+A materialização persiste em ordem topológica determinística (mesma ordem de
+`steps` da avaliação), cria cada envelope somente se o arquivo alvo ainda não
+existe (nunca sobrescreve), e não transiciona nenhum passo: todos nascem
+`draft` para revisão humana antes de `ready`/`queue` pelo fluxo existente. Com
+`--output json`, emite `{objective, workspace_id, overall_risk_level,
+total_steps, level_count, levels, materialized: true, envelope_persisted:
+true, task_ids_minted: true, dispatch_authorized: false, atomic: false,
+task_ids_by_key, steps}` — onde `task_ids_by_key` é o mapa chave simbólica →
+Task ID criado e cada `steps[]` traz `key`, `task_id`, `level`, `status:
+"draft"`, dependências já remapeadas para Task IDs, risco, perfil lógico,
+capability (`unverified`/`absent`) e orçamento declarado
+(`cost_verification: unverified`, `reservation: none`). A forma texto lista o
+mesmo mapa por nível e lembra que revisão humana precede `ready`/`queue`.
 
 `gubern task scheduler --workspace <id>` (somente leitura; aceita apenas `--config` e
 `--workspace <id>` uma vez, validado no registry configurado) projeta somente a fila do
@@ -166,7 +209,7 @@ manual e nunca autoriza replay (ADR-0025).
 gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json] [--workspace <id>]
-gubern plan decompose --file <path-dentro-do-projeto> [--output json]
+gubern plan decompose --file <path-dentro-do-projeto> [--apply] [--output json]
 gubern task list [--status <status>] [--workspace <id>]
 gubern task show <task-id>
 gubern task ready <task-id>
@@ -205,6 +248,16 @@ gubern task scheduler [--workspace <id>]
   de si mesmo, ciclo, risco/orçamento fora do contrato do envelope, perfil não
   catalogado e arquivo fora do projeto/symlink/JSON inválido falham fechados
   sem criar estado.
+- `plan decompose --apply` materializa somente a proposta já avaliada como
+  envelopes `draft` validados pelo contrato do envelope, com dependências
+  remapeadas por chave no mesmo workspace, ordem topológica preservada, os
+  mesmos eventos de criação de `gubern plan` conferíveis e `plan dag`/
+  scheduler enxergando o grafo — sem `ready`/`queue`, transição, seleção de
+  provider/modelo nem dispatch; sem `--apply` nada muda nem `.gubern` é criado;
+  proposta inválida, workspace fora do registry, `--apply` repetido/valor
+  estranho ou opção desconhecida falham fechados sem envelope parcial; falha
+  de I/O no meio é relatada sem alegar atomicidade (sem transação ACID entre
+  planos e ledger).
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.
