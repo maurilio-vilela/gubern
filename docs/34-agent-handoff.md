@@ -6044,70 +6044,191 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o caos rodou somente sobre cópias em diretório
   temporário de teste.
 
+### Registro da Frente 78 (caos offline sobre as sessões de runtime persistidas)
+
+- Branch: `feat/gub-005-runtime-session-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-005-runtime-session-chaos`, a partir da `main`
+  integrada então vigente (`227ab75`, Frente 77). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os registros persistidos vivem em `runtime-sessions/` (um arquivo
+  `<session_id>.json` por sessão v1–v4, diretório `0700`, arquivo `0600`,
+  não-symlink, ≤ 64 KiB), lidos por `listRuntimeSessionRecords`
+  (registro a registro via `sessionRecordFromUnknown`: identidade,
+  workspace, fingerprint, limites, métricas/custo reportado e coerência
+  terminal/interrupted estritos por versão) e pelo leitor único
+  `readRuntimeSessionRecord` (só o arquivo endereçado). Os leitores
+  somente leitura existentes são `runtime list` (inclusive filtrado por
+  `--workspace`/`--task`/`--status`), `runtime cost`, `runtime status`,
+  `ledger gaps`, `alerts` (inspeção de recuperação + listagens) e
+  `doctor` (inspeção degradante). A validação de cadeia
+  (`resolveRuntimeAttemptChain`) só era exercitada pelos caminhos de
+  escrita (`retry`/`auto-retry`, supervisor por dispatch isolado, replay
+  do adapter) — nenhum leitor somente leitura validava cadeias. Sonda
+  descartável pré-correção demonstrou os dois fail-opens abaixo; os verbos
+  de escrita sobre estado adulterado não foram exercitados (o caos prova
+  as leituras, como nas Frentes 72/76/77).
+- Entrega: suíte nova determinística e offline
+  `test/runtime-session-chaos.test.ts` (43 testes contando controles e
+  subtestes), no padrão das Frentes 72/76/77, semeando duas cadeias
+  saudáveis pelo próprio store API (`saveRuntimeSessionRecord`) em
+  diretório temporário de teste (nunca sobre `.gubern/` real): firmvs com
+  base v2 `interrupted` recuperada e retry v3 `succeeded` com uso/custo
+  reportado, e dialogix com base v2 `succeeded` própria. Cada vetor prova
+  o caminho íntegro, aplica a corrupção e exige exit não-zero, `stdout`
+  vazio, estado byte-idêntico ao estado corrompido (nenhum
+  arquivo/evento criado, nenhum conteúdo da outra sessão exposto em
+  `stdout`/`stderr` — o erro pode nomear o arquivo corrompido) e, após
+  restaurar os bytes originais, o caminho íntegro de novo — para dez
+  leitores (`runtime list` puro/por workspace/por tarefa+status,
+  `runtime cost` puro/por workspace, `runtime status` da tentativa e da
+  sessão alheia, `ledger gaps` puro/por workspace e `alerts`). Vetores:
+  JSON truncado, vazio, não-objeto, registro acima de 64 KiB, campo
+  obrigatório removido, campo extra, `session_id` divergente do nome,
+  `request_sha256` fora do formato, status/workspace inválidos, limites
+  fora das faixas ou com campo extra, custo/moeda/tokens reportados
+  adulterados, timestamps contraditórios, terminal incompleto e
+  `interrupted` com campos terminais; cadeia quebrada individualmente
+  parseável (`attempt_number` saltado, `attempt_id` adulterado,
+  `retry_of` para sessão alheia, fingerprint/workspace/tarefa da
+  tentativa divergentes, elo anterior não-`interrupted`, tentativa
+  anterior ao elo, base duplicada do mesmo dispatch e base removida
+  deixando tentativa órfã); sessão do outro workspace corrompida ou com
+  arquivos trocados; symlink, permissões amplas no arquivo e no
+  diretório, hardlink e diretório com nome de sessão; e, como controle,
+  arquivos alheios ignorados sem exposição nem escrita. `doctor` é a
+  exceção deliberada: corrompida a fonte, degrada para
+  `recovery.inspected: false` com exit 0 sem emitir nenhuma sessão
+  (provado na suíte).
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3): (a) com a
+  tentativa firmvs individualmente corrompida, `runtime status` da sessão
+  dialogix saudável emitia normalmente — correção mínima na borda CLI de
+  `runtime status` (`src/cli.ts`, caminho reivindicado no claim ao
+  demonstrar o vetor): validar a listagem inteira (registros + cadeias)
+  antes de emitir a sessão endereçada, espelhando `plan show` da Frente
+  77; sessão ausente continua não-encontrada e a saída saudável é
+  byte-idêntica (provada pelo controle). (b) Com a cadeia quebrada mas
+  cada registro parseável, **todos** os leitores emitiam a linhagem
+  adulterada — novo `validateRuntimeAttemptChains` em
+  `src/runtime-session.ts` (reexportado pelo adapter) chamado por
+  `runtime list`, `runtime cost`, `ledger gaps` e na inspeção de
+  recuperação (`src/recovery-inspection.ts`): `alerts` falha fechado e
+  `doctor` degrada sem emitir pendentes. O supervisor mantém seu
+  isolamento por dispatch e os caminhos de escrita (`run`/`recover`/
+  `retry`/`auto-retry`, replay) seguem resolvendo apenas o próprio
+  dispatch; nenhum formato de sessão v1–v4, semântica de
+  replay/cadeia/`blocked_by` nem lifecycle foi alterado.
+- Validação no worktree: `npm run check` verde com **624 testes (584
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  624 pass, 0 fail, 0 skips)** — a suíte nova (43 testes) entra na fase
+  paralela porque não sobe `bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 78 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/runtime-session.ts`/`src/runtime-adapter.ts`/
+  `src/recovery-inspection.ts`/`src/cli.ts`, suíte da Frente 77 como
+  padrão); executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot
+  files somente neste fechamento, com fetch/rebase e merge/pull sob
+  merge lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma cadeia integralmente re-forjada com
+  registro e fingerprint coerentes é indistinguível de estado legítimo
+  para qualquer leitor local — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os
+  builders; `runtime status` de uma sessão saudável agora também falha
+  quando outra sessão persistida está corrupta ou qualquer cadeia está
+  quebrada (mesma postura já adotada por `plan show`/`task show`):
+  prefere-se não emitir sessão alguma a emitir uma destacada de um
+  conjunto inválido; os custos seguem `unverified` mesmo quando legíveis
+  (a suíte não promove nenhum valor reportado a verificado). GUB-005
+  permanece `[parcial]` no escopo local já entregue (reconnect/resume,
+  promoção do v2 e prova por worker real seguem pendentes) e GUB-017
+  permanece parcial (tracing distribuído e produtores externos
+  pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler uma sessão não ignora mais cadeia quebrada), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 78 — Camada 2 item f
-residual (caos/recuperação offline sobre as sessões de runtime persistidas,
-GUB-005/GUB-017)**: suíte determinística de caos/recuperação offline, no
-padrão das Frentes 72, 76 e 77, sobre os registros persistidos em
-`runtime-sessions/` lidos pelos comandos somente leitura existentes
-(`runtime list`, `runtime status`, `runtime cost` e os diagnósticos que
-carregam sessões já validadas, p. ex. `ledger gaps`/`alerts` no que toca
-às sessões) — corrupção, truncamento e adulteração cruzada (registro
-truncado/vazio/não-objeto, campo obrigatório removido ou extra,
-`session_id` divergente do nome do arquivo, fingerprint/`request_sha256`
-adulterados, cadeia de tentativas quebrada — `attempt_number`,
-`retry_of`/`attempt_id`, elo não-`interrupted` —, estado inválido,
-`workspace_id` adulterado, uso/custo reportado adulterado sem
-recalcular vínculos) devem fechar toda leitura existente da sessão/
-workspace afetado, inclusive as filtradas por `--workspace`/`--task`/
-`--status`, com exit não-zero, `stdout` vazio e estado byte-idêntico,
-sem criar arquivo/evento e sem expor sessão de outro workspace;
-qualquer fail-open encontrado é corrigido no ponto mínimo do
-leitor/validador correspondente (ou na borda CLI do comando afetado,
-com o motivo registrado e o caminho reivindicado no claim), com o
-vetor fixado no teste.
-Decisões de entrada obrigatórias da Frente 78 (registrar antes de escrever
+A próxima workstream exata da Trilha A é a **Frente 79 — Camada 2 item f
+residual (caos/recuperação offline sobre os registros persistidos de gate
+checks e reviews, GUB-009/GUB-010/GUB-017)**: suíte determinística de
+caos/recuperação offline, no padrão das Frentes 72, 76, 77 e 78, sobre os
+registros persistidos em `gate-checks/` e `reviews/` lidos pelos comandos
+somente leitura existentes (`gate list`, `gate checks`, `review list`,
+`review history`, `review show` e os diagnósticos que os carregam —
+`doctor`/`alerts` via inspeção de recuperação e, se o inventário confirmar
+natureza somente leitura, a determinação de `integration evaluate` sobre
+os registros mais novos) — corrupção, truncamento e adulteração cruzada
+(registro truncado/vazio/não-objeto, campo obrigatório removido ou extra,
+identificador divergente do nome do arquivo, `workspace_id`/`task_id`
+adulterados, estado/parecer inconsistente com os campos terminais,
+findings/hashes adulterados sem recalcular vínculos) devem fechar toda
+leitura existente do registro/workspace afetado, inclusive as filtradas
+por `--workspace`/`--task`/`--status` e o leitor único `review show`, com
+exit não-zero, `stdout` vazio e estado byte-idêntico, sem criar
+arquivo/evento e sem expor registro de outro workspace; qualquer
+fail-open encontrado é corrigido no ponto mínimo do leitor/validador
+correspondente (ou na borda CLI do comando afetado, com o motivo
+registrado e o caminho reivindicado no claim), com o vetor fixado no
+teste. `doctor` segue degradando para não-inspecionado sem emitir
+registros, como na Frente 78, se o inventário confirmar esse contrato.
+Decisões de entrada obrigatórias da Frente 79 (registrar antes de escrever
 código): (1) inventário primeiro — mapear os arquivos persistidos em
-`runtime-sessions/`, os carregadores/validadores já existentes por
-versão de sessão (v1–v4, cadeias v2/v3/v4, reparo do ledger) e quais
-comandos somente leitura os exercitam sobre estado adulterado, sem
-presumir cobertura das suítes existentes de recovery/efeitos/supervisor;
+`gate-checks/` e `reviews/`, os carregadores/validadores já existentes
+(`listGateCheckRecords`, `listReviewRecords` e leitores únicos como o do
+`review show`) e quais comandos somente leitura os exercitam sobre estado
+adulterado, sem presumir cobertura das suítes existentes de gates/reviews;
 (2) caos somente sobre cópias em diretório temporário de teste, nunca
-sobre `.gubern/` real, sem rede/provider; (3) nenhuma mudança de formato
-de sessão, de semântica de replay/cadeia/`blocked_by` nem de lifecycle —
-correção somente se um vetor demonstrar fail-open, no menor ponto
-responsável; (4) execução de `runtime run|recover|retry|auto-retry`
-sobre estado adulterado segue fora (o caos prova as leituras, como nas
-Frentes 72/76/77), e reconnect/resume (GUB-016), promoção do v2 e
-qualquer perfil real seguem fora, gated.
-Escopo dentro: suíte nova `test/runtime-session-chaos.test.ts` (offline,
-determinística; se subir bwrap/prlimit reais, registrar o arquivo na lista
-serial de `scripts/run-tests.mjs` quando esse arquivo estiver livre dos
-claims da Trilha B), correção mínima de fail-open somente se demonstrada,
-ponteiros em `docs/11` (GUB-005 e GUB-017), `docs/25` e este handoff com o
-registro da frente e a seguinte exatamente definida.
-Escopo fora: novo comando/fluxo de runtime, `recover`/`retry`/dispatch,
-transição de estado, escrita/reparo de sessão, reconnect, promoção do
-v2, `src/cli.ts` salvo se o inventário demonstrar que a correção exige a
-borda CLI (registrar o motivo e reivindicar o caminho no claim), e as
-frentes gated.
+sobre `.gubern/` real, sem rede/provider e sem executar `gate check`/
+`review run` sobre estado adulterado; (3) nenhuma mudança de formato de
+registro, de semântica de bloqueio por findings/gate obrigatório nem de
+lifecycle — correção somente se um vetor demonstrar fail-open, no menor
+ponto responsável; (4) `integration evaluate` só entra como leitor se o
+inventário confirmar que ele nunca escreve, transiciona nem autoriza
+integração; qualquer perfil real e as frentes gated seguem fora.
+Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
+`test/gate-review-chaos.test.ts`; se subir bwrap/prlimit reais, registrar
+o arquivo na lista serial de `scripts/run-tests.mjs` quando esse arquivo
+estiver livre dos claims da Trilha B), correção mínima de fail-open
+somente se demonstrada, ponteiros em `docs/11` (GUB-009, GUB-010 e
+GUB-017), `docs/25` e este handoff com o registro da frente e a seguinte
+exatamente definida.
+Escopo fora: novo comando/fluxo de gate ou review, execução de gate/
+review, enforcement/integração, transição de estado, escrita/reparo de
+registro, `src/cli.ts` salvo se o inventário demonstrar que a correção
+exige a borda CLI (registrar o motivo e reivindicar o caminho no claim),
+e as frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
 cruzada provando exit não-zero com `stdout` vazio e estado byte-idêntico
 (e o caminho íntegro correspondente lendo normalmente, inclusive sob
 filtro), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-005-runtime-session-chaos`; worktree sob
+Branch/worktree sugeridos: `feat/gub-009-gate-review-chaos`; worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
-Sequência após a Frente 78 (a detalhar na definição dela): demais resíduos
-locais elegíveis da Camada 1/2f ainda abertos (p. ex. caos offline sobre
-registros persistidos de gate checks/reviews) → frentes gated (GUB-012,
+Sequência após a Frente 79 (a detalhar na definição dela): demais resíduos
+locais elegíveis da Camada 1/2f ainda abertos → frentes gated (GUB-012,
 GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
 uma com definição e aprovação próprias. Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
@@ -6156,8 +6277,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 78 (Camada 2 item f residual: caos offline sobre as
-  sessões de runtime persistidas) → demais
+  para a Trilha A, Frente 79 (Camada 2 item f residual: caos offline sobre os
+  registros de gate checks/reviews persistidos) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
