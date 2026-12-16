@@ -120,7 +120,9 @@ Estado por trilha em 2026-12-16 (detalhes nos registros citados):
   Ledger (PR #138), C3-2 TTL de reservas de orçamento (PR #140), C3-3 `route refund` (PR #141),
   C3-4 TTL de work requests do Context Bridge (PR #143) e C3-5 diagnóstico somente leitura de
   coerência cruzada (PR #159, sem ligação de CLI). O Bloco B só inicia com a Trilha B ociosa:
-  C3-6 (rotação deste handoff) foi entregue na Frente 103 e **C3-7 é a próxima frente exata**.
+  C3-6 (rotação deste handoff) foi entregue na Frente 103 e C3-7 (re-sonda de caos offline)
+  na Frente 104. **A Camada 3 está esgotada**; a Trilha A para em checkpoint estável até o
+  operador definir nova fila ou aprovar uma frente gated específica.
 - **Trilha B (sessão supervisionada, com aprovações do dono):** os registros desde 2026-12-15
   estão no final deste arquivo — GUB-013 Fatia 1; GUB-012 (grants duráveis, aprovação
   interativa e o cofre cifrado em arquivo da ADR-0046 com `gubern vault`); GUB-008 até o
@@ -151,23 +153,19 @@ Trilha B com aprovação do dono não autorizam a Trilha A nem ampliam o arranjo
 | Promoção do v2 | Promover o protocolo de sessão v2 a padrão | PENDENTE DE APROVAÇÃO HUMANA | Seção "Próxima workstream exata" e registros das frentes |
 | Migrações destrutivas, efeitos externos e mudanças de acesso | Deploy, migração destrutiva, ação financeira, mudança de acesso e escrita em host produtivo ou em `/usr` local | PENDENTE DE APROVAÇÃO HUMANA | `AGENTS.md` e seção "Entrega e retomada" |
 ### Próxima workstream exata
-**Estado corrente (Frente 103 — C3-6, 2026-12-16).** A Camada 3 definida pelo operador é a fila
+**Estado corrente (Frente 104 — C3-7, 2026-12-16).** A Camada 3 definida pelo operador é a fila
 vigente da Trilha A. O Bloco A está concluído (C3-1 PR #138, C3-2 PR #140, C3-3 PR #141, C3-4
 PR #143, C3-5 PR #159). O Bloco B é condicional: só inicia com a Trilha B ociosa (claim dela em
 `status: idle`, sem reivindicação de `scripts/validate-blueprint.sh` nem da Fatia 8 do GUB-008).
-C3-6 — a rotação deste handoff — foi entregue na Frente 103.
+C3-6 — a rotação deste handoff — foi entregue na Frente 103 e C3-7 — a re-sonda de caos
+offline — na Frente 104, somente depois de a Trilha B liberar os paths proibitivos.
 
-**Próxima frente exata — C3-7:** re-sonda de caos offline e de conformidade (validação de opções
-e saídas, `--output json`, códigos de saída e contratos docs↔CLI) sobre as superfícies locais
-adicionadas pelas Fatias 1 a 8 do GUB-008, aplicando a mesma régua das Frentes 72 e 76 a 96 —
-**sem tocar em VPS, rede real, credenciais ou hooks externos**. Pré-condição: Trilha B ociosa.
-Passos: inventariar os módulos locais dessas fatias a partir dos registros da Trilha B neste
-arquivo; fixar as sondas numa suíte nova de teste; corrigir somente o que as sondas demonstrarem,
-com teste para cada correção; rodar `npm run check`, `bash ./scripts/validate-blueprint.sh` e
-`git diff --check` em worktree exclusivo; registrar o resultado ao final deste arquivo, deixando
-a próxima frente exatamente definida. Concluída a C3-7, a Camada 3 está esgotada: a sessão
-seguinte para em checkpoint estável, sem PR aberta, até o operador definir nova fila ou aprovar
-uma frente gated específica.
+**Próxima frente exata — nenhuma na Camada 3 (esgotada):** todos os itens elegíveis dos Blocos A
+e B foram entregues. A sessão seguinte para em checkpoint estável, sem PR aberta, até o operador
+definir nova fila local ou aprovar uma frente gated específica. Permanece aberta uma única
+pendência de integração da Trilha A para a Trilha B: aplicar
+`.Codex/coord/c3-5-cli-wiring.patch` (comando `gubern coherence`) quando `src/cli.ts` for
+liberado; isso não autoriza a Trilha A a tocar o path reivindicado.
 
 **Texto preservado desde a Frente 97 (gates e proposta do GUB-013; nenhuma aprovação
 registrada):**
@@ -2261,3 +2259,34 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1701 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** tarefa sem agente roda igual a antes (prompt ausente); nenhum contrato existente mudou.
 - **Próxima frente:** conversa do CEO (GUB-018) e declaração de conteúdo externo no perfil para ligar a memória.
+## Frente 104 — C3-7: re-sonda de caos offline e conformidade sobre as superfícies locais das Fatias 1 a 8 do GUB-008 e o registro durável de rotinas (Camada 3 Bloco B) — 2026-12-16
+
+- **Entrega:** PR #162 (squash). Duas suítes novas, sem alteração de `src/`:
+  `test/gub008-local-chaos.test.ts` (16 testes) e `test/routine-registry-chaos.test.ts`
+  (8 testes). Nenhum defeito demonstrável exigiu correção de código de produção.
+- **Régua aplicada (Frentes 72 e 76 a 96):** entrada corrompida, truncada ou hostil e estado
+  persistido devem falhar fechados ou ser rejeitados, sem inventar estado válido. Cobertura:
+  avaliador de egress (mutações sistemáticas nunca lançam; adulteração de campo perigoso é
+  negada; autoridades hostis em CONNECT são negadas), `isPublicAddress` com codificações
+  alternativas/hostis, manifesto de perfil de dono, quota durável do dono (JSON inválido,
+  hash adulterado, ledger truncado ou reescrito e eventos hostis rejeitados por evento sem
+  derrubar o gate), normalização de mounts e auditoria de symlinks de credencial, plano de
+  execução do dono (worktree/firewall/worker hostis) e settings versionados; e o
+  `DurableRoutineRegistry` (replay sadio, ledger truncado, linha JSON inválida, `record_hash`
+  adulterado, evento sem `routine_id`, `routine_id` duplicado, aprovação pelo criador e pausa
+  de rotina não ativa).
+- **Garantia de offline:** tudo roda em diretórios temporários e funções puras; nenhum
+  `.gubern/` real, VPS, rede real, credencial ou hook externo é tocado, e as suítes não
+  importam `node:http`, `fetch` ou `child_process`.
+- **Validações:** foco 24/24 verde em `node --test` sobre o build; `npm run check` com typecheck
+  e fase 1 verdes (1720/1720) e fase 2 em 39/40 — a sonda real `E12` falhou uma vez por
+  indisponibilidade transitória do sandbox sob carga do host e passou 15/15 na reexecução
+  isolada e verde na CI do mesmo commit (Node 22, 24 e 26); `bash
+  ./scripts/validate-blueprint.sh` verde (somente executado — path reivindicado pela Trilha B);
+  `git diff --check` limpo; `package-lock.json` e `.omc/` fora do commit.
+- **Impacto:** somente testes e documentação; nenhum contrato de runtime, autorização,
+  multi-workspace, provider, rede, credencial ou host externo alterado.
+- **Próxima frente exata:** nenhuma na Camada 3 (esgotada). A Trilha A para em checkpoint
+  estável, sem PR aberta, até o operador definir nova fila local ou aprovar uma frente gated
+  específica. Pendência aberta para a Trilha B: aplicar `.Codex/coord/c3-5-cli-wiring.patch`
+  quando `src/cli.ts` for liberado.
