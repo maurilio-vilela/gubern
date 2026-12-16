@@ -9401,3 +9401,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check` verde (1676 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** novos comandos locais e opções `--domain`, `--kind`, `--agent`; nenhum contrato existente mudou.
 - **Próxima frente:** endpoint HTTP do webhook de rotinas (docs/57 §10).
+
+## Trilha B — ADR-0046: cofre cifrado em arquivo e `gubern vault` (2026-12-17)
+
+- **Entrega:** branch `feat/human-file-vault`. `src/file-secret-vault.ts` (`FileSecretVault`,
+  `createVaultKey`), `vaultCommand` em `src/cli-governance.ts`, ADR-0046, 4 testes novos.
+- **Decisão:** AES-256-GCM com AAD (ref, workspace, domínio); chave mestra 0600 fora do projeto em
+  `GUBERN_VAULT_KEY_FILE`; sem sobrescrita; valor só por `generate`, mostrado uma vez; ledger só metadados.
+- **Operação:** worker `gubern-claude-worker` 0.2.0 instalado no firmvs com aprovação do dono (backup
+  do 0.1.0 ao lado; hash conferido; `--version` ok). docs/51 atualizado.
+- **Validações:** `npm run check` verde (1680 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** novo comando local e novo arquivo de estado `vault/secrets.json`; nenhum contrato existente mudou.
+- **Próxima frente:** `gubern routine serve` (endpoint do webhook em loopback) usando este cofre.
