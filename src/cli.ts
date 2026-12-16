@@ -1411,6 +1411,24 @@ async function loadTaskPlan(project: ProjectConfig, taskId: string): Promise<{ t
   return { task_id: taskId, workspace_id: parsed.workspace_id };
 }
 
+// Frente 95 (GUB-017): leitura de sessão para os escritores de runtime
+// antes de preparar o estado. Estado ausente (`realpath` ENOENT) vira o
+// mesmo diagnóstico de sessão não encontrada, sem criar `.gubern/`;
+// formato inválido e demais erros propagam como antes.
+async function readRuntimeSessionRecordOrMissing(
+  stateDirectory: string,
+  sessionId: string,
+): Promise<Awaited<ReturnType<typeof readRuntimeSessionRecord>>> {
+  try {
+    return await readRuntimeSessionRecord(stateDirectory, sessionId);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new GubernError('Runtime Session não encontrada: ' + sessionId + '.');
+    }
+    throw error;
+  }
+}
+
 async function resolveTaskWorkspace(project: ProjectConfig, workspaceId: string, io: CliIO): Promise<{ workspace: Workspace; rootPath: string }> {
   const workspaces = await loadWorkspaces(project);
   const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
@@ -1527,7 +1545,6 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     }
     const taskId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
-    await ensureStateInsideProject(project);
     const plan = await getTaskPlan(project.stateDirectory, taskId);
     if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de executar um perfil runner.');
     const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
@@ -1535,6 +1552,8 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       throw new GubernError('Tarefa bloqueada por dependências: ' + (scheduled?.blocked_by.join(', ') ?? 'não elegível') + '.');
     }
 
+    // Frente 95 (GUB-017): estado só é preparado após validar a tarefa.
+    await ensureStateInsideProject(project);
     const profiles = await loadRunnerProfiles(project.stateDirectory);
     const profile = profiles.find((item) => item.id === profileId);
     if (!profile) throw new GubernError('Perfil runner não autorizado: ' + profileId + '. Consulte gubern runner profiles.');
@@ -1744,8 +1763,6 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     throw new GubernError('Uso inválido. Execute gubern gate list ou gate check <task-id>.');
   }
   if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate check aceita somente --config.');
-  await ensureStateInsideProject(project);
-  const gates = await loadQualityGates(project.stateDirectory);
 
   if (operation === 'check' && args.positionals.length === 2) {
     const taskId = args.positionals[1]!;
@@ -1755,6 +1772,10 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     if (!scheduled?.eligible) {
       throw new GubernError('Tarefa bloqueada por dependências: ' + (scheduled?.blocked_by.join(', ') ?? 'não elegível') + '.');
     }
+    // Frente 95 (GUB-017): estado só é preparado após validar a tarefa;
+    // o catálogo de gates é lido em seguida, como antes.
+    await ensureStateInsideProject(project);
+    const gates = await loadQualityGates(project.stateDirectory);
     const workspaceGates = gates.filter((gate) => gate.workspace_id === plan.workspace_id);
     if (workspaceGates.length === 0) throw new GubernError('Nenhum gate configurado para o workspace ' + plan.workspace_id + '.');
     const profiles = await loadRunnerProfiles(project.stateDirectory);
@@ -1894,9 +1915,10 @@ async function reportCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
   if (operation && args.positionals.length === 1) {
     if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('report aceita somente --config.');
-    await ensureStateInsideProject(project);
     const taskId = operation;
     const plan = await getTaskPlan(project.stateDirectory, taskId);
+    // Frente 95 (GUB-017): estado só é preparado após validar a tarefa.
+    await ensureStateInsideProject(project);
     const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
       item.task_id === taskId && item.workspace_id === plan.workspace_id);
     if (!managed) throw new GubernError('Worktree gerenciado não encontrado para a tarefa ' + taskId + '.');
@@ -2106,7 +2128,6 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reportId)) {
       throw new GubernError('Report ID inválido.');
     }
-    await ensureStateInsideProject(project);
     const plan = await getTaskPlan(project.stateDirectory, taskId);
     if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de iniciar a revisão.');
     const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
@@ -2121,6 +2142,9 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     if (report.report_id !== reportId || report.task_id !== taskId || report.workspace_id !== plan.workspace_id) {
       throw new GubernError('O relatório não corresponde à tarefa/workspace solicitados.');
     }
+    // Frente 95 (GUB-017): estado só é preparado após validar tarefa,
+    // reviewer, perfil e relatório endereçados.
+    await ensureStateInsideProject(project);
     const managed = (await listManagedWorktrees(project.stateDirectory)).find((item) =>
       item.task_id === taskId && item.workspace_id === plan.workspace_id);
     if (!managed) throw new GubernError('Worktree gerenciado não encontrado para a tarefa.');
@@ -3880,7 +3904,9 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
   const consumerId = option(args, 'workspace');
   if (!consumerId) throw new GubernError('Informe --workspace com o workspace consumidor.');
   const project = await loadProject(io.cwd, option(args, 'config'));
-  await ensureStateInsideProject(project);
+  // Frente 95 (GUB-017): nenhuma preparação aqui — workspace/grants são
+  // validados antes da leitura, e o estado só é preparado após a leitura
+  // publicada, para o evento de auditoria (ramos abaixo).
   const workspaces = await loadWorkspaces(project);
   const consumer = workspaces.find((workspace) => workspace.id === consumerId && workspace.enabled);
   const producer = workspaces.find((workspace) => workspace.id === args.positionals[1] && workspace.enabled);
@@ -4301,11 +4327,19 @@ async function runtimeCommand(
         throw new GubernError('A opção --' + key + ' não é permitida em runtime recover.');
       }
     }
+    // Frente 95 (GUB-017): confirmação e sessão validadas antes de
+    // preparar o estado; `recoverRuntimeSession` revalida ambos ao gravar.
+    const confirmation = option(args, 'confirm-process-stopped');
+    if (confirmation !== 'yes') {
+      throw new GubernError('Recuperação exige --confirm-process-stopped yes após confirmar que o processo anterior terminou.');
+    }
+    const sessionId = args.positionals[1]!;
+    await readRuntimeSessionRecordOrMissing(project.stateDirectory, sessionId);
     await ensureStateInsideProject(project);
     const record = await recoverRuntimeSession(
       project.stateDirectory,
-      args.positionals[1]!,
-      option(args, 'confirm-process-stopped'),
+      sessionId,
+      confirmation,
     );
     io.stdout('Runtime Session recuperada: ' + record.session_id + ' | estado: interrupted\n');
     io.stdout('Recovered at: ' + record.recovered_at + '\n');
@@ -4329,9 +4363,10 @@ async function runtimeCommand(
     }
     const previousSessionId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
-    await ensureStateInsideProject(project);
-    const previous = await readRuntimeSessionRecord(project.stateDirectory, previousSessionId);
+    // Frente 95 (GUB-017): sessão e preparo validados antes do estado.
+    const previous = await readRuntimeSessionRecordOrMissing(project.stateDirectory, previousSessionId);
     const prepared = await prepareRuntimeStart(project, previous.task_id, profileId);
+    await ensureStateInsideProject(project);
     const adapter = createAdapter();
     const handle = await adapter.retry(previousSessionId, {
       state_directory: project.stateDirectory,
@@ -4386,9 +4421,10 @@ async function runtimeCommand(
     }
     const previousSessionId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
-    await ensureStateInsideProject(project);
-    const previous = await readRuntimeSessionRecord(project.stateDirectory, previousSessionId);
+    // Frente 95 (GUB-017): sessão e preparo validados antes do estado.
+    const previous = await readRuntimeSessionRecordOrMissing(project.stateDirectory, previousSessionId);
     const prepared = await prepareRuntimeStart(project, previous.task_id, profileId);
+    await ensureStateInsideProject(project);
     const adapter = createAdapter();
     const result = await adapter.autoRetry(previousSessionId, {
       state_directory: project.stateDirectory,
@@ -4453,8 +4489,9 @@ async function runtimeCommand(
     }
     const taskId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
-    await ensureStateInsideProject(project);
+    // Frente 95 (GUB-017): preparo somente leitura antes do estado.
     const prepared = await prepareRuntimeStart(project, taskId, profileId);
+    await ensureStateInsideProject(project);
     const adapter = createAdapter();
     const handle = await adapter.start({
       state_directory: project.stateDirectory,
@@ -4542,6 +4579,15 @@ async function runtimeCommand(
     }
 
     if (subOperation === 'stop') {
+      // Frente 95 (GUB-017): sem estado não há supervisor — mesmo
+      // diagnóstico de `requestSupervisorStop`, sem criar `.gubern/`.
+      // Com estado, a preparação é no-op e os diagnósticos originais
+      // (pid morto, lock inválido) permanecem em `requestSupervisorStop`.
+      try {
+        await realpath(project.stateDirectory);
+      } catch {
+        throw new GubernError('Nenhum supervisor em execução para este estado (lock de vida ausente ou inválido).');
+      }
       await ensureStateInsideProject(project);
       let pid: number;
       try {
@@ -4762,10 +4808,12 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
   if ([...args.options.keys()].some((key) => key !== 'config')) {
     throw new GubernError('task ' + operation + ' aceita somente --config.');
   }
-  await ensureStateInsideProject(project);
-
   if (['ready', 'queue', 'cancel'].includes(operation ?? '') && args.positionals.length === 2) {
     const taskId = args.positionals[1]!;
+    // Frente 95 (GUB-017): plano endereçado validado (mesmo leitor da
+    // transição) antes de preparar o estado.
+    await getTaskPlan(project.stateDirectory, taskId);
+    await ensureStateInsideProject(project);
     const nextStatus = operation === 'ready' ? 'ready' : operation === 'queue' ? 'queued' : 'cancelled';
     const transition = await transitionTask(project.stateDirectory, taskId, nextStatus);
     const current = transition.current;
@@ -4867,12 +4915,12 @@ async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
   if ([...args.options.keys()].some((key) => key !== 'config')) {
     throw new GubernError('worktree ' + operation + ' aceita somente --config.');
   }
-  await ensureStateInsideProject(project);
-
   if ((operation === 'create' || operation === 'remove') && args.positionals.length === 2) {
     const taskId = args.positionals[1]!;
     const plan = await loadTaskPlan(project, taskId);
     const { workspace, rootPath } = await resolveTaskWorkspace(project, plan.workspace_id, io);
+    // Frente 95 (GUB-017): estado só é preparado após plano/workspace.
+    await ensureStateInsideProject(project);
     if (operation === 'create') {
       const record = await createManagedWorktree({
         state_directory: project.stateDirectory,
@@ -5048,8 +5096,9 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   if (maxCost < 0 || !Number.isInteger(timeout) || timeout < 1) throw new GubernError('Orçamento e timeout precisam ser valores válidos e não negativos.');
   const currency = (option(args, 'currency') ?? 'BRL').toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new GubernError('--currency deve conter três letras.');
-  await ensureStateInsideProject(project);
+  // Frente 95 (GUB-017): dependências validadas antes de preparar o estado.
   await validateNewDependencies(project.stateDirectory, workspace.id, dependencies);
+  await ensureStateInsideProject(project);
   const id = 'task_' + randomUUID();
   const plan = {
     task_id: id,
