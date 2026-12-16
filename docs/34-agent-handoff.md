@@ -8959,3 +8959,50 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **GUB-008:** concluída para o perfil Claude Code por assinatura do dono. Pendentes fora do épico:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
+
+## Frente 98 — C3-1: estabilização determinística do flake R5/R3 do lock do Event Ledger (GUB-017, Camada 3 Bloco A) — 2026-12-16
+
+- **Entrega:** correção da causa raiz do flake intermitente R5/R3 de contenção do Event
+  Ledger somente em `src/event-ledger.ts`, com suíte nova de lock em
+  `test/event-ledger.test.ts` (4 testes), contrato atualizado em `docs/18-event-ledger.md`
+  e registro em `docs/43-real-worker-qualification.md` §17. Nenhum teste removido ou
+  afrouxado; `docs/11`/`docs/25` não enumeravam este flake (verificado por busca) e não
+  foram alterados. `scripts/validate-blueprint.sh` apenas executado, nunca editado.
+- **Causa raiz (sondas pré-fix, reproduzidas antes da correção):** o lock de escrita era
+  um arquivo vazio criado com `wx`, sem dono conhecido e sem retry. Sonda local: lock
+  órfão vazio rejeita todo append seguinte; 8 appends concorrentes no mesmo processo
+  concluíam 1 e rejeitavam 7 na hora. No R5/R3, o SIGKILL do controlador logo após a
+  sessão aparecer pode pousar durante o append de `started`, deixando lock órfão
+  indistinguível de escritor vivo; o `recover`/replay seguinte herdava o lock morto.
+- **Correção:** o detentor grava `{pid, token, acquired_at}` no lock; o contendente
+  aguarda escritor vivo até 2 s (polls de 10 ms), substitui lock órfão somente com PID
+  comprovadamente morto (ESRCH; EPERM/PID reutilizado/tratado como vivo), inode e
+  conteúdo estáveis em reconferência e remoção por rename verificado, e segue
+  fail-closed — lock vazio/corrompido estável por >250 ms, PID vivo/próprio ou qualquer
+  erro — com a mesma mensagem `Event Ledger está sendo atualizado...`. A liberação só
+  remove o lock se o inode ainda é o do detentor. Durabilidade (fsync de arquivo e de
+  diretório) e idempotência dentro do lock inalteradas; o conteúdo do lock é dica
+  volátil de contenção, nunca autoridade sobre os dados.
+- **Validações:** suíte focada `event-ledger` 9/9; `runtime-restart` verde em 5 execuções
+  repetidas locais (5/5 cada); `runtime-recovery` + `runtime-effect-identity` +
+  `runtime-real-bridge` em série 47/47 (o lock vazio determinístico que essas suítes
+  pinam continua fail-closed, só ~250 ms mais lento por ocorrência); `npm run check`
+  verde (1506 + 40 testes, 0 falhas, 0 skips); `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Segurança, autorização e multi-workspace:** nenhum impacto novo — o lock continua
+  local ao diretório de estado de cada workspace, sem rede, sem credencial, sem dispatch
+  e sem mudança de permissão/escopo; a substituição de órfão exige prova de morte do PID
+  e qualquer dúvida falha fechada. Gates humanos preservados como PENDENTE DE APROVAÇÃO
+  HUMANA (GUB-012, GUB-008 fora do arranjo provado do perfil Claude Code por assinatura,
+  GUB-016, integração CLI/vault do GUB-013, promoção do v2); nenhum deles aprovado,
+  executado ou removido por esta frente.
+- **Resíduo honesto:** SIGKILL entre o `wx` e a gravação do dono deixa lock vazio,
+  indistinguível do lock simulado pelos testes determinísticos, e segue exigindo remoção
+  manual após verificar que não há escritor ativo (`docs/18`); a janela residual é uma
+  única escrita, contra read+hash+write+dois fsyncs antes da correção.
+- **Próxima frente exata:** Frente 99 — C3-2 (`GUB-014` local: TTL e expiração
+  determinística de reservas de orçamento em `route reserve|budget|consume|release`,
+  fail-closed, sem preço oficial/rede/dispatch, com caos offline), conforme a fila da
+  Camada 3 definida pelo operador. O pedido da Trilha B de opção de CLI em
+  `runtime run|retry` para o `OwnerRuntimeExecutionHost` (quando `src/cli.ts` estiver
+  livre) permanece registrado e será avaliado após o Bloco A da Camada 3.

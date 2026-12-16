@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeSourceFreshness, verifyEventLedger } from '../src/event-ledger.js';
@@ -142,4 +145,97 @@ test('source provenance is all-or-nothing and freshness rejects invalid threshol
   }), /ID de evento de origem inválido/);
   assert.throws(() => summarizeSourceFreshness([], new Date(), 0), /limite de frescor inválido/);
   assert.throws(() => summarizeSourceFreshness([], new Date('invalid'), 60), /limite de frescor inválido/);
+});
+
+// Frente 98/C3-1: contenção do lock de escrita do ledger. Antes desta frente o
+// lock era um arquivo vazio com `wx` e rejeição imediata: appends concorrentes
+// falhavam na hora e um lock órfão de SIGKILL bloqueava o ledger para sempre
+// (flake R5/R3). O contrato novo espera escritor vivo com limite, rouba lock
+// somente com PID do dono comprovadamente morto e segue fail-closed nos
+// demais casos — inclusive lock vazio, que os helpers determinísticos de
+// runtime usam para simular escritor ativo.
+function lockOwnerMetadata(pid: number): string {
+  return JSON.stringify({ pid, token: randomUUID(), acquired_at: new Date().toISOString() }) + '\n';
+}
+
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function exitedChildPid(): Promise<number> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const child = spawn(process.execPath, ['-e', '']);
+    await once(child, 'close');
+    const pid = child.pid!;
+    if (!processIsAlive(pid)) return pid;
+  }
+  throw new Error('não foi possível obter um PID morto para a sonda');
+}
+
+async function ledgerStateWithLock(t: test.TestContext, lockContent: string | null): Promise<{ state: string; lockPath: string }> {
+  const state = await mkdtemp(join(tmpdir(), 'gubern-ledger-lock-'));
+  t.after(async () => rm(state, { recursive: true, force: true }));
+  await mkdir(join(state, 'events'), { recursive: true, mode: 0o700 });
+  const lockPath = join(state, 'events', 'ledger.ndjson.lock');
+  if (lockContent !== null) await writeFile(lockPath, lockContent, { mode: 0o600 });
+  return { state, lockPath };
+}
+
+const lockProbeEvent = (id: string) => ({
+  event_type: 'probe.lock.event', workspace_id: 'firmvs', idempotency_key: 'lock-probe:' + id,
+  payload: { probe_id: id },
+});
+
+test('ledger lock: concurrent appends serialize instead of failing on contention', { timeout: 30_000 }, async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'gubern-ledger-lock-concurrent-'));
+  t.after(async () => rm(state, { recursive: true, force: true }));
+  const results = await Promise.allSettled(
+    Array.from({ length: 8 }, (_, index) => appendLedgerEvent(state, lockProbeEvent('c' + index))),
+  );
+  assert.deepEqual(results.map((result) => result.status), Array(8).fill('fulfilled'));
+  const records = await readEventLedger(state);
+  assert.equal(records.length, 8);
+  assert.deepEqual(records.map((record) => record.sequence), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(await readdir(join(state, 'events')), ['ledger.ndjson']);
+});
+
+test('ledger lock: orphaned by a dead owner pid is stolen and the append proceeds', { timeout: 30_000 }, async (t) => {
+  const { state, lockPath } = await ledgerStateWithLock(t, null);
+  await appendLedgerEvent(state, lockProbeEvent('before'));
+  await writeFile(lockPath, lockOwnerMetadata(await exitedChildPid()), { mode: 0o600 });
+  const appended = await appendLedgerEvent(state, lockProbeEvent('after'));
+  assert.equal(appended.duplicate, false);
+  assert.equal(appended.record.sequence, 2);
+  const records = await readEventLedger(state);
+  assert.deepEqual(records.map((record) => record.sequence), [1, 2]);
+  assert.deepEqual(await readdir(join(state, 'events')), ['ledger.ndjson']);
+});
+
+test('ledger lock: live owner pid keeps failing closed and the lock file is untouched', { timeout: 30_000 }, async (t) => {
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
+  t.after(async () => { sleeper.kill('SIGKILL'); });
+  const content = lockOwnerMetadata(sleeper.pid!);
+  const { state, lockPath } = await ledgerStateWithLock(t, content);
+  await assert.rejects(appendLedgerEvent(state, lockProbeEvent('live')), /Event Ledger está sendo atualizado/);
+  assert.equal(await readFile(lockPath, 'utf8'), content);
+  assert.deepEqual(await readEventLedger(state), []);
+  const ownContent = lockOwnerMetadata(process.pid);
+  const own = await ledgerStateWithLock(t, ownContent);
+  await assert.rejects(appendLedgerEvent(own.state, lockProbeEvent('own')), /Event Ledger está sendo atualizado/);
+  assert.equal(await readFile(own.lockPath, 'utf8'), ownContent);
+  assert.deepEqual(await readEventLedger(own.state), []);
+});
+
+test('ledger lock: empty or corrupt lock stays fail-closed without mutation', { timeout: 30_000 }, async (t) => {
+  for (const content of ['', '{"pid": 999999999, "token": "x"}', 'not-json\n']) {
+    const { state, lockPath } = await ledgerStateWithLock(t, content);
+    await assert.rejects(appendLedgerEvent(state, lockProbeEvent('unknown')), /Event Ledger está sendo atualizado/);
+    assert.equal(await readFile(lockPath, 'utf8'), content);
+    assert.deepEqual(await readEventLedger(state), []);
+  }
 });

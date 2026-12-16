@@ -1608,3 +1608,32 @@ depois, esses três em série (`--test-concurrency=1`). Nenhum teste foi removid
 skip, e a margem, os argumentos de `bwrap`/`prlimit` e o fail-closed do probe não mudam
 (ADR-0034 continua valendo). Num host com outros processos ativos do mesmo UID o flake ainda
 pode ocorrer, como previsto no limite best-effort de `docs/21`.
+
+## 17. Estabilização determinística do lock do Event Ledger (R5/R3, 2026-12-16)
+
+O flake intermitente R5/R3 de `test/runtime-restart.test.ts` (observado nas Frentes
+69/74/81/88/90/94/95 e reobservado pela Trilha B no Node 22) tinha causa no lock de escrita
+do ledger: arquivo vazio criado com `wx`, sem dono conhecido e sem retry. Sob carga, um
+append concorrente era rejeitado na hora; pior, um SIGKILL durante o append de `started`
+— janela que o R5/R3 acerta ao matar o controlador logo após a sessão aparecer — deixava
+um lock órfão indistinguível de escritor vivo, e toda gravação seguinte (`recover`, replay
+de retry) falhava fechada.
+
+Correção (Frente 98/C3-1, somente `src/event-ledger.ts`): o detentor grava
+`{pid, token, acquired_at}`; o contendente aguarda escritor vivo até 2 s (polls de 10 ms),
+substitui lock órfão somente com PID comprovadamente morto (ESRCH), inode/conteúdo
+estáveis em reconferência e rename verificado, e segue fail-closed — lock
+vazio/corrompido estável, PID vivo/próprio/reutilizado ou qualquer erro — com a mesma
+mensagem de contenção. A liberação só remove o lock se o inode ainda é o do detentor.
+Nenhum teste foi removido ou afrouxado; os invariantes de durabilidade (fsync de arquivo
+e de diretório) e a checagem de idempotência dentro do lock não mudam, e o conteúdo do
+lock é apenas dica volátil de contenção, nunca autoridade sobre os dados do ledger.
+
+Validação: suíte nova de lock em `test/event-ledger.test.ts` (8 appends concorrentes
+serializados com cadeia válida; órfão de PID morto substituído; PID vivo/próprio e lock
+vazio/corrompido fail-closed sem mutação); `runtime-restart` verde em 5 execuções
+repetidas locais; as suítes que pinam o lock vazio determinístico (`runtime-recovery`,
+`runtime-effect-identity`, `runtime-real-bridge`) verdes sem alteração. Resíduo honesto:
+um SIGKILL entre o `wx` e a gravação do dono deixa lock vazio — indistinguível do lock
+simulado pelos testes determinísticos — e segue exigindo remoção manual (`docs/18`); a
+janela residual é uma única escrita, contra read+hash+write+dois fsyncs antes da correção.

@@ -164,9 +164,14 @@ dados. Novos produtores de eventos precisam definir payloads pequenos e allowlis
 
 - O arquivo é limitado a 16 MiB neste primeiro corte; retenção/segmentação serão definidas
   antes de operação contínua.
-- Um lock impede dois processos GUBERN de gravarem ao mesmo tempo.
-- Se um processo terminar abruptamente e deixar um lock residual, novas gravações falham
-  de forma segura até a remoção manual após verificar que não há escritor ativo.
+- Um lock impede dois processos GUBERN de gravarem ao mesmo tempo. O detentor grava
+  `{pid, token, acquired_at}` no arquivo de lock; um contendente aguarda escritor vivo
+  por até 2 s e só substitui um lock cujo PID está comprovadamente morto, com
+  reconferência de inode/conteúdo e remoção por rename verificado.
+- Se um processo terminar abruptamente entre criar o lock e gravar o dono, ou deixar um
+  lock vazio/corrompido de versão anterior, novas gravações continuam falhando de forma
+  segura até a remoção manual após verificar que não há escritor ativo. Lock com PID vivo
+  (inclusive reutilizado por outro processo) nunca é substituído automaticamente.
 - Se uma gravação de evento falhar após a operação local, a CLI emite um aviso; o evento
   ausente não é apresentado como registrado. Caminhos estritos de runtime (início antes do host e
   reparo de recuperação) propagam ou sinalizam auditoria pendente para nova tentativa por replay.
