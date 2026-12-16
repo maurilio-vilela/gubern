@@ -212,6 +212,11 @@ test('doctor and recovery plan inspect local execution state without modifying i
     await put(runner, id, {
       schema_version: 1, run_id: id, task_id: task, workspace_id: 'firmvs', profile_id: 'checks',
       command_sha256: 'b'.repeat(64), status, started_at: started,
+      // Frente 81: registro terminal na forma do writer (todos os campos de
+      // resultado presentes); `running` não carrega nenhum.
+      ...(status === 'completed'
+        ? { finished_at: started, duration_ms: 1, exit_code: 0, signal: null, stdout_bytes: 0, stderr_bytes: 0 }
+        : {}),
     });
   }
   for (const [id, task, status] of [[gateA, taskA, 'running'], [gateB, taskB, 'passed']] as const) {
@@ -613,6 +618,11 @@ test('runner runs filters by workspace read-only and fails closed on invalid fil
     writeFile(join(runsDir, id + '.json'), JSON.stringify({
       schema_version: 1, run_id: id, task_id: task,
       workspace_id: workspace, profile_id: 'worker', command_sha256: 'a'.repeat(64), status, started_at: started,
+      // Frente 81: formato do writer — terminal com todos os campos de
+      // resultado; `running` sem nenhum.
+      ...(status === 'running'
+        ? {}
+        : { finished_at: started, duration_ms: 1, exit_code: 0, signal: null, stdout_bytes: 0, stderr_bytes: 0 }),
     }), { mode: 0o600 });
   // Datas distintas: a ordenação decrescente põe dialogix primeiro, então o
   // teste de --limit prova que o limite é aplicado depois do filtro.
@@ -7291,6 +7301,8 @@ test('readonly diagnostics --output json projects populated records without new 
   await put(await jsonDir('runs'), runA, {
     schema_version: 1, run_id: runA, task_id: taskId, workspace_id: 'firmvs', profile_id: 'checks',
     command_sha256: 'b'.repeat(64), status: 'completed', started_at: started,
+    // Frente 81: formato terminal do writer, com todos os campos de resultado.
+    finished_at: started, duration_ms: 1, exit_code: 0, signal: null, stdout_bytes: 0, stderr_bytes: 0,
   });
   const gateA = '51111111-1111-4111-8111-111111111111';
   await put(await jsonDir('gate-checks'), gateA, {
