@@ -39,6 +39,7 @@
       "type": "array",
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "name",
           "status"
@@ -66,6 +67,7 @@
       "type": "array",
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "kind",
           "uri"
@@ -85,6 +87,7 @@
     },
     "usage": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "input_tokens": {
           "type": "integer",

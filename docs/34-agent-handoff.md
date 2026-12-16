@@ -5627,64 +5627,122 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   novo, nenhuma permissão nova (grants vazios por padrão), nenhuma credencial/rede/provider; a
   única mudança de código endurece um seletor puro já existente sem ampliar autoridade.
 
+### Registro da Frente 73 (conformidade estrita contracts/docs/src — GUB-017, Camada 2 item g)
+
+- Branch: `feat/gub-017-contract-conformance`; worktree:
+  `.Codex/worktrees/sprint-gub017-contract-conformance`, a partir de `origin/main`
+  (`e121c97`, Frente 72/PR #109), com rebase de fechamento limpo sobre a Fatia 6 da
+  Trilha B (`6339961`, PR #110) sem conflitos. Nenhum `claimed_path` vigente da Trilha B
+  foi tocado (Fatia 7 reivindica `workers/gubern-claude-worker/`, `src/owner-runtime-host.ts`,
+  `src/owner-runtime-home.ts`, `docs/51`, `scripts/validate-blueprint.sh` e
+  `scripts/run-tests.mjs`; esta frente não toca nenhum deles, e `src/cli.ts` ficou intacto).
+- Inventário (decisão de entrada 1): os 17 schemas de `contracts/` foram pareados com seus
+  parsers runtime em tabela fechada dentro de `test/contract-conformance.test.ts` (schema novo
+  sem par falha fechado): `agent-result`↔`runtime-adapter`, `authorization-gateway`,
+  `connector-grant(s)`, `connector-registry`, `context-bridge-access`, `context-bridge`
+  (capabilities/metrics/publication), `context-bridge-work-request`, `egress-policy`,
+  `model-routing`, `owner-runtime-profile`, `review-result`↔`review-adapter`,
+  `runtime-protocol`↔`runtime-adapter`+`runtime-session`, `runtime-session`, `skill-registry` e
+  `task-envelope`↔`task-scheduler`. Cruzamentos: todo `enum`/`const` string e nome de
+  `property` de cada schema presente como literal no parser correspondente, `$refs` internas
+  (JSON Pointer, inclusive profundas) resolvíveis, `$id` únicos, `required` ⊆ `properties`,
+  sem duplicado em `enum`; os 5 exemplos JSON de `config/` conformam em chaves e `consts`.
+  Padrões equivalentes a menos da flag `/i` (IDs/SHA-256) foram conferidos e não são drift.
+  Única exceção documentada no teste: a property `audit_event` de `connector-grant` é rótulo
+  de schema (`$ref` para def homônima); as properties do próprio def são verificadas.
+- Único drift de código corrigido (mínimo): `contracts/agent-result.schema.json` deixava os
+  objetos aninhados `checks.items`, `artifacts.items` e `usage` abertos a chaves extras,
+  enquanto `validateAgentResult`/`validateUsage` (`src/runtime-adapter.ts`) as recusam com
+  `hasOnlyKeys`; adicionado `additionalProperties: false` aos três, sem tocar `src/`.
+  Drift documental corrigido: o vocabulário do `README.md` listava `gubern audit` sem
+  marcá-lo como planejado (só `run`/`wave` eram marcados); a frase passou a declarar
+  `run`, `wave` e `audit` como planejados/não implementados, e o teste fixa exatamente
+  esse conjunto planejado. Demais comandos documentados existem no HELP/dispatch; o HELP
+  cobre exatamente os 19 top-level despachados (+`help`).
+- Comportamento da CLI provado por vetores somente leitura em diretório temporário: erro é
+  exit 1 com `stdout` vazio e `Erro: ...` em stderr (comando desconhecido, `ledger trace` sem
+  `--correlation`, `alerts` sem `--stale-after`, opção desconhecida e `ledger summary --output
+  json` recusado — `summary` aceita somente `--config`/`--workspace` e o HELP não anuncia JSON
+  para ele); `--help`/`--version` exit 0; `--output json` documentado retorna JSON parseável
+  com marcadores (`alerts.read_only`, `ledger gaps.evidence_backfilled: false`,
+  `runtime cost` `unverified`/`official_billing: false`, `plan dag`, `plan list` = `[]`).
+- Limite conhecido registrado (sem correção nesta frente): a lista `required` de
+  `scripts/validate-blueprint.sh` omite `agent-result`, `review-result`, `runtime-session` e
+  `task-envelope`, mas o blueprint valida por glob todo `contracts/*.schema.json` (JSON) e a
+  suíte nova inventaria os 17 com parsers; incluir os quatro na lista exige editar o script,
+  reivindicado pela Trilha B — fica para quando o arquivo estiver livre.
+- Validação pós-rebase sobre `6339961`: testes focados 10/10; `npm run check` verde com
+  **486 testes (446 paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  485 pass, 0 fail, 1 skip honesto de probe serial)**; `bash ./scripts/validate-blueprint.sh`
+  e `git diff --check` verdes, sem `package-lock.json` versionado (removido sem commit).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do sprint — leitura direta
+  do handoff (Frente 73 já exatamente definida), estado git/PRs e claims de `.Codex/coord/`
+  e somente os arquivos-alvo; inventário executado por scripts determinísticos locais e
+  executada diretamente pelo agente principal, sem delegar escritas, sem modelo pago e sem
+  nenhum segredo lido ou delegado. Hot files somente neste fechamento, com fetch/rebase e
+  merge/pull sob merge lock.
+- Limites e riscos residuais: conformidade estrutural e por literais/contratos observáveis —
+  não substitui validador JSON Schema genérico nem prova equivalência semântica campo a campo
+  além de enums/consts/propriedades; parsers podem ser mais estritos que o schema em regras
+  contextuais (ex.: `review-result` exige path entre os alterados e IDs únicos), o que é
+  fail-closed e não drift. GUB-017 permanece parcial (tracing distribuído e produtores
+  externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados pela Trilha A):**
+  fase 2 P1–P10 em perfil real fora do arranjo qualificado, Portão P8 (`automatic_retry` em
+  perfil real), GUB-013 (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: nenhum acesso cross-workspace
+  novo, nenhuma permissão/comando novo, nenhuma credencial/rede/provider; o schema ficou mais
+  estrito e alinhado ao parser já existente, sem ampliar autoridade.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 73 — Camada 2:
-conformidade estrita entre `contracts/`, `docs/` e `src/` (GUB-017, item g da
-fila do sprint)**: auditoria determinística somente-local que cruza cada
-schema versionado com o parser/validador runtime correspondente, cada código
-de saída e diagnóstico documentado com o comportamento real da CLI/leitor, e
-cada alegação contratual de `docs/` com o código que a implementa — provando
-a ausência de drift em testes ou corrigindo com mudança mínima qualquer
-divergência demonstrada (schema permissivo demais, enum documentado sem
-validação, caminho fail-open, saída divergente da documentada). As fatias
-elegíveis da Camada 1 e o item f (Frente 72) estão entregues; a fila segue no
-endurecimento estrutural, sem micro-PR de flag trivial.
-Decisões de entrada obrigatórias da Frente 73 (registrar antes de escrever
-código): (1) inventário primeiro — levantar a lista completa de pares
-schema↔parser e de códigos/diagnósticos documentados a partir de `contracts/`,
-`src/` e `docs/`, sem presumir cobertura; (2) nenhuma mudança de contrato,
-comando ou permissão novos sem demonstração de drift — correções mínimas
-somente quando um cruzamento mostrar divergência real entre o declarado e o
-executado, sem redesenho de formato; (3) para cada divergência, o fechamento
-honesto é teste vermelho→verde sobre o comportamento corrigido ou registro
-explícito do drift como limitação conhecida com o vetor que o demonstra;
-(4) nenhum segredo, rede, provider, escrita fora dos diretórios temporários
-de teste nem toque em `.gubern/` real ou em host externo.
-Escopo dentro (proposta a detalhar na frente): suíte(s) de conformidade nova(s)
-sobre o inventário levantado (ex.: cruzamento schema↔parser por conjunto de
-chaves/enums, códigos de saída CLI por comando documentado, diagnósticos
-fail-closed sem saída parcial), com composição somente pelas APIs e comandos
-existentes; correções mínimas em `src/` somente onde o drift for demonstrado;
-registro no documento de contrato afetado (seção ou nota de conformidade) e
-ponteiros em `docs/11` (GUB-017), `docs/25`, `README.md` somente se algum
-comando/documento observável mudar, ajuda da CLI somente nesses casos e este
-handoff; `scripts/validate-blueprint.sh` somente se arquivo obrigatório novo
-for introduzido, sob merge lock e respeitando os `claimed_paths` vigentes.
-Escopo fora: novas capacidades/comandos/permissões, mudanças de contrato sem
-drift demonstrado, provider/rede/egress, gateway autenticado, as frentes
-gated abaixo e qualquer harmonização cosmética sem vetor demonstrável.
-Critérios de aceite: inventário e cruzamentos verdes e determinísticos
-(cada par schema↔parser e código/diagnóstico documentado conferido; nenhuma
-divergência conhecida sem correção mínima ou registro explícito do limite),
-`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check`
-verdes no worktree dedicado, sem `package-lock.json` versionado, e este
-handoff atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-017-contract-conformance`;
-worktree sob `.Codex/worktrees/` a partir da `main` integrada então
-vigente, respeitando os `claimed_paths` vigentes da Trilha B em
-`.Codex/coord/claim-human.md`.
-Sequência após a Frente 73 (a detalhar na definição dela): Camada 2 item
-h — ergonomia e observabilidade da CLI local (comandos compostos de
-diagnóstico/status somente leitura, `--output json` consistente) → frentes
-gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração CLI/vault do
-GUB-013), cada uma com definição e aprovação próprias. Os arquivos quentes
-compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
-`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
+A próxima workstream exata da Trilha A é a **Frente 74 — Camada 2:
+ergonomia e observabilidade da CLI local (item h da fila do sprint, GUB-017)**:
+`--output json` consistente somente leitura nos diagnósticos que hoje só têm texto —
+`doctor`, `ledger summary`, `ledger freshness` e `ledger list` — agrupado como uma única
+frente de observabilidade (não micro-PR de flag isolada), com saída texto padrão
+byte-idêntica à atual, chaves JSON estáveis com os marcadores de honestidade já usados
+pelos comandos irmãos (`read_only`, contadores e códigos estáveis; nenhum dado novo) e
+nenhum comando, permissão ou escrita novos. As fatias elegíveis da Camada 1, o item f
+(Frente 72) e o item g (Frente 73) estão entregues; a fila segue no endurecimento
+estrutural e na ergonomia local, sem tocar frentes gated.
+Decisões de entrada obrigatórias da Frente 74 (registrar antes de escrever código):
+(1) inventário primeiro — conferir no HELP e nos testes quais comandos somente leitura
+ainda recusam `--output` (hoje `doctor` aceita somente `--config`; `ledger summary`
+somente `--config`/`--workspace`; `ledger freshness`/`list` idem) e quais já retornam
+JSON (gaps/trace/alerts/cost/plan/route), sem presumir a lista; (2) o JSON deve ser
+projeção dos mesmos valores já computados para o texto (sem segunda leitura de estado,
+sem novos campos derivados nem arredondamento divergente); (3) opção inválida continua
+fail-closed antes de qualquer saída (exit 1, `stdout` vazio, `Erro:` em stderr), no
+mesmo padrão provado na Frente 73; (4) nenhum segredo, rede, provider, escrita fora dos
+diretórios temporários de teste nem toque em `.gubern/` real ou host externo.
+Escopo dentro: `--output json` aditivo em `doctor` e `ledger summary|freshness|list`
+em `src/cli.ts` com testes em `test/cli.test.ts` (JSON parseável com chaves estáveis,
+texto padrão inalterado, opção/fonte inválida fail-closed sem saída parcial; atualizar
+o vetor da Frente 73 que hoje fixa a recusa de JSON em `ledger summary`) e ponteiros em
+`docs/11` (GUB-017), `docs/25`, `README.md` (vocabulário dos quatro comandos) e HELP
+somente nesses quatro comandos; este handoff com o registro da frente e a seguinte
+exatamente definida. Se o inventário mostrar que algum dos quatro já aceita JSON na
+`main` então vigente, ele sai do escopo sem substituto cosmético.
+Escopo fora: novo comando composto de status, agregação nova de fontes, mudanças de
+texto padrão, provider/rede/egress, gateway autenticado, as frentes gated abaixo e
+flags triviais isoladas fora do grupo.
+Critérios de aceite: os quatro comandos com `--output json` parseável e marcadores de
+honestidade corretos, saída texto inalterada coberta pelos testes existentes,
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-017-ledger-doctor-json`;
+worktree sob `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
+os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
+Sequência após a Frente 74 (a detalhar na definição dela): demais lacunas do item h
+somente se o inventário da 74 as demonstrar → frentes gated (GUB-012, GUB-008, GUB-016,
+promoção do v2, integração CLI/vault do GUB-013), cada uma com definição e aprovação
+próprias. Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
+`src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
 do v2 permanecem **PENDENTE DE APROVAÇÃO HUMANA**, cada um em frente
 própria.
@@ -5729,8 +5787,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 73 (Camada 2: conformidade estrita entre
-  `contracts/`, `docs/` e `src/`) → demais
+  para a Trilha A, Frente 74 (Camada 2: `--output json` consistente em
+  `doctor`/`ledger summary|freshness|list`) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
