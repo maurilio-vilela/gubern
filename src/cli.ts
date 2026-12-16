@@ -1407,14 +1407,13 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
-  await ensureStateInsideProject(project);
-
   if (operation === 'run' && args.positionals.length === 2) {
     for (const key of args.options.keys()) {
       if (!['config', 'profile'].includes(key)) throw new GubernError('A opção --' + key + ' não é permitida em runner run.');
     }
     const taskId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
+    await ensureStateInsideProject(project);
     const plan = await getTaskPlan(project.stateDirectory, taskId);
     if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de executar um perfil runner.');
     const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
@@ -1627,11 +1626,14 @@ async function gateCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
+  if (operation !== 'check' || args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern gate list ou gate check <task-id>.');
+  }
+  if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate check aceita somente --config.');
   await ensureStateInsideProject(project);
   const gates = await loadQualityGates(project.stateDirectory);
 
   if (operation === 'check' && args.positionals.length === 2) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0)) throw new GubernError('gate check aceita somente --config.');
     const taskId = args.positionals[1]!;
     const plan = await getTaskPlan(project.stateDirectory, taskId);
     if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de executar gates.');
@@ -1981,16 +1983,16 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   }
 
   if (operation === 'run' && args.positionals.length === 2) {
-    if (args.options.size > (args.options.has('config') ? 1 : 0) + 2) {
+    if ([...args.options.keys()].some((key) => !['config', 'reviewer', 'report'].includes(key))) {
       throw new GubernError('review run aceita --config, --reviewer e --report.');
     }
-    await ensureStateInsideProject(project);
     const taskId = args.positionals[1]!;
     const reviewerId = requireText(option(args, 'reviewer'), '--reviewer');
     const reportId = requireText(option(args, 'report'), '--report');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reportId)) {
       throw new GubernError('Report ID inválido.');
     }
+    await ensureStateInsideProject(project);
     const plan = await getTaskPlan(project.stateDirectory, taskId);
     if (plan.status !== 'queued') throw new GubernError('A tarefa precisa estar queued antes de iniciar a revisão.');
     const scheduled = (await getSchedulerQueue(project.stateDirectory)).find((item) => item.task_id === taskId);
@@ -4144,11 +4146,11 @@ async function runtimeCommand(
   }
 
   // `runtime supervisor status` é somente leitura (GUB-017, Frente 75):
-  // não prepara estado; as demais operações mantêm a preparação abaixo.
+  // não prepara estado. As demais operações escritoras preparam o estado
+  // somente depois de validar opções/confirmações (Frente 92), para que um
+  // vetor inválido não crie `.gubern/` em projeto fresco.
   if (operation === 'supervisor' && args.positionals.length === 2 && args.positionals[1] === 'status') {
     await assertStateInsideProjectReadOnly(project);
-  } else {
-    await ensureStateInsideProject(project);
   }
 
   if (operation === 'recover' && args.positionals.length === 2) {
@@ -4157,6 +4159,7 @@ async function runtimeCommand(
         throw new GubernError('A opção --' + key + ' não é permitida em runtime recover.');
       }
     }
+    await ensureStateInsideProject(project);
     const record = await recoverRuntimeSession(
       project.stateDirectory,
       args.positionals[1]!,
@@ -4184,6 +4187,7 @@ async function runtimeCommand(
     }
     const previousSessionId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
+    await ensureStateInsideProject(project);
     const previous = await readRuntimeSessionRecord(project.stateDirectory, previousSessionId);
     const prepared = await prepareRuntimeStart(project, previous.task_id, profileId);
     const adapter = createAdapter();
@@ -4240,6 +4244,7 @@ async function runtimeCommand(
     }
     const previousSessionId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
+    await ensureStateInsideProject(project);
     const previous = await readRuntimeSessionRecord(project.stateDirectory, previousSessionId);
     const prepared = await prepareRuntimeStart(project, previous.task_id, profileId);
     const adapter = createAdapter();
@@ -4306,6 +4311,7 @@ async function runtimeCommand(
     }
     const taskId = args.positionals[1]!;
     const profileId = requireText(option(args, 'profile'), '--profile');
+    await ensureStateInsideProject(project);
     const prepared = await prepareRuntimeStart(project, taskId, profileId);
     const adapter = createAdapter();
     const handle = await adapter.start({
@@ -4394,6 +4400,7 @@ async function runtimeCommand(
     }
 
     if (subOperation === 'stop') {
+      await ensureStateInsideProject(project);
       let pid: number;
       try {
         pid = await requestSupervisorStop(project.stateDirectory);
@@ -4409,6 +4416,7 @@ async function runtimeCommand(
     }
 
     const intervalMs = parseSupervisorIntervalMs(args);
+    await ensureStateInsideProject(project);
 
     if (subOperation === 'start') {
       const existing = await readSupervisorStatus(project.stateDirectory);
@@ -4606,6 +4614,12 @@ async function manageTasks(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
+  if (!['ready', 'queue', 'cancel'].includes(operation ?? '') || args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern task list, show <task-id>, ready <task-id>, queue <task-id>, cancel <task-id> ou scheduler.');
+  }
+  if ([...args.options.keys()].some((key) => key !== 'config')) {
+    throw new GubernError('task ' + operation + ' aceita somente --config.');
+  }
   await ensureStateInsideProject(project);
 
   if (['ready', 'queue', 'cancel'].includes(operation ?? '') && args.positionals.length === 2) {
@@ -4705,6 +4719,12 @@ async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
 
+  if ((operation !== 'create' && operation !== 'remove') || args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern worktree create <task-id>, list ou remove <task-id>.');
+  }
+  if ([...args.options.keys()].some((key) => key !== 'config')) {
+    throw new GubernError('worktree ' + operation + ' aceita somente --config.');
+  }
   await ensureStateInsideProject(project);
 
   if ((operation === 'create' || operation === 'remove') && args.positionals.length === 2) {
@@ -4857,6 +4877,12 @@ async function retrieveWorkspace(workspaceId: string, files: string[], configArg
 }
 
 async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
+  // Conjunto fechado de opções antes de qualquer efeito local (Frente 92):
+  // opção global alheia ao comando não é ignorada enquanto plano+evento
+  // seriam gravados.
+  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on', 'max-cost', 'currency', 'timeout', 'output'].includes(key))) {
+    throw new GubernError('plan aceita somente --config, --workspace, --risk, --accept, --constraint, --context-ref, --depends-on, --max-cost, --currency, --timeout e --output json.');
+  }
   // Recusa --output antes de qualquer efeito local; somente 'json' é aceito.
   const output = option(args, 'output');
   if (output !== undefined && output !== 'json') throw new GubernError('--output aceita somente o valor json.');
@@ -4869,10 +4895,10 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   const workspace = workspaces.find((item) => item.id === workspaceId && item.enabled);
   if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
   await resolveWorkspace(workspace, io.env);
-  await ensureStateInsideProject(project);
+  // Validações puras de campos antes de preparar o estado (Frente 92):
+  // risco/critérios/orçamento malformados não criam `.gubern/`.
   const risk = validateRisk(option(args, 'risk'));
   const dependencies = repeated(args, 'depends-on');
-  await validateNewDependencies(project.stateDirectory, workspace.id, dependencies);
   const criteria = repeated(args, 'accept');
   if (criteria.length === 0 || criteria.some((item) => !item.trim())) throw new GubernError('Informe ao menos um critério não vazio com --accept.');
   const maxCost = parseNumber(option(args, 'max-cost'), 0, 'max-cost');
@@ -4880,6 +4906,8 @@ async function makePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   if (maxCost < 0 || !Number.isInteger(timeout) || timeout < 1) throw new GubernError('Orçamento e timeout precisam ser valores válidos e não negativos.');
   const currency = (option(args, 'currency') ?? 'BRL').toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new GubernError('--currency deve conter três letras.');
+  await ensureStateInsideProject(project);
+  await validateNewDependencies(project.stateDirectory, workspace.id, dependencies);
   const id = 'task_' + randomUUID();
   const plan = {
     task_id: id,
@@ -5318,7 +5346,12 @@ export async function runCli(
     if (argv[0] === '--version' || argv[0] === '-V') { io.stdout('gubern ' + VERSION + '\n'); return 0; }
     const command = argv[0];
     const args = parseArgs(argv.slice(1));
-    if (command === 'init') { await initialize(option(args, 'directory') ?? io.cwd, io); return 0; }
+    if (command === 'init') {
+      if (args.positionals.length > 0 || [...args.options.keys()].some((key) => key !== 'directory')) {
+        throw new GubernError('init aceita somente --directory.');
+      }
+      await initialize(option(args, 'directory') ?? io.cwd, io); return 0;
+    }
     if (command === 'doctor') {
       if (args.positionals.length || [...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
         throw new GubernError('doctor aceita somente --config e --output json.');
