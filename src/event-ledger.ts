@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { syncDirectory } from './durable-fs.js';
 
 export type LedgerActorType = 'cli' | 'owner' | 'agent' | 'connector' | 'system';
@@ -430,6 +431,181 @@ export async function verifyEventLedger(stateDirectory: string): Promise<LedgerV
   };
 }
 
+// Lock de escrita do ledger (Frente 98/C3-1): o arquivo `.lock` carregava
+// dono nenhum e era criado vazio; um append interrompido por SIGKILL deixava
+// um lock órfão indistinguível de um escritor vivo, e toda gravação seguinte
+// falhava fechada para sempre (flake R5/R3 de `runtime-restart` sob carga).
+// Agora o detentor grava `{pid, token, acquired_at}` logo após o `wx` e o
+// contendente: (a) aguarda um escritor vivo por até 2 s com polls de 10 ms;
+// (b) rouba o lock somente quando o PID do dono está comprovadamente morto
+// (ESRCH), com inode/conteúdo estáveis em reconferência e remoção por
+// rename verificado; (c) falha fechado, sem furar a fila, diante de lock
+// vazio/desconhecido estável por >250 ms, PID vivo/alheio ou qualquer erro.
+// O conteúdo do lock é só uma dica volátil de contenção: nunca é confiado
+// para dados do ledger, cuja escrita segue com fsync de arquivo e diretório.
+const LEDGER_LOCK_TIMEOUT_MS = 2_000;
+const LEDGER_LOCK_UNKNOWN_GRACE_MS = 250;
+const LEDGER_LOCK_STABLE_MS = 30;
+const LEDGER_LOCK_MAX_BYTES = 512;
+const LEDGER_LOCK_BUSY = 'Event Ledger está sendo atualizado por outro processo; tente novamente.';
+
+interface LedgerLockOwner {
+  readonly pid: number;
+  readonly token: string;
+  readonly acquired_at: string;
+}
+
+interface InspectedLedgerLock {
+  readonly owner: LedgerLockOwner | null;
+  readonly identity: string;
+  readonly dev: number;
+  readonly ino: number;
+}
+
+function parseLedgerLockOwner(content: string): LedgerLockOwner | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(content); }
+  catch { return null; }
+  if (!isRecord(parsed)) return null;
+  const keys = Object.keys(parsed).sort();
+  if (keys.length !== 3 || keys[0] !== 'acquired_at' || keys[1] !== 'pid' || keys[2] !== 'token') return null;
+  const { pid, token, acquired_at } = parsed;
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1) return null;
+  if (typeof token !== 'string'
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(token)) return null;
+  if (typeof acquired_at !== 'string' || !isCanonicalTimestamp(acquired_at)) return null;
+  return { pid, token, acquired_at };
+}
+
+async function inspectLedgerLock(lockPath: string): Promise<InspectedLedgerLock | null> {
+  let before;
+  try { before = await lstat(lockPath); }
+  catch { return null; }
+  const identity = before.dev + ':' + before.ino + ':' + before.size + ':' + before.mtimeMs;
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
+    || (before.mode & 0o077) !== 0 || before.size > LEDGER_LOCK_MAX_BYTES) {
+    return { owner: null, identity, dev: before.dev, ino: before.ino };
+  }
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(lockPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1) {
+      return { owner: null, identity, dev: before.dev, ino: before.ino };
+    }
+    const content = await handle.readFile('utf8');
+    const after = await handle.stat();
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || after.nlink !== 1
+      || Buffer.byteLength(content, 'utf8') > LEDGER_LOCK_MAX_BYTES) {
+      return { owner: null, identity, dev: before.dev, ino: before.ino };
+    }
+    return { owner: parseLedgerLockOwner(content), identity, dev: before.dev, ino: before.ino };
+  } catch {
+    return { owner: null, identity, dev: before.dev, ino: before.ino };
+  } finally {
+    if (handle) await handle.close().catch(() => undefined);
+  }
+}
+
+// Só um ESRCH POSIX prova morte; EPERM (outro UID), PID reutilizado vivo ou
+// plataforma sem a semântica tratam o dono como vivo (fail-closed).
+function ledgerLockOwnerIsDead(pid: number): boolean {
+  if (process.platform === 'win32') return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
+async function stealStaleLedgerLock(lockPath: string): Promise<boolean> {
+  const first = await inspectLedgerLock(lockPath);
+  if (!first?.owner || first.owner.pid === process.pid) return false;
+  if (!ledgerLockOwnerIsDead(first.owner.pid)) return false;
+  await delay(LEDGER_LOCK_STABLE_MS);
+  const second = await inspectLedgerLock(lockPath);
+  if (!second?.owner || second.identity !== first.identity
+    || second.owner.pid !== first.owner.pid || second.owner.token !== first.owner.token) return false;
+  if (!ledgerLockOwnerIsDead(first.owner.pid)) return false;
+  const stalePath = lockPath + '.stale.' + randomUUID();
+  try { await rename(lockPath, stalePath); }
+  catch { return false; }
+  let moved;
+  try { moved = await lstat(stalePath); }
+  catch { return false; }
+  if (moved.dev !== first.dev || moved.ino !== first.ino) {
+    // Movemos o lock novo de outro escritor numa corrida residual: tenta
+    // restaurar com link (nunca sobrescreve um lock existente) e segue
+    // contendendo; se a restauração perder, o dono segue sua seção crítica
+    // e o próximo append reavalia — nada é garantido sobre essa janela.
+    try { await link(stalePath, lockPath); await rm(stalePath, { force: true }); }
+    catch { /* best effort: restauração impossível não libera este append */ }
+    return false;
+  }
+  await rm(stalePath, { force: true }).catch(() => undefined);
+  return true;
+}
+
+async function acquireLedgerLock(lockPath: string): Promise<{
+  readonly handle: Awaited<ReturnType<typeof open>>;
+  readonly dev: number;
+  readonly ino: number;
+}> {
+  const payload = JSON.stringify({
+    pid: process.pid, token: randomUUID(), acquired_at: new Date().toISOString(),
+  }) + '\n';
+  const deadline = Date.now() + LEDGER_LOCK_TIMEOUT_MS;
+  let unknownIdentity = '';
+  let unknownSince = 0;
+  for (;;) {
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(lockPath, 'wx', 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (await stealStaleLedgerLock(lockPath)) {
+        unknownIdentity = '';
+        continue;
+      }
+      const now = Date.now();
+      const inspected = await inspectLedgerLock(lockPath);
+      if (inspected?.owner) {
+        unknownIdentity = '';
+        if (now >= deadline) throw new Error(LEDGER_LOCK_BUSY);
+      } else {
+        const identity = inspected?.identity ?? 'missing';
+        if (unknownIdentity !== identity) {
+          unknownIdentity = identity;
+          unknownSince = now;
+        }
+        if (now - unknownSince >= LEDGER_LOCK_UNKNOWN_GRACE_MS || now >= deadline) {
+          throw new Error(LEDGER_LOCK_BUSY);
+        }
+      }
+      await delay(Math.min(10, Math.max(1, deadline - Date.now())));
+      continue;
+    }
+    try {
+      await handle.writeFile(payload, 'utf8');
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await rm(lockPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    const opened = await handle.stat();
+    return { handle, dev: opened.dev, ino: opened.ino };
+  }
+}
+
+async function releaseLedgerLock(lockPath: string, handle: Awaited<ReturnType<typeof open>>, dev: number, ino: number): Promise<void> {
+  await handle.close().catch(() => undefined);
+  try {
+    const current = await lstat(lockPath);
+    if (current.dev === dev && current.ino === ino) await rm(lockPath, { force: true });
+  } catch { /* lock já removido ou substituído: nunca apagar o lock alheio */ }
+}
+
 export async function appendLedgerEvent(
   stateDirectory: string,
   input: LedgerEventInput,
@@ -488,15 +664,7 @@ export async function appendLedgerEvent(
   if (!isWithinRoot(stateRoot, eventsReal)) throw new Error('Diretório do Event Ledger resolve para fora do estado local.');
 
   const lockPath = join(eventsReal, LEDGER_FILENAME + '.lock');
-  let lockHandle: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    lockHandle = await open(lockPath, 'wx', 0o600);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error('Event Ledger está sendo atualizado por outro processo; tente novamente.');
-    }
-    throw error;
-  }
+  const lock = await acquireLedgerLock(lockPath);
 
   try {
     const existing = await readEventLedger(stateRoot);
@@ -555,7 +723,6 @@ export async function appendLedgerEvent(
     await syncDirectory(eventsReal);
     return { record, duplicate: false };
   } finally {
-    if (lockHandle) await lockHandle.close().catch(() => undefined);
-    await rm(lockPath, { force: true }).catch(() => undefined);
+    await releaseLedgerLock(lockPath, lock.handle, lock.dev, lock.ino);
   }
 }
