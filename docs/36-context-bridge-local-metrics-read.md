@@ -92,7 +92,13 @@ seção “Leitura local pelo produtor endereçado”. A decisão do produtor en
 vinculado ao pedido do par exato, sem reescrever o pedido original, sem criar
 plano/tarefa e sem despachar; aceitar não transforma o pedido em plano (frente
 posterior). Contrato completo: [`docs/33`](33-context-bridge-local-capabilities-read.md)
-seção “Decisão local do produtor sobre o pedido”.
+seção “Decisão local do produtor sobre o pedido”. A transformação do pedido aceito
+em plano local `draft` do líder (`bridge request-plan`, Frente 66) usa o grant
+separado `project.work_request.plan` — o de create/read/review nunca a autoriza —
+e persiste o envelope `draft` no workspace produtor no mesmo estado local, com
+vínculo append-only singular pedido↔plano, sem reescrever pedido ou decisão, sem
+transição, reserva ou dispatch. Contrato completo: [`docs/33`](33-context-bridge-local-capabilities-read.md)
+seção “Transformação em plano local do líder”.
 
 ## Limites de autoridade
 
@@ -106,5 +112,6 @@ seção “Decisão local do produtor sobre o pedido”.
 - Não há comando para criar grants; o brief local composto (`bridge brief`, com os dois
   grants exatos), o registro local de work request (`bridge request`, Frente 62) e sua
   leitura somente leitura pelo produtor endereçado (`bridge requests`, Frente 63) e sua
-  decisão local pelo produtor endereçado (`bridge request-review`, Frente 65) estão
+  decisão local pelo produtor endereçado (`bridge request-review`, Frente 65) e sua
+  transformação em plano `draft` do líder (`bridge request-plan`, Frente 66) estão
   implementados, e o gateway remoto segue pendente.

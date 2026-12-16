@@ -4996,6 +4996,106 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   cross-workspace, grant, credencial, rede, provider ou escrita em raiz de
   produtor foi criado.
 
+### Registro da Frente 66 (transformação de pedido aceito em plano draft do líder — GUB-015/GUB-004)
+
+- Branch: `feat/gub-015-bridge-request-plan`; worktree:
+  `.Codex/worktrees/sprint-gub015-bridge-request-plan`, a partir de
+  `origin/main` `24baa79` (merge da PR #100, Frente 65).
+- Definição/decisões de entrada (registradas antes do código, em `docs/33`
+  seção “Transformação em plano local do líder (`bridge request-plan`,
+  Frente 66)”, conforme a definição da Frente 65): (1) permissão nova e
+  exata `project.work_request.plan`, separada de create/read/review e das
+  leituras — decidir não é planejar, nenhuma implica outra; enum de
+  `contracts/context-bridge-access.schema.json` estendido, grants vazios
+  por padrão e autorização exigida **antes** de ler ou escrever, com a
+  mesma mensagem genérica para grant ausente/`revoked`, par invertido,
+  outro par ou workspace fora do registry/desabilitado; (2) o plano nasce
+  `draft` no workspace **produtor**, `objective` igual ao título delimitado
+  do pedido (sem texto livre novo), sem dependências e sem
+  `runtime_profile`; risco/aceite são opções explícitas obrigatórias e
+  `--max-cost 0`/`--currency BRL`/`--timeout 1800` são apenas os defaults
+  já existentes do criador de `gubern plan`; (3) pré-condição verificável:
+  pedido e decisão das listagens persistidas (todos os registros validados
+  antes da seleção), `accepted` obrigatório do par exato com
+  `request_fingerprint_sha256` recalculado igual ao vínculo — rejeitado,
+  sem decisão, outro par/invertido ou adulteração de qualquer par falham
+  fechados antes de qualquer escrita, pedido+decisão byte-idênticos;
+  (4) singularidade e vínculo: registro append-only privado e singular
+  `bridge-work-request-plans/<request_id>.json` (`0700`/`0600`, temporário
+  + hard link + fsync) com `request_id`, `task_id` e fingerprints do
+  pedido e da decisão; plano pelo mesmo formato/persistência exclusiva de
+  `gubern plan` (`saveNewTaskPlan`, revalidado) e evento
+  `task.plan.created`, mais evento metadata-only único
+  `contextbridge.work_request.plan_created` sem o título; repetir com as
+  mesmas opções devolve plano+vínculo existentes sem novo arquivo/evento
+  e opções divergentes ou fingerprint divergente falham fechados — nunca
+  um segundo plano; sem transação ACID plano↔vínculo↔ledger (falha no
+  meio relatada como interrupção com parcial inspecionável, no padrão de
+  `plan decompose --apply`); (5) nenhuma inferência — sem `ready`/`queue`,
+  transição, reserva (teto declarado continua `unverified`), seleção de
+  provider/modelo ou dispatch; nenhuma escrita na raiz do produtor.
+  Forma fixada: `gubern bridge request-plan <producer> --workspace
+  <consumer> --request <id> --risk <L0-L4> --accept <texto> [--constraint
+  <texto>] [--max-cost <n>] [--currency <ISO>] [--timeout <s>]
+  [--config] [--output json]`.
+- Entrega: permissão, enum e `authorizeContextBridgeWorkRequestPlan` em
+  `src/context-bridge-access.ts` + contrato de acesso; construtor,
+  validador, fingerprint, store singular do vínculo,
+  `selectAcceptedContextBridgeWorkRequest` e
+  `assertContextBridgeWorkRequestPlanLinkMatches` em
+  `src/context-bridge-work-request.ts`; comando `bridge request-plan` em
+  `src/cli.ts` (opções fechadas validadas antes de ler, autorização antes
+  de ler/escrever, grafo de planos validado antes da escrita, plano antes
+  do vínculo, JSON com `plan`+`plan_created`/`plan_replayed`, roteamento
+  exato e ajuda). Testes novos: exatidão da permissão em
+  `test/context-bridge.test.ts` (create/read/review/capabilities/metrics
+  nunca implicam plan e vice-versa); puros/de store em
+  `test/context-bridge-work-request.test.ts` (vínculo por fingerprints,
+  precondição accepted/par exato/divergência, persistência privada
+  singular, replay, tamper fail-closed, vazio sem criar estado); CLI em
+  `test/cli.test.ts` (create/read/review-only/`revoked`/invertido/fantasma
+  negados sem criar estado, inválidos fechados, pendente/rejeitado/
+  desconhecido negados, aceito vira um `draft` no produtor visível em
+  `plan show`/`plan dag` com pedido+decisão byte-idênticos e eventos
+  únicos sem o título, replay JSON sem duplicar, divergente e adulterado
+  fail-closed). Registro em `docs/33` (seção nova e limites), ponteiros em
+  `docs/36`, `docs/11` (GUB-015/GUB-004), `docs/25`, `README.md` e ajuda
+  da CLI. Nenhum arquivo novo obrigatório foi criado
+  (`scripts/validate-blueprint.sh` intacto, fora dos `claimed_paths` da
+  Trilha B); `bridge request`/`requests`/`request-review` inalterados.
+- Validação: testes focados verdes (context-bridge + work-request 27/27;
+  CLI `request-plan` 1/1); `npm run check` verde com **409 testes (369
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 409
+  pass, 0 fail, 0 skips)**, typecheck e build incluídos;
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado, sem `package-lock.json` versionado (removido sem
+  commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 66 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` (Trilha B ativa na Fatia 4 do
+  GUB-008 em `src/sandbox-runner.ts`; mensagem `[ABERTA]` de 03:40 marcada
+  `[LIDA]` e respondida em `inbox-human.md`) e somente os arquivos-alvo;
+  nenhum subagente pago ou fallback `opencode-go/*` e nenhum segredo lido
+  ou delegado. Nenhum `claimed_path` da Trilha B foi tocado; hot files
+  somente neste fechamento, com fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-015 permanece parcial — comentários em
+  texto livre, expiração/TTL, gateway autenticado/multiusuário e
+  produtores externos seguem fora; a transformação não muda o estado do
+  pedido (`pending_local_review`) nem o da decisão (`accepted`) e não
+  autoriza trabalho: o `draft` criado é somente revisável pelo fluxo
+  existente. Replay exige as mesmas opções persistidas no plano: plano
+  entretanto revisado pelo fluxo existente diverge e falha fechado.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e
+  GUB-016. Impacto de segurança/autorização e multi-workspace: a única
+  autoridade nova é a permissão exata acima, negando por padrão e sem
+  implicar nenhuma outra; plano e vínculo moram somente no estado local do
+  operador, com `workspace_id` do produtor apenas no envelope — nenhum
+  acesso cross-workspace novo, grant, credencial, rede, provider ou escrita
+  em raiz de produtor foi criado.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -5003,92 +5103,87 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 66 — transformação de
-pedido aceito em plano local `draft` do líder (GUB-015/GUB-004, Camada 1e)**:
-somente um work request com decisão `accepted` persistida do par exato pode
-virar um plano `draft` local, criado pelo verbo próprio e explícito, com
-vínculo auditável pedido↔plano, sem tocar o pedido ou a decisão originais,
-sem `ready`/`queue`, transição ou dispatch.
-Forma proposta a fixar na frente: `gubern bridge request-plan <producer>
---workspace <consumer> --request <request-id> --risk <L0-L4> --accept
-<texto> [--constraint <texto>] [--max-cost <n>] [--currency <ISO>]
-[--timeout <s>] [--config] [--output json]` (nome/flags exatos a confirmar
-contra a CLI vigente e o precedente `plan`/`plan decompose --apply`).
+A próxima workstream exata da Trilha A é a **Frente 67 — projeção local
+somente leitura do teto efetivo da reserva declarada (GUB-014, Camada 1c)**:
+compôr, somente leitura e sem nenhuma escrita, os registros já persistidos
+de reserva/baixa/consumos de um par perfil+tarefa e relatar o acumulado
+local, o restante do teto declarado e o estado (reservada, parcialmente
+consumida, integralmente consumida, liberada), sempre `unverified` —
+nenhum uso de worker é importado e nenhum evento é gravado.
+Forma proposta a fixar na frente: `gubern route budget <perfil> --task
+<id> [--output json]` (nome/flags exatos a confirmar contra a CLI vigente
+e o precedente `route resolve`/`reserve`/`release`/`consume`).
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob
 merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 66 (registrar antes de escrever
-código): (1) autoridade — fixar se a transformação reusa o grant exato
-`project.work_request.review` (decidir ≠ planejar: preferir verbo e
-autorização próprios, sem implicação mútua, ou justificar o reuso) e
-exigi-la antes de ler/escrever, com workspaces no registry/habilitados e
-a mesma mensagem genérica de negação; (2) alvo e workspace do plano — o
-plano nasce `draft` no workspace **produtor** (líder que executará), com
-`objective` igual ao título delimitado do pedido (sem texto livre novo),
-sem dependências, e nenhum campo inventado (risco, critérios de aceite,
-teto/timeout são opções explícitas do operador no mesmo precedente de
-`gubern plan`, nunca defaults silenciosos além dos já existentes no
-criador de plano); (3) pré-condição verificável — pedido e decisão
-revalidados pela listagem/decisão persistidas do par exato:
-`accepted` obrigatório, `rejected`/sem decisão/pedido de outro par ou
-invertido/registro adulterado de qualquer par negam ou falham fechados
-antes de qualquer escrita, e o par pedido+decisão permanece byte-idêntico;
-(4) singularidade e vínculo — um pedido aceito gera no máximo um plano:
-fixar o registro de vínculo append-only (diretório privado irmão, com
-`request_id`, `task_id`, fingerprints do pedido e da decisão e evento
-metadata-only próprio) reusando o formato/persistência de planos e o
-evento `task.plan.created`; repetir a transformação devolve o plano
-existente sem novo arquivo/evento (replay) ou falha fechado — nunca um
-segundo plano — e divergência de fingerprint falha fechado; sem transação
-ACID entre plano, vínculo e ledger (falha de I/O relatada e parcial
-inspecionável, no padrão de `plan decompose --apply`); (5) nenhuma
-inferência — criar o `draft` não transiciona para `ready`, não entra em
-`queue`, não reserva orçamento (teto declarado continua `unverified`),
-não seleciona provider/modelo/runtime e não despacha; nenhuma escrita na
-raiz do produtor (plano e vínculo moram no estado local, com `workspace_id`
-do produtor no envelope).
-Escopo dentro (proposta a detalhar na frente): construtor/validador/store
-do vínculo e leitura da decisão aceita em
-`src/context-bridge-work-request.ts` (reuso de parser, listagem, seleção
-por par e `listContextBridgeWorkRequestReviews` sem duplicá-los);
-criação do envelope reaproveitando o validador/persistência existentes de
-plano (`src/task-scheduler.ts`/precedente de `plan`), sem alterar o
-contrato do envelope; comando em `src/cli.ts` (opções fechadas validadas
-antes de ler/escrever; texto revisável ou `--output json` com o plano e o
-vínculo); testes puros/de store (exatidão da autoridade; aceito transforma
-uma vez, rejeitado/pendente/outro par negam, replay sem duplicar,
-divergência e adulteração fail-closed, pedido+decisão byte-idênticos) e de
-CLI (sem grant sem criar estado; inválidos fechados; plano `draft` no
-produtor visível em `plan show`/`plan dag`; nenhum `ready`/`queue`/reserva/
-dispatch); seção em `docs/33` e ponteiros em `docs/36`, `docs/11`
-(GUB-015/GUB-004), `docs/25`, `README.md`, ajuda da CLI e este handoff;
+Decisões de entrada obrigatórias da Frente 67 (registrar antes de escrever
+código): (1) somente leitura real — o verbo nunca cria `.gubern` em
+projeto vazio, nunca escreve registro/evento/transição e nunca chama
+resolução fresca de catálogo/envelope: a composição usa somente
+`listRouteBudgetReservations`, `listRouteBudgetReleases` e
+`listRouteBudgetConsumptions` já existentes (que validam **todos** os
+registros persistidos antes da seleção; adulteração de qualquer registro
+falha fechado antes da saída) e o estado local já existente; (2) seleção
+determinística — a reserva é localizada por
+`routeBudgetReservationId(task, perfil)` derivada do par exato
+informado; reserva ausente falha fechado com erro estável sem criar
+estado (nada é inferido como zero), e registro de outro perfil/tarefa
+nunca é somado ao escopo; (3) cadeia de consumos revalidada na projeção —
+sequência contígua a partir de 1, `accumulated_before`/`accumulated_after`
+coerentes com a soma dos valores, moeda igual à do teto declarado,
+`reservation_id`+fingerprint iguais aos da reserva selecionada e nenhum
+consumo posterior à baixa: qualquer divergência falha fechado antes da
+saída, sem saída parcial; (4) projeção honesta e sempre rotulada — teto
+declarado, acumulado local, restante (= teto − acumulado, nunca negativo
+por construção validada) e contadores saem com `cost_verification`/
+`quota_state` `unverified` e `declared_ceiling_is_not_official_quota:
+true`, e o estado derivado é um de `reserved` (sem consumos),
+`partially_consumed`, `fully_consumed` (acumulado igual ao teto) ou
+`released` (baixa persistida vinculada; o restante relatado é o do
+momento da baixa); (5) nenhuma autoridade nova — sem permissão nova, sem
+seleção de provider/modelo/candidate, sem reserva/baixa/consumo novo, sem
+importar `runtime cost`/uso de worker e sem dispatch; perfil lógico é
+validado como referência opaca contra o par informado, nunca resolvido
+contra preços externos.
+Escopo dentro (proposta a detalhar na frente): projeção pura
+`buildRouteBudgetStatus` (ou nome equivalente fixado) em
+`src/route-budget-reservation.ts` reaproveitando os parsers/listagens
+existentes sem duplicá-los; comando em `src/cli.ts` (opções fechadas
+`--config`/`--task`/`--output json` validadas antes de ler, `--task`
+obrigatório com Task ID válido, texto revisável ou `--output json`);
+testes puros/de projeção (cadeia coerente, divergências de
+sequência/acumulado/moeda/vínculo fail-closed, liberada com consumos
+posteriores fail-closed, outro perfil/tarefa invisíveis) e de CLI (sem
+estado sem criar `.gubern`, reserva ausente fail-closed, parcial/total/
+liberada relatados, adulteração de qualquer registro fechando antes da
+saída, nenhum evento/arquivo novo); seção em `docs/29` e ponteiros em
+`docs/11` (GUB-014), `docs/25`, `README.md`, ajuda da CLI e este handoff;
 `scripts/validate-blueprint.sh` somente se arquivo obrigatório novo for
 introduzido, sob merge lock e respeitando os `claimed_paths` vigentes.
-Escopo fora: qualquer transição/dispatch a partir do plano, reserva de
-orçamento, comentários, expiração/TTL, gateway autenticado/multiusuário,
-produtores externos e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (somente pedido `accepted`
-do par exato vira exatamente um plano `draft` no produtor, com pedido e
-decisão byte-idênticos; pendente/rejeitado/outro par/invertido negados sem
-escrita; replay sem novo plano/arquivo/evento e divergência/adulteração
-fail-closed; projeto vazio sem autoridade sem criar estado; nenhum
-`ready`/`queue`/reserva/dispatch), `npm run check`,
+Escopo fora: quota oficial, preços/teto efetivo com preços reais, TTL/
+expiração, estorno, seleção de provider/modelo, fallback executado,
+importação de uso de worker e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (somente a cadeia
+persistida e validada do par perfil+tarefa compõe a projeção; ausente ou
+divergente falha fechado sem escrita; parcial/total/liberada corretos com
+rotulagem `unverified`; projeto vazio sem criar estado; nenhum
+arquivo/evento/reserva/dispatch novo), `npm run check`,
 `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
 worktree dedicado, sem `package-lock.json` versionado, e este handoff
 atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-015-bridge-request-plan`; worktree
+Branch/worktree sugeridos: `feat/gub-014-route-budget-status`; worktree
 sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 66 (a detalhar na definição dela): demais fatias
-locais da fila do sprint, somente com fonte local verificável (GUB-014
-quota/teto efetivo; GUB-017 tracing/produtores; GUB-004 decomposição a
-partir de texto livre somente com fonte determinística local) → frentes
-gated (GUB-012, GUB-008, GUB-016, promoção do v2, integração CLI/vault do
-GUB-013), cada uma com definição e aprovação próprias.
+Sequência após a Frente 67 (a detalhar na definição dela): demais fatias
+locais da fila do sprint, somente com fonte local verificável (GUB-017
+alertas/tracing sobre produtores já persistidos; GUB-004 somente com
+fonte determinística local) → frentes gated (GUB-012, GUB-008, GUB-016,
+promoção do v2, integração CLI/vault do GUB-013), cada uma com definição
+e aprovação próprias.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar
@@ -5131,8 +5226,8 @@ GUB-013), cada uma com definição e aprovação próprias.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 66 (GUB-015 transformação de pedido aceito em
-  plano local `draft` do líder, somente local) → demais
+  para a Trilha A, Frente 67 (GUB-014 projeção local do teto efetivo da
+  reserva, somente leitura) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

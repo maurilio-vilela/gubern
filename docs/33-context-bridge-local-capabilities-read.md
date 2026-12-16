@@ -231,6 +231,63 @@ Frente 63) → decidir. Decisões de entrada fixadas antes do código:
    antes de ler/escrever; `--output json` emite o registro de decisão acrescido de
    `review_created`/`review_replayed`.
 
+## Transformação em plano local do líder (`bridge request-plan`, Frente 66)
+
+```bash
+gubern bridge request-plan <producer-workspace> --workspace <consumer-workspace> --request <request-id> --risk <L0-L4> --accept <texto> [--constraint <texto>] [--max-cost <n>] [--currency <ISO>] [--timeout <s>] [--output json]
+```
+
+Somente um work request com decisão `accepted` persistida do par exato pode virar um plano
+`draft` local do produtor (líder que executará), pelo verbo próprio e explícito, com vínculo
+auditável pedido↔plano. Decisões de entrada fixadas antes do código:
+
+1. **Permissão nova e exata `project.work_request.plan`:** separada de create/read/review e
+   das leituras de capabilities/métricas — decidir não é planejar, e nenhuma implica outra.
+   O enum de
+   [`contracts/context-bridge-access.schema.json`](../contracts/context-bridge-access.schema.json)
+   é estendido e `authorizeContextBridgeWorkRequestPlan` exige o grant exato
+   consumer→producer `approved` **antes** de ler ou escrever; grant ausente/`revoked`, par
+   invertido, outro par ou workspace fora do registry/desabilitado negam com a mesma
+   mensagem genérica, sem criar estado em projeto vazio. Os grants continuam vazios por padrão.
+2. **Plano `draft` no produtor, sem campo inventado:** o envelope nasce `draft` com
+   `workspace_id` do produtor, `objective` igual ao título delimitado do pedido (sem texto
+   livre novo), sem dependências e sem `runtime_profile`. Risco, critérios de aceite,
+   restrições, teto e timeout são opções explícitas do operador no mesmo precedente de
+   `gubern plan` (`--risk` e ao menos um `--accept` obrigatórios; `--max-cost` padrão `0`,
+   `--currency` padrão `BRL` e `--timeout` padrão `1800` são os defaults já existentes do
+   criador de plano, nunca defaults novos silenciosos). O teto declarado continua
+   `unverified`: criar o `draft` não reserva orçamento.
+3. **Pré-condição verificável e originais intactos:** pedido e decisão são revalidados pelas
+   listagens persistidas (que validam **todos** os registros antes da seleção por par):
+   o alvo precisa estar no par exato, a decisão do par exato precisa existir com
+   `decision: accepted` e `request_fingerprint_sha256` recalculado do pedido persistido
+   igual ao vínculo da decisão. Rejeitado, sem decisão, outro par/invertido ou registro
+   adulterado de qualquer par falham fechados antes de qualquer escrita. Pedido e decisão
+   permanecem byte-idênticos (`pending_local_review` e `accepted` persistidos); nenhum
+   arquivo é escrito na raiz do produtor — plano e vínculo moram no estado local do operador,
+   com o `workspace_id` do produtor somente no envelope.
+4. **Singularidade, vínculo e replay:** um pedido aceito gera no máximo um plano. O vínculo é
+   um registro append-only privado e singular em
+   `bridge-work-request-plans/<request_id>.json` (`0700`/`0600`, temporário + hard link +
+   fsync), com `request_id`, `task_id`, par exato, fingerprints recalculados do pedido e da
+   decisão, `status: draft_plan_created`, `dispatch_authorized: false`, `created_at` e
+   fingerprint próprio recalculado na releitura. O plano reutiliza o formato/persistência de
+   `gubern plan` (`saveNewTaskPlan`, nunca sobrescreve) e o evento `task.plan.created`;
+   a primeira criação grava ainda um único evento metadata-only
+   `contextbridge.work_request.plan_created` (sem o título). Repetir a transformação com as
+   mesmas opções devolve o plano e o vínculo existentes (`plan_replayed: true`) sem novo
+   arquivo nem evento; opções divergentes das persistidas no plano, divergência de
+   fingerprint ou plano vinculado ausente/divergente falham fechados — nunca um segundo
+   plano. Não há transação ACID entre plano, vínculo e ledger: falha de I/O no meio é
+   relatada como interrupção com o parcial inspecionável no padrão de
+   `plan decompose --apply`.
+5. **Nenhuma inferência:** criar o `draft` não transiciona para `ready`, não entra em
+   `queue`, não reserva orçamento, não seleciona provider/modelo/runtime e não despacha.
+   As opções são fechadas (`--config`, `--workspace`, `--request`, `--risk`, `--accept`,
+   `--constraint`, `--max-cost`, `--currency`, `--timeout` e `--output json`) e validadas
+   antes de ler/escrever; `--output json` emite o vínculo acrescido do envelope completo em
+   `plan` e de `plan_created`/`plan_replayed`.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -247,6 +304,8 @@ Frente 63) → decidir. Decisões de entrada fixadas antes do código:
 - O `bridge request` grava somente no estado local do consumidor e não toca o produtor;
   o `bridge requests` lê somente esse estado local sob o grant exato de leitura e
   também não toca o produtor; o `bridge request-review` decide sob o grant exato e
-  separado de revisão, gravando somente o registro de decisão no mesmo estado local.
-  Transformar o pedido aceito em plano local do líder, comentar o pedido com texto
-  livre e qualquer gateway autenticado seguem pendentes.
+  separado de revisão, gravando somente o registro de decisão no mesmo estado local;
+  o `bridge request-plan` transforma somente o pedido `accepted` do par exato, sob o
+  grant exato e separado de planejamento, num plano `draft` do produtor persistido no
+  mesmo estado local (sem escrita na raiz do produtor, sem transição nem dispatch).
+  Comentar o pedido com texto livre e qualquer gateway autenticado seguem pendentes.

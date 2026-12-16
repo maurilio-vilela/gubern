@@ -15,9 +15,12 @@ import { readPrivateJsonRecords } from './local-records.js';
 
 export const CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE = 'contextbridge.work_request.created';
 export const CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE = 'contextbridge.work_request.reviewed';
+export const CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE = 'contextbridge.work_request.plan_created';
 
 const DIRECTORY = 'bridge-work-requests';
 const REVIEW_DIRECTORY = 'bridge-work-request-reviews';
+const PLAN_DIRECTORY = 'bridge-work-request-plans';
+const TASK_ID_PATTERN = /^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_RECORD_BYTES = 16 * 1024;
 export const MAX_WORK_REQUEST_TITLE_LENGTH = 160;
 const ID_PATTERN = /^[a-f0-9]{64}$/;
@@ -506,4 +509,247 @@ export async function reviewContextBridgeWorkRequest(
     decided_at: input.decided_at,
   });
   return createContextBridgeWorkRequestReview(stateDirectory, candidate);
+}
+
+// Local leader draft plan over an accepted work request (GUB-015, Frente 66):
+// only a request of the exact pair with a persisted `accepted` decision of that
+// pair transforms into a plan, under the exact `project.work_request.plan` grant
+// (see context-bridge-access). The link is a separate append-only record in a
+// sibling private directory, bound to the request and decision fingerprints
+// recomputed from the persisted records. Neither the request nor the decision
+// is ever rewritten, and creating the draft transitions nothing, reserves no
+// budget and dispatches nothing. See docs/33.
+
+export interface ContextBridgeWorkRequestPlanRecord {
+  readonly schema_version: 1;
+  readonly request_id: string;
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly task_id: string;
+  readonly request_fingerprint_sha256: string;
+  readonly review_fingerprint_sha256: string;
+  readonly status: 'draft_plan_created';
+  readonly dispatch_authorized: false;
+  readonly created_at: string;
+  readonly fingerprint_sha256: string;
+}
+
+export interface ContextBridgeWorkRequestPlanResult {
+  readonly record: ContextBridgeWorkRequestPlanRecord;
+  readonly created: boolean;
+}
+
+interface WorkRequestPlanFingerprintFields {
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly request_id: string;
+  readonly task_id: string;
+  readonly request_fingerprint_sha256: string;
+  readonly review_fingerprint_sha256: string;
+}
+
+// Canonical fingerprint over exactly the persisted routing/binding/status
+// fields (never created_at, so an idempotent replay recomputes the same
+// fingerprint): any hand edit to pair, task or binding is detected on reread.
+export function contextBridgeWorkRequestPlanFingerprint(fields: WorkRequestPlanFingerprintFields): string {
+  return sha256(JSON.stringify({
+    consumer_workspace_id: fields.consumer_workspace_id,
+    producer_workspace_id: fields.producer_workspace_id,
+    request_id: fields.request_id,
+    task_id: fields.task_id,
+    request_fingerprint_sha256: fields.request_fingerprint_sha256,
+    review_fingerprint_sha256: fields.review_fingerprint_sha256,
+    status: 'draft_plan_created',
+    dispatch_authorized: false,
+  }));
+}
+
+// Pure projection of one explicit request-to-plan link. Fail-closed on invalid
+// pair, request/task ids, fingerprints or timestamp; nothing is persisted,
+// transitioned or dispatched here.
+export function buildContextBridgeWorkRequestPlan(input: {
+  readonly consumer_workspace_id: string;
+  readonly producer_workspace_id: string;
+  readonly request_id: string;
+  readonly task_id: string;
+  readonly request_fingerprint_sha256: string;
+  readonly review_fingerprint_sha256: string;
+  readonly created_at: string;
+}): ContextBridgeWorkRequestPlanRecord {
+  assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
+  if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
+  if (!TASK_ID_PATTERN.test(input.task_id)) throw new Error('Task ID do plano vinculado inválido.');
+  if (!ID_PATTERN.test(input.request_fingerprint_sha256)) throw new Error('Fingerprint do work request inválido.');
+  if (!ID_PATTERN.test(input.review_fingerprint_sha256)) throw new Error('Fingerprint da decisão do work request inválido.');
+  if (!isTimestamp(input.created_at)) throw new Error('Timestamp do vínculo de plano do work request inválido.');
+  const fields: WorkRequestPlanFingerprintFields = {
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: input.request_id,
+    task_id: input.task_id,
+    request_fingerprint_sha256: input.request_fingerprint_sha256,
+    review_fingerprint_sha256: input.review_fingerprint_sha256,
+  };
+  return {
+    schema_version: 1,
+    request_id: input.request_id,
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    task_id: input.task_id,
+    request_fingerprint_sha256: input.request_fingerprint_sha256,
+    review_fingerprint_sha256: input.review_fingerprint_sha256,
+    status: 'draft_plan_created',
+    dispatch_authorized: false,
+    created_at: input.created_at,
+    fingerprint_sha256: contextBridgeWorkRequestPlanFingerprint(fields),
+  };
+}
+
+const PLAN_RECORD_KEYS = new Set([
+  'schema_version', 'request_id', 'consumer_workspace_id', 'producer_workspace_id', 'task_id',
+  'request_fingerprint_sha256', 'review_fingerprint_sha256', 'status', 'dispatch_authorized',
+  'created_at', 'fingerprint_sha256',
+]);
+
+function parseStoredPlanRecord(id: string, value: unknown): ContextBridgeWorkRequestPlanRecord {
+  const fail = (): never => { throw new Error('Registro de vínculo de plano de work request do Context Bridge inválido: ' + id + '.'); };
+  if (!ID_PATTERN.test(id) || !isRecord(value) || Object.keys(value).some((key) => !PLAN_RECORD_KEYS.has(key))
+    || PLAN_RECORD_KEYS.size !== Object.keys(value).length) fail();
+  const stored = value as Record<string, unknown>;
+  if (stored.schema_version !== 1 || stored.request_id !== id) fail();
+  try { assertWorkspacePair(stored.consumer_workspace_id, stored.producer_workspace_id); } catch { fail(); }
+  if (typeof stored.task_id !== 'string' || !TASK_ID_PATTERN.test(stored.task_id)) fail();
+  if (stored.status !== 'draft_plan_created' || stored.dispatch_authorized !== false) fail();
+  if (!isTimestamp(stored.created_at)) fail();
+  if (typeof stored.request_fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.request_fingerprint_sha256)) fail();
+  if (typeof stored.review_fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.review_fingerprint_sha256)) fail();
+  if (typeof stored.fingerprint_sha256 !== 'string' || !ID_PATTERN.test(stored.fingerprint_sha256)) fail();
+  const record = value as unknown as ContextBridgeWorkRequestPlanRecord;
+  if (contextBridgeWorkRequestPlanFingerprint(record) !== record.fingerprint_sha256) fail();
+  return record;
+}
+
+async function workRequestPlansDirectory(stateDirectory: string): Promise<string> {
+  return privateRecordsDirectory(stateDirectory, PLAN_DIRECTORY, 'vínculos de plano de work requests');
+}
+
+export async function listContextBridgeWorkRequestPlans(
+  stateDirectory: string,
+): Promise<readonly ContextBridgeWorkRequestPlanRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries = await readPrivateJsonRecords(stateDirectory, PLAN_DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  return entries
+    .map(({ id, value }) => parseStoredPlanRecord(id, value))
+    .sort((a, b) => a.request_id.localeCompare(b.request_id));
+}
+
+function assertCompatiblePlanLink(existing: ContextBridgeWorkRequestPlanRecord, candidate: ContextBridgeWorkRequestPlanRecord): void {
+  if (existing.task_id !== candidate.task_id
+    || existing.consumer_workspace_id !== candidate.consumer_workspace_id
+    || existing.producer_workspace_id !== candidate.producer_workspace_id
+    || existing.request_fingerprint_sha256 !== candidate.request_fingerprint_sha256
+    || existing.review_fingerprint_sha256 !== candidate.review_fingerprint_sha256
+    || existing.fingerprint_sha256 !== candidate.fingerprint_sha256) {
+    throw new Error('Plano divergente para o mesmo work request: o vínculo já persistido difere do solicitado (' + candidate.request_id + ').');
+  }
+}
+
+// Persists a link without ever overwriting anything: written to a private
+// temporary file, synced and published by hard link in the sibling private
+// directory. Repeating the same link for the same request returns the stored
+// record (`created: false`); a divergent link fails closed.
+export async function createContextBridgeWorkRequestPlan(
+  stateDirectory: string,
+  record: ContextBridgeWorkRequestPlanRecord,
+): Promise<ContextBridgeWorkRequestPlanResult> {
+  const validated = parseStoredPlanRecord(record.request_id, record);
+  const existing = (await listContextBridgeWorkRequestPlans(stateDirectory))
+    .find((candidate) => candidate.request_id === validated.request_id);
+  if (existing) {
+    assertCompatiblePlanLink(existing, validated);
+    return { record: existing, created: false };
+  }
+  const directory = await workRequestPlansDirectory(stateDirectory);
+  const target = join(directory, validated.request_id + '.json');
+  const temporary = join(directory, '.' + validated.request_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+    await handle.writeFile(JSON.stringify(validated, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await link(temporary, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const raced = (await listContextBridgeWorkRequestPlans(stateDirectory))
+        .find((candidate) => candidate.request_id === validated.request_id);
+      if (!raced) throw new Error('Vínculo de plano de work request já existe mas não pôde ser lido: ' + validated.request_id + '.');
+      assertCompatiblePlanLink(raced, validated);
+      await rm(temporary, { force: true });
+      return { record: raced, created: false };
+    }
+    await syncDirectory(directory);
+    await rm(temporary, { force: true });
+    await syncDirectory(directory);
+    return { record: validated, created: true };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+// Pure exact-pair precondition for planning (GUB-015, Frente 66): the request
+// must exist in the exact pair and its persisted decision of that same pair
+// must be `accepted` bound to the fingerprint recomputed from the persisted
+// request. Unknown/other-pair requests, rejects, missing decisions and
+// divergent bindings fail closed; the inputs are never mutated.
+export function selectAcceptedContextBridgeWorkRequest(
+  requests: readonly ContextBridgeWorkRequestRecord[],
+  reviews: readonly ContextBridgeWorkRequestReviewRecord[],
+  consumerWorkspaceId: string,
+  producerWorkspaceId: string,
+  requestId: string,
+): { readonly request: ContextBridgeWorkRequestRecord; readonly review: ContextBridgeWorkRequestReviewRecord } {
+  assertWorkspacePair(consumerWorkspaceId, producerWorkspaceId);
+  if (!ID_PATTERN.test(requestId)) throw new Error('Request ID do work request inválido.');
+  const selected = selectContextBridgeWorkRequestsForPair(requests, consumerWorkspaceId, producerWorkspaceId);
+  const request = selected.find((record) => record.request_id === requestId);
+  if (!request) {
+    throw new Error('Work request não encontrado para o par informado: ' + requestId + '.');
+  }
+  const review = reviews.find((record) => record.request_id === requestId
+    && record.consumer_workspace_id === consumerWorkspaceId
+    && record.producer_workspace_id === producerWorkspaceId);
+  if (!review || review.decision !== 'accepted') {
+    throw new Error('Work request sem decisão aceita para o par informado: ' + requestId + '.');
+  }
+  if (review.request_fingerprint_sha256 !== contextBridgeWorkRequestFingerprint(request)) {
+    throw new Error('Decisão de work request divergente do pedido persistido: ' + requestId + '.');
+  }
+  return { request, review };
+}
+
+// Pure binding check for an existing link against the currently persisted
+// request and accepted decision of the exact pair: any divergence (pair,
+// request fingerprint or decision fingerprint) fails closed before replay.
+export function assertContextBridgeWorkRequestPlanLinkMatches(
+  link: ContextBridgeWorkRequestPlanRecord,
+  request: ContextBridgeWorkRequestRecord,
+  review: ContextBridgeWorkRequestReviewRecord,
+): void {
+  if (link.request_id !== request.request_id
+    || link.consumer_workspace_id !== request.consumer_workspace_id
+    || link.producer_workspace_id !== request.producer_workspace_id
+    || link.request_fingerprint_sha256 !== contextBridgeWorkRequestFingerprint(request)
+    || link.review_fingerprint_sha256 !== review.fingerprint_sha256) {
+    throw new Error('Vínculo de plano divergente do pedido e da decisão persistidos: ' + request.request_id + '.');
+  }
 }
