@@ -47,3 +47,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0043 — Aprovação interativa vinculada, durável e de uso único (GUB-012/GUB-013 Fatia 3)](ADR-0043-interactive-approval-flow.md)
 - [ADR-0044 — Rotinas como fábrica de tarefas, com agenda no fuso do tenant e guardas bloqueantes (GUB-018/GUB-022)](ADR-0044-governed-routines-and-agents.md)
 - [ADR-0045 — Agentes persistentes num quadro do ledger e delegação que só desce e nunca amplia (GUB-018/GUB-019)](ADR-0045-persistent-agents-and-delegation.md)
+- [ADR-0046 — Cofre cifrado em arquivo com chave mestra fora do projeto](ADR-0046-encrypted-file-vault.md)

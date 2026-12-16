@@ -166,3 +166,37 @@ test('memory commands fail closed on secrets, bad input and missing identity', a
   const events = await readEventLedger(join(root, '.gubern'));
   assert.equal(events.filter((e) => e.event.event_type.startsWith('memory.')).length, 0, 'no memory event reached the ledger');
 });
+
+test('vault: init-key outside the project, generate shows the value once, list is metadata only, remove', async (t) => {
+  const root = await project(t);
+  const keys = await mkdtemp(join(tmpdir(), 'gubern-vault-keys-'));
+  t.after(() => rm(keys, { recursive: true, force: true }));
+  const keyPath = join(keys, 'vault.key');
+  const env = { GUBERN_VAULT_KEY_FILE: keyPath };
+  const run = async (argv: string[], e: NodeJS.ProcessEnv = env) => {
+    let stdout = ''; let stderr = '';
+    const code = await runCli(argv, { cwd: root, env: e, stdout: (v) => { stdout += v; }, stderr: (v) => { stderr += v; } });
+    return { code, stdout, stderr };
+  };
+  assert.match((await run(['vault', 'init-key', join(root, 'inside.key')])).stderr, /dentro do projeto/);
+  const init = await run(['vault', 'init-key', keyPath]);
+  assert.equal(init.code, 0, init.stderr);
+  assert.match((await run(['vault', 'init-key', keyPath])).stderr, /sobrescrita/);
+  assert.equal(existsSync(join(root, '.gubern')), false, 'init-key does not create state');
+
+  const generated = await run(['vault', 'generate', 'routine-webhook/daily-brief', '--workspace', 'gubern', '--domain', 'tenant', '--as', 'owner-user']);
+  assert.equal(generated.code, 0, generated.stderr);
+  const value = /\n([0-9a-f]{64})\n/.exec(generated.stdout)![1]!;
+  const listed = await run(['vault', 'list', '--output', 'json']);
+  assert.equal(JSON.parse(listed.stdout).entries[0].ref, 'routine-webhook/daily-brief');
+  assert.ok(!listed.stdout.includes(value) && !(await run(['vault', 'list'])).stdout.includes(value), 'value never listed');
+  const ledger = JSON.stringify(await readEventLedger(join(root, '.gubern')));
+  assert.ok(!ledger.includes(value), 'value never in the ledger');
+
+  assert.match((await run(['vault', 'list'], {})).stderr, /GUBERN_VAULT_KEY_FILE/);
+  assert.match((await run(['vault', 'generate', 'x/y', '--workspace', 'gubern', '--domain', 'tenant'])).stderr, /--as/);
+  assert.match((await run(['vault', 'generate', 'x/y', '--workspace', 'off', '--domain', 'tenant', '--as', 'owner-user'])).stderr, /desabilitado/);
+  assert.match((await run(['vault', 'generate', 'x/y', '--workspace', 'gubern', '--domain', 'tenant', '--as', 'owner-user', '--file', 'ceo.yaml'])).stderr, /não aceita --file/);
+  assert.equal((await run(['vault', 'remove', 'routine-webhook/daily-brief', '--as', 'owner-user'])).code, 0);
+  assert.match((await run(['vault', 'list'])).stdout, /Cofre vazio/);
+});

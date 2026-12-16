@@ -7,6 +7,7 @@ import { RoutineEngine } from './routine-engine.js';
 import { readRoutineTickerStatus } from './routine-ticker.js';
 import { AgentMemory, SHARED_DEPARTMENT } from './agent-memory.js';
 import type { AuthorityDomain } from './authorization-gateway.js';
+import { FileSecretVault, VAULT_KEY_ENV, createVaultKey } from './file-secret-vault.js';
 
 /**
  * Comandos de governança da CLI local (docs/57 §11, docs/58 §9): `gubern agent ...` e
@@ -31,6 +32,8 @@ export interface GovernanceContext {
   readonly enabledWorkspaces: ReadonlySet<string>;
   readonly stdout: (value: string) => void;
   readonly now?: () => Date;
+  /** Caminho da chave do cofre (`GUBERN_VAULT_KEY_FILE` do ambiente da CLI). */
+  readonly vaultKeyPath?: string | undefined;
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -285,4 +288,59 @@ export async function memoryCommand(args: GovernanceArgs, ctx: GovernanceContext
     return;
   }
   throw new Error('Uso inválido. Execute gubern memory write --domain <d> --workspace <ws> --kind <k> --title <t> --file <f> --as <dono>|show --agent <id> --as <dono>|remove <note-id> --as <dono>.');
+}
+
+/**
+ * `gubern vault` (ADR-0046): cofre cifrado em arquivo. A chave mestra fica fora do projeto, em
+ * `GUBERN_VAULT_KEY_FILE`. Nenhum comando lê valor de segredo da linha de comando: `generate` cria um
+ * valor aleatório e o mostra uma única vez, para o dono configurar no emissor.
+ */
+export async function vaultCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
+  const [operation, target, ...rest] = args.positionals;
+  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+  const open = () => FileSecretVault.open(ctx.stateDirectory, { keyPath: ctx.vaultKeyPath ?? '', projectRoot: ctx.projectRoot, ...(ctx.now ? { now: ctx.now } : {}) });
+  if (operation === 'init-key' && target !== undefined) {
+    onlyOptions(args, ['config'], 'vault init-key');
+    await createVaultKey(target, [ctx.projectRoot, ctx.stateDirectory]);
+    ctx.stdout('Chave do cofre criada (0600): ' + target + '\nExporte ' + VAULT_KEY_ENV + '=' + target
+      + ' e guarde uma cópia de segurança fora desta máquina: sem a chave, os segredos não podem ser lidos.\n');
+    return;
+  }
+  if (operation === 'list' && target === undefined) {
+    onlyOptions(args, ['config', 'output'], 'vault list');
+    const vault = await open();
+    try {
+      const entries = await vault.list();
+      if (jsonOutput(args)) { ctx.stdout(JSON.stringify({ entries, read_only: true }, null, 2) + '\n'); return; }
+      if (!entries.length) { ctx.stdout('Cofre vazio.\n'); return; }
+      ctx.stdout('REF                                      WORKSPACE       DOMAIN          CREATED_BY\n');
+      for (const e of entries) ctx.stdout(e.ref.padEnd(40) + ' ' + e.workspace_id.padEnd(15) + ' ' + e.domain.padEnd(15) + ' ' + e.created_by + '\n');
+    } finally { vault.dispose(); }
+    return;
+  }
+  if (operation === 'generate' && target !== undefined) {
+    onlyOptions(args, ['config', 'workspace', 'domain', 'as'], 'vault generate');
+    const actor = owner(args);
+    const domain = single(args, 'domain') as AuthorityDomain | undefined;
+    if (!domain || !DOMAINS.includes(domain)) throw new Error('Informe --domain tenant|product_master|gubern_owner.');
+    const workspace = single(args, 'workspace');
+    assertWorkspace(ctx, workspace);
+    const vault = await open();
+    try {
+      const value = await vault.generate(target, workspace!, domain, actor);
+      ctx.stdout('Segredo criado em ' + target + ' (' + domain + '/' + workspace + '). Valor, mostrado só agora:\n'
+        + value.toString('hex') + '\nConfigure-o no emissor; o GUBERN não o exibe de novo.\n');
+      value.fill(0);
+    } finally { vault.dispose(); }
+    return;
+  }
+  if (operation === 'remove' && target !== undefined) {
+    onlyOptions(args, ['config', 'as'], 'vault remove');
+    const actor = owner(args);
+    const vault = await open();
+    try { await vault.remove(target, actor); } finally { vault.dispose(); }
+    ctx.stdout('Segredo removido: ' + target + '. A remoção fica no ledger.\n');
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern vault init-key <caminho-absoluto>|list|generate <ref> --workspace <ws> --domain <d> --as <dono>|remove <ref> --as <dono>.');
 }
