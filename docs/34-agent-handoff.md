@@ -5845,56 +5845,155 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; cada projeção lê somente o que o texto já lia e
   `runtime supervisor status` ficou estritamente mais somente leitura.
 
+### Registro da Frente 76 (caos offline sobre as reservas de orçamento)
+
+- Branch: `feat/gub-014-route-budget-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-014-route-budget-chaos`, a partir da `main`
+  integrada então vigente (`e2604dc`, Frente 75). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisão de entrada 1 cumprida antes de escrever a suíte):
+  os registros persistidos vivem em `route-reservations/` sob o estado
+  local — reservas (`<reservation_id>.json`), baixas (`release-<id>.json`)
+  e consumos encadeados (`consumption-<id>.json`), todos privados `0600`
+  em diretório `0700` e lidos por `readPrivateJsonRecords`
+  (`src/local-records.ts`: padrão por tipo, tamanho, symlink, `nlink`,
+  permissões e JSON cabem ou fecham a listagem inteira). Os leitores são
+  `listRouteBudgetReservations/Releases/Consumptions`
+  (`src/route-budget-reservation.ts`, parsers estritos com recomputação de
+  `reservation_id`, fingerprint v1, `release_id` e `consumption_id` e
+  aritmética da cadeia de consumos por reserva) e o comando somente leitura
+  `route budget` (`src/cli.ts`, Frente 67), que compõe a projeção por
+  `buildRouteBudgetStatus` revalidando ecos, moeda, teto e a proibição de
+  consumo posterior à baixa. Os verbos `route reserve|release|consume`
+  (escrita) não foram exercitados sobre estado adulterado: o caos prova as
+  leituras existentes, como na Frente 72.
+- Entrega: suíte nova determinística e offline
+  `test/route-budget-chaos.test.ts` (40 testes), no padrão da Frente 72,
+  semeando três pares saudáveis pelos próprios store APIs em diretório
+  temporário de teste (nunca sobre `.gubern/` real): A com teto 10 e dois
+  consumos parciais, B com teto 20 e um consumo (par alheio), C com consumo
+  seguido de baixa explícita. Cada vetor prova o caminho íntegro, aplica a
+  corrupção e exige exit não-zero, `stdout` vazio, estado byte-idêntico ao
+  estado corrompido (nenhum arquivo/evento criado, nenhum registro de
+  outro par vazado) e, após restaurar os bytes originais, o caminho íntegro
+  de novo. Vetores: truncamento, arquivo vazio, JSON não-objeto, campo
+  obrigatório removido e campo extra em reserva; teto adulterado sem
+  recalcular o fingerprint; fingerprint e `reservation_id` divergentes;
+  `task_id` trocado pelo de outro par; troca dos nomes de arquivo das
+  reservas A/B; fingerprint adulterado na reserva de outro par fechando a
+  leitura de A (as listagens validam tudo antes de selecionar); consumo
+  truncado, com campo extra, com quantia adulterada sem recalcular o
+  vínculo e consumo de outro par adulterado fechando a listagem inteira;
+  elo removido (lacuna de sequência), consumo rival duplicando a sequência
+  1, consumo vinculado ao fingerprint de outra reserva com `consumption_id`
+  recalculado, workspace ecoado divergente, moeda divergente do teto com
+  vínculo recalculado, cadeia coerente acima do teto declarado e troca dos
+  arquivos de consumo de A/B; baixa truncada, fingerprint e
+  `reservation_id` da baixa adulterados, workspace ecoado divergente na
+  baixa, segunda baixa divergente para a mesma reserva e consumo com
+  timestamp posterior à baixa; symlink, permissões amplas no arquivo e no
+  diretório e hardlink para a mesma reserva; e, como controle, arquivos
+  temporários residuais e lixo (`rascunho.json`) ignorados sem exposição
+  nem escrita. **Nenhum fail-open foi demonstrado**: todos os vetores
+  fecharam fail-closed nos leitores/projeção já existentes, portanto
+  nenhum arquivo de `src/` foi alterado — nenhum formato persistido,
+  fingerprint, semântica de replay/divergência nem seleção de
+  provider/modelo mudou (decisões de entrada 3 e 4 cumpridas; quota
+  oficial, preços, TTL/expiração e fallback executado seguem fora, gated
+  pelo GUB-008).
+- Validação no worktree: `npm run check` verde com **538 testes (498
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`, 538
+  pass, 0 fail, 0 skips)** — a suíte nova entra na fase paralela porque não
+  sobe `bwrap`/`prlimit` reais, logo `scripts/run-tests.mjs` não foi
+  alterado; `bash ./scripts/validate-blueprint.sh` (executado, não
+  editado) e `git diff --check` verdes, sem `package-lock.json` versionado
+  (removido sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 76 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário, suíte da Frente 72 como padrão e o teste de `route budget`
+  da Frente 67); executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot
+  files somente neste fechamento, com fetch/rebase e merge/pull sob merge
+  lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma cadeia integralmente re-forjada com
+  fingerprint e vínculos recalculados de forma coerente é indistinguível
+  de estado legítimo para qualquer leitor local — o modelo de ameaça desta
+  suíte é adulteração/corrupção pontual detectável, não um atacante com os
+  builders e a chave de derivação; timestamps iguais ao da baixa não são
+  tratados como consumo posterior (semântica da Frente 67, preservada).
+  GUB-014 permanece `[x]` no escopo local já entregue (quota oficial,
+  preços e fallback executado pendentes, gated) e GUB-017 permanece
+  parcial (tracing distribuído e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um par não expõe outro), nenhuma
+  credencial/rede/provider; o caos rodou somente sobre cópias em diretório
+  temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 76 — Camada 2 item f
-residual (caos/recuperação offline sobre as reservas persistidas de orçamento,
-GUB-014/GUB-017)**: suíte determinística de caos/recuperação offline, no padrão
-da Frente 72 (`test/context-bridge-chaos.test.ts`), sobre os registros
-persistidos em `route-reservations/` lidos por `src/route-budget-reservation.ts`
-e projetados por `route budget` — corrupção, truncamento e adulteração
-cruzada (reserva/baixa/consumos de outro par tarefa+perfil, fingerprint ou
-`reservation_id` divergente, sequência/acumulado quebrados, consumo após a
-baixa) devem fechar toda leitura existente do par afetado com exit não-zero,
-`stdout` vazio e estado byte-idêntico, sem criar arquivo/evento e sem expor
-registro de outro par; qualquer fail-open encontrado é corrigido no ponto
-mínimo do leitor/selector correspondente, com o vetor fixado no teste.
-Decisões de entrada obrigatórias da Frente 76 (registrar antes de escrever código):
-(1) inventário primeiro — mapear os diretórios/arquivos persistidos, os
-leitores/validadores já existentes e quais comandos os exercitam
-(`route reserve|release|consume|budget`), sem presumir cobertura da suíte
-`test/route-budget-reservation.test.ts`; (2) caos somente sobre cópias em
-diretório temporário de teste, nunca sobre `.gubern/` real, sem rede/provider;
-(3) nenhuma mudança de formato persistido, fingerprint, semântica de
-replay/divergência nem seleção de provider/modelo — correção somente se um
-vetor demonstrar fail-open, no menor ponto responsável; (4) quota oficial,
-preços, TTL/expiração e fallback executado seguem fora (gated pelo GUB-008).
-Escopo dentro: suíte nova `test/route-budget-chaos.test.ts` (offline,
+A próxima workstream exata da Trilha A é a **Frente 77 — Camada 2 item f
+residual (caos/recuperação offline sobre os planos persistidos,
+GUB-004/GUB-017)**: suíte determinística de caos/recuperação offline, no
+padrão das Frentes 72 e 76, sobre os envelopes persistidos em `plans/`
+lidos pelos comandos somente leitura existentes (`plan list|show|dag`,
+`task list|show|scheduler`) — corrupção, truncamento e adulteração
+cruzada (envelope adulterado, `task_id` divergente do nome do arquivo,
+status/risco/budget inválidos, dependência para tarefa inexistente ou
+adulterada quebrando o grafo, plano de outro workspace adulterado) devem
+fechar toda leitura existente do par afetado, inclusive as filtradas por
+`--workspace`/`--status`, com exit não-zero, `stdout` vazio e estado
+byte-idêntico, sem criar arquivo/evento e sem expor plano de outro
+workspace; qualquer fail-open encontrado é corrigido no ponto mínimo do
+leitor/validador correspondente, com o vetor fixado no teste.
+Decisões de entrada obrigatórias da Frente 77 (registrar antes de escrever
+código): (1) inventário primeiro — mapear os arquivos persistidos em
+`plans/`, os leitores/validadores já existentes (validador do Task
+Envelope, listagens e projeção do grafo) e quais comandos somente leitura
+os exercitam, sem presumir cobertura das suítes existentes de plano/task;
+(2) caos somente sobre cópias em diretório temporário de teste, nunca
+sobre `.gubern/` real, sem rede/provider; (3) nenhuma mudança de formato
+do envelope, de semântica de grafo/filtros nem de lifecycle — correção
+somente se um vetor demonstrar fail-open, no menor ponto responsável;
+(4) decomposição automática de objetivos a partir de texto livre segue
+fora (pendente em GUB-004, sem desenho nesta frente).
+Escopo dentro: suíte nova `test/task-plan-chaos.test.ts` (offline,
 determinística; se subir bwrap/prlimit reais, registrar o arquivo na lista
 serial de `scripts/run-tests.mjs` quando esse arquivo estiver livre dos
 claims da Trilha B), correção mínima de fail-open somente se demonstrada,
-ponteiros em `docs/11` (GUB-014 e GUB-017), `docs/25` e este handoff com o
+ponteiros em `docs/11` (GUB-004 e GUB-017), `docs/25` e este handoff com o
 registro da frente e a seguinte exatamente definida.
-Escopo fora: novo comando/fluxo de orçamento, TTL, estorno, importação de uso
-de worker, quota oficial/preços, seleção de provider/modelo, dispatch,
+Escopo fora: novo comando/fluxo de plano, transição de estado, escrita de
+plano, reserva/seleção/dispatch, decomposição automática de texto livre,
 `src/cli.ts` salvo se o inventário demonstrar que a correção exige a borda
-CLI (registrar o motivo e reivindicar o caminho no claim), e as frentes gated.
-Critérios de aceite: cada vetor de corrupção/truncamento/adulteração cruzada
-provando exit não-zero com `stdout` vazio e estado byte-idêntico (e o caminho
-íntegro correspondente lendo normalmente), `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
-dedicado, sem `package-lock.json` versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-014-route-budget-chaos`; worktree sob
+CLI (registrar o motivo e reivindicar o caminho no claim), e as frentes
+gated.
+Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
+cruzada provando exit não-zero com `stdout` vazio e estado byte-idêntico
+(e o caminho íntegro correspondente lendo normalmente, inclusive sob
+filtro), `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+versionado, e este handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-004-task-plan-chaos`; worktree sob
 `.Codex/worktrees/` a partir da `main` integrada então vigente, respeitando
 os `claimed_paths` vigentes da Trilha B em `.Codex/coord/claim-human.md`.
-Sequência após a Frente 76 (a detalhar na definição dela): demais resíduos
-locais elegíveis da Camada 1/2f ainda abertos → frentes gated (GUB-012,
-GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma
-com definição e aprovação próprias. Os arquivos quentes compartilhados
+Sequência após a Frente 77 (a detalhar na definição dela): demais resíduos
+locais elegíveis da Camada 1/2f ainda abertos (p. ex. caos offline sobre
+sessões de runtime persistidas) → frentes gated (GUB-012, GUB-008, GUB-016,
+promoção do v2, integração CLI/vault do GUB-013), cada uma com definição e
+aprovação próprias. Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
@@ -5941,8 +6040,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 76 (Camada 2 item f residual: caos offline sobre as
-  reservas persistidas de orçamento) → demais
+  para a Trilha A, Frente 77 (Camada 2 item f residual: caos offline sobre os
+  planos persistidos) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
