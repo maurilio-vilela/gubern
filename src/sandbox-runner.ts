@@ -147,7 +147,10 @@ export function normalizedAutomaticRetryPolicy(value: unknown): AutomaticRetryPo
 }
 
 export function parseRunnerProfiles(value: unknown): readonly RunnerProfile[] {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.profiles) || value.profiles.length > MAX_PROFILE_COUNT) {
+  // Frente 86 (GUB-005/GUB-017): subconjunto fechado também no nível superior
+  // — só `version` e `profiles`, como o exemplo versionado.
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.profiles) || value.profiles.length > MAX_PROFILE_COUNT
+    || Object.keys(value).length !== 2 || !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'profiles')) {
     throw new Error('Registry de runner inválido: esperado version: 1 e profiles em lista.');
   }
   const ids = new Set<string>();
@@ -239,7 +242,10 @@ export async function loadRunnerProfiles(stateDirectory: string): Promise<readon
     }
     throw error;
   }
-  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_PROFILE_FILE_BYTES || (info.mode & 0o077) !== 0) {
+  // Frente 86: `nlink=1` e reconferência completa no handle aberto,
+  // espelhando reviewers/skills — hardlink para fora do estado é
+  // adulteração detectável, não um segundo nome legítimo do catálogo.
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > MAX_PROFILE_FILE_BYTES || (info.mode & 0o077) !== 0) {
     throw new Error('Registry de perfis inválido: use arquivo regular com permissões 0600 e até 256 KiB.');
   }
   const canonicalPath = await realpath(profilePath);
@@ -248,7 +254,8 @@ export async function loadRunnerProfiles(stateDirectory: string): Promise<readon
   let content: string;
   try {
     const after = await opened.stat();
-    if (!after.isFile() || after.dev !== info.dev || after.ino !== info.ino) {
+    if (!after.isFile() || after.nlink !== 1 || after.dev !== info.dev || after.ino !== info.ino
+      || after.size > MAX_PROFILE_FILE_BYTES || (after.mode & 0o077) !== 0) {
       throw new Error('Registry de perfis mudou durante a leitura.');
     }
     content = await opened.readFile('utf8');

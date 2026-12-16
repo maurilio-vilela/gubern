@@ -27,7 +27,10 @@ function validId(value: unknown, max = 48): value is string {
 }
 
 export function parseReviewerProfiles(value: unknown): readonly ReviewerProfile[] {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.reviewers) || value.reviewers.length > MAX_REVIEWERS) {
+  // Frente 86 (GUB-010/GUB-017): subconjunto fechado também no nível superior
+  // — só `version` e `reviewers`, como os exemplos versionados.
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.reviewers) || value.reviewers.length > MAX_REVIEWERS
+    || Object.keys(value).length !== 2 || !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'reviewers')) {
     throw new Error('Registry de reviewers inválido: esperado version: 1 e reviewers em lista.');
   }
   const ids = new Set<string>();

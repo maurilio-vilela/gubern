@@ -44,7 +44,10 @@ function isIdList(value: unknown): value is string[] {
 }
 
 export function parseSkillRegistry(value: unknown): readonly SkillEntry[] {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.skills) || value.skills.length > MAX_SKILLS) {
+  // Frente 86 (GUB-011/GUB-017): subconjunto fechado também no nível superior
+  // — só `version` e `skills`, como o exemplo versionado.
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.skills) || value.skills.length > MAX_SKILLS
+    || Object.keys(value).length !== 2 || !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'skills')) {
     throw new Error('Registry de skills inválido: esperado version: 1 e skills em lista.');
   }
   const byKey = new Map<string, SkillEntry>();
