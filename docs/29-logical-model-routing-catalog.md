@@ -204,6 +204,10 @@ Decisões fixadas nesta fatia:
    maiúsculas, como na criação de plano) igual à declarada na reserva; a soma do acumulado já
    persistido validado com o novo valor **não pode exceder** `max_estimated_cost` — o valor
    exatamente no teto é permitido e o excedente falha fechado antes de qualquer escrita.
+   Desde a Frente 100 esse limite vale sobre o acumulado **líquido** (bruto
+   menos estornado): o teto liberado por um estorno pode ser reconsumido até
+   o teto declarado, e o bruto da cadeia pode passar do teto somente pelo
+   total já estornado.
    Consumo contra reserva já liberada por `route release` é recusado; sem reserva persistida,
    nada é criado — nem estado em projeto vazio.
 3. **Escrita privada auditável e cadeia recalculada.** Publicação exclusiva no padrão
@@ -222,8 +226,9 @@ Decisões fixadas nesta fatia:
    o restante (a liberação continua o verbo `route release`, permitido após consumos parciais
    com o acumulado permanecendo visível), **não importa** o relatório `runtime cost` nem
    nenhum dado reportado por worker — somente o valor explícito da invocação entra na cadeia
-   — e não alega quota oficial, teto efetivo ou preço verificado. Sem estorno (nunca
-   reescrever um registro) e sem dispatch; com TTL persistido, consumo no instante ou após
+   — e não alega quota oficial, teto efetivo ou preço verificado. O estorno
+   do consumo é um registro separado append-only (Frente 100, seção própria
+   adiante), nunca a reescrita de um registro de consumo, e sem dispatch; com TTL persistido, consumo no instante ou após
    `expires_at` é recusado (Frente 99, seção própria adiante). Como na reserva e na baixa, não há
    transação ACID entre o arquivo do consumo e o Event Ledger: uma falha de I/O entre os dois
    pode deixar o registro sem o evento correspondente (ou o aviso de `recordLocalEvent`),
@@ -238,6 +243,89 @@ vez, validadas antes de ler); perfil inválido, Task ID inválido, valor ausente
 não numérico, moeda divergente ou sintaticamente inválida, opção estranha/repetida, reserva
 ausente ou já liberada e excedente do teto falham antes de qualquer escrita, com exit
 não-zero e stdout vazio.
+
+## Estorno auditável de consumo local (`route refund`, GUB-014, Frente 100, Camada 3 C3-3)
+
+`route refund` é o verbo explícito e append-only que estorna parcial ou totalmente um
+consumo local **já efetivamente registrado** contra uma reserva ativa persistida
+(`src/route-budget-reservation.ts`, mesma família do motor da reserva, da baixa e do
+consumo), sem nenhuma chamada externa, sem selecionar provider/modelo concreto e sem
+dispatch. Nenhum valor é movido: o estorno é um lançamento local auditável sobre o teto
+*declarado*, sempre `unverified`, nunca quota oficial, fatura ou garantia de preço.
+
+Decisões fixadas nesta fatia:
+
+1. **Registro separado append-only por invocação, nunca reescrita.** Cada estorno
+   explícito é um registro próprio (`refund-<refund_id>.json`, `0600`) no mesmo diretório
+   privado `route-reservations/` (`0700`), vinculado à reserva por `reservation_id` +
+   fingerprint canônico `gubern.route-reservation.v1` e encadeado por sua própria
+   `sequence` (1-based) e `refunded_before`/`refunded_after`. Reserva, consumo e baixa
+   persistidas nunca são reescritos e as quatro listagens se ignoram pelos padrões de
+   arquivo. **Repetir o mesmo valor é um novo estorno, não replay** (exatamente como no
+   consumo): o ID determinístico é o SHA-256 de
+   `gubern.route-refund.v1|<reservation_id>|<fingerprint>|<sequence>|<refunded_before>|<amount>|<currency>`,
+   e submeter o mesmo registro duas vezes falha fechado porque a cadeia já avançou.
+2. **Limite é o bruto efetivamente consumido.** O vínculo é somente a reserva persistida
+   do mesmo par tarefa+perfil (sem resolução fresca, catálogo ou envelope atual, como no
+   consumo e na baixa): `--amount` exige valor finito maior que zero e `--currency`
+   (normalizada para maiúsculas) igual à declarada na reserva; o total estornado validado
+   mais o novo valor **nunca pode exceder** o bruto efetivamente consumido da cadeia de
+   consumos persistida — estorno parcial e estorno total (até o bruto inteiro) são
+   permitidos e o excedente falha fechado antes de qualquer escrita, inclusive quando o
+   registro é montado à mão contra um instantâneo mais rico que o persistido.
+3. **Reserva ativa é pré-condição fail-closed.** Reserva ausente, já liberada por
+   `route release` ou expirada no instante do estorno (`refunded_at >= expires_at`, com a
+   mesma fronteira inclusiva da Frente 99, recusada no construtor puro **e** na loja)
+   recusam o estorno sem criar estado — nem estado em projeto vazio. A cadeia inteira de
+   consumos e de estornos é relida e recalculada antes de cada novo estorno (sequências
+   contíguas desde 1, moeda única igual à declarada, ecos vinculados à reserva, totais
+   recomputados das quantias, estornado nunca acima do bruto consumido): registro
+   adulterado é detectado e falha fechado.
+4. **Escrita privada auditável, sem replay e sem retry.** Publicação exclusiva no padrão
+   existente (temporário `0600` + hard link + fsync de arquivo e diretório); colisão
+   concorrente pelo mesmo ID falha fechado sem escrita parcial e sem retry automático, e
+   um estorno que não continue exatamente a sequência/total persistidos é recusado como
+   divergente. Um único evento metadata-only `route.budget_refunded` no Event Ledger
+   (chave `route-refund:<refund_id>`, `cost_verification`/`quota_state` `unverified`, sem
+   candidate refs, com total estornado, bruto consumido, líquido e restante locais).
+   Como na reserva, na baixa e no consumo, não há transação ACID entre o arquivo do
+   estorno e o Event Ledger: uma falha de I/O entre os dois pode deixar o registro sem o
+   evento correspondente (ou o aviso de `recordLocalEvent`), inspecionável por
+   `ledger gaps`/`alerts`.
+5. **Efeito líquido em toda a superfície.** O acumulado efetivo passa a ser
+   **líquido = bruto consumido − total estornado** em todos os lugares: o resultado de
+   `route consume` expõe `refunded_amount`, `net_consumed_amount` e um
+   `remaining_amount` de teto menos líquido (o `accumulated_amount` do consumo continua
+   sendo o bruto da cadeia de consumos), o consumo novo volta a ser limitado pelo
+   líquido — o teto liberado por um estorno pode ser reconsumido até o teto declarado,
+   podendo o bruto da cadeia passar do teto somente pelo total já estornado — e a
+   projeção somente leitura (abaixo) expõe `gross_consumed_amount`, `refunded_amount`,
+   `accumulated_amount` líquido, `remaining_amount` e `refund_count`. Um consumo
+   totalmente estornado volta a `remaining_amount` igual ao teto, mas o estado derivado
+   permanece `partially_consumed` enquanto houver histórico de consumo (o histórico é
+   um fato auditável que o estorno não apaga). Consumidores antigos que não informam
+   estornos ao construtor/projeção puros mantêm exatamente o comportamento bruto
+   anterior (estornado zero). A validação de histórico verifica os totais finais
+   (estornado ≤ bruto consumido e líquido ≤ teto); a garantia de nunca exceder vale em
+   cada escrita, imposta pelos escritores no momento de cada invocação.
+6. **Nenhuma inferência.** Estornar não altera reserva, consumo, baixa nem envelope, não
+   libera a reserva (a liberação continua o verbo `route release`), não move dinheiro,
+   não importa `runtime cost` nem nenhum dado reportado por worker — somente o valor
+   explícito da invocação entra na cadeia — e não alega quota oficial, teto efetivo,
+   estorno financeiro ou preço verificado.
+
+Saída: texto revisável ou `--output json` com o registro de estorno persistido
+(`refunded_unverified`, `cost_verification`/`quota_state` `unverified`) acrescido de
+`refund_created: true`, `refunded_amount` (total estornado após o registro),
+`gross_consumed_amount`, `net_consumed_amount`, `remaining_amount` (restante local do
+teto declarado sobre o líquido) e `declared_ceiling`; nenhum candidate ref aparece em
+nenhum formato. Opções fechadas (`--config`/`--task`/`--amount`/`--currency`/`--output json`,
+cada uma no máximo uma vez, validadas antes de ler); perfil inválido, Task ID inválido,
+valor ausente/não positivo/não numérico, moeda divergente ou sintaticamente inválida,
+opção estranha/repetida, reserva ausente, liberada ou expirada e excedente do bruto
+consumido falham antes de qualquer escrita, com exit não-zero e stdout vazio. Suítes:
+`test/route-budget-refund.test.ts` (unidade, loja, projeção e CLI) e
+`test/route-budget-refund-chaos.test.ts` (caos offline sobre os registros persistidos).
 
 ## Projeção local somente leitura do teto efetivo (`route budget`, GUB-014, Frente 67)
 
@@ -262,9 +350,16 @@ Decisões de entrada fixadas antes do código (definição da Frente 67 no hando
    teto declarado, `reservation_id`+fingerprint iguais aos da reserva selecionada e nenhum
    consumo posterior à baixa (`consumed_at` estritamente após `released_at`): qualquer
    divergência — incluindo baixa duplicada/divergente do par — falha fechado antes da saída,
-   sem saída parcial.
+   sem saída parcial. Com estornos persistidos (Frente 100) a cadeia de estornos é
+   revalidada na projeção com a mesma régua — sequência contígua, moeda do teto, ecos
+   vinculados, total estornado nunca acima do bruto consumido e líquido nunca acima do
+   teto — e nenhum estorno posterior à baixa ou no instante/após `expires_at` é aceito;
+   chamadas legadas sem estornos mantêm a projeção bruta anterior.
 4. **Projeção honesta e sempre rotulada.** Teto declarado, acumulado local, restante
-   (= teto − acumulado, nunca negativo por construção validada) e contadores saem com
+   (= teto − acumulado, nunca negativo por construção validada) e contadores — com
+   estornos (Frente 100), o acumulado local é o **líquido** (bruto menos estornado) e o
+   bruto consumido, o total estornado e `refund_count` são expostos ao lado, sem apagar
+   o histórico — saem com
    `cost_verification`/`quota_state` `unverified` e
    `declared_ceiling_is_not_official_quota: true`; o estado derivado é um de `reserved` (sem
    consumos), `partially_consumed`, `fully_consumed` (acumulado igual ao teto) ou `released`

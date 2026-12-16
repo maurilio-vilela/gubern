@@ -16,17 +16,25 @@ import type { RouteResolution } from './route-resolution.js';
 // reservation by id+fingerprint; it never rewrites the reservation and also
 // authorizes no dispatch. Partial local consumption (Frente 61) is likewise
 // a separate append-only record per explicit invocation, bounded fail-closed
-// by the same persisted declared ceiling. Optional deterministic local
+// by the same persisted declared ceiling — on the net effective amount
+// (gross consumed minus refunded, Frente 100) so refunded headroom can be
+// consumed again. Optional deterministic local
 // expiry (Frente 99, `--ttl-seconds`) is additive only: `ttl_seconds` and the
 // canonical `expires_at` (= created_at + ttl) persist on the reservation,
 // legacy records without them keep validating and replaying byte-identically,
 // an expired reservation accepts no new consumption or release, and the
-// read-only projection merely classifies it expired without writing. See
-// docs/29.
+// read-only projection merely classifies it expired without writing. Auditable
+// local refund (Frente 100, C3-3) is likewise a separate append-only record
+// chain (`route refund`) reversing part of the *effectively consumed* amount:
+// it never rewrites a consumption record, never exceeds the gross consumed
+// total, refuses released/expired reservations, and the effective accumulated
+// amount everywhere is gross consumed minus refunded (net), so refunded
+// headroom can be consumed again up to the declared ceiling. See docs/29.
 
 export const ROUTE_RESERVATION_EVENT_TYPE = 'route.budget_reserved';
 export const ROUTE_RELEASE_EVENT_TYPE = 'route.budget_released';
 export const ROUTE_CONSUMPTION_EVENT_TYPE = 'route.budget_consumed';
+export const ROUTE_REFUND_EVENT_TYPE = 'route.budget_refunded';
 
 // Optional local TTL bounds (Frente 99): whole seconds, at least one second
 // (a zero TTL would persist an already-expired reservation) and at most one
@@ -38,6 +46,8 @@ const RELEASE_FILE_PREFIX = 'release-';
 const RELEASE_ID_PATTERN = /^release-[a-f0-9]{64}$/;
 const CONSUMPTION_FILE_PREFIX = 'consumption-';
 const CONSUMPTION_ID_PATTERN = /^consumption-[a-f0-9]{64}$/;
+const REFUND_FILE_PREFIX = 'refund-';
+const REFUND_ID_PATTERN = /^refund-[a-f0-9]{64}$/;
 const MAX_RECORD_BYTES = 64 * 1024;
 const ID_PATTERN = /^[a-f0-9]{64}$/;
 const PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -641,7 +651,13 @@ export interface RouteBudgetConsumptionRecord {
 
 export interface RouteBudgetConsumptionResult {
   readonly record: RouteBudgetConsumptionRecord;
+  // Gross accumulated consumption after this record (the chain total).
   readonly accumulated_amount: number;
+  // Total refunded against this reservation at store time (Frente 100).
+  readonly refunded_amount: number;
+  // Effective net consumption after this record: gross minus refunded.
+  readonly net_consumed_amount: number;
+  // Declared ceiling minus the net effective amount after this record.
   readonly remaining_amount: number;
 }
 
@@ -715,9 +731,13 @@ function parseStoredConsumption(fileId: string, value: unknown): RouteBudgetCons
 
 // Revalidates the consumption chain of one reservation from already-parsed
 // records: contiguous sequences from 1, echoes bound to the reservation,
-// one currency (the declared one) and an accumulated total recomputed from
-// the amounts, reaching but never exceeding the declared ceiling. Returns
-// the next sequence and accumulated-before for a new consumption.
+// one currency (the declared one) and a gross accumulated total recomputed
+// from the amounts. The declared ceiling is enforced on the *net* effective
+// amount (gross consumed minus refunded, Frente 100) by the callers that
+// know the refund chain — builder, store and projection — because a refund
+// legitimately lets the gross total pass the ceiling while the net never
+// does; without refunds the net is exactly this gross total. Returns the
+// next sequence and gross accumulated-before for a new consumption.
 function validateConsumptionChain(
   reservation: RouteBudgetReservationRecord,
   consumptions: readonly RouteBudgetConsumptionRecord[],
@@ -739,7 +759,6 @@ function validateConsumptionChain(
     if (record.accumulated_before !== accumulated) fail();
     if (record.accumulated_after !== accumulated + record.amount) fail();
     accumulated = record.accumulated_after;
-    if (accumulated > reservation.budget.max_estimated_cost) fail();
   }
   return { sequence: ordered.length + 1, accumulated_before: accumulated };
 }
@@ -748,10 +767,16 @@ function validateConsumptionChain(
 // reservation. Fail-closed: the reservation and every existing consumption
 // of its chain are fully revalidated, the currency is normalized and must
 // equal the declared one, the amount must be finite and positive, and the
-// accumulated total may reach but never exceed the declared ceiling.
+// net effective total (gross consumed minus refunded) may reach but never
+// exceed the declared ceiling.
 export function buildRouteBudgetConsumption(input: {
   readonly reservation: RouteBudgetReservationRecord;
   readonly consumptions: readonly RouteBudgetConsumptionRecord[];
+  // Refunds already persisted against this reservation (Frente 100): the
+  // ceiling bound applies to the net effective amount, so headroom freed by
+  // an auditable refund can be consumed again. Omitting it keeps the legacy
+  // gross bound (net equals gross when nothing was refunded).
+  readonly refunds?: readonly RouteBudgetRefundRecord[];
   readonly amount: number;
   readonly currency: string;
   readonly consumed_at: string;
@@ -778,7 +803,14 @@ export function buildRouteBudgetConsumption(input: {
   }
   const next = validateConsumptionChain(reservation, existing);
   const accumulatedAfter = next.accumulated_before + input.amount;
-  if (accumulatedAfter > reservation.budget.max_estimated_cost) {
+  const existingRefunds = (input.refunds ?? [])
+    .map((record) => parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record))
+    .filter((record) => record.reservation_id === reservation.reservation_id);
+  if (existingRefunds.length !== (input.refunds ?? []).length) {
+    throw new Error('Consumo divergente da reserva persistida: estorno de outra reserva na cadeia (' + reservation.reservation_id + ').');
+  }
+  const refundedTotal = validateRefundChain(reservation, existingRefunds, next.accumulated_before).refunded_before;
+  if ((accumulatedAfter - refundedTotal) > reservation.budget.max_estimated_cost) {
     throw new Error('Consumo excede o teto declarado da reserva (' + reservation.reservation_id + ').');
   }
   return {
@@ -855,7 +887,9 @@ export async function listRouteBudgetConsumptions(
 // idempotent replay: the bound reservation must exist with the same
 // fingerprint and echoed fields, must not be released, and the record must
 // continue the persisted chain exactly (next sequence and accumulated-before
-// recomputed from the validated consumptions). Publication is the same
+// recomputed from the validated consumptions), with the net effective
+// amount (gross minus refunded) never exceeding the declared ceiling.
+// Publication is the same
 // private temporary-file + hard-link pattern as reservation and release; a
 // concurrent collision on the same consumption id fails closed with no
 // partial write and no automatic retry.
@@ -891,7 +925,13 @@ export async function consumeRouteBudget(
   if (validated.sequence !== next.sequence || validated.accumulated_before !== next.accumulated_before) {
     throw new Error('Consumo divergente do acumulado persistido: sequência ou acumulado não continuam a cadeia já persistida (' + validated.reservation_id + ').');
   }
-  if (validated.accumulated_after > reservation.budget.max_estimated_cost) {
+  // The ceiling bound is on the net effective amount (Frente 100): gross may
+  // pass the ceiling only by the amount already refunded through the
+  // validated refund chain, which must itself stay within the gross total.
+  const existingRefunds = (await listRouteBudgetRefunds(stateDirectory))
+    .filter((candidate) => candidate.reservation_id === validated.reservation_id);
+  const refundedTotal = validateRefundChain(reservation, existingRefunds, next.accumulated_before).refunded_before;
+  if ((validated.accumulated_after - refundedTotal) > reservation.budget.max_estimated_cost) {
     throw new Error('Consumo excede o teto declarado da reserva (' + validated.reservation_id + ').');
   }
   const directory = await reservationsDirectory(stateDirectory);
@@ -916,7 +956,363 @@ export async function consumeRouteBudget(
     return {
       record: validated,
       accumulated_amount: validated.accumulated_after,
-      remaining_amount: reservation.budget.max_estimated_cost - validated.accumulated_after,
+      refunded_amount: refundedTotal,
+      net_consumed_amount: validated.accumulated_after - refundedTotal,
+      remaining_amount: reservation.budget.max_estimated_cost - (validated.accumulated_after - refundedTotal),
+    };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+// --- Auditable local refund (GUB-014, Frente 100, C3-3) ---------------------
+//
+// Explicit, append-only refund (*estorno*) of part of the amount already
+// effectively consumed against one persisted reservation. Each invocation is
+// a distinct record (`refund-<refund_id>.json` in the same private
+// directory), bound to the reservation by id + v1 fingerprint and chained by
+// its own sequence and refunded-before/after totals: repeating the same
+// value is a new refund, never a replay, exactly like consumption. The
+// refunded total may reach but never exceed the gross consumed total of the
+// validated consumption chain, a released or expired reservation refuses
+// new refunds, and no consumption record is ever rewritten — the reversal
+// is the new record itself. The effective accumulated amount is gross
+// consumed minus refunded (net) in `route consume` results and in the
+// read-only `route budget` projection, so refunded headroom can be
+// consumed again up to the declared ceiling. Deterministic expiry (Frente
+// 99) refuses any refund at or after the persisted `expires_at`, in both
+// the pure builder and the store. Nothing here moves money, imports
+// worker-reported usage, selects a provider/model or authorizes dispatch;
+// the budget release stays the separate `route release` verb. See docs/29.
+
+export interface RouteBudgetRefundRecord {
+  readonly schema_version: 1;
+  readonly refund_id: string;
+  readonly reservation_id: string;
+  readonly fingerprint_sha256: string;
+  readonly logical_profile: string;
+  readonly capability: string;
+  readonly workspace_id: string;
+  readonly task_id: string;
+  readonly risk_level: string;
+  readonly sequence: number;
+  readonly amount: number;
+  readonly currency: string;
+  readonly refunded_before: number;
+  readonly refunded_after: number;
+  readonly status: 'refunded_unverified';
+  readonly cost_verification: 'unverified';
+  readonly quota_state: 'unverified';
+  readonly declared_ceiling_is_not_official_quota: true;
+  readonly refunded_at: string;
+  readonly dispatch_authorized: false;
+}
+
+export interface RouteBudgetRefundResult {
+  readonly record: RouteBudgetRefundRecord;
+  // Total refunded against this reservation after this record.
+  readonly refunded_amount: number;
+  // Gross consumed total of the validated consumption chain.
+  readonly gross_consumed_amount: number;
+  // Effective net consumption after this refund: gross minus refunded.
+  readonly net_consumed_amount: number;
+  // Declared ceiling minus the net effective amount after this refund.
+  readonly remaining_amount: number;
+}
+
+interface RefundIdFields {
+  readonly reservation_id: string;
+  readonly fingerprint_sha256: string;
+  readonly sequence: number;
+  readonly refunded_before: number;
+  readonly amount: number;
+  readonly currency: string;
+}
+
+// Deterministic key of a refund: reservation id + fingerprint, the position
+// in the refund chain and the refunded/value preimage, so a hand-edited
+// amount, sequence or refunded total is detectable on reread.
+export function routeBudgetRefundId(fields: RefundIdFields): string {
+  if (!ID_PATTERN.test(fields.reservation_id)) throw new Error('Reserva de orçamento inválida para estorno de orçamento de rota.');
+  if (!/^[a-f0-9]{64}$/.test(fields.fingerprint_sha256)) throw new Error('Fingerprint de reserva inválido para estorno de orçamento de rota.');
+  if (!Number.isInteger(fields.sequence) || fields.sequence < 1) throw new Error('Sequência de estorno inválida para estorno de orçamento de rota.');
+  if (typeof fields.refunded_before !== 'number' || !Number.isFinite(fields.refunded_before) || fields.refunded_before < 0) throw new Error('Acumulado de estorno inválido para estorno de orçamento de rota.');
+  if (typeof fields.amount !== 'number' || !Number.isFinite(fields.amount) || fields.amount <= 0) throw new Error('Valor de estorno inválido para estorno de orçamento de rota.');
+  if (!/^[A-Z]{3}$/.test(fields.currency)) throw new Error('Moeda inválida para estorno de orçamento de rota.');
+  return sha256('gubern.route-refund.v1|' + fields.reservation_id + '|' + fields.fingerprint_sha256
+    + '|' + String(fields.sequence) + '|' + String(fields.refunded_before)
+    + '|' + String(fields.amount) + '|' + fields.currency);
+}
+
+const REFUND_RECORD_KEYS = new Set([
+  'schema_version', 'refund_id', 'reservation_id', 'fingerprint_sha256', 'logical_profile',
+  'capability', 'workspace_id', 'task_id', 'risk_level', 'sequence', 'amount', 'currency',
+  'refunded_before', 'refunded_after', 'status', 'cost_verification', 'quota_state',
+  'declared_ceiling_is_not_official_quota', 'refunded_at', 'dispatch_authorized',
+]);
+
+function parseStoredRefund(fileId: string, value: unknown): RouteBudgetRefundRecord {
+  const fail = (): never => { throw new Error('Registro de estorno de orçamento de rota inválido: ' + fileId + '.'); };
+  if (!REFUND_ID_PATTERN.test(fileId)) fail();
+  if (!isRecord(value) || Object.keys(value).some((key) => !REFUND_RECORD_KEYS.has(key))) fail();
+  const stored = value as Record<string, unknown>;
+  if (stored.schema_version !== 1) fail();
+  if (typeof stored.refund_id !== 'string' || REFUND_FILE_PREFIX + stored.refund_id !== fileId) fail();
+  if (typeof stored.reservation_id !== 'string' || !ID_PATTERN.test(stored.reservation_id)) fail();
+  if (typeof stored.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(stored.fingerprint_sha256)) fail();
+  if (typeof stored.logical_profile !== 'string' || !PROFILE_PATTERN.test(stored.logical_profile)) fail();
+  if (typeof stored.capability !== 'string' || !CAPABILITY_PATTERN.test(stored.capability)) fail();
+  if (typeof stored.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(stored.workspace_id)) fail();
+  if (typeof stored.task_id !== 'string' || !TASK_ID_PATTERN.test(stored.task_id)) fail();
+  if (typeof stored.risk_level !== 'string' || !RISK_LEVELS.has(stored.risk_level)) fail();
+  if (routeBudgetReservationId(stored.task_id as string, stored.logical_profile as string) !== stored.reservation_id) fail();
+  if (typeof stored.sequence !== 'number' || !Number.isInteger(stored.sequence) || stored.sequence < 1) fail();
+  if (typeof stored.amount !== 'number' || !Number.isFinite(stored.amount) || stored.amount <= 0) fail();
+  if (typeof stored.currency !== 'string' || !/^[A-Z]{3}$/.test(stored.currency)) fail();
+  if (typeof stored.refunded_before !== 'number' || !Number.isFinite(stored.refunded_before) || stored.refunded_before < 0) fail();
+  if (typeof stored.refunded_after !== 'number' || !Number.isFinite(stored.refunded_after)
+    || stored.refunded_after !== (stored.refunded_before as number) + (stored.amount as number)) fail();
+  if (routeBudgetRefundId({
+    reservation_id: stored.reservation_id as string,
+    fingerprint_sha256: stored.fingerprint_sha256 as string,
+    sequence: stored.sequence as number,
+    refunded_before: stored.refunded_before as number,
+    amount: stored.amount as number,
+    currency: stored.currency as string,
+  }) !== stored.refund_id) fail();
+  if (stored.status !== 'refunded_unverified') fail();
+  if (stored.cost_verification !== 'unverified' || stored.quota_state !== 'unverified') fail();
+  if (stored.declared_ceiling_is_not_official_quota !== true) fail();
+  if (stored.dispatch_authorized !== false) fail();
+  if (typeof stored.refunded_at !== 'string' || !Number.isFinite(Date.parse(stored.refunded_at))) fail();
+  return value as unknown as RouteBudgetRefundRecord;
+}
+
+// Revalidates the refund chain of one reservation from already-parsed
+// records against the gross consumed total: contiguous sequences from 1,
+// echoes bound to the reservation, one currency (the declared one), a
+// refunded total recomputed from the amounts and never above what was
+// effectively consumed. Returns the next sequence and refunded-before for
+// a new refund.
+function validateRefundChain(
+  reservation: RouteBudgetReservationRecord,
+  refunds: readonly RouteBudgetRefundRecord[],
+  grossConsumed: number,
+): { readonly sequence: number; readonly refunded_before: number } {
+  const fail = (): never => { throw new Error('Registro de estorno de orçamento de rota inválido: cadeia de estornos da reserva ' + reservation.reservation_id + '.'); };
+  const ordered = [...refunds].sort((a, b) => a.sequence - b.sequence);
+  let refunded = 0;
+  for (let index = 0; index < ordered.length; index += 1) {
+    const record = ordered[index]!;
+    if (record.sequence !== index + 1) fail();
+    if (record.reservation_id !== reservation.reservation_id
+      || record.fingerprint_sha256 !== reservation.fingerprint_sha256
+      || record.logical_profile !== reservation.logical_profile
+      || record.capability !== reservation.capability
+      || record.workspace_id !== reservation.workspace_id
+      || record.task_id !== reservation.task_id
+      || record.risk_level !== reservation.risk_level) fail();
+    if (record.currency !== reservation.budget.currency) fail();
+    if (record.refunded_before !== refunded) fail();
+    if (record.refunded_after !== refunded + record.amount) fail();
+    refunded = record.refunded_after;
+    if (refunded > grossConsumed) fail();
+  }
+  return { sequence: ordered.length + 1, refunded_before: refunded };
+}
+
+// Pure projection of one explicit refund against a persisted reservation.
+// Fail-closed: the reservation, every existing consumption and every
+// existing refund are fully revalidated, the currency is normalized and
+// must equal the declared one, the amount must be finite and positive, and
+// the refunded total may reach but never exceed the gross amount
+// effectively consumed.
+export function buildRouteBudgetRefund(input: {
+  readonly reservation: RouteBudgetReservationRecord;
+  readonly consumptions: readonly RouteBudgetConsumptionRecord[];
+  readonly refunds: readonly RouteBudgetRefundRecord[];
+  readonly amount: number;
+  readonly currency: string;
+  readonly refunded_at: string;
+}): RouteBudgetRefundRecord {
+  if (!Number.isFinite(Date.parse(input.refunded_at))) throw new Error('Timestamp do estorno inválido.');
+  const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
+  if (routeBudgetReservationExpiredAt(reservation, input.refunded_at)) {
+    throw new Error('Reserva de orçamento expirada não aceita estorno: ' + reservation.reservation_id + '.');
+  }
+  if (typeof input.amount !== 'number' || !Number.isFinite(input.amount) || input.amount <= 0) {
+    throw new Error('Valor de estorno inválido: informe um valor finito maior que zero.');
+  }
+  if (typeof input.currency !== 'string') throw new Error('Moeda inválida para estorno de orçamento de rota.');
+  const currency = input.currency.toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Moeda inválida para estorno de orçamento de rota.');
+  if (currency !== reservation.budget.currency) {
+    throw new Error('Moeda divergente do teto declarado da reserva (' + reservation.reservation_id + ').');
+  }
+  const existingConsumptions = input.consumptions
+    .map((record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record))
+    .filter((record) => record.reservation_id === reservation.reservation_id);
+  if (existingConsumptions.length !== input.consumptions.length) {
+    throw new Error('Estorno divergente da reserva persistida: consumo de outra reserva na cadeia (' + reservation.reservation_id + ').');
+  }
+  const grossConsumed = validateConsumptionChain(reservation, existingConsumptions).accumulated_before;
+  const existingRefunds = input.refunds
+    .map((record) => parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record))
+    .filter((record) => record.reservation_id === reservation.reservation_id);
+  if (existingRefunds.length !== input.refunds.length) {
+    throw new Error('Estorno divergente da reserva persistida: estorno de outra reserva na cadeia (' + reservation.reservation_id + ').');
+  }
+  const next = validateRefundChain(reservation, existingRefunds, grossConsumed);
+  const refundedAfter = next.refunded_before + input.amount;
+  if (refundedAfter > grossConsumed) {
+    throw new Error('Estorno excede o valor efetivamente consumido da reserva (' + reservation.reservation_id + ').');
+  }
+  return {
+    schema_version: 1,
+    refund_id: routeBudgetRefundId({
+      reservation_id: reservation.reservation_id,
+      fingerprint_sha256: reservation.fingerprint_sha256,
+      sequence: next.sequence,
+      refunded_before: next.refunded_before,
+      amount: input.amount,
+      currency,
+    }),
+    reservation_id: reservation.reservation_id,
+    fingerprint_sha256: reservation.fingerprint_sha256,
+    logical_profile: reservation.logical_profile,
+    capability: reservation.capability,
+    workspace_id: reservation.workspace_id,
+    task_id: reservation.task_id,
+    risk_level: reservation.risk_level,
+    sequence: next.sequence,
+    amount: input.amount,
+    currency,
+    refunded_before: next.refunded_before,
+    refunded_after: refundedAfter,
+    status: 'refunded_unverified',
+    cost_verification: 'unverified',
+    quota_state: 'unverified',
+    declared_ceiling_is_not_official_quota: true,
+    refunded_at: input.refunded_at,
+    dispatch_authorized: false,
+  };
+}
+
+export async function listRouteBudgetRefunds(
+  stateDirectory: string,
+): Promise<readonly RouteBudgetRefundRecord[]> {
+  try {
+    await realpath(stateDirectory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, REFUND_ID_PATTERN, MAX_RECORD_BYTES);
+  const records = entries
+    .map(({ id, value }) => parseStoredRefund(id, value))
+    .sort((a, b) => a.reservation_id.localeCompare(b.reservation_id) || a.sequence - b.sequence);
+  // Chain arithmetic per reservation, without trusting any single record: a
+  // missing link surfaces as a sequence gap and an edited refunded total no
+  // longer recomputes from the amounts. The bound against the gross
+  // consumed total is enforced where the reservation is known (builder,
+  // store and projection).
+  let currentReservationId: string | undefined;
+  let expectedSequence = 1;
+  let refunded = 0;
+  let currency: string | undefined;
+  for (const record of records) {
+    if (record.reservation_id !== currentReservationId) {
+      currentReservationId = record.reservation_id;
+      expectedSequence = 1;
+      refunded = 0;
+      currency = record.currency;
+    }
+    if (record.sequence !== expectedSequence
+      || record.currency !== currency
+      || record.refunded_before !== refunded
+      || record.refunded_after !== refunded + record.amount) {
+      throw new Error('Registro de estorno de orçamento de rota inválido: ' + record.refund_id + '.');
+    }
+    refunded = record.refunded_after;
+    expectedSequence += 1;
+  }
+  return records;
+}
+
+// Persists one refund without ever overwriting anything and without
+// idempotent replay: the bound reservation must exist with the same
+// fingerprint and echoed fields, must not be released or expired, the
+// consumption chain must validate, and the record must continue the
+// persisted refund chain exactly (next sequence and refunded-before
+// recomputed, total never above the gross consumed amount). Publication is
+// the same private temporary-file + hard-link pattern as reservation,
+// release and consumption; a concurrent collision on the same refund id
+// fails closed with no partial write and no automatic retry.
+export async function refundRouteBudget(
+  stateDirectory: string,
+  record: RouteBudgetRefundRecord,
+): Promise<RouteBudgetRefundResult> {
+  const validated = parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record);
+  const reservations = await listRouteBudgetReservations(stateDirectory);
+  const reservation = reservations.find((candidate) => candidate.reservation_id === validated.reservation_id);
+  if (!reservation) {
+    throw new Error('Reserva de orçamento não encontrada para estorno: ' + validated.reservation_id + '.');
+  }
+  if (reservation.fingerprint_sha256 !== validated.fingerprint_sha256
+    || reservation.logical_profile !== validated.logical_profile
+    || reservation.capability !== validated.capability
+    || reservation.workspace_id !== validated.workspace_id
+    || reservation.task_id !== validated.task_id
+    || reservation.risk_level !== validated.risk_level
+    || reservation.budget.currency !== validated.currency) {
+    throw new Error('Estorno divergente da reserva persistida: fingerprint difere da reserva já persistida (' + validated.reservation_id + ').');
+  }
+  const releases = await listRouteBudgetReleases(stateDirectory);
+  if (releases.some((candidate) => candidate.reservation_id === validated.reservation_id)) {
+    throw new Error('Reserva de orçamento já liberada não aceita estorno: ' + validated.reservation_id + '.');
+  }
+  if (routeBudgetReservationExpiredAt(reservation, validated.refunded_at)) {
+    throw new Error('Reserva de orçamento expirada não aceita estorno: ' + validated.reservation_id + '.');
+  }
+  const consumptions = (await listRouteBudgetConsumptions(stateDirectory))
+    .filter((candidate) => candidate.reservation_id === validated.reservation_id);
+  const grossConsumed = validateConsumptionChain(reservation, consumptions).accumulated_before;
+  const existing = (await listRouteBudgetRefunds(stateDirectory))
+    .filter((candidate) => candidate.reservation_id === validated.reservation_id);
+  const next = validateRefundChain(reservation, existing, grossConsumed);
+  if (validated.sequence !== next.sequence || validated.refunded_before !== next.refunded_before) {
+    throw new Error('Estorno divergente do acumulado persistido: sequência ou acumulado não continuam a cadeia já persistida (' + validated.reservation_id + ').');
+  }
+  if (validated.refunded_after > grossConsumed) {
+    throw new Error('Estorno excede o valor efetivamente consumido da reserva (' + validated.reservation_id + ').');
+  }
+  const directory = await reservationsDirectory(stateDirectory);
+  const target = join(directory, REFUND_FILE_PREFIX + validated.refund_id + '.json');
+  const temporary = join(directory, '.' + REFUND_FILE_PREFIX + validated.refund_id + '.' + randomUUID() + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+    await handle.writeFile(JSON.stringify(validated, null, 2) + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    try {
+      await link(temporary, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      throw new Error('Estorno de orçamento de rota já existe para esta sequência: ' + validated.refund_id + '.');
+    }
+    await syncDirectory(directory);
+    await rm(temporary, { force: true });
+    await syncDirectory(directory);
+    return {
+      record: validated,
+      refunded_amount: validated.refunded_after,
+      gross_consumed_amount: grossConsumed,
+      net_consumed_amount: grossConsumed - validated.refunded_after,
+      remaining_amount: reservation.budget.max_estimated_cost - (grossConsumed - validated.refunded_after),
     };
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
@@ -927,9 +1323,10 @@ export async function consumeRouteBudget(
 
 // --- Read-only effective-ceiling projection (GUB-014, Frente 67) -----------
 //
-// Pure, read-only composition of the already-persisted reservation, releases
-// and consumptions of one exact task+profile pair: declared ceiling,
-// locally accumulated amount, remaining amount and a derived state
+// Pure, read-only composition of the already-persisted reservation, releases,
+// consumptions and refunds (Frente 100) of one exact task+profile pair:
+// declared ceiling, gross consumed amount, refunded amount, net locally
+// accumulated amount, remaining amount and a derived state
 // (`reserved`, `partially_consumed`, `fully_consumed`, `expired` or
 // `released`), always `unverified`. It writes nothing, imports no
 // worker-reported usage, makes no fresh resolution and selects no
@@ -968,9 +1365,14 @@ export interface RouteBudgetStatusProjection {
   readonly status: RouteBudgetStatus;
   readonly declared_ceiling: number;
   readonly currency: string;
+  // Net effective consumed amount: gross consumed minus refunded (Frente
+  // 100). Identical to the gross total when nothing was refunded.
   readonly accumulated_amount: number;
+  readonly gross_consumed_amount: number;
+  readonly refunded_amount: number;
   readonly remaining_amount: number;
   readonly consumption_count: number;
+  readonly refund_count: number;
   readonly release_id: string | null;
   readonly released_at: string | null;
   readonly ttl_seconds: number | null;
@@ -987,6 +1389,9 @@ export function buildRouteBudgetStatus(input: {
   readonly reservation: RouteBudgetReservationRecord;
   readonly releases: readonly RouteBudgetReleaseRecord[];
   readonly consumptions: readonly RouteBudgetConsumptionRecord[];
+  // Refunds persisted against this reservation (Frente 100); omitting them
+  // keeps the legacy gross-only projection (refunded totals stay zero).
+  readonly refunds?: readonly RouteBudgetRefundRecord[];
   readonly evaluated_at?: string;
 }): RouteBudgetStatusProjection {
   const evaluatedAt = input.evaluated_at ?? new Date().toISOString();
@@ -1015,8 +1420,29 @@ export function buildRouteBudgetStatus(input: {
     && consumptions.some((record) => Date.parse(record.consumed_at) >= Date.parse(reservation.expires_at!))) fail();
   if (release !== undefined && reservation.expires_at !== undefined
     && Date.parse(release.released_at) >= Date.parse(reservation.expires_at)) fail();
-  const accumulated = chain.accumulated_before;
+  // Refunds (Frente 100) compose the net effective amount: the refund chain
+  // is revalidated against the gross consumed total (echoes, declared
+  // currency, contiguous sequence, refunded never above gross consumed)
+  // and the net must never exceed the declared ceiling. A refund
+  // timestamped after the release or at/after expiry cannot be produced by
+  // the writers, so its presence fails the projection closed.
+  const refunds = (input.refunds ?? [])
+    .map((record) => parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record))
+    .filter((record) => record.reservation_id === reservation.reservation_id);
+  let refundedTotal = 0;
+  try {
+    refundedTotal = validateRefundChain(reservation, refunds, chain.accumulated_before).refunded_before;
+  } catch {
+    fail();
+  }
+  if (release !== undefined
+    && refunds.some((record) => Date.parse(record.refunded_at) > Date.parse(release.released_at))) fail();
+  if (reservation.expires_at !== undefined
+    && refunds.some((record) => Date.parse(record.refunded_at) >= Date.parse(reservation.expires_at!))) fail();
+  const grossConsumed = chain.accumulated_before;
+  const accumulated = grossConsumed - refundedTotal;
   const ceiling = reservation.budget.max_estimated_cost;
+  if (accumulated > ceiling) fail();
   const expired = routeBudgetReservationExpiredAt(reservation, evaluatedAt);
   const status: RouteBudgetStatus = release !== undefined
     ? 'released'
@@ -1039,8 +1465,11 @@ export function buildRouteBudgetStatus(input: {
     declared_ceiling: ceiling,
     currency: reservation.budget.currency,
     accumulated_amount: accumulated,
+    gross_consumed_amount: grossConsumed,
+    refunded_amount: refundedTotal,
     remaining_amount: ceiling - accumulated,
     consumption_count: consumptions.length,
+    refund_count: refunds.length,
     release_id: release?.release_id ?? null,
     released_at: release?.released_at ?? null,
     ttl_seconds: reservation.ttl_seconds ?? null,
