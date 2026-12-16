@@ -125,8 +125,8 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
   entra no prompt de agente por esta via.
 - `webhookHttpStatus`: 202 disparado, 429 ocupado/limitado, 413 corpo grande, 401 para todo o resto —
   a resposta pública não distingue rotina inexistente de assinatura inválida.
-- Pendente: o endpoint HTTP que recebe as entregas. O cofre cifrado real já existe
-  (`FileSecretVault`, ADR-0046); o segredo do webhook usa o domínio `tenant` no escopo.
+- O endpoint HTTP é `gubern routine serve` (§13), com o cofre `FileSecretVault` (ADR-0046); o
+  segredo do webhook usa o domínio `tenant` no escopo.
 
 ## 11. CLI `gubern routine` (Fatia 4, entregue)
 
@@ -162,3 +162,24 @@ um tick do motor de rotinas, no mesmo processo único, com o mesmo lock de vida,
   Arquivo ausente ou adulterado é lido como zeros: é observabilidade, não fonte de verdade.
 - `gubern routine list` mostra o último tick e as falhas; no JSON, em `supervisor_ticks`.
 - `gubern routine tick` continua disponível para disparo manual pelo mesmo caminho.
+
+## 13. Endpoint do webhook: `gubern routine serve` (Fatia 6, entregue)
+
+`src/routine-webhook-server.ts` é só transporte: toda verificação continua em `handleRoutineWebhook`.
+
+- `POST /routines/<routine_id>/webhook` com `x-gubern-timestamp`, `x-gubern-nonce` e
+  `x-gubern-signature`. Qualquer outro caminho é 404 e outro método é 405.
+- **Só loopback:** escuta em 127.0.0.1 (porta padrão 8742, `--port`), sem opção de outro endereço.
+  Receber da internet é decisão do dono, por proxy reverso com TLS.
+- **Corpo limitado:** 256 KiB, contados durante a leitura (vale também sem `content-length`). Acima
+  disso, 413 e a conexão é fechada, sem chegar ao verificador.
+- **Conexões lentas:** 10 s para os cabeçalhos e 15 s para a requisição inteira.
+- **Uma entrega por vez** no processo; entre processos o ledger arbitra, como no resto do registro.
+- **Resposta pública** `{"status":"accepted"|"rejected"}`, sem o motivo. O motivo vai só para o log
+  local do operador (rotina, desfecho e motivo; nunca corpo, assinatura ou segredo). Erro interno
+  vira 503.
+- Roda em primeiro plano e encerra com SIGTERM/SIGINT, fechando o servidor e zerando a chave do cofre.
+
+Configurar um webhook: `gubern vault generate routine-webhook/<id> --workspace <ws> --domain tenant
+--as <dono>` (o valor aparece uma vez, para o emissor), criar a rotina com
+`webhook_secret_ref: routine-webhook/<id>` e subir `gubern routine serve`.

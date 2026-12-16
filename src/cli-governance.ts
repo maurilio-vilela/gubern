@@ -8,6 +8,7 @@ import { readRoutineTickerStatus } from './routine-ticker.js';
 import { AgentMemory, SHARED_DEPARTMENT } from './agent-memory.js';
 import type { AuthorityDomain } from './authorization-gateway.js';
 import { FileSecretVault, VAULT_KEY_ENV, createVaultKey } from './file-secret-vault.js';
+import { createRoutineWebhookServer, listenLoopback } from './routine-webhook-server.js';
 
 /**
  * Comandos de governança da CLI local (docs/57 §11, docs/58 §9): `gubern agent ...` e
@@ -34,9 +35,14 @@ export interface GovernanceContext {
   readonly now?: () => Date;
   /** Caminho da chave do cofre (`GUBERN_VAULT_KEY_FILE` do ambiente da CLI). */
   readonly vaultKeyPath?: string | undefined;
+  /** Encerra comandos de longa duração (`routine serve`); a CLI liga a SIGTERM/SIGINT. */
+  readonly signal?: AbortSignal;
+  /** Chamado quando o servidor está ouvindo, com a porta efetiva. */
+  readonly onListening?: (port: number) => void;
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DEFAULT_WEBHOOK_PORT = 8742;
 const MAX_FILE_BYTES = 64 * 1024;
 
 function single(args: GovernanceArgs, name: string): string | undefined {
@@ -222,7 +228,36 @@ export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContex
     for (const p of report.paused) ctx.stdout('  pausada ' + p + ' após falhas seguidas; retome com gubern routine resume ' + p + ' --as <dono>\n');
     return;
   }
-  throw new Error('Uso inválido. Execute gubern routine list|create --file <f> --as <dono>|approve|pause|resume <id> --as <dono>|tick.');
+  if (operation === 'serve' && target === undefined) {
+    onlyOptions(args, ['config', 'port'], 'routine serve');
+    const rawPort = single(args, 'port') ?? String(DEFAULT_WEBHOOK_PORT);
+    if (!/^\d{1,5}$/.test(rawPort) || Number(rawPort) > 65_535) throw new Error('--port precisa ser um inteiro entre 0 e 65535.');
+    const vault = await FileSecretVault.open(ctx.stateDirectory, { keyPath: ctx.vaultKeyPath ?? '', projectRoot: ctx.projectRoot });
+    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
+    const server = createRoutineWebhookServer({
+      registry, vault, now,
+      // Log local do operador: rotina, desfecho e motivo; nunca corpo, assinatura ou segredo.
+      onResult: (routineId, result) => ctx.stdout(now().toISOString() + ' ' + routineId + ' '
+        + (result.status === 'fired' ? 'fired ' + result.task_id : 'rejected ' + result.reason) + '\n'),
+    });
+    try {
+      const port = await listenLoopback(server, Number(rawPort));
+      ctx.stdout('Webhook de rotinas ouvindo em http://127.0.0.1:' + port + '/routines/<routine-id>/webhook (só loopback).\n'
+        + 'Para receber da internet, use um proxy reverso com TLS apontando para esta porta.\n');
+      ctx.onListening?.(port);
+      await new Promise<void>((resolve) => {
+        if (ctx.signal?.aborted) { resolve(); return; }
+        ctx.signal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections();
+      vault.dispose();
+    }
+    ctx.stdout('Webhook de rotinas encerrado.\n');
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern routine list|create --file <f> --as <dono>|approve|pause|resume <id> --as <dono>|tick|serve [--port <n>].');
 }
 
 const DOMAINS: readonly AuthorityDomain[] = ['tenant', 'product_master', 'gubern_owner'];

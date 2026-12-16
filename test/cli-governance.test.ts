@@ -200,3 +200,28 @@ test('vault: init-key outside the project, generate shows the value once, list i
   assert.equal((await run(['vault', 'remove', 'routine-webhook/daily-brief', '--as', 'owner-user'])).code, 0);
   assert.match((await run(['vault', 'list'])).stdout, /Cofre vazio/);
 });
+
+test('routine serve listens on loopback with the vault and stops on signal', async (t) => {
+  const root = await project(t);
+  const keys = await mkdtemp(join(tmpdir(), 'gubern-serve-keys-'));
+  t.after(() => rm(keys, { recursive: true, force: true }));
+  const env = { GUBERN_VAULT_KEY_FILE: join(keys, 'vault.key') };
+  assert.match((await cli(root, ['routine', 'serve', '--port', '0'])).stderr, /GUBERN_VAULT_KEY_FILE/);
+  assert.match((await cli(root, ['routine', 'serve', '--port', '99999'])).stderr, /--port/);
+  let out = '';
+  const io = { cwd: root, env, stdout: (v: string) => { out += v; }, stderr: (v: string) => { out += v; } };
+  assert.equal(await runCli(['vault', 'init-key', env.GUBERN_VAULT_KEY_FILE], io), 0, out);
+
+  const stop = new AbortController();
+  let port = 0;
+  const serving = runCli(['routine', 'serve', '--port', '0'], { ...io, signal: stop.signal, onListening: (p) => { port = p; } });
+  while (port === 0) await new Promise((r) => setTimeout(r, 10));
+  const response = await fetch('http://127.0.0.1:' + port + '/routines/ghost/webhook', { method: 'POST', body: '{}' });
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { status: 'rejected' });
+  stop.abort();
+  assert.equal(await serving, 0, out);
+  assert.match(out, /ouvindo em http:\/\/127\.0\.0\.1:/);
+  assert.match(out, /ghost rejected malformed|ghost rejected unknown_routine/);
+  assert.match(out, /encerrado/);
+});
