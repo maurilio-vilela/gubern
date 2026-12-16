@@ -3333,6 +3333,216 @@ test('Context Bridge request-decision reads the exact-pair decision read-only on
   assert.match(tamperedRun.run.output().stderr, /decisão de work request do Context Bridge inválido/);
 });
 
+test('Context Bridge request-plan-link reads the exact-pair plan link read-only only with the exact plan-read grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const stateDirectory = join(root, '.gubern');
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+  const requestsDirectory = join(stateDirectory, 'bridge-work-requests');
+  const plansDirectory = join(stateDirectory, 'bridge-work-request-plans');
+  const ledgerPath = join(stateDirectory, 'events', 'ledger.ndjson');
+  const title = 'Revisar contrato SENTINELA-WR71';
+  const readLink = async (args: string[]) => {
+    const run = capture(root, env);
+    return { run, code: await runCli(args, run.io) };
+  };
+  const listArgs = (requestId: string, extra: string[] = [], producer = 'dialogix', consumer = 'firmvs') =>
+    ['bridge', 'request-plan-link', producer, '--workspace', consumer, '--request', requestId, ...extra];
+  const assertDenied = (run: ReturnType<typeof capture>, code: number) => {
+    assert.equal(code, 1);
+    assert.match(run.output().stderr, /Acesso ao Context Bridge negado/);
+    assert.equal(run.output().stdout, '');
+  };
+
+  // Projeto sem estado: nega sem criar .gubern.
+  const empty = await readLink(listArgs('0'.repeat(64)));
+  assertDenied(empty.run, empty.code);
+  await assert.rejects(stat(stateDirectory), { code: 'ENOENT' });
+
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const grantFile = async (grants: Array<{ consumer: string; producer: string; permission: string; status?: string }>) => {
+    const lines = ['version: 1', 'grants:'];
+    for (const grant of grants) {
+      lines.push('  - consumer_workspace_id: ' + grant.consumer, '    producer_workspace_id: ' + grant.producer,
+        '    permission: ' + grant.permission, '    status: ' + (grant.status ?? 'approved'));
+    }
+    await writeFile(join(stateDirectory, 'bridge-access.yaml'), lines.join('\n') + '\n', { mode: 0o600 });
+  };
+
+  // Grants de create/read/review/plan/comment/comment.read/review.read nunca autorizam ler o vínculo; revogado/invertido/fantasma negam.
+  await grantFile([
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.read' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.review' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.plan' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.comment' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.comment.read' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.review.read' },
+  ]);
+  const othersDenied = await readLink(listArgs('0'.repeat(64)));
+  assertDenied(othersDenied.run, othersDenied.code);
+  await grantFile([{ consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.plan.read', status: 'revoked' }]);
+  const revoked = await readLink(listArgs('0'.repeat(64)));
+  assertDenied(revoked.run, revoked.code);
+  await grantFile([{ consumer: 'dialogix', producer: 'firmvs', permission: 'project.work_request.plan.read' }]);
+  const inverted = await readLink(listArgs('0'.repeat(64)));
+  assertDenied(inverted.run, inverted.code);
+  const ghost = await readLink(listArgs('0'.repeat(64), [], 'dialogix', 'fantasma'));
+  assertDenied(ghost.run, ghost.code);
+
+  // Abre pedidos e decide/transforma dois deles pelos verbos existentes (grants create/review/plan/plan.read).
+  await grantFile([
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.review' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.plan' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.plan.read' },
+  ]);
+  const openRequest = async (text: string) => {
+    const run = capture(root, env);
+    assert.equal(await runCli(['bridge', 'request', 'dialogix', '--workspace', 'firmvs', '--title', text, '--output', 'json'], run.io), 0, run.output().stderr);
+    return JSON.parse(run.output().stdout) as Record<string, unknown>;
+  };
+  const opened = await openRequest(title);
+  const requestId = String(opened.request_id);
+  const requestPath = join(requestsDirectory, requestId + '.json');
+  const otherOpened = await openRequest('Segundo pedido SENTINELA-WR71');
+  const otherRequestId = String(otherOpened.request_id);
+  const decide = async (target: string, decision: string) => {
+    const run = capture(root, env);
+    assert.equal(await runCli(['bridge', 'request-review', 'dialogix', '--workspace', 'firmvs', '--request', target, '--decision', decision, '--output', 'json'], run.io), 0, run.output().stderr);
+    return JSON.parse(run.output().stdout) as Record<string, unknown>;
+  };
+  await decide(requestId, 'accepted');
+  await decide(otherRequestId, 'rejected');
+  const transform = async (target: string) => {
+    const run = capture(root, env);
+    assert.equal(await runCli(['bridge', 'request-plan', 'dialogix', '--workspace', 'firmvs', '--request', target,
+      '--risk', 'L1', '--accept', 'Critério WR71', '--output', 'json'], run.io), 0, run.output().stderr);
+    return JSON.parse(run.output().stdout) as Record<string, unknown>;
+  };
+  const transformed = await transform(requestId);
+  const taskId = String(transformed.task_id);
+  const linkPath = join(plansDirectory, requestId + '.json');
+
+  // Inválidos com o grant aprovado falham fechados sem saída.
+  const missingRequest = await readLink(['bridge', 'request-plan-link', 'dialogix', '--workspace', 'firmvs']);
+  assert.equal(missingRequest.code, 1);
+  assert.match(missingRequest.run.output().stderr, /Informe --request/);
+  const missingWorkspace = await readLink(['bridge', 'request-plan-link', 'dialogix', '--request', requestId]);
+  assert.equal(missingWorkspace.code, 1);
+  assert.match(missingWorkspace.run.output().stderr, /Informe --workspace/);
+  const badRequest = await readLink(listArgs('xyz'));
+  assert.equal(badRequest.code, 1);
+  assert.equal(badRequest.run.output().stdout, '');
+  assert.match(badRequest.run.output().stderr, /--request inválido para bridge request-plan-link/);
+  const badOutput = await readLink(listArgs(requestId, ['--output', 'yaml']));
+  assert.equal(badOutput.code, 1);
+  assert.match(badOutput.run.output().stderr, /bridge request-plan-link aceita somente --output json/);
+  const unknownOption = await readLink(listArgs(requestId, ['--decision', 'accepted']));
+  assert.equal(unknownOption.code, 1);
+  assert.match(unknownOption.run.output().stderr, /bridge request-plan-link aceita somente/);
+  const repeatedRequest = await readLink(listArgs(requestId, ['--request', requestId]));
+  assert.equal(repeatedRequest.code, 1);
+  assert.match(repeatedRequest.run.output().stderr, /só pode ser informada uma vez/);
+  // Pedido desconhecido (hex válido) falha fechado sem saída.
+  const unknown = await readLink(listArgs('f'.repeat(64)));
+  assert.equal(unknown.code, 1);
+  assert.equal(unknown.run.output().stdout, '');
+  assert.match(unknown.run.output().stderr, /não encontrado/);
+
+  // Leitura em texto do vínculo: somente o pedido informado, sem o título, sem escrever nada.
+  const snapshot = async () => ({
+    ledger: await readFile(ledgerPath, 'utf8'),
+    request: await readFile(requestPath, 'utf8'),
+    link: await readFile(linkPath, 'utf8'),
+    policy: await readFile(join(stateDirectory, 'bridge-access.yaml'), 'utf8'),
+    planNames: (await readdir(plansDirectory)).sort(),
+  });
+  const beforeText = await snapshot();
+  const listed = await readLink(listArgs(requestId));
+  assert.equal(listed.code, 0, listed.run.output().stderr);
+  assert.match(listed.run.output().stdout, /consumer=firmvs producer=dialogix/);
+  assert.equal(listed.run.output().stdout.includes('pedido ' + requestId), true);
+  assert.equal(listed.run.output().stdout.includes('plano ' + taskId), true);
+  assert.equal(listed.run.output().stdout.includes('SENTINELA-WR71'), false);
+  assert.deepEqual(await snapshot(), beforeText);
+  assert.deepEqual(await readdir(producerRoot), []);
+
+  // Leitura em JSON: somente o registro do vínculo, nunca o envelope do plano.
+  const beforeJson = await snapshot();
+  const json = await readLink(listArgs(requestId, ['--output', 'json']));
+  assert.equal(json.code, 0, json.run.output().stderr);
+  assert.equal(json.run.output().stdout.includes('SENTINELA-WR71'), false);
+  const parsed = JSON.parse(json.run.output().stdout) as Record<string, unknown>;
+  assert.equal(parsed.consumer_workspace_id, 'firmvs');
+  assert.equal(parsed.producer_workspace_id, 'dialogix');
+  assert.equal(parsed.request_id, requestId);
+  assert.equal(parsed.plan_link_count, 1);
+  const planLink = parsed.plan_link as Record<string, unknown>;
+  assert.equal(planLink.request_id, requestId);
+  assert.equal(planLink.consumer_workspace_id, 'firmvs');
+  assert.equal(planLink.producer_workspace_id, 'dialogix');
+  assert.equal(planLink.task_id, taskId);
+  assert.equal(planLink.status, 'draft_plan_created');
+  assert.equal(planLink.dispatch_authorized, false);
+  assert.equal('objective' in planLink, false);
+  assert.deepEqual(await snapshot(), beforeJson);
+
+  // Pedido rejeitado relata ausência honesta de vínculo com exit 0.
+  const rejectedJson = await readLink(listArgs(otherRequestId, ['--output', 'json']));
+  assert.equal(rejectedJson.code, 0, rejectedJson.run.output().stderr);
+  const rejectedParsed = JSON.parse(rejectedJson.run.output().stdout) as Record<string, unknown>;
+  assert.equal(rejectedParsed.plan_link_count, 0);
+  assert.equal(rejectedParsed.plan_link, null);
+
+  // Pedido aceito ainda não transformado também relata ausência honesta.
+  const pendingOpened = await openRequest('Pedido aceito não transformado SENTINELA-WR71');
+  const pendingRequestId = String(pendingOpened.request_id);
+  await decide(pendingRequestId, 'accepted');
+  const pendingJson = await readLink(listArgs(pendingRequestId, ['--output', 'json']));
+  assert.equal(pendingJson.code, 0, pendingJson.run.output().stderr);
+  const pendingParsed = JSON.parse(pendingJson.run.output().stdout) as Record<string, unknown>;
+  assert.equal(pendingParsed.plan_link_count, 0);
+  assert.equal(pendingParsed.plan_link, null);
+
+  // Pedido existente sem decisão relata ausência honesta com exit 0 e não escreve nada.
+  const bareOpened = await openRequest('Pedido sem decisão SENTINELA-WR71');
+  const bareRequestId = String(bareOpened.request_id);
+  const beforeBare = await snapshot();
+  const bare = await readLink(listArgs(bareRequestId, ['--output', 'json']));
+  assert.equal(bare.code, 0, bare.run.output().stderr);
+  const bareParsed = JSON.parse(bare.run.output().stdout) as Record<string, unknown>;
+  assert.equal(bareParsed.request_id, bareRequestId);
+  assert.equal(bareParsed.plan_link_count, 0);
+  assert.equal(bareParsed.plan_link, null);
+  const bareText = await readLink(listArgs(bareRequestId));
+  assert.equal(bareText.code, 0, bareText.run.output().stderr);
+  assert.match(bareText.run.output().stdout, /sem vínculo de plano registrado/);
+  const afterBare = await snapshot();
+  assert.equal(afterBare.ledger, beforeBare.ledger);
+  assert.equal(afterBare.policy, beforeBare.policy);
+  assert.deepEqual(afterBare.planNames, beforeBare.planNames);
+
+  // Registro de vínculo adulterado (de outro pedido transformado) fecha a leitura antes de qualquer saída.
+  const fifthOpened = await openRequest('Quinto pedido SENTINELA-WR71');
+  const fifthRequestId = String(fifthOpened.request_id);
+  await decide(fifthRequestId, 'accepted');
+  await transform(fifthRequestId);
+  const fifthPath = join(plansDirectory, fifthRequestId + '.json');
+  const fifthRecord = JSON.parse(await readFile(fifthPath, 'utf8')) as Record<string, unknown>;
+  await writeFile(fifthPath, JSON.stringify({ ...fifthRecord, task_id: 'task_22222222-2222-4222-8222-222222222222' }) + '\n');
+  const tamperedRun = await readLink(listArgs(requestId, ['--output', 'json']));
+  assert.equal(tamperedRun.code, 1);
+  assert.equal(tamperedRun.run.output().stdout, '');
+  assert.match(tamperedRun.run.output().stderr, /vínculo de plano de work request do Context Bridge inválido/);
+});
+
 test('worktree create isolates a plan in its own branch and remove keeps the branch', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');

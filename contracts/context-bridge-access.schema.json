@@ -17,7 +17,7 @@
         "properties": {
           "consumer_workspace_id": { "$ref": "#/$defs/id" },
           "producer_workspace_id": { "$ref": "#/$defs/id" },
-          "permission": { "enum": ["project.capabilities.read", "project.metrics.read", "project.work_request.create", "project.work_request.read", "project.work_request.review", "project.work_request.plan", "project.work_request.comment", "project.work_request.comment.read", "project.work_request.review.read"] },
+          "permission": { "enum": ["project.capabilities.read", "project.metrics.read", "project.work_request.create", "project.work_request.read", "project.work_request.review", "project.work_request.plan", "project.work_request.comment", "project.work_request.comment.read", "project.work_request.review.read", "project.work_request.plan.read"] },
           "status": { "enum": ["approved", "revoked"] }
         }
       }

@@ -117,6 +117,15 @@ autoriza — e revalida pedido e decisão sobre as listagens já validadas, rela
 `accepted`/`rejected` ou a ausência honesta de decisão, sem escrever nada, sem evento e sem
 resolver a raiz do produtor. Contrato completo:
 [`docs/33`](33-context-bridge-local-capabilities-read.md) seção “Leitura da decisão do pedido
+pelo par exato”. A leitura somente leitura do vínculo de plano do pedido pelo par exato
+(`bridge request-plan-link`, Frente 71) usa o grant separado
+`project.work_request.plan.read` — o de create/read/review/plan/comment/comment.read/review.read nunca a
+autoriza — e revalida pedido, decisão e vínculo sobre as listagens já validadas, exigindo
+decisão `accepted` vinculada para expor um vínculo presente e relatando a ausência honesta
+sem decisão/rejeitado/não transformado, sem escrever nada, sem evento e sem
+resolver a raiz do produtor; emite somente o registro do vínculo, nunca o envelope do plano.
+Contrato completo:
+[`docs/33`](33-context-bridge-local-capabilities-read.md) seção “Leitura do vínculo de plano do pedido
 pelo par exato”.
 
 ## Limites de autoridade
@@ -136,5 +145,6 @@ pelo par exato”.
   comentário local do produtor endereçado (`bridge request-comment`, Frente 68) e sua
   leitura somente leitura dos comentários pelo par exato (`bridge request-comments`,
   Frente 69) e sua leitura somente leitura da decisão pelo par exato
-  (`bridge request-decision`, Frente 70)
+  (`bridge request-decision`, Frente 70) e sua leitura somente leitura do vínculo de plano
+  pelo par exato (`bridge request-plan-link`, Frente 71)
   estão implementados, e o gateway remoto segue pendente.
