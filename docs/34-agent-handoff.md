@@ -6681,97 +6681,234 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial/rede/provider; o caos rodou somente sobre cópias em diretório
   temporário de teste.
 
+### Registro da Frente 83 (caos offline sobre o Event Ledger persistido)
+
+- Branch: `feat/gub-017-event-ledger-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-017-event-ledger-chaos`, a partir da `main`
+  integrada então vigente (`246bb4f`, Frente 82). Nenhum `claimed_path` da
+  Trilha B (GUB-008 Fatia 8 em `feat/human-gub008-e2e`) foi tocado — em
+  especial `scripts/validate-blueprint.sh` foi apenas executado, nunca
+  editado.
+- Inventário (decisões de entrada 1–4 cumpridas antes de escrever a suíte):
+  os eventos vivem em `events/ledger.ndjson` (uma linha JSON por registro,
+  escrita por `appendLedgerEvent` em `src/event-ledger.ts`): `LedgerRecord`
+  com `sequence` 1..n, `previous_hash` encadeado e
+  `record_hash = sha256(JSON.stringify({sequence, previous_hash, event}))`;
+  o `event` do writer tem `event_id` UUID v4, `event_type` no formato
+  `domínio.acao`, `occurred_at` repassado (só exige parse finito),
+  `recorded_at`/`source_received_at` gerados canônicos, `source:
+  'gubern-cli'`, proveniência de fonte completa ou ausente (cinco campos),
+  `workspace_id`/`correlation_id`/`idempotency_key` validados, `actor`
+  `{type, id}` e `payload` escalar limitado (`normalizePayload`: ≤64 chaves
+  em formato fechado sem chaves sensíveis, escalares/listas ≤64, strings
+  ≤1024 sem padrão suspeito, números finitos). O leitor já limitava o
+  arquivo (diretório `events/` `0700` não-simbólico dentro do estado,
+  arquivo regular não-simbólico `0600`, ≤16 MiB, corrida dev/ino conferida)
+  e verificava JSON, sequência, cadeia e hash. Leitores somente leitura do
+  ledger: `ledger verify|list|summary|freshness|gaps|trace` e `alerts`,
+  todos via `readEventLedger`/`verifyEventLedger`; `doctor` não lê o ledger
+  (consome sessões/runner/gates/reviews/locks da inspeção de recuperação),
+  por isso ficou fora da suíte. Os caminhos de escrita
+  (`appendLedgerEvent`/`recordLocalEvent`, dispatch de runtime) não foram
+  exercitados sobre estado adulterado (decisão de entrada 2). Sonda
+  pré-correção (a suíte antes da correção): 28 dos 64 testes passavam
+  saudáveis — CRLF, chave JSON duplicada, espaçamento não-canônico e escape
+  unicode na linha bruta; campo extra no topo do registro; e, com a cadeia
+  integralmente recomputada pelo atacante, evento com campo extra ou
+  obrigatório removido, `event_id` malformado, `event_type` fora do formato,
+  `workspace_id` malformado/numérico, `actor` com tipo desconhecido, sem id
+  ou com campo extra, payload com chave proibida/maiúscula, valor objeto,
+  lista de objetos, string >1024 ou número não-finito (`1e999`),
+  `recorded_at` não-canônico, `occurred_at` inválido, `source` estrangeira
+  e `correlation_id`/`idempotency_key` numéricos eram emitidos como
+  saudáveis; registro com hardlink (`nlink≠1`) também. Os demais controles
+  (truncamento, JSON inválido/não-objeto, adulteração com hash antigo,
+  sequência duplicada/em lacuna/reordenada, linha removida/duplicada,
+  `previous_hash`/`record_hash` adulterados, proveniência parcial/numérica/
+  inválida, symlink, permissões amplas, `events/` como link/arquivo) já
+  fechavam.
+- Entrega: suíte nova determinística e offline
+  `test/event-ledger-chaos.test.ts` (64 testes), no padrão das Frentes
+  72/76/77/78/79/80/81/82, semeando evidência saudável pela própria store
+  API (`appendLedgerEvent`) em diretório temporário de teste (nunca sobre
+  `.gubern/` real): seq1 firmvs `task.plan.created` com correlação, seq2
+  dialogix `task.plan.created`, seq3 firmvs `task.plan.accepted` com
+  proveniência de fonte e a mesma correlação, seq4 dialogix
+  `review.completed` — os dois lados endereçados. Cada vetor prova, para
+  os 12 leitores (`ledger verify` texto/JSON, `list` puro/por
+  workspace/JSON/tipo, `summary` puro/por workspace, `freshness` por
+  workspace, `gaps` por workspace, `trace` por correlação e `alerts`):
+  exit não-zero, `stdout` vazio, estado byte-idêntico ao corrompido
+  (nenhum arquivo/evento criado, nenhum evento do outro workspace exposto);
+  após restaurar os bytes originais, o caminho íntegro de novo. Vetores:
+  linha final truncada/vazia, JSON inválido/não-objeto (array/string) no
+  meio, linha gigante acima de 16 MiB, CRLF, BOM, chave duplicada,
+  espaçamento e escape unicode não-canônicos; adulteração pontual com o
+  hash antigo (payload do outro workspace e do endereçado, ator,
+  correlação, `recorded_at`, tipo da última linha); sequência
+  duplicada/em lacuna/reordenada, linha removida/duplicada,
+  `previous_hash`/`record_hash` adulterados, `record_hash` removido;
+  campo extra no topo ou no evento já com o hash antigo; forma inválida
+  com a cadeia recomputada de forma coerente (campo extra/removido,
+  `event_id`, `event_type`, `workspace_id`, `actor`, payload proibido/
+  aninhado/lista de objetos/maiúsculo/longo/não-finito, timestamps,
+  `source`, proveniência parcial/numérica/inválida, identificadores
+  numéricos); symlink do ledger, hardlink, permissões amplas do arquivo e
+  do diretório `events/`, `events/` como symlink ou arquivo regular e
+  ledger como diretório. Como controles: ledger ausente e ledger vazio
+  leem como ledger vazio saudável, arquivo alheio em `events/` é ignorado
+  sem exposição nem escrita, e a reescrita integral e coerente da cadeia
+  com eventos de forma válida é resíduo documentado (decisão de entrada
+  4) — sem assinatura externa ao estado local, é indistinguível de estado
+  legítimo para qualquer leitor local.
+- Fail-opens demonstrados e corrigidos (decisão de entrada 3), somente no
+  leitor (`validateAndVerifyRecords`/`readLedgerContent` em
+  `src/event-ledger.ts`; nenhum formato de registro, cadeia/hash, writer
+  nem `src/cli.ts` alterado — `appendLedgerEvent` segue produzindo a forma
+  válida e o leitor fecha, o que também endurece os consumidores de
+  escrita que compartilham `readEventLedger` sem exercitar nenhum deles
+  sobre adulteração): (1) ida-e-volta canônica da linha bruta — a linha
+  parseada deve re-serializar exatamente (`JSON.stringify(parsed)` igual à
+  linha), fechando CRLF, espaços, chaves duplicadas, escapes e números
+  não-canônicos/não-finitos mesmo com o hash recomputado; (2) conjunto
+  fechado de quatro campos no topo do registro; (3) `validateLedgerEventShape`
+  independente do hash, espelhando os invariantes do writer: conjunto
+  fechado de campos obrigatórios/opcionais do evento, `event_id` UUID v4,
+  `event_type` e `workspace_id` nos formatos do writer, `source` igual a
+  `gubern-cli`, `actor` exatamente `{type, id}` com tipo no enum e id
+  identificador válido, `correlation_id`/`idempotency_key` identificadores
+  válidos quando presentes, payload espelhando `normalizePayload` (≤64
+  chaves no formato fechado sem chaves sensíveis, valores escalares ou
+  listas simples ≤64, strings ≤1024 sem padrão suspeito, números finitos),
+  `recorded_at`/`source_received_at` canônicos de `toISOString()` e
+  proveniência de fonte completa (cinco campos) ou ausente, com tipos e
+  formatos conferidos sem coerção de `undefined`; `occurred_at` e
+  `source_observed_at` seguem exigindo apenas parse finito, como no
+  writer que os repassa; (4) `nlink=1` no arquivo do ledger (lstat, handle
+  aberto e pós-leitura, espelhando `local-records.ts`).
+- Validação no worktree: `npm run check` verde com **883 testes (843
+  paralelos + 40 seriais de sandbox real pelo `scripts/run-tests.mjs`,
+  883 pass, 0 fail, 0 skips)** — a suíte nova (64 testes) entra na fase
+  paralela porque não sobe `git`/`bwrap`/`prlimit` reais, logo
+  `scripts/run-tests.mjs` não foi alterado; `bash
+  ./scripts/validate-blueprint.sh` (executado, não editado) e
+  `git diff --check` verdes, sem `package-lock.json` versionado (removido
+  sem commit, no padrão anterior).
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta do handoff (Frente 83 já exatamente definida),
+  estado git/PRs e claims de `.Codex/coord/` e somente os arquivos-alvo
+  (inventário em `src/event-ledger.ts`/`src/cli.ts`, suíte da Frente 82
+  como padrão); executada diretamente pelo agente principal, sem delegar
+  escritas, sem modelo pago e sem nenhum segredo lido ou delegado. Hot
+  files somente neste fechamento, com fetch/rebase e merge/pull sob merge
+  lock, respeitando os `claimed_paths` da Trilha B.
+- Limites e riscos residuais: uma reescrita integral e coerente da cadeia
+  (recomputar `sequence`/`previous_hash`/`record_hash` de todas as linhas)
+  com eventos de forma válida é indistinguível de estado legítimo para
+  qualquer leitor local — o modelo de ameaça desta suíte é
+  adulteração/corrupção pontual detectável, não um atacante com os
+  builders; não há assinatura externa ao estado local. Os consumidores de
+  escrita que compartilham `readEventLedger` herdam o validador apertado,
+  mas não foram exercitados sobre adulteração nesta frente — desenho
+  confirmado no inventário. GUB-017 permanece parcial (tracing distribuído
+  e produtores externos pendentes).
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem executados
+  pela Trilha A):** fase 2 P1–P10 em perfil real fora do arranjo
+  qualificado, Portão P8 (`automatic_retry` em perfil real), GUB-013
+  (integração CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada;
+  Fatia 8 em andamento na Trilha B) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum comando,
+  permissão, escrita ou formato novo; nenhum acesso cross-workspace novo
+  (a suíte prova justamente que adulterar um workspace não expõe outro e
+  que ler o ledger não ignora mais forma inválida com hash recomputado,
+  linha não-canônica ou hardlink), nenhuma credencial/rede/provider; o
+  caos rodou somente sobre cópias em diretório temporário de teste.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 83 — Camada 2 item f
-residual (caos/recuperação offline sobre o Event Ledger persistido em
-`events/ledger.ndjson`, GUB-017)**: suíte determinística de
-caos/recuperação offline, no padrão das Frentes 72, 76, 77, 78, 79, 80, 81
-e 82, sobre o ledger persistido (uma linha JSON por evento encadeado)
-lido pelos comandos somente leitura existentes (`ledger
-verify|list|summary|freshness|gaps|trace`, `alerts`, `doctor` e demais
-leitores que o inventário confirmar que exercitam
-`readEventLedger`/`verifyEventLedger` sobre estado adulterado, sem
-exercitar os caminhos de escrita `appendLedgerEvent`/`recordLocalEvent`
-sobre adulteração) — corrupção, truncamento e adulteração cruzada
-(última linha truncada/vazia, linha não-objeto, campo obrigatório
-removido ou extra, `sequence` divergente/duplicada/reordenada,
-`hash`/`previous_hash` divergentes, payload/ator/correlação adulterados
-mantendo o hash antigo, `recorded_at` inválido/não-canônico,
-`event_type` fora do formato, workspace fora do formato, linha gigante
-acima do teto do leitor) devem fechar toda leitura existente do ledger
-afetado, inclusive as filtradas por workspace/tipo/correlação, com exit
-não-zero, `stdout` vazio e estado byte-idêntico, sem criar
-arquivo/evento e sem expor evento de outro workspace; qualquer
-fail-open encontrado é corrigido no ponto mínimo do leitor/verify
-correspondente (ou na borda CLI do comando afetado, com o motivo
-registrado e o caminho reivindicado no claim), com o vetor fixado no
-teste. Hipótese a confirmar ou refutar no inventário: todos os leitores
-já passam pela verificação de cadeia de `readEventLedger` e fecham, com
-`verify` relatando inválido sem emitir eventos — enquanto uma linha
-adulterada de forma coerente o bastante para manter tipos mas quebrando
-a cadeia, ou um leitor que resuma sem verificar, pode vazar como
-saudável; `doctor`/`alerts` podem degradar em vez de falhar por desenho
-— sem presumir o resultado, no mesmo padrão das Frentes 79–82.
-Decisões de entrada obrigatórias da Frente 83 (registrar antes de escrever
-código): (1) inventário primeiro — mapear o arquivo persistido em
-`events/ledger.ndjson`, o formato que o writer (`appendLedgerEvent` e
-seus chamadores) efetivamente produz (`LedgerRecord`, cadeia
-`sequence`/`previous_hash`/`hash`, proveniência de fonte fora do
-payload), os tetos/lock do leitor e quais comandos somente leitura leem
-ledger verificado ou não-verificado sobre estado adulterado, sem
-presumir a cobertura dos 5 testes de `test/event-ledger.test.ts` nem das
-suítes de caos existentes; (2) caos somente sobre cópias em diretório
-temporário de teste, nunca sobre `.gubern/` real, sem rede/provider e
-sem executar escrita de evento (ou qualquer caminho que appende ao
-ledger) sobre estado adulterado — semear o ledger saudável pela própria
-store API (`appendLedgerEvent`) em disco de teste, nos dois workspaces;
-(3) nenhuma mudança de formato de registro, de cadeia/hash nem de
-lifecycle — correção somente se um vetor demonstrar fail-open, no menor
-ponto responsável; (4) reescrita integral e coerente da cadeia
-(recomputar `sequence`/`hash`/`previous_hash` de todas as linhas) é
-indistinguível para o leitor local, como nas Frentes 79–82: não há
-assinatura externa ao estado local — documentar o resíduo e provar o
-bloqueio da adulteração pontual detectável (hash antigo, reordenação,
-duplicação, truncamento) em vez de exigir rejeição além do formato;
-degradação explícita de diagnóstico (`doctor`/`alerts`), se existir por
-desenho, é provada como controle degradado sem emitir eventos
-adulterados, nunca como leitura saudável silenciosa; qualquer frente
-gated segue fora.
+A próxima workstream exata da Trilha A é a **Frente 84 — Camada 2 item f
+residual (caos/recuperação offline sobre os locks persistidos lidos pela
+inspeção de recuperação em `runner-locks/`, `runtime-locks/` e locks de
+plano em `plans/`, GUB-005/GUB-017)**: suíte determinística de
+caos/recuperação offline, no padrão das Frentes 72, 76, 77, 78, 79, 80, 81,
+82 e 83, sobre os arquivos de lock persistidos que a inspeção de
+recuperação (`src/recovery-inspection.ts`: `scanLockDirectory`/
+`inspectLocalState`) lê e diagnostica, exercitada pelos comandos somente
+leitura existentes que o inventário confirmar que os consomem sobre
+estado adulterado (`recovery plan`, `alerts` e `doctor` — este último
+degrada para não-inspecionado por desenho em outras frentes, a confirmar
+sem presumir), sem exercitar os caminhos de escrita que adquirem/removem
+locks (`sandbox-runner`, `runtime-session`, `task-scheduler`,
+`runtime-backoff-supervisor`) sobre adulteração — lock truncado/vazio/
+não-objeto, campo obrigatório removido ou extra, pid/timestamp
+inválidos, nome de arquivo divergente do conteúdo, tipo de lock
+desconhecido, arquivo gigante acima do teto agregado, symlink, hardlink,
+permissões amplas e diretório de locks amplo devem fechar (ou degradar
+explicitamente sem emitir diagnóstico do lock adulterado, onde essa for
+a semântica confirmada pelo inventário) toda leitura existente, inclusive
+as filtradas por workspace, com exit não-zero (ou degradação explícita,
+nunca leitura saudável silenciosa), `stdout` sem o lock adulterado e
+estado byte-idêntico, sem criar arquivo/evento e sem expor lock de outro
+workspace; qualquer fail-open encontrado é corrigido no ponto mínimo do
+leitor/inspeção correspondente (ou na borda CLI do comando afetado, com o
+motivo registrado e o caminho reivindicado no claim), com o vetor fixado
+no teste. Hipótese a confirmar ou refutar no inventário: `scanLockDirectory`
+já fecha em nome/schema/permissões e `doctor` degrada sem emitir locks —
+enquanto um lock com forma tolerada demais (pid/timestamp não conferidos
+contra o registro dono) pode vazar como diagnóstico saudável; sem
+presumir o resultado, no mesmo padrão das Frentes 79–83.
+Decisões de entrada obrigatórias da Frente 84 (registrar antes de escrever
+código): (1) inventário primeiro — mapear os três diretórios de lock, os
+formatos que os escritores efetivamente produzem (nome do arquivo,
+campos, tetos e permissões de `scanLockDirectory` e de cada adquirente),
+quais comandos somente leitura os leem sobre estado adulterado e se
+`doctor` degrada ou falha por desenho, sem presumir a cobertura das
+suítes existentes; (2) caos somente sobre cópias em diretório temporário
+de teste, nunca sobre `.gubern/` real, sem rede/provider e sem executar
+nenhum caminho que adquira/remove lock ou appende ao ledger sobre estado
+adulterado — semear os locks saudáveis em disco de teste no formato
+exato dos escritores, nos dois workspaces; (3) nenhuma mudança de formato
+de lock, de nome nem de lifecycle — correção somente se um vetor
+demonstrar fail-open, no menor ponto responsável; (4) lock integralmente
+re-forjado com forma e coerência válidas é indistinguível para o leitor
+local, como nas Frentes 79–83: documentar o resíduo e provar o bloqueio
+da adulteração pontual detectável em vez de exigir rejeição além do
+formato; degradação explícita de diagnóstico (`doctor`), se existir por
+desenho, é provada como controle degradado sem emitir locks adulterados,
+nunca como leitura saudável silenciosa; qualquer frente gated segue fora.
 Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-`test/event-ledger-chaos.test.ts`; se subir `git`/sandbox reais,
+`test/recovery-locks-chaos.test.ts`; se subir `git`/sandbox reais,
 registrar o arquivo na lista serial de `scripts/run-tests.mjs` quando
 esse arquivo estiver livre dos claims da Trilha B), correção mínima de
-fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-017),
-`docs/25` e este handoff com o registro da frente e a seguinte
-exatamente definida.
-Escopo fora: novo comando/fluxo de ledger, reparo/reescrita de ledger,
-append sobre estado adulterado, mudança de formato/cadeia/hash,
-`src/cli.ts` salvo se o inventário demonstrar que a correção exige a
-borda CLI (registrar o motivo e reivindicar o caminho no claim), e as
+fail-open somente se demonstrada, ponteiros em `docs/11` (GUB-005/GUB-017),
+`docs/25` e este handoff com o registro da frente e a seguinte exatamente
+definida.
+Escopo fora: novo comando/fluxo de lock, reparo/remoção de lock,
+aquisição/remoção sobre estado adulterado, mudança de formato/nome de
+lock, `src/cli.ts` salvo se o inventário demonstrar que a correção exige
+a borda CLI (registrar o motivo e reivindicar o caminho no claim), e as
 frentes gated.
 Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
-cruzada provando exit não-zero com `stdout` vazio e estado byte-idêntico
-(ou degradação explícita sem eventos, onde essa for a semântica
-confirmada pelo inventário), e o caminho íntegro correspondente lendo
-normalmente, inclusive sob filtro, `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
-atualizado.
-Branch/worktree sugeridos: `feat/gub-017-event-ledger-chaos`; worktree
+cruzada provando exit não-zero com `stdout` sem o lock adulterado e
+estado byte-idêntico (ou degradação explícita sem locks adulterados,
+onde essa for a semântica confirmada pelo inventário), e o caminho
+íntegro correspondente lendo normalmente, inclusive sob filtro,
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e
+`git diff --check` verdes no worktree dedicado, sem
+`package-lock.json` versionado, e este handoff atualizado.
+Branch/worktree sugeridos: `feat/gub-005-recovery-locks-chaos`; worktree
 sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 83 (a detalhar na definição dela): demais
+Sequência após a Frente 84 (a detalhar na definição dela): demais
 resíduos locais elegíveis da Camada 1/2f ainda abertos (candidatos
-naturais: locks persistidos de runner/runtime lidos pela inspeção de
-recuperação e snapshots de discovery) → frentes gated (GUB-012, GUB-008,
-GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada uma com
-definição e aprovação próprias. Os arquivos quentes compartilhados
+naturais: snapshots de discovery persistidos) → frentes gated (GUB-012,
+GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
+uma com definição e aprovação próprias. Os arquivos quentes compartilhados
 (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock.
 GUB-012, GUB-008, GUB-016, a integração CLI/vault do GUB-013 e a promoção
@@ -6818,8 +6955,8 @@ própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 83 (Camada 2 item f residual: caos offline sobre o
-  Event Ledger persistido) → demais
+  para a Trilha A, Frente 84 (Camada 2 item f residual: caos offline sobre os
+  locks persistidos da inspeção de recuperação) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
