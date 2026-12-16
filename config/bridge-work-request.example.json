@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "request_id": "f7d87ab70febfd84d5e999776d05208535af52262dc1b4bc5a60987e9724ede8",
+  "consumer_workspace_id": "mundo-das-dunas",
+  "producer_workspace_id": "dialogix",
+  "title": "Revisar contrato de publicação do Dialogix",
+  "title_length": 42,
+  "status": "pending_local_review",
+  "dispatch_authorized": false,
+  "plan_created": false,
+  "created_at": "2026-12-16T00:00:00.000Z",
+  "fingerprint_sha256": "cfad62c09dd7618d2c1408af18a79e2809d55ef583de58da554b05315d0dc2b7"
+}

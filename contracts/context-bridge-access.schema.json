@@ -17,7 +17,7 @@
         "properties": {
           "consumer_workspace_id": { "$ref": "#/$defs/id" },
           "producer_workspace_id": { "$ref": "#/$defs/id" },
-          "permission": { "enum": ["project.capabilities.read", "project.metrics.read"] },
+          "permission": { "enum": ["project.capabilities.read", "project.metrics.read", "project.work_request.create"] },
           "status": { "enum": ["approved", "revoked"] }
         }
       }
