@@ -57,7 +57,7 @@ test('execution plan mounts only the dedicated HOME and the worktree, with harde
   assert.equal(plan.argv[0], '/home/gubern-claude/.local/bin/claude');
   for (const arg of ['-p', '--setting-sources', 'user', '--strict-mcp-config', '--disable-slash-commands']) assert.ok(plan.argv.includes(arg), arg);
   assert.equal(plan.argv.filter((arg) => arg === '--strict-mcp-config').length, 1);
-  assert.deepEqual(plan.environment, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' });
+  assert.deepEqual(plan.environment, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', HTTPS_PROXY: 'http://127.0.0.1:18443' });
   assert.ok(Object.isFrozen(plan) && Object.isFrozen(plan.argv));
   const agyPlan = ownerRuntimeExecutionPlan({ profile: agy, workspace_id: 'gubern', worktree_path: '/srv/w', firewall_verified: true });
   assert.equal(agyPlan.argv.filter((arg) => arg === '--sandbox').length, 1);

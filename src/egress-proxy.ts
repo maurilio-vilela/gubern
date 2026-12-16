@@ -42,6 +42,7 @@ export interface EgressProxyOptions {
   readonly on_audit?: (event: ProxyAuditEvent) => void;
   readonly max_connections?: number;
   readonly idle_timeout_ms?: number;
+  readonly connect_timeout_ms?: number;
 }
 
 export interface EgressProxy {
@@ -89,6 +90,7 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
   const connect = options.connect ?? ((address: string, port: number) => netConnect({ host: address, port }));
   const now = options.now ?? (() => new Date());
   const idleTimeout = options.idle_timeout_ms ?? 120_000;
+  const connectTimeout = options.connect_timeout_ms ?? 5_000;
   const audit: ProxyAuditEvent[] = [];
   let counter = 0;
 
@@ -152,28 +154,39 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
         reject(client, '403 Forbidden');
         return;
       }
-      const address = addresses[0]!;
-      const upstream = connect(address, port);
-      upstream.setTimeout(idleTimeout, () => upstream.destroy());
-      let opened = false;
-      upstream.once('connect', () => {
-        opened = true;
-        record(requestId, authority, 'tunnel_opened', decision.reason, address);
-        client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (head.length > 0) upstream.write(head);
-        upstream.pipe(client);
-        client.pipe(upstream);
-      });
-      upstream.once('error', () => {
-        if (!opened) {
-          record(requestId, authority, 'upstream_failed', decision.reason, address);
+      // Tenta os endereços já verificados em ordem (ex.: IPv6 sem rota no host cai para IPv4),
+      // sem nova resolução; cada tentativa tem prazo próprio.
+      const openUpstream = (index: number): void => {
+        if (client.destroyed) return;
+        if (index >= addresses.length) {
+          record(requestId, authority, 'upstream_failed', decision.reason, null);
           reject(client, '502 Bad Gateway');
-        } else {
-          client.destroy();
+          return;
         }
-      });
-      client.once('close', () => upstream.destroy());
-      upstream.once('close', () => client.destroy());
+        const address = addresses[index]!;
+        const upstream = connect(address, port);
+        let opened = false;
+        upstream.setTimeout(connectTimeout, () => {
+          if (!opened) upstream.destroy(new Error('connect timeout'));
+        });
+        upstream.once('connect', () => {
+          opened = true;
+          upstream.setTimeout(idleTimeout, () => upstream.destroy());
+          record(requestId, authority, 'tunnel_opened', decision.reason, address);
+          client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+          if (head.length > 0) upstream.write(head);
+          upstream.pipe(client);
+          client.pipe(upstream);
+          client.once('close', () => upstream.destroy());
+          upstream.once('close', () => client.destroy());
+        });
+        upstream.once('error', () => {
+          upstream.destroy();
+          if (opened) client.destroy();
+          else openUpstream(index + 1);
+        });
+      };
+      openUpstream(0);
     })();
   });
 

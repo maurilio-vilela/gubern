@@ -108,3 +108,33 @@ test('isPublicAddress accepts only globally routable unicast', () => {
     assert.equal(isPublicAddress(address), false, address);
   }
 });
+
+test('falls back to the next verified address when one cannot be reached, and fails after all', async (t) => {
+  const echo = createServer((socket) => socket.pipe(socket));
+  const echoPort = await listen(echo);
+  const attempts: string[] = [];
+  const make = (reachable: Set<string>) => createEgressProxy({
+    policy: POLICY,
+    session_id: 'owner-session',
+    resolve: async () => ['2607:6bc0::10', '160.79.104.10'],
+    connect: (address) => {
+      attempts.push(address);
+      // Porta fechada simula endereço sem rota; o alcançável vai para o eco local.
+      return connect(reachable.has(address) ? echoPort : 1, '127.0.0.1');
+    },
+  });
+  const ok = make(new Set(['160.79.104.10']));
+  const okPort = await listen(ok.server);
+  const none = make(new Set());
+  const nonePort = await listen(none.server);
+  t.after(() => { ok.server.close(); none.server.close(); echo.close(); });
+  const opened = await tunnel(okPort, 'api.anthropic.com:443');
+  assert.equal(opened.status, 'HTTP/1.1 200 Connection Established');
+  opened.socket.destroy();
+  assert.deepEqual(attempts, ['2607:6bc0::10', '160.79.104.10']);
+  assert.equal(ok.auditLog()[0]!.address, '160.79.104.10');
+  const failed = await tunnel(nonePort, 'api.anthropic.com:443');
+  assert.equal(failed.status, 'HTTP/1.1 502 Bad Gateway');
+  failed.socket.destroy();
+  assert.equal(none.auditLog()[0]!.outcome, 'upstream_failed');
+});

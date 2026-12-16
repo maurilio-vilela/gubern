@@ -1,0 +1,88 @@
+// GUB-008 Fatia 8 — tarefa real do GUBERN pelo `runtime run` com o host de dono (docs/51 §16, docs/53).
+//
+//   node scripts/owner-runtime-task.mjs runner-profile <manifesto.yaml> <profile-id> <runner-id>
+//     imprime o perfil de runner (YAML) cujo argv é exatamente o do plano de dono com o worker.
+//   node scripts/owner-runtime-task.mjs run <manifesto.yaml> <profile-id> <runner-id> <task-id> [janelas]
+//     roda `gubern runtime run <task-id> --profile <runner-id>` no projeto do diretório atual,
+//     com o SandboxedNdjsonRuntimeAdapter usando o OwnerRuntimeExecutionHost. `janelas` no formato
+//     `five-hours=18000:20,weekly=604800:200` (segundos:execuções); padrão `five-hours=18000:20`.
+//   node scripts/owner-runtime-task.mjs retry <manifesto.yaml> <profile-id> <runner-id> <session-id> [janelas]
+//     roda `gubern runtime retry <session-id> --profile <runner-id> --confirm-process-stopped yes
+//     --confirm-unknown-effects yes` com o mesmo host. As confirmações são do operador que invoca o
+//     comando (ADR-0028); o worker reconcilia pelo journal antes de qualquer efeito.
+//
+// Executar como o usuário dedicado do perfil. Recusa workspace fora de `gubern_owner` (ADR-0039).
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+import { runCli } from '../dist/src/cli.js';
+import { parseOwnerRuntimeProfiles } from '../dist/src/owner-runtime-profile.js';
+import { ownerRuntimeExecutionPlan } from '../dist/src/owner-runtime-home.js';
+import { OwnerQuotaGate } from '../dist/src/owner-runtime-quota.js';
+import { OwnerRuntimeExecutionHost } from '../dist/src/owner-runtime-host.js';
+import { SandboxedNdjsonRuntimeAdapter } from '../dist/src/runtime-adapter.js';
+
+const WORKER = { executable: '/usr/local/bin/gubern-claude-worker' };
+const [command, manifestPath, profileId, runnerId, taskId, windowsText] = process.argv.slice(2);
+
+function fail(message) {
+  console.error(message);
+  process.exit(2);
+}
+
+if (!['runner-profile', 'run', 'retry'].includes(command) || !manifestPath || !profileId || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(runnerId ?? '')) {
+  fail('uso: owner-runtime-task.mjs runner-profile|run <manifesto.yaml> <profile-id> <runner-id> [<task-id> [janelas]]');
+}
+const profile = parseOwnerRuntimeProfiles(parse(await readFile(manifestPath, 'utf8'))).find((p) => p.id === profileId);
+if (!profile) fail('Perfil não encontrado no manifesto.');
+
+if (command === 'runner-profile') {
+  // O argv não depende do worktree; um caminho qualquer fora do HOME serve para montar o plano.
+  const plan = ownerRuntimeExecutionPlan({
+    profile, workspace_id: profile.workspace_ids[0], worktree_path: '/srv/plan-only', firewall_verified: true, worker: WORKER,
+  });
+  const quote = (value) => JSON.stringify(value);
+  process.stdout.write([
+    `  - id: ${runnerId}`,
+    `    executable: ${quote(plan.argv[0])}`,
+    `    args: [${plan.argv.slice(1).map(quote).join(', ')}]`,
+    '    protocol_version: 2',
+    '    timeout_seconds: 900',
+    '    cpu_seconds: 900',
+    '    memory_mb: 8192',
+    '    process_limit: 128',
+    '    file_size_mb: 64',
+    '    max_output_bytes: 1048576',
+    '',
+  ].join('\n'));
+  process.exit(0);
+}
+
+const config = parse(await readFile('gubern.yaml', 'utf8'));
+const registry = parse(await readFile(join(config.workspace_registry), 'utf8'));
+let planTaskId = taskId;
+if (command === 'retry') {
+  if (!/^[0-9a-f-]{36}$/.test(taskId ?? '')) fail('session-id inválido.');
+  planTaskId = JSON.parse(await readFile(join(config.state_dir, 'runtime-sessions', `${taskId}.json`), 'utf8')).task_id;
+}
+if (!/^task_[0-9a-f-]{36}$/.test(planTaskId ?? '')) fail('task-id inválido.');
+const plan = parse(await readFile(join(config.state_dir, 'plans', `${planTaskId}.json`), 'utf8'));
+const workspace = registry.workspaces.find((item) => item.id === plan.workspace_id);
+if (!workspace || workspace.authority_domain !== 'gubern_owner') {
+  fail('O perfil de dono só executa em workspace com authority_domain gubern_owner (ADR-0039).');
+}
+
+const windows = (windowsText ?? 'five-hours=18000:20').split(',').map((entry) => {
+  const match = entry.match(/^([a-z0-9-]+)=(\d+):(\d+)$/);
+  if (!match) fail('Janela de quota inválida: ' + entry);
+  return { window_id: match[1], window_ms: Number(match[2]) * 1000, max_executions: Number(match[3]) };
+});
+const quota = new OwnerQuotaGate();
+quota.register(profile, windows);
+const host = new OwnerRuntimeExecutionHost({ profile, worker: WORKER, quota });
+const cliArgs = command === 'run'
+  ? ['runtime', 'run', taskId, '--profile', runnerId]
+  : ['runtime', 'retry', taskId, '--profile', runnerId, '--confirm-process-stopped', 'yes', '--confirm-unknown-effects', 'yes'];
+const code = await runCli(cliArgs, {}, () => new SandboxedNdjsonRuntimeAdapter(host));
+process.stdout.write(JSON.stringify({ quota_audit: quota.auditLog.map(({ event, reason }) => ({ event, reason })) }) + '\n');
+process.exit(code);

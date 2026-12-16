@@ -245,3 +245,21 @@ CONNECT), porque o firewall atual libera qualquer endereço público na porta 44
   protocolo, da sessão durável, do lock e da auditoria; `runCli` já aceita o adapter injetado, sem
   mudança em `src/cli.ts`.
 - Pendente: sinal de quota esgotada do CLI (formato não verificado; hoje vira `failed`).
+
+## 16. Fatia 8: tarefa real pelo `runtime run`
+
+`scripts/owner-runtime-task.mjs`:
+- `runner-profile` imprime o perfil de runner cujo argv é exatamente o do plano de dono com o
+  worker (o host recusa qualquer divergência);
+- `run` executa `gubern runtime run <task> --profile <runner>` pelo `runCli` real com o
+  `SandboxedNdjsonRuntimeAdapter` usando o `OwnerRuntimeExecutionHost`, depois de recusar
+  workspace fora de `authority_domain: gubern_owner` (ADR-0039). As janelas de quota vêm do
+  operador; o estado da quota vive no processo (persistência entre processos fica pendente).
+
+O manifesto de exemplo passa a usar `--permission-mode acceptEdits` (o worker precisa editar o
+worktree; com `denyInsteadOfPrompting` do `settings.json`, ferramentas fora disso são negadas, não
+perguntadas) e `HTTPS_PROXY` para o proxy local da Fatia 6.
+
+Executado em 2026-12-16: tarefa real concluída, interrupção, recuperação e retry reconciliado no
+`firmvs` ([docs/53](53-owner-runtime-phase-proof.md)). As condições da §9 estão cumpridas para
+este perfil, com as pendências listadas em `docs/53` §4.
