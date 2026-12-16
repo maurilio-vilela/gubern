@@ -4174,6 +4174,97 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   mesmo workspace; nenhuma autoridade, grant, credencial, rede ou provider
   foi criada.
 
+### Registro da Frente 57 (reserva local persistida de orçamento do roteador — GUB-014)
+
+- Branch: `feat/gub-014-route-budget-reservation`; worktree:
+  `.Codex/worktrees/sprint-gub014-route-reservation`, a partir de
+  `origin/main` `5a6b604` (merge da PR #87, Frente 56).
+- Definição/decisões de entrada (registradas antes de escrever código, as
+  mesmas fixadas na definição da frente): (1) validação completa antes de
+  qualquer escrita — opções fechadas, perfil catalogado, envelope lido pelo
+  caminho validado em modo somente leitura e resolução pura
+  `resolved_unverified` são pré-condições; sem `--task` nada se reserva
+  (nunca inferir) e resolução `blocked`/`unresolved` (L3/L4 por quota
+  desconhecida, orçamento inválido, perfil sem candidates) falha fechada
+  sem registro, sem evento e sem criar o diretório de reservas; (2)
+  semântica honesta — o registro guarda somente metadados (perfil,
+  capability, workspace/`task_id`, risco, teto declarado
+  custo/moeda/segundos/chamadas, `cost_verification: unverified`,
+  `quota_state: unverified`, `declared_ceiling_is_not_official_quota:
+  true`); teto declarado não é quota oficial, fatura nem garantia de preço
+  e nenhuma referência opaca de candidate é persistida (somente
+  `candidate_count`); (3) idempotência auditável — o ID é o SHA-256
+  determinístico de `gubern.route-reservation.v1|<task_id>|<perfil>`,
+  publicar é exclusivo (temporário `0600` + hard link, nunca sobrescreve),
+  repetir a mesma reserva devolve o registro existente sem duplicar
+  arquivo nem evento, e divergência de fingerprint canônico para a mesma
+  chave falha fechada; a leitura recalcula o fingerprint dos campos
+  persistidos, detectando adulteração manual; (4) nenhuma liberação ou
+  consumo nesta fatia — sem release, expiração, baixa por uso, fallback
+  executado ou dispatch; reservar não autoriza executar.
+- Entrega: módulo novo `src/route-budget-reservation.ts` (projeção pura
+  `buildRouteBudgetReservation` fail-closed sobre a resolução já validada,
+  `routeBudgetReservationFingerprint`/`routeBudgetReservationId`
+  determinísticos, validação estrita de leitura com recomputação do
+  fingerprint, store privado `route-reservations/` `0700`/`0600` no padrão
+  de `local-records`/gate checks com publicação exclusiva por link) e
+  comando `gubern route reserve <perfil> --task <task-id> [--output json]`
+  em `src/cli.ts` (verbo explícito distinto do `route resolve` somente
+  leitura intacto; persiste o registro e o evento metadata-only
+  `route.budget_reserved` com chave
+  `route-reservation:<reservation_id>` via `recordLocalEvent`; texto ou
+  JSON com `reservation_created`/`reservation_replayed`; ajuda da CLI).
+  Testes novos em `test/route-budget-reservation.test.ts` (6 puros/store:
+  metadados honestos sem candidate refs, recusa de
+  blocked/unresolved/sem-tarefa/sem-teto, fingerprint/ID estável e
+  divergente por campo, store privado com replay idempotente e recusa de
+  divergência, adulteração detectada na leitura, listagem vazia sem estado)
+  e integração em `test/cli.test.ts` (inválidos/bloqueados falham antes de
+  qualquer escrita sem criar `route-reservations/`; reserva válida persiste
+  um único registro `0600` com o evento conferido no ledger; replay
+  idêntico sem novo arquivo/evento; divergência por teto alterado falha
+  fechada; `route resolve` segue somente leitura). Registro completo em
+  `docs/29` (seção “Reserva local persistida do teto declarado”) e
+  ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md` e ajuda da CLI.
+  Nenhum contrato em `contracts/`, schema, catálogo, scheduler, perfil,
+  sandbox ou autoridade foi alterado; `scripts/validate-blueprint.sh`
+  ficou intacto (nenhum arquivo novo exigiu listagem e a suíte de blueprint
+  verde o confirma).
+- Validação: baseline registrada na definição da frente; testes focados
+  `route-budget-reservation` + `route-resolution` verdes (13/13) e
+  `route reserve`/`route resolve` na CLI verdes (2/2); `npm run check`
+  verde com **333 testes (331 pass, 0 fail, 2 skips registrados de probe)**,
+  typecheck e build incluídos; `bash ./scripts/validate-blueprint.sh`
+  verde e `git diff --check` verde, sem `package-lock.json` versionado.
+- Orquestração: sessão autônoma headless da Trilha A sob as regras do
+  sprint — leitura direta apenas do handoff, do estado git/PRs, do claim da
+  Trilha B (idle, nenhum `claimed_path` vigente) e dos arquivos-alvo
+  (`src/route-resolution.ts`, `src/local-records.ts`, `src/gate-registry.ts`,
+  `src/task-scheduler.ts`, `src/cli.ts`, testes correspondentes, `docs/29`,
+  `docs/11`, `docs/25`, `README.md`); nenhum subagente pago e nenhum
+  segredo lido ou delegado. Hot files somente neste fechamento, com
+  fetch/rebase e merge/pull sob merge lock.
+- Limites e riscos residuais: GUB-014 permanece `[x]` como catálogo/resolução
+  local, agora com a reserva persistida do teto **declarado**; quota
+  oficial, preços, teto efetivo, seleção de provider/modelo concreto,
+  fallback executado, release/expiração/baixa da reserva e dispatch seguem
+  fora de escopo e não foram simulados. Como na materialização da Frente
+  56, não há transação ACID entre o arquivo da reserva e o Event Ledger:
+  uma falha de I/O entre os dois pode deixar o registro sem o evento
+  correspondente (ou o aviso de `recordLocalEvent`), sempre inspecionável
+  por `ledger gaps`/`alerts`. **PENDENTE DE APROVAÇÃO HUMANA (preservados,
+  não aprovados nem executados pela Trilha A):** integração CLI/vault do
+  GUB-013, GUB-012 e GUB-008 (fatia 1 e redesenho já integrados pela Trilha
+  B com aprovações próprias; classe B segue bloqueada), GUB-016 e a
+  promoção do `gubern.runtime.v2` a obrigatório; fase 2 P1–P10 e Portão P8
+  foram executados pela Trilha B com aprovações exatas próprias
+  (`docs/45`/`46`), somente no contêiner persistente nomeado. Impacto de
+  segurança/autorização e multi-workspace: a escrita fica no estado local
+  do próprio projeto (`route-reservations/` privado), vinculada a um
+  envelope do próprio workspace já validado; nenhuma autoridade, grant,
+  credencial, rede ou provider foi criada e nenhum acesso cross-workspace
+  foi aberto.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -4181,73 +4272,75 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 57 — reserva local
-persistida de orçamento do roteador (GUB-014, Camada 1c)**: persistir, em
-registro local metadata-only auditável, a reserva do teto **declarado** do
-envelope de uma tarefa para um perfil lógico já resolvido deterministicamente
-— sem chamada externa, sem quota oficial, sem seleção de provider/modelo
-concreto e sem dispatch. Forma proposta a fixar na frente: comando distinto
-explícito `gubern route reserve <perfil> --task <task-id> [--output json]`
-(reusa `resolveLogicalRoute` sem duplicar catálogo/orçamento; o verbo, não
-uma flag sobre `route resolve`, é a confirmação — `route resolve` permanece
-somente leitura intacto), gravando o registro pelo padrão local já existente
-de registros metadata-only (arquivo privado sob o estado do projeto, 0600,
-com o mesmo portão de diretório dos demais stores, mais um evento
-metadata-only no Event Ledger). Os arquivos quentes compartilhados
-(`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
+A próxima workstream exata da Trilha A é a **Frente 58 — revisão/edição
+validada de plano draft (GUB-004, Camada 1a)**: permitir corrigir um
+envelope ainda `draft` (os planos criados por `gubern plan` ou pela
+materialização da Frente 56) antes de qualquer transição para o dispatch,
+com validação completa do envelope resultante e do grafo inteiro antes da
+única escrita — fechando a parte de “revisão/edição validada do DAG antes
+do dispatch” que falta ao GUB-004, sem decomposição automática de texto
+livre, sem seleção de provider/modelo e sem dispatch. Forma proposta a
+fixar na frente: comando distinto explícito `gubern plan revise <task-id>`
+com campos editáveis nomeados por opções fechadas repetíveis apenas onde
+o contrato já admite lista (a fixar; mínimo: objetivo, risco, orçamento e
+critérios de aceite/dependências somente se já expressíveis pelas opções
+existentes de criação), cada opção no máximo uma vez salvo lista, lendo o
+plano somente se `draft` e recusando qualquer outro estado. Os arquivos
+quentes compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
 `scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
 respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 57 (registrar antes de escrever
-código): (1) validar tudo antes de qualquer escrita — catálogo local,
-envelope da tarefa lido pelo caminho validado existente e resolução pura
-`resolved_unverified` são pré-condições: sem `--task` não há orçamento e
-nada se reserva (nunca inferir); resolução `blocked`/`unresolved` (incluindo
-L3/L4 por quota desconhecida, orçamento inválido ou perfil sem candidates)
-falha fechada sem registro; (2) semântica honesta da reserva — o registro
-guarda somente metadados (perfil, capability, workspace/`task_id`, risco,
-teto declarado com moeda/segundos/chamadas, `cost_verification:
-unverified`, `quota_state: unverified`): teto declarado **não é** quota
-oficial, fatura nem garantia de preço, e nenhuma referência opaca de
-candidate precisa ser persistida para a reserva valer como registro local;
-(3) idempotência auditável — repetir a mesma reserva (mesma tarefa, perfil e
-fingerprint canônico da resolução/orçamento) devolve o registro existente
-sem duplicar arquivo nem evento (mesmo padrão de replay dos demais stores),
-e divergência de fingerprint para a mesma chave falha fechada;
-(4) nenhuma liberação/consumo nesta fatia — sem release, expiração, baixa
-por uso, fallback executado ou dispatch: reservar não autoriza executar.
-Escopo dentro (proposta a detalhar na frente): projeção pura do registro de
-reserva em `src/route-resolution.ts` ou módulo novo dedicado (consumindo a
-resolução e o envelope já validados, sem duplicar catálogo/validador), com
-testes puros de fingerprint/idempotência e de bloqueio por status; store
-local metadata-only seguindo o padrão dos stores existentes
-(`local-records`/gate checks/runner runs: arquivo privado, leitura
-fail-closed, escrita sem sobrescrever), com o evento metadata-only
-correspondente via `recordLocalEvent`; fiação em `src/cli.ts` no ramo
-`route` (`route reserve <perfil> --task <id> [--output json]`, opções
-fechadas e repetidas proibidas, ajuda da CLI) reusando
-`loadModelRoutingConfig`, `resolveLogicalRoute` e a leitura validada de
-planos; registro em `docs/29` (catálogo/resolução) e, se o limite mudar,
-ADR própria; ponteiros em `docs/11` (GUB-014), `docs/25`, `README.md` e este
-handoff. Escopo fora: quota oficial ou preços, teto efetivo, seleção de
-provider/modelo concreto, fallback executado, dispatch/runtime, release/
-expiração/consumo da reserva, GUB-016 e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (puros: fingerprint
-estável e divergente, bloqueio para `blocked`/`unresolved`/L3-L4/sem
-orçamento; CLI: reserva válida persiste um único registro privado com os
-metadados honestos e o evento conferido, repetição idêntica devolve o mesmo
-registro sem duplicar, divergência/tarefa ausente/perfil inválido/opção
-estranha ou repetida falham fechados sem registro novo, `route resolve`
-segue somente leitura sem criar estado), `npm run check`,
-`bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
-worktree dedicado, sem `package-lock.json` versionado, e este handoff
-atualizado com o registro da frente e a seguinte exatamente definida.
-Branch/worktree sugeridos: `feat/gub-014-route-budget-reservation`, worktree
-sob `.Codex/worktrees/` a partir da `main` integrada então vigente,
-respeitando os `claimed_paths` vigentes da Trilha B em
-`.Codex/coord/claim-human.md`.
+Decisões de entrada obrigatórias da Frente 58 (registrar antes de escrever
+código): (1) somente `draft` é editável — qualquer outro status, plano
+ausente, workspace divergente do estado ou opção fora do conjunto fechado
+falha fechado sem escrita, e nenhuma revisão transiciona, despacha ou
+reserva orçamento (a reserva da Frente 57 continua exigindo resolução
+fresca sobre o envelope revisado); (2) validação completa antes da
+escrita — o envelope resultante inteiro passa por `validateTaskEnvelope`
+e o grafo de todos os planos persistidos por `listTaskPlans`/
+`validateDependencyGraph` com o envelope revisado aplicado em memória;
+entrada que introduza ciclo, dependência cross-workspace/cancelada/
+ausente, duplicidade ou campo fora do contrato é recusada sem tocar o
+arquivo persistido; (3) escrita única e auditável — substituição pelo
+mesmo formato/persistência atômica por arquivo dos planos (temporário
+`0600` + rename + fsync, no padrão de `savePlanAtomically`), preservando
+`task_id`, `workspace_id`, `status: draft` e `created_at`, sem apagar nem
+recriar outro plano, mais evento metadata-only no ledger
+(`task.plan.revised` ou o tipo equivalente já existente, a fixar) com
+somente os nomes dos campos alterados/contadores — nunca o objetivo ou
+critérios novos em payload; sem transação ACID entre plano e ledger
+(parcial de I/O relatado e visível em `ledger gaps`/`alerts`, como na
+Frente 56); (4) nenhuma seleção de runtime/provider/modelo nem inferência
+— campos não editáveis (inclusive qualquer perfil) permanecem exatamente
+como persistidos e nada é preenchido por ausência. Escopo dentro (proposta
+a detalhar na frente): projeção pura da revisão em `src/task-scheduler.ts`
+(construção/validação do envelope revisado e do grafo resultante sem
+escrita, testes puros de aceite/recusa por campo, estado e grafo) com
+persistência mínima reusando o padrão atômico existente; fiação em
+`src/cli.ts` no ramo `plan`/`task` que a frente fixar (opções fechadas,
+repetidas proibidas onde aplicável, `--output json` consistente com o
+envelope persistido, ajuda da CLI); registro em `docs/20` (planner) e, se
+um limite mudar, ADR própria; ponteiros em `docs/11` (GUB-004), `docs/25`,
+`README.md` e este handoff. Escopo fora: decomposição automática de texto
+livre, edição de planos não-`draft`, transições `ready`/`queue`, reserva
+de orçamento (Frente 57), dispatch/runtime, seleção de provider/modelo,
+release/consumo de reserva, GUB-016 e as frentes gated acima.
+Critérios de aceite: matriz determinística verde (puros: revisão válida de
+cada campo editável preserva identidade/estado/`created_at`; recusas para
+estado não-`draft`, campo inválido, ciclo/dependência inválida introduzidos
+e workspace divergente, todas sem mutar a entrada; CLI: revisão válida
+persiste o envelope substituído com o evento conferido e nenhum outro
+arquivo alterado, inválidos/opção estranha/repetida falham fechados sem
+escrita nem evento, `plan dag`/`task list` enxergam o grafo revisado),
+`npm run check`, `bash ./scripts/validate-blueprint.sh` and
+`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
+versionado, e este handoff atualizado com o registro da frente e a
+seguinte exatamente definida. Branch/worktree sugeridos:
+`feat/gub-004-plan-revise`, worktree sob `.Codex/worktrees/` a partir da
+`main` integrada então vigente, respeitando os `claimed_paths` vigentes da
+Trilha B em `.Codex/coord/claim-human.md`.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar
@@ -4290,8 +4383,8 @@ respeitando os `claimed_paths` vigentes da Trilha B em
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 57 (GUB-014 reserva local persistida de orçamento,
-  sem chamada externa) → demais
+  para a Trilha A, Frente 58 (GUB-004 revisão/edição validada de plano draft,
+  sem dispatch) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

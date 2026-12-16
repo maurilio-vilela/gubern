@@ -6,6 +6,7 @@
 gubern route list
 gubern route validate
 gubern route resolve <perfil-logico> [--task <task-id>] [--config <path>] [--output json]
+gubern route reserve <perfil-logico> --task <task-id> [--config <path>] [--output json]
 ```
 
 `config/model-routing.yaml` descreve cinco perfis lógicos e suas capabilities. Candidate
@@ -65,12 +66,64 @@ regras obrigatórias), antes de qualquer decisão. As flags do catálogo
 (`require_independent_review`, `require_different_runtime_or_model`) são copiadas para a
 decisão, sem efeito de execução nesta fatia.
 
+## Reserva local persistida do teto declarado (`route reserve`, GUB-014)
+
+`route reserve` é o verbo distinto e explícito que persiste a reserva **local** do teto
+declarado de uma tarefa para um perfil lógico já resolvido deterministicamente
+(`src/route-budget-reservation.ts` sobre `resolveLogicalRoute`, sem duplicar
+catálogo/validador). `route resolve` permanece somente leitura e intacto: o verbo, e não
+uma flag sobre ele, é a confirmação. Nenhuma chamada externa é feita, nenhuma quota oficial
+é consultada, nenhum provider/modelo concreto é selecionado e nenhum dispatch é autorizado.
+
+Decisões fixadas nesta fatia:
+
+1. **Validação completa antes de qualquer escrita.** Opções fechadas
+   (`--config`/`--task`/`--output json`, cada uma no máximo uma vez), perfil sintático e
+   catalogado, Task ID válido, envelope lido pelo caminho validado em modo somente leitura
+   e resolução pura `resolved_unverified` são pré-condições. Sem `--task` não há orçamento
+   e nada se reserva (nunca inferir); resolução `blocked`/`unresolved` — incluindo L3/L4 por
+   quota desconhecida, orçamento inválido ou perfil sem candidates — falha fechada sem
+   registro, sem evento e sem criar o diretório de reservas.
+2. **Semântica honesta da reserva.** O registro metadata-only guarda somente perfil,
+   capability, workspace/`task_id`, risco, o teto declarado (custo/moeda/segundos/chamadas)
+   com `cost_verification: "unverified"` e `quota_state: "unverified"`, e
+   `declared_ceiling_is_not_official_quota: true`. Teto declarado **não é** quota oficial,
+   fatura nem garantia de preço, e nenhuma referência opaca de candidate é persistida: a
+   reserva vale como registro local do teto declarado, não como seleção de
+   provider/modelo (somente `candidate_count` é registrado).
+3. **Persistência privada e idempotência auditável.** Um único arquivo JSON `0600` sob
+   `route-reservations/` (diretório `0700` sob o estado do projeto, mesmo portão dos demais
+   stores privados), publicado por escrita exclusiva sem sobrescrever (temporário `0600` +
+   hard link + fsync de arquivo e diretório), mais um evento metadata-only
+   `route.budget_reserved` no Event Ledger (chave de idempotência
+   `route-reservation:<reservation_id>`, onde o ID é o SHA-256 de
+   `gubern.route-reservation.v1|<task_id>|<perfil>`). Repetir a mesma reserva — mesma
+   tarefa, perfil e fingerprint canônico da resolução/orçamento persistida — devolve o
+   registro existente **sem duplicar arquivo nem evento**; divergência de fingerprint
+   para a mesma chave (teto, moeda, segundos, chamadas, risco, capability, flags ou
+   contagem de candidates alterados) falha fechada sem registro novo. A leitura de
+   registros recalcula o fingerprint a partir dos campos persistidos, de modo que um
+   registro editado à mão é detectado e falha fechado em vez de ser confiado.
+4. **Nenhuma liberação nem consumo nesta fatia.** Sem release, expiração, baixa por uso,
+   teto efetivo, fallback executado ou dispatch: `status: "reserved_unverified"` e
+   `dispatch_authorized: false` são constantes do registro. Reservar não autoriza executar.
+
+Saída: texto revisável ou `--output json` com o registro persistido
+(`reserved_unverified`, teto declarado, `cost_verification`/`quota_state` `unverified`)
+acrescido de `reservation_created`/`reservation_replayed`; nenhum candidate ref aparece em
+nenhum formato. Como na materialização de planos, não há transação ACID entre o arquivo da
+reserva e o Event Ledger: uma falha de I/O entre os dois pode deixar o registro visível sem
+o evento correspondente (ou o aviso de `recordLocalEvent`), inspecionável por
+`ledger gaps`/`alerts` — nunca o inverso silencioso de um evento sem registro.
+
 ## Limites
 
 - Validação local não confirma que provider/runtime está instalado, habilitado, autenticado ou
   suporta a capability. Não chama API e não seleciona modelo.
-- Nenhum dispatch, fallback executado ou reserva de orçamento acontece: `route resolve` apenas
-  ordena as referências opacas do catálogo e declara motivos; não contata provider algum.
+- Nenhum dispatch ou fallback executado acontece: `route resolve` apenas ordena as
+  referências opacas do catálogo e declara motivos, e `route reserve` persiste somente o
+  registro local do teto **declarado** (`unverified`), sem release/expiração/baixa nem
+  seleção de provider/modelo; nenhum dos dois contata provider algum.
 - Não adicionar IDs de modelo sem verificar a interface e documentação oficial do provider no
   momento da integração.
 - Quota oficial, uso observado, custo estimado e billing oficial são métricas distintas; este

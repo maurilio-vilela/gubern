@@ -2634,6 +2634,148 @@ test('route resolve is read-only, resolves deterministically without dispatch or
   assert.equal(invalidCatalog.output().stdout, '');
 });
 
+test('route reserve persists one metadata-only declared-ceiling record, replays idempotently, and fails closed before writing', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const routingYaml = [
+    'version: 1',
+    'routes:',
+    '  architecture-planning:',
+    '    capability: high_reasoning',
+    '    candidates: []',
+    '    require_independent_review: true',
+    '  complex-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-complex]',
+    '    require_independent_review: true',
+    '  routine-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-a, adapter-b]',
+    '  tests-and-documentation:',
+    '    capability: coding_and_validation',
+    '    candidates: []',
+    '  independent-review:',
+    '    capability: code_review_and_security_analysis',
+    '    candidates: []',
+    '    require_different_runtime_or_model: true',
+    'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled',
+    '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data',
+    '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials',
+    '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason',
+    '',
+  ].join('\n');
+  await writeFile(join(root, 'config', 'model-routing.yaml'), routingYaml);
+  const state = join(root, '.gubern');
+  await mkdir(join(state, 'plans'), { recursive: true, mode: 0o700 });
+  const putPlan = async (id: string, riskLevel: string, maxCost = 10) => {
+    const content = JSON.stringify({
+      task_id: id, workspace_id: 'firmvs', objective: 'Reserve a declared budget ceiling locally',
+      status: 'draft', dependencies: [], context_refs: [], constraints: [],
+      acceptance_criteria: ['metadata-only reservation'], risk_level: riskLevel,
+      budget: { max_estimated_cost: maxCost, currency: 'USD', max_runtime_seconds: 600, max_model_calls: 5 },
+      created_at: '2026-12-15T10:00:00.000Z',
+    }) + '\n';
+    await writeFile(join(state, 'plans', id + '.json'), content, { mode: 0o600 });
+    return content;
+  };
+  const taskId = 'task_11111111-1111-4111-8111-111111111111';
+  const highRiskId = 'task_22222222-2222-4222-8222-222222222222';
+  const missingTaskId = 'task_33333333-3333-4333-8333-333333333333';
+  await putPlan(taskId, 'L2');
+  await putPlan(highRiskId, 'L4');
+
+  // Inválidos e bloqueados falham fechados antes de qualquer escrita: nenhum
+  // diretório de reservas e nenhum evento novo.
+  for (const [args, pattern] of [
+    [['route', 'reserve', 'routine-engineering'], /exige --task/],
+    [['route', 'reserve'], /Uso inválido/],
+    [['route', 'reserve', 'routine-engineering', 'extra', '--task', taskId], /Uso inválido/],
+    [['route', 'reserve', 'Routine_Engineering', '--task', taskId], /Perfil lógico inválido/],
+    [['route', 'reserve', 'unknown-profile', '--task', taskId], /Perfil lógico não catalogado: unknown-profile/],
+    [['route', 'reserve', 'routine-engineering', '--task', 'not-a-task-id'], /Task ID inválido/],
+    [['route', 'reserve', 'routine-engineering', '--task', missingTaskId], /Plano não encontrado: task_33333333-3333-4333-8333-333333333333/],
+    [['route', 'reserve', 'routine-engineering', '--task', taskId, '--workspace', 'firmvs'], /route reserve aceita somente/],
+    [['route', 'reserve', 'routine-engineering', '--task', taskId, '--output', 'yaml'], /--output aceita somente o valor json/],
+    [['route', 'reserve', 'routine-engineering', '--task', taskId, '--task', taskId], /só pode ser informada uma vez/],
+    [['route', 'reserve', 'routine-engineering', '--task', highRiskId], /Reserva de orçamento recusada: resolução blocked: high_risk_unknown_provider_quota/],
+    [['route', 'reserve', 'tests-and-documentation', '--task', taskId], /Reserva de orçamento recusada: resolução unresolved: no_candidates/],
+  ] as const) {
+    const rejected = capture(root, env);
+    assert.equal(await runCli([...args], rejected.io), 1, JSON.stringify(args));
+    assert.match(rejected.output().stderr, pattern, JSON.stringify(args));
+    assert.equal(rejected.output().stdout, '');
+    await assert.rejects(stat(join(state, 'route-reservations')));
+  }
+
+  // Reserva válida em texto: um único registro privado metadata-only, sem
+  // candidate refs, mais o evento conferido no ledger.
+  const createdText = capture(root, env);
+  assert.equal(await runCli(['route', 'reserve', 'routine-engineering', '--task', taskId], createdText.io), 0, createdText.output().stderr);
+  assert.match(createdText.output().stdout, /estado reserved_unverified \| criada/);
+  assert.match(createdText.output().stdout, /Teto declarado: 10 USD \| tempo máx\. 600s \| chamadas máx\. 5 \| custo: unverified \| quota: unverified/);
+  assert.match(createdText.output().stdout, /não é quota oficial/);
+  assert.doesNotMatch(createdText.output().stdout, /adapter-a|adapter-b/);
+  const reservationDirectory = join(state, 'route-reservations');
+  assert.equal((await stat(reservationDirectory)).mode & 0o077, 0);
+  const names = await readdir(reservationDirectory);
+  assert.equal(names.length, 1);
+  assert.match(names[0]!, /^[a-f0-9]{64}\.json$/);
+  const recordPath = join(reservationDirectory, names[0]!);
+  assert.equal((await stat(recordPath)).mode & 0o077, 0);
+  const record = JSON.parse(await readFile(recordPath, 'utf8')) as Record<string, unknown>;
+  assert.equal(record.logical_profile, 'routine-engineering');
+  assert.equal(record.capability, 'coding_and_tool_use');
+  assert.equal(record.workspace_id, 'firmvs');
+  assert.equal(record.task_id, taskId);
+  assert.equal(record.risk_level, 'L2');
+  assert.equal(record.cost_verification, 'unverified');
+  assert.equal(record.quota_state, 'unverified');
+  assert.equal(record.declared_ceiling_is_not_official_quota, true);
+  assert.equal(record.status, 'reserved_unverified');
+  assert.equal(record.candidate_count, 2);
+  assert.equal(record.dispatch_authorized, false);
+  assert.doesNotMatch(JSON.stringify(record), /adapter-a|adapter-b|selected_candidate|fallback/);
+  const ledgerAfterCreate = await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8');
+  const createEvents = ledgerAfterCreate.split('\n').filter((line) => line.includes('route.budget_reserved'));
+  assert.equal(createEvents.length, 1);
+  assert.match(createEvents[0]!, /route-reservation:/);
+  assert.doesNotMatch(createEvents[0]!, /adapter-a|Reserve a declared/);
+
+  // Repetição idêntica: devolve o mesmo registro, sem novo arquivo nem evento.
+  const replay = capture(root, env);
+  assert.equal(await runCli(['route', 'reserve', 'routine-engineering', '--task', taskId, '--output', 'json'], replay.io), 0, replay.output().stderr);
+  const replayed = JSON.parse(replay.output().stdout) as Record<string, unknown>;
+  assert.equal(replayed.reservation_id, record.reservation_id);
+  assert.equal(replayed.fingerprint_sha256, record.fingerprint_sha256);
+  assert.equal(replayed.created_at, record.created_at);
+  assert.equal(replayed.reservation_created, false);
+  assert.equal(replayed.reservation_replayed, true);
+  assert.deepEqual(await readdir(reservationDirectory), names);
+  const ledgerAfterReplay = await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8');
+  assert.equal(ledgerAfterReplay.split('\n').filter((line) => line.includes('route.budget_reserved')).length, 1);
+
+  // Divergência (mesma tarefa/perfil, teto alterado): falha fechada sem
+  // registro novo nem evento novo.
+  await putPlan(taskId, 'L2', 99);
+  const diverged = capture(root, env);
+  assert.equal(await runCli(['route', 'reserve', 'routine-engineering', '--task', taskId], diverged.io), 1);
+  assert.match(diverged.output().stderr, /Reserva divergente/);
+  assert.equal(diverged.output().stdout, '');
+  assert.deepEqual(await readdir(reservationDirectory), names);
+  assert.equal((await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8')).split('\n').filter((line) => line.includes('route.budget_reserved')).length, 1);
+
+  // route resolve continua somente leitura: não cria nem altera reservas.
+  const resolved = capture(root, env);
+  assert.equal(await runCli(['route', 'resolve', 'routine-engineering', '--task', taskId], resolved.io), 0, resolved.output().stderr);
+  assert.deepEqual(await readdir(reservationDirectory), names);
+});
+
 test('plan decompose is read-only, evaluates a structured proposal without persisting, and fails closed on invalid input', async (t) => {
   const root = await setup(t);
   const routingYaml = [
