@@ -76,6 +76,11 @@ function assertPartition(p: MemoryPartition): void {
   }
 }
 
+/** O texto parece conter credencial? Mesmo portão das notas, para outros textos guardados do dono. */
+export function looksLikeCredential(text: string): boolean {
+  return SUSPICIOUS.test(text);
+}
+
 /** Recusa nota inteira se qualquer campo parecer credencial ou violar limites. */
 export function assertNoteAllowed(kind: string, title: string, text: string): asserts kind is MemoryKind {
   if (!(MEMORY_KINDS as readonly string[]).includes(kind)) throw new Error('Tipo de nota inválido.');

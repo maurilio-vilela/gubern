@@ -14,10 +14,13 @@ import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.
 import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
-import { agentCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
+import { agentCommand, ceoCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
 import { RoutineTicker } from './routine-ticker.js';
 import { responsibleAgent } from './agent-assignment.js';
-import { buildExecutionPrompt } from './execution-prompt.js';
+import type { AgentProfile } from './agent-roster.js';
+import { buildExecutionPrompt, MAX_MEMORY_SECTION_CHARS, type ExecutionMemoryNote } from './execution-prompt.js';
+import { AgentMemory } from './agent-memory.js';
+import { CeoConversations } from './ceo-conversation.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
@@ -125,6 +128,9 @@ const HELP = [
   '  memory write            Write an owner note to a workspace shared memory partition (--as)',
   '  memory show             Show the notes an agent you sponsor can read (read-only)',
   '  memory remove <note>    Remove an owner note from shared memory (--as)',
+  '  ceo ask                 Send a message to your workspace CEO; it becomes a queued task assigned to the CEO (--as)',
+  '  ceo list                List your conversations with CEOs (read-only; --as)',
+  '  ceo thread <id>         Show a conversation: your messages and the CEO replies (read-only; --as)',
   '  vault init-key <path>   Create the vault master key (0600) outside the project',
   '  vault list              List vault entries, metadata only (read-only; needs GUBERN_VAULT_KEY_FILE)',
   '  vault generate <ref>    Generate a random secret, store it encrypted and show it once (--as)',
@@ -320,7 +326,7 @@ const ALLOWED_OPTIONS = new Set([
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
   'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds', 'as',
-  'domain', 'kind', 'agent', 'port',
+  'domain', 'kind', 'agent', 'port', 'conversation',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -2469,9 +2475,9 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // byte-idêntico nos caminhos íntegros (catálogo presente, vazio ou não).
 // `gubern agent` e `gubern routine` (docs/57 §11, docs/58 §9): a lógica vive em
 // `cli-governance.ts`; aqui só o projeto, o estado e o registro de workspaces.
-async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vault', args: ParsedArgs, io: CliIO): Promise<void> {
+async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vault' | 'ceo', args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
-  const readOnly = ['list', 'show', 'init-key'].includes(args.positionals[0] ?? '');
+  const readOnly = ['list', 'show', 'init-key', 'thread'].includes(args.positionals[0] ?? '');
   if (readOnly) await assertStateInsideProjectReadOnly(project);
   else await ensureStateInsideProject(project);
   const workspaces = await loadWorkspaces(project);
@@ -2496,6 +2502,7 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vaul
   try {
   if (command === 'agent') await agentCommand(args, ctx);
   else if (command === 'vault') await vaultCommand(args, ctx);
+  else if (command === 'ceo') await ceoCommand(args, ctx);
   else if (command === 'memory') await memoryCommand(args, ctx);
   else await routineCommand(args, ctx);
   } finally {
@@ -4262,6 +4269,11 @@ interface PreparedRuntimeStart {
   readonly profile: Awaited<ReturnType<typeof loadRunnerProfiles>>[number];
   readonly worktreePath: string;
   readonly planRevision: string;
+  /** Agente responsável (docs/58 §11), ou null para tarefa comum. */
+  readonly agent: AgentProfile | null;
+  /** Prompt do montador único para tarefa de agente; ausente em tarefa comum. */
+  readonly prompt?: string;
+  readonly memoryNotes: number;
 }
 
 /** Validações somente leitura de plano/DAG/perfil/worktree compartilhadas por `runtime run` e `runtime retry` (docs/38 seção 5.2 passo 1). */
@@ -4320,16 +4332,58 @@ async function prepareRuntimeStart(
 
   const planRevision = plan.updated_at ?? (plan.last_transition === undefined ? plan.created_at : undefined);
   if (!planRevision) throw new GubernError('Não foi possível determinar a revisão enfileirada do plano.');
-  return { runtimeTask, profile, worktreePath: worktreeReal, planRevision };
+  // Tarefa de agente (docs/58 §11–§12), em toda entrada do runtime (run, retry, auto-retry e supervisor):
+  // tetos conferidos de novo contra o plano, protocolo v2 obrigatório e prompt com papel e persona. A
+  // memória do agente só entra quando o perfil declara `external_content: none`.
+  const agent = await responsibleAgent(project.stateDirectory, plan);
+  if (!agent) return { runtimeTask, profile, worktreePath: worktreeReal, planRevision, agent: null, memoryNotes: 0 };
+  if (profile.protocol_version !== 2) {
+    throw new GubernError('A tarefa é do agente ' + agent.agent_id + ' e exige um perfil de protocolo v2; nada foi iniciado.');
+  }
+  const readsExternal = profile.external_content !== 'none';
+  const memory = readsExternal ? [] : await agentMemoryForPrompt(project.stateDirectory, agent.agent_id);
+  const prompt = buildExecutionPrompt({ task: runtimeTask, mode: 'unattended', agent, reads_external_content: readsExternal, memory });
+  return { runtimeTask, profile, worktreePath: worktreeReal, planRevision, agent, prompt, memoryNotes: memory.length };
 }
 
-async function streamRuntimeEvents(adapter: RuntimeAdapter, handle: RuntimeSessionHandle, io: CliIO): Promise<void> {
+/**
+ * Tarefa de conversa do CEO (docs/58 §12): o resumo do resultado vira a resposta gravada. A execução já
+ * terminou e está persistida; uma falha aqui é avisada sem mudar o desfecho do runtime.
+ */
+async function recordCeoReply(stateDirectory: string, taskId: string, status: string, summary: string, io?: CliIO): Promise<void> {
+  const conversations = await CeoConversations.open(stateDirectory);
+  const conversationId = conversations.conversationOf(taskId);
+  if (conversationId === null) return;
+  try {
+    await conversations.recordReply(taskId, status, summary);
+    io?.stdout('Resposta gravada na conversa ' + conversationId + '. Veja com gubern ceo thread ' + conversationId + ' --as <dono>.\n');
+  } catch (error) {
+    io?.stderr('Aviso: a resposta não foi gravada na conversa ' + conversationId + ': ' + (error instanceof Error ? error.message : String(error)) + '\n');
+  }
+}
+
+/** Notas que o agente enxerga, das mais recentes, até caber na seção de memória do prompt. */
+async function agentMemoryForPrompt(stateDirectory: string, agentId: string): Promise<ExecutionMemoryNote[]> {
+  const { notes } = await (await AgentMemory.open(stateDirectory)).read({ type: 'agent', id: agentId });
+  const chosen: ExecutionMemoryNote[] = [];
+  let size = 0;
+  for (const note of [...notes].reverse()) {
+    const cost = note.title.length + note.text.length + 64;
+    if (size + cost > MAX_MEMORY_SECTION_CHARS - 200) break;
+    size += cost;
+    chosen.push({ kind: note.kind, title: note.title, text: note.text, department_id: note.partition.department_id });
+  }
+  return chosen.reverse();
+}
+
+async function streamRuntimeEvents(adapter: RuntimeAdapter, handle: RuntimeSessionHandle, io: CliIO, stateDirectory?: string): Promise<void> {
   for await (const event of adapter.stream(handle)) {
     if (event.type === 'text_delta') io.stdout(event.text);
     else if (event.type === 'tool') io.stderr('[tool] ' + event.name + ' — ' + event.status + '\n');
     else if (event.type === 'result') {
       io.stdout('\nResultado do agente: ' + event.result.status + '\n');
       io.stdout(event.result.summary + '\n');
+      if (stateDirectory !== undefined) await recordCeoReply(stateDirectory, event.result.task_id, event.result.status, event.result.summary, io);
       if (event.result.files_changed?.length) {
         io.stdout('Arquivos informados: ' + event.result.files_changed.length + '\n');
       }
@@ -4372,6 +4426,7 @@ async function delegateSupervisorAutoRetry(
     profile: prepared.profile,
     task: prepared.runtimeTask,
     plan_revision: prepared.planRevision,
+    ...(prepared.prompt !== undefined ? { prompt: prepared.prompt } : {}),
   });
   if (result.outcome !== 'attempt') return result;
   const handle = result.handle;
@@ -4383,7 +4438,10 @@ async function delegateSupervisorAutoRetry(
     await auditRuntimeSessionReplay(project.stateDirectory, replayedRecord);
     return result;
   }
-  for await (const _event of adapter.stream(handle)) { /* drena até o término; o tick só prossegue depois da criação concluída */ }
+  for await (const event of adapter.stream(handle)) {
+    // Drena até o término; o tick só prossegue depois da criação concluída. Resposta de conversa do CEO é gravada.
+    if (event.type === 'result') await recordCeoReply(project.stateDirectory, event.result.task_id, event.result.status, event.result.summary);
+  }
   const record = await adapter.status(handle);
   await auditRuntimeSessionReplay(project.stateDirectory, record);
   return result;
@@ -4665,6 +4723,7 @@ async function runtimeCommand(
       profile: prepared.profile,
       task: prepared.runtimeTask,
       plan_revision: prepared.planRevision,
+      ...(prepared.prompt !== undefined ? { prompt: prepared.prompt } : {}),
       confirm_process_stopped: confirmProcessStopped,
       confirm_unknown_effects: confirmUnknownEffects,
     });
@@ -4681,7 +4740,7 @@ async function runtimeCommand(
       throw new GubernError('Runtime Session não final requer reconciliação explícita.');
     }
 
-    await streamRuntimeEvents(adapter, handle, io);
+    await streamRuntimeEvents(adapter, handle, io, project.stateDirectory);
 
     const record = await adapter.status(handle);
     await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -4723,6 +4782,7 @@ async function runtimeCommand(
       profile: prepared.profile,
       task: prepared.runtimeTask,
       plan_revision: prepared.planRevision,
+      ...(prepared.prompt !== undefined ? { prompt: prepared.prompt } : {}),
     });
     if (result.outcome === 'not-due') {
       io.stdout('Retry automático ainda não devido para a sessão ' + result.previous.session_id
@@ -4751,7 +4811,7 @@ async function runtimeCommand(
       throw new GubernError('Runtime Session não final requer reconciliação explícita.');
     }
 
-    await streamRuntimeEvents(adapter, handle, io);
+    await streamRuntimeEvents(adapter, handle, io, project.stateDirectory);
 
     const record = await adapter.status(handle);
     await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -4783,23 +4843,9 @@ async function runtimeCommand(
     // Frente 95 (GUB-017): preparo somente leitura antes do estado.
     const prepared = await prepareRuntimeStart(project, taskId, profileId);
     await ensureStateInsideProject(project);
-    // Tarefa de agente (docs/58 §11): tetos conferidos de novo contra o plano e prompt com a persona do
-    // responsável. Só no protocolo v2, que leva `task.prompt`; v1 falha fechado em vez de rodar sem papel.
-    const agent = await responsibleAgent(project.stateDirectory, await getTaskPlan(project.stateDirectory, taskId));
-    let agentPrompt: string | undefined;
-    if (agent) {
-      if (prepared.profile.protocol_version !== 2) {
-        throw new GubernError('A tarefa é do agente ' + agent.agent_id + ' e exige um perfil de protocolo v2; nada foi iniciado.');
-      }
-      agentPrompt = buildExecutionPrompt({
-        task: prepared.runtimeTask,
-        mode: 'unattended',
-        agent,
-        // O sandbox não declara o que o runtime lê; sem essa declaração, trata como conteúdo externo
-        // (memória e instruções do dono ficam fora). Ver docs/58 §11.
-        reads_external_content: true,
-      });
-      io.stdout('Agente responsável: ' + agent.agent_id + ' (' + agent.role + ')\n');
+    if (prepared.agent) {
+      io.stdout('Agente responsável: ' + prepared.agent.agent_id + ' (' + prepared.agent.role + ')'
+        + (prepared.memoryNotes > 0 ? ' | ' + prepared.memoryNotes + ' nota(s) de memória no prompt' : '') + '\n');
     }
     const adapter = createAdapter();
     const handle = await adapter.start({
@@ -4808,7 +4854,7 @@ async function runtimeCommand(
       profile: prepared.profile,
       task: prepared.runtimeTask,
       plan_revision: prepared.planRevision,
-      ...(agentPrompt !== undefined ? { prompt: agentPrompt } : {}),
+      ...(prepared.prompt !== undefined ? { prompt: prepared.prompt } : {}),
     });
     io.stdout((handle.replayed ? 'Replay de Runtime Session: ' : 'Runtime Session: ') + handle.session_id + ' | tarefa: ' + taskId + '\n');
     const runRecord = await adapter.status(handle);
@@ -4822,7 +4868,7 @@ async function runtimeCommand(
       throw new GubernError('Runtime Session não final requer reconciliação explícita.');
     }
 
-    await streamRuntimeEvents(adapter, handle, io);
+    await streamRuntimeEvents(adapter, handle, io, project.stateDirectory);
 
     const record = await adapter.status(handle);
     await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -5913,7 +5959,7 @@ export async function runCli(
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
-    if (command === 'agent' || command === 'routine' || command === 'memory' || command === 'vault') { await governanceCommand(command, args, io); return 0; }
+    if (command === 'agent' || command === 'routine' || command === 'memory' || command === 'vault' || command === 'ceo') { await governanceCommand(command, args, io); return 0; }
     if (command === 'integration') { await integrationCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }

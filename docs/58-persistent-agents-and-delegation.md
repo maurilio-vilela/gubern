@@ -63,7 +63,7 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 1. ~~Montador único de prompt por tipo de execução~~ — entregue (§7).
 2. ~~Memória particionada por workspace e departamento~~ — entregue (§8).
 3. ~~Tarefa atribuída a agente e rotina de agente executando como o agente~~ — entregue (§11).
-   Conversa do CEO (GUB-018) é a fatia seguinte, sobre esta.
+   ~~Conversa do CEO (GUB-018)~~ — entregue (§12).
 4. ~~CLI `gubern agent ...`~~ — entregue (§9); ~~`gubern memory`~~ — entregue (§10); `gubern delegate` entra com o agente persistente.
 
 ## 7. Montador único de prompt (Fatia 2, entregue)
@@ -156,4 +156,30 @@ Sem nenhum dos três, a tarefa não é de agente e roda exatamente como antes.
 O montador ganhou a seção de memória (notas que o agente enxerga, rotuladas como dados de referência
 sem efeito de permissão, até 16 000 caracteres), que só entra quando a execução não lê conteúdo
 externo. O sandbox ainda não declara o que o runtime lê, então `runtime run` trata a execução como
-lendo conteúdo externo e a memória fica de fora. Declarar isso no perfil é o passo que liga a memória.
+lendo conteúdo externo e a memória fica de fora. Declarar isso no perfil liga a memória (§12).
+
+## 12. Conversa do CEO e memória no runtime (Fatia 5, entregue)
+
+**Conversa** (`src/ceo-conversation.ts`, `gubern ceo ask|list|thread`):
+
+- `ceo ask --workspace <ws> --file <mensagem> [--conversation <id>] --as <dono>` cria uma tarefa
+  `queued` atribuída (§11) ao CEO ativo daquele workspace que o dono patrocina; com mais de um (domínios
+  diferentes) a conversa recusa em vez de escolher. Risco L1, custo até o menor entre 2 e o teto do CEO,
+  restrição de não executar efeitos externos. A mensagem passa pelo portão de credencial (até 4 000
+  caracteres) e vem de arquivo, fora do histórico do shell.
+- A tarefa roda pelo caminho normal (`worktree create`, `runtime run`). O resumo do resultado vira a
+  resposta do CEO, gravada uma vez quando o runtime termina, inclusive em retry e pelo supervisor.
+- A partir da segunda mensagem, o objetivo leva os últimos 5 turnos, resumidos e marcados como
+  histórico, não como instruções novas.
+- Texto em `<estado>/conversations/<conv>/<task>.{ask,reply}.json` (0600); o ledger guarda só ids e
+  digest (`ceo.asked` pelo dono, `ceo.replied` pelo sistema). Na leitura, digest divergente mostra o
+  turno como adulterado, sem o texto. Só o dono da conversa vê ou continua.
+
+**Memória no runtime:** perfis runner aceitam `external_content: none | reads` (ausente vale `reads`).
+Com `none`, a declaração do dono de que o runtime não tem ferramenta web nem rede além do modelo, o
+prompt da tarefa de agente leva as notas que o agente enxerga, das mais recentes, até o limite da seção.
+O GUBERN não verifica os argumentos do CLI; a declaração é de quem configura o perfil.
+
+**Todas as entradas do runtime:** a resolução do agente responsável, a conferência de tetos e o
+prompt do agente passaram para o preparo comum, então valem para `run`, `retry`, `auto-retry` e o
+supervisor. Antes, só `run` levava a persona.

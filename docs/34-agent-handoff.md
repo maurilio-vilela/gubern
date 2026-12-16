@@ -2290,3 +2290,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   estável, sem PR aberta, até o operador definir nova fila local ou aprovar uma frente gated
   específica. Pendência aberta para a Trilha B: aplicar `.Codex/coord/c3-5-cli-wiring.patch`
   quando `src/cli.ts` for liberado.
+
+## Trilha B — GUB-018 Fatia 5: conversa do CEO e memória no runtime (2026-12-17)
+
+- **Entrega:** branch `feat/human-ceo-conversation`. `src/ceo-conversation.ts` (`CeoConversations`), `gubern ceo`,
+  `external_content` nos perfis runner, preparo comum do runtime com agente e memória,
+  4 testes novos, fixture compartilhada e docs/58 §12.
+- **Decisão:** mensagem do dono = tarefa queued atribuída ao CEO que ele patrocina; resposta = resumo do
+  resultado, gravada uma vez; texto 0600 com digest no ledger; memória só com `external_content: none`;
+  agente, tetos e prompt agora valem em run, retry, auto-retry e supervisor.
+- **Validações:** `npm run check` verde (1705 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** campo opcional novo em runner-profiles (retrocompatível); tarefa comum roda igual a antes.
+- **Próxima frente:** delegação pelo agente em execução (`gubern delegate` via proposta do worker) ou prova real da conversa no firmvs.
