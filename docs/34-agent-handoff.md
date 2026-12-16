@@ -7531,118 +7531,204 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   e `config/skills-registry.yaml` seguem sem leitor (nada a fechar);
   frentes gated seguem pendentes de aprovação própria.
 
+### Registro da Frente 89 (caos offline sobre os artefatos publicados do Context Bridge)
+
+- Branch: `feat/gub-015-published-artifacts-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-015-published-artifacts-chaos`, a partir da
+  `main` integrada então vigente (`6fb162f`, Frente 88). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `src/cli.ts` e
+  nenhum arquivo de `src/` foram alterados.
+- Decisões de entrada e inventário (probes executados sobre os parsers e
+  leitores compilados antes de qualquer escrita, sem presumir cobertura
+  das Frentes 72/88): (1) mapeados os dois artefatos
+  (`.gubern/bridge/capabilities.json`/`metrics.json` do produtor lidos por
+  `readPublishedCapabilities`/`readPublishedMetrics`), os exemplos
+  versionados `config/published-*.example.json`, os schemas
+  `contracts/context-bridge-capabilities|metrics|publication.schema.json`
+  e os três leitores somente leitura confirmados (`bridge capabilities`
+  e `bridge metrics`, sempre JSON; `bridge brief` texto e
+  `--output json`); não há escritor no repositório (o produtor publica
+  fora de banda), logo nenhuma forma canônica além do schema é imposta.
+  (2) caos somente sobre cópias em diretório temporário de teste, com os
+  dois artefatos semeados no formato exato dos exemplos e grants exatos
+  do consumidor da Frente 88. (3) nenhuma mudança de formato/nome/
+  lifecycle — e, como o inventário demonstrou, nenhuma correção foi
+  necessária. (4) arquivo coerentemente re-forjado segue indistinguível
+  (resíduo controlado).
+- Hipóteses confirmadas ou refutadas: (a) CONFIRMADA — o loader já reusa
+  a infraestrutura estrita das Frentes 86–88: `lstat` de `.gubern` e de
+  `.gubern/bridge` (diretórios, sem symlink, nenhum bit de grupo/outros),
+  contenção por `realpath` do diretório de publicação sob a raiz do
+  produtor, arquivo regular `nlink=1` sem bits de grupo/outros, teto de
+  256 KiB e abertura `O_NOFOLLOW` reconferida no handle
+  (dev/ino/nlink/tamanho/modo). (b) REFUTADA como fonte de fail-open — os
+  parsers já são fechados: conjuntos exatos de chaves no topo e por
+  métrica, `version` estritamente o número 1, `workspace_id` vinculado ao
+  produtor esperado no caminho de leitura, `source_system`/`unit`/ids de
+  capability e de métrica na forma `ID` estrita (credenciais embutidas
+  `https://user:pass@host` e `user:pass@host` recusadas pela forma),
+  enums de `classification`/`status`, timestamps de calendário válidos,
+  duplicatas de capability/métrica recusadas, tetos de 64/128 itens,
+  valores finitos, coerência `unavailable`×`null` e
+  `period_start<=period_end`; as trocas entre os dois artefatos fecham
+  pelos conjuntos de chaves. Nenhum vetor demonstrou fail-open, logo
+  nenhum arquivo de `src/` mudou. (c) CONFIRMADA comando a comando —
+  `bridge capabilities|metrics|brief` autorizam o par exato, leem e
+  validam os artefatos e só então fazem `ensureStateInsideProject` +
+  append do evento de auditoria e imprimem; sobre artefato adulterado
+  falham antes de qualquer append ou stdout (provado pelo snapshot
+  byte-idêntico da árvore inteira, ledger do consumidor incluído).
+  (d) CONFIRMADA — o conteúdo passa por `JSON.parse` e depois pelo parser
+  YAML com `uniqueKeys: true`: sintaxe apenas-YAML, âncoras, BOM, lixo
+  após o JSON e aninhamento profundo são recusados pelo portão JSON, e
+  chaves duplicadas (topo e dentro da métrica) são recusadas pelo parser
+  YAML, ambos pinados por vetor.
+- Entrega: suíte determinística de caos/recuperação offline
+  (`test/published-artifacts-chaos.test.ts`, 159 testes) — estruturais
+  10×2 (symlink de arquivo e dos dois diretórios do produtor, hardlink,
+  teto de 256 KiB, diretório no lugar do arquivo, arquivo ausente,
+  permissões do arquivo e dos diretórios), identidade/proveniência
+  43×2 (truncamento, não-objetos, `version`, chaves extras/`__proto__`/
+  caixa/duplicadas, `workspace_id` divergente/fantasma/malformado,
+  timestamps inválidos e não canônicos além do padrão, `source_system`
+  com credencial/forma inválida, `classification`, sintaxe/encoding),
+  capabilities 13 e metrics 32 (campos ausentes/extras, itens inválidos,
+  tetos/duplicatas, coerências de status×valor×período, troca entre os
+  artefatos), exercitada por `bridge capabilities`, `bridge metrics` e
+  `bridge brief` texto/JSON conforme a família. Cada vetor prova a
+  leitura íntegra antes/depois, exit não-zero sob adulteração, `stdout`
+  vazio, stderr sem a sentinela e a árvore do projeto de teste
+  byte-idêntica (hash, modo, `nlink`, links e tamanhos).
+- Semânticas honestas pinadas como controles (não são fail-opens):
+  timestamps sem fração ou com 1–2 dígitos são o padrão contratual dos
+  schemas (`(?:\.\d{1,3})?`) e leem normalmente, ao contrário dos
+  leitores das Frentes 83–85 cujos escritores emitem `toISOString()`;
+  `capabilities: []`/`metrics: []` são publicação vazia legítima (o brief
+  imprime `(nenhuma)`); período unilateral e métrica `unavailable` com
+  `unit`/período são permitidos pelo `oneOf` do schema (que vincula só
+  status×value); `source_updated_at` posterior a `published_at` não tem
+  regra de ordem no schema e é dado reportado `unverified` do produtor,
+  como todos os campos; `source_system` com 64 caracteres é a fronteira
+  válida do `ID`; JSON pretty-printed com newline final lê normalmente;
+  artefato coerentemente re-forjado na forma exata é configuração do
+  produtor, indistinguível para o leitor local — resíduo, como nas
+  Frentes 79–88. `parsePublishedProjectContext` é exportado sem nenhum
+  chamador de produção (somente testes o importam; verificado por grep):
+  o vínculo `workspace_id`×produtor é responsabilidade de
+  `readPublishedArtifact`, pinado por todos os vetores e por um controle
+  unitário que documenta a ausência de vínculo no parser puro.
+- Validações: suíte nova isolada com 159/159 testes verdes;
+  `npm run check` verde com 1436 testes na fase paralela + 40 na serial
+  (1476 no total, 0 falhas, 0 skips; baseline pré-frente 1317);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado; `package-lock.json` do `npm install` local removido
+  sem commit. Nenhum teste novo sobe sandbox/git reais (fase paralela de
+  `scripts/run-tests.mjs` por descoberta automática, sem registro).
+- Impacto de segurança/autorização e multi-workspace: nenhum arquivo de
+  `src/`, contrato ou exemplo versionado foi alterado; nenhum grant,
+  credencial, rede, provider, `.gubern/` real ou host externo foi lido
+  ou gravado — o caos rodou somente sobre cópias em diretório temporário
+  de teste, e nenhum caminho de escrita/publicação foi exercitado sobre
+  adulteração. Os leitores do Context Bridge seguem exigindo grants
+  exatos por workspace/permissão da Frente 88.
+- Orquestração: sessão autônoma da Trilha A sem subagentes pagos —
+  leitura direta do handoff (Frente 89 já exatamente definida), do estado
+  git/PRs, de `src/context-bridge.ts`, dos handlers do bridge em
+  `src/cli.ts`, dos schemas/exemplos e da suíte irmã da Frente 88; probes
+  de inventário executados pelo agente principal sobre os parsers e
+  leitores compilados antes da suíte; implementação sequencial no
+  worktree dedicado (suíte e ponteiros `docs/11`/`25` e este registro),
+  auditoria do diff e gates pelo agente principal. Nenhum segredo foi
+  lido ou delegado.
+- Riscos residuais: arquivo integralmente re-forjado com forma e
+  coerência válidas permanece indistinguível (resíduo acima); condições
+  de corrida entre a reconferência no handle e uma escrita concorrente
+  do produtor no mesmo inode seguem o modelo dos demais leitores de
+  estado (verificação pontual no open, sem lock); o parser combinado
+  exportado sem vínculo segue disponível para testes, sem leitor de
+  produção que o exerça sobre estado; frentes gated seguem pendentes de
+  aprovação própria.
+
 ### Próxima workstream exata
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
 Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 89 — Camada 2 item f
-residual (caos/recuperação offline sobre os artefatos publicados do
-Context Bridge no workspace produtor — `.gubern/bridge/capabilities.json`
-e `.gubern/bridge/metrics.json`, GUB-015/GUB-017)**: suíte determinística
-de caos/recuperação offline, no padrão das Frentes 72 e 76–88, sobre os
-dois artefatos JSON publicados que `bridge capabilities|metrics|brief`
-leem da raiz do produtor (`readPublishedCapabilities`/
-`readPublishedMetrics` sobre `readPublishedArtifact` em
-`src/context-bridge.ts`) — superfíce ainda sem suíte de caos dedicada
-(a Frente 72 cobriu os registros de work-requests; a Frente 88 cobriu a
-policy `bridge-access.yaml` do consumidor, não os artefatos do produtor).
-Exercitada somente pelos leitores somente leitura que o inventário
-confirmar sobre estado adulterado, sem exercitar caminhos de escrita que
-regravem os artefatos publicados.
-Vetores conforme o inventário confirmar cada parser/loader: JSON
-truncado/não-objeto, `version` divergente/ausente, campos
-removidos/extras (conjunto fechado onde o inventário o confirmar),
-`workspace_id` divergente do produtor esperado ou de outro workspace,
-`classification` fora do domínio aceito, `published_at`/
-`source_updated_at` inválidos ou não canônicos, `source_system` com
-forma de credencial onde o formato o confirmar, capabilities duplicadas
-ou com conteúdo inválido, métricas com `value` não numérico/URL ou
-`status`/`unit`/`period` inválidos, artefatos trocados entre si
-(capabilities onde se espera metrics e vice-versa), chave JSON/YAML
-duplicada, symlink, hardlink, permissões e diretórios (`.gubern/` e
-`.gubern/bridge/` do produtor exigem modo privado confirmado no loader)
-e teto de tamanho. Cada vetor deve fechar toda leitura existente (exit
-não-zero, `stdout` vazio e estado byte-idêntico, incluindo a árvore do
-produtor) ou degradar explicitamente sem emitir o item forjado como
-saudável, conforme a semântica que o inventário confirmar; qualquer
-fail-open encontrado é corrigido no ponto mínimo do parser/leitor
-correspondente, com o vetor fixado no teste.
-Hipóteses a confirmar ou refutar no inventário, sem presumir:
-(a) o loader já reusa a infraestrutura estrita dos leitores confirmados
-nas Frentes 86–88 (arquivo regular, `nlink=1`, reconferência no handle,
-teto de 256 KiB, `uniqueKeys`) — leitura prévia indica que sim,
-incluindo exigência de modo privado nos dois diretórios, a confirmar;
-(b) restam tolerâncias de borda análogas às das Frentes 86–88 no parser
-de proveniência (válido em `parsePublishedProjectContext`/
-`parsePublishedMetrics`: vínculo `workspace_id`×esperado, timestamps,
-classificação, `source_system`, conjuntos fechados por item de
-capability/métrica) ou a adulteração é integralmente detectável;
-(c) `bridge capabilities|metrics|brief` gravam o evento de auditoria
-somente depois de ler e autorizar: sobre artefato adulterado devem
-falhar antes de qualquer append, tornando o snapshot byte-idêntico
-provável (inclusive do ledger do consumidor e da árvore do produtor) —
-confirmar comando a comando, incluindo chamar `ensureStateInsideProject`
-sobre o estado do consumidor;
-(d) o conteúdo é JSON lido duas vezes (`JSON.parse` + parser YAML com
-`uniqueKeys`): confirmar se chave duplicada no texto é detectável na
-prática e se sintaxe apenas-YAML é aceita ou recusada por desenho.
-Decisões de entrada obrigatórias da Frente 89 (registrar antes de
-escrever código): (1) inventário primeiro — mapear os dois artefatos,
-os formatos que `config/published-capabilities.example.json`/
-`published-metrics.example.json` e os testes de `context-bridge`
-efetivamente aceitam (chaves, enums, tetos, modos de diretório/arquivo
-esperados e se há escritor que imponha forma canônica), quais comandos
-somente leitura os leem sobre estado adulterado (texto e `--output json`
-onde existir) e se cada leitor falha fechado ou degrada por desenho, sem
-presumir a cobertura da Frente 72 (registros) nem da Frente 88 (policy);
-(2) caos somente sobre cópias em diretório temporário de teste, nunca
-sobre `.gubern/` real de nenhum workspace nem sobre os exemplos do
-repositório — semear os dois artefatos saudáveis em disco de teste no
-formato exato dos exemplos versionados, com grants exatos do consumidor
-já cobertos pela Frente 88; (3) nenhuma mudança de formato dos
-artefatos, de nome nem de lifecycle — correção somente se um vetor
-demonstrar fail-open, no menor ponto responsável; (4) arquivo
-integralmente re-forjado com forma e coerência válidas é
-indistinguível para o leitor local, como nas Frentes 79–88: documentar
-o resíduo e provar o bloqueio da adulteração pontual detectável em vez
-de exigir rejeição além do formato.
-Escopo dentro: suíte(s) nova(s) offline(s) e determinística(s) (sugerido
-um único arquivo no padrão da Frente 88, decidido pelo inventário; se
-subir `git`/sandbox reais — não esperado, pois nenhum processo real é
-iniciado — registrar o arquivo na lista serial de
-`scripts/run-tests.mjs` quando esse arquivo estiver livre dos claims da
-Trilha B), correção mínima de fail-open somente se demonstrada,
-ponteiros em `docs/11` (GUB-015/GUB-017), `docs/25` e este handoff com o
-registro da frente e a seguinte exatamente definida.
-Escopo fora: novo comando/fluxo de publicação, reparo/reescrita dos
-artefatos sobre adulteração, mudança de formato/nome dos arquivos,
-edição dos exemplos versionados de `config/` salvo se o inventário
-demonstrar drift que a conformidade estrita deva corrigir (registrar o
-motivo), os registros de work-requests (Frente 72), a policy
-`bridge-access.yaml` (Frente 88), os snapshots write-only de
-`discovery/`, o log do supervisor e as frentes gated.
-Critérios de aceite: cada vetor de corrupção/truncamento/adulteração
-provando exit não-zero com `stdout` sem valores forjados e estado
-byte-idêntico (ou degradação explícita sem valores forjados, onde essa
-for a semântica confirmada pelo inventário), e o caminho íntegro
-correspondente lendo normalmente, inclusive em JSON onde o comando o
-suportar, `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+A próxima workstream exata da Trilha A é a **Frente 90 — Camada 2 item f
+encerramento (inventário final dos arquivos persistidos com leitor
+somente leitura) + Camada 2 item g abertura (conformidade de opções e
+códigos de saída dos comandos somente leitura), GUB-017**:
+(1) inventário de encerramento da Camada 2 item f — enumerar
+sistematicamente, a partir de `src/`, todo arquivo local persistido com
+leitor somente leitura (loaders/readers de estado e de configuração) e
+mapear cada um à sua suíte de caos dedicada (Frentes 72 e 76–89);
+qualquer lacuna encontrada é exercitada com suíte determinística offline
+no mesmo padrão (exit não-zero, `stdout` vazio e estado byte-idêntico
+sob corrupção/truncamento/adulteração, caminho íntegro lendo antes e
+depois), com correção mínima somente se um vetor demonstrar fail-open.
+Exclusões a reconfirmar com evidência no inventário, sem presumir:
+snapshots de `discovery/` e o log do supervisor (write-only, nenhum
+leitor os consome) e `config/autonomy-policy.yaml`/
+`config/skills-registry.yaml` (sem loader em `src/`, registrado na
+Frente 88 — reconfirmar que continuam sem leitor).
+(2) abertura da Camada 2 item g sobre os comandos somente leitura que
+aceitam `--output` e opções próprias: matriz determinística provando,
+comando a comando, que valor inválido de `--output` e opção não prevista
+para aquele comando falham fechados (exit não-zero, `stdout` vazio, sem
+escrita nem criação de estado) e que as saídas válidas (texto padrão e
+JSON) permanecem byte-idênticas. Hipótese a confirmar ou refutar por
+sonda sobre a CLI compilada antes de qualquer correção, sem presumir:
+`bridge capabilities|metrics` não validam o valor de `--output` (a saída
+é sempre JSON e um valor inválido como `text` pode ser ignorado
+silenciosamente, ao contrário de `bridge brief` e dos demais leitores
+que já recusam valor diferente de `json`); o inventário deve cobrir
+todos os comandos somente leitura com `--output`, não só o bridge.
+Decisões de entrada obrigatórias (registrar antes de escrever código):
+(1) inventário primeiro — mapa arquivo→leitor→suíte da Camada 2f e mapa
+comando→opções aceitas→validação de `--output` da Camada 2g, com probes
+executados; (2) caos e matriz somente sobre cópias em diretório
+temporário de teste, nunca sobre `.gubern/` real nem sobre os exemplos
+do repositório; (3) nenhuma saída válida muda (texto padrão byte-
+idêntico, JSON com as mesmas chaves) — correção somente de desvios
+demonstrados, no ponto mínimo do handler responsável, com o vetor fixado
+em teste; (4) divergência apenas de ergonomia sem efeito fail-closed
+possível é registrada como resíduo, não corrigida por padrão.
+Escopo dentro: inventário registrado neste handoff, suíte(s) nova(s)
+offline(s) e determinística(s) (se subir `git`/sandbox reais — não
+esperado — registrar na lista serial de `scripts/run-tests.mjs` quando
+esse arquivo estiver livre dos claims da Trilha B), correções mínimas
+de fail-open somente se demonstradas, ponteiros em `docs/11`
+(GUB-015/GUB-017), `docs/25` e este handoff com o registro da frente e a
+seguinte exatamente definida.
+Escopo fora: novo comando ou formato de saída, mudança de texto padrão
+ou de chaves JSON existentes, edição dos exemplos versionados de
+`config/` salvo drift demonstrado pela conformidade estrita, os
+`claimed_paths` vigentes da Trilha B (em particular
+`scripts/validate-blueprint.sh`, somente executar) e as frentes gated.
+Critérios de aceite: inventário completo com o mapa
+arquivo→leitor→suíte e comando→opções→validação; cada vetor inválido
+provando exit não-zero com `stdout` vazio e estado byte-idêntico (ou
+degradação explícita sem valores forjados, onde essa for a semântica
+confirmada); caminhos íntegros inalterados, inclusive em JSON;
+`npm run check`, `bash ./scripts/validate-blueprint.sh` e
 `git diff --check` verdes no worktree dedicado, sem `package-lock.json`
 versionado, e este handoff atualizado.
-Branch/worktree sugeridos: `feat/gub-015-published-artifacts-chaos`;
+Branch/worktree sugeridos: `feat/gub-017-command-output-conformance`;
 worktree sob `.Codex/worktrees/` a partir da `main` integrada então
 vigente, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`.
-Sequência após a Frente 89 (a detalhar na definição dela): inventário
-de encerramento da Camada 2 item f — confirmar se resta algum arquivo
-local persistido com leitor somente leitura ainda sem suíte de caos
-dedicada (snapshots de `discovery/` e log do supervisor excluídos por
-serem write-only; artefatos publicados cobertos na Frente 89); esgotada
-a fila com evidência, Camada 2 itens g/h → frentes gated (GUB-012,
-GUB-008, GUB-016, promoção do v2, integração CLI/vault do GUB-013), cada
-uma com definição e aprovação próprias.
+Sequência após a Frente 90 (a detalhar na definição dela): demais itens
+da Camada 2 item g (conformidade estrita remanescente entre
+`contracts/`, `docs/` e `src/` — schemas, códigos de saída, diagnósticos
+e drift contratual ainda não cobertos) e da Camada 2 item h (ergonomia e
+observabilidade da CLI local: comandos compostos de diagnóstico/status
+e cobertura de casos de borda agrupada por comando), cada frente
+substancial e definida uma a uma neste handoff; esgotadas as camadas 1
+e 2 locais elegíveis, as frentes gated (GUB-012, GUB-008, GUB-016,
+promoção do v2, integração CLI/vault do GUB-013), cada uma com definição
+e aprovação próprias.
 Os arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
 `src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final
 sob merge lock.
@@ -7690,7 +7776,7 @@ frente própria.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 89 (Camada 2 item f residual: caos offline sobre os artefatos publicados `.gubern/bridge/capabilities.json`/`metrics.json` do produtor) → demais
+  para a Trilha A, Frente 90 (inventário de encerramento da Camada 2f + conformidade de opções/códigos de saída dos comandos somente leitura, Camada 2g) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente
