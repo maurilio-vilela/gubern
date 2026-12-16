@@ -40,3 +40,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0036 — Avaliação local determinística de evidência para integração (GUB-009/GUB-010)](ADR-0036-local-integration-evidence-evaluation.md)
 - [ADR-0037 — Ciclo de vida local de connector grants (GUB-012 Fatia 1)](ADR-0037-connector-grants.md)
 - [ADR-0038 — Definição da classe B e política local de egress (GUB-008 Fatia 1)](ADR-0038-provider-worker-egress-policy.md)
+- [ADR-0039 — Runtime por assinatura do dono no VPS (GUB-008)](ADR-0039-owner-subscription-runtime.md)

@@ -10,6 +10,7 @@ GUBERN controla tarefas e políticas; cada fornecedor continua responsável pela
 - Automação contínua/headless: preferir Claude Agent SDK ou API oficial com chave e faturamento apropriados.
 - Não transformar a autenticação de Claude Max em gateway, pool de workers ou proxy para outras aplicações.
 - Separar perfil `claude-local-subscription` de `anthropic-api-service`; o segundo pode rodar em VPS com credencial de serviço e orçamento dedicado.
+- Perfil `claude-owner-subscription` (ADR-0039, `docs/51`): o Claude Code oficial, logado pelo próprio dono no VPS dele sob usuário dedicado, executado pelo GUBERN sem que o orquestrador leia ou guarde a credencial; dono único, sem pool, pausa ao atingir o limite. É o primeiro provider previsto da classe B; `anthropic-api-service` fica opcional, com aprovação explícita.
 
 ## Antigravity
 

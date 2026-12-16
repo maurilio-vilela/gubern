@@ -72,6 +72,10 @@ auditoria, CLI, e qualquer host externo.
    (hoje inexistente, `docs/22`); sem interceptar ou contornar o billing do provider.
 6. **Auditoria**: checklist de `docs/42` §6 preenchido com evidência real da execução.
 
+Para o perfil de assinatura do dono (ADR-0039), `docs/51` §9 reinterpreta os itens 3–5: login
+oficial do dono sem custódia da credencial, egress por host (CONNECT ou firewall por UID) e
+quota/execuções no lugar de custo monetário.
+
 Enquanto qualquer item faltar, nenhum worker de classe B pode ser qualificado, usado na fase
 2 ou apresentado como auditado.
 
