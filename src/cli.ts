@@ -14,13 +14,14 @@ import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.
 import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
-import { agentCommand, ceoCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
+import { agentCommand, ceoCommand, delegationCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
 import { RoutineTicker } from './routine-ticker.js';
 import { responsibleAgent } from './agent-assignment.js';
-import type { AgentProfile } from './agent-roster.js';
+import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
 import { buildExecutionPrompt, MAX_MEMORY_SECTION_CHARS, type ExecutionMemoryNote } from './execution-prompt.js';
 import { AgentMemory } from './agent-memory.js';
 import { CeoConversations } from './ceo-conversation.js';
+import { DelegationProposals, readProposalFile, type ProposalMode } from './delegation-proposals.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
@@ -64,6 +65,7 @@ import {
   type RuntimeAdapter,
   type RuntimeAutoRetryResult,
   type RuntimeSessionHandle,
+  type AgentResult,
 } from './runtime-adapter.js';
 import {
   SUPERVISOR_TICK_INTERVAL_MS,
@@ -133,6 +135,10 @@ const HELP = [
   '  ceo ask                 Send a message to your workspace CEO; it becomes a queued task assigned to the CEO (--as)',
   '  ceo list                List your conversations with CEOs (read-only; --as)',
   '  ceo thread <id>         Show a conversation: your messages and the CEO replies (read-only; --as)',
+  '  delegation list         List delegation proposals made by your agents during runs (read-only; --as)',
+  '  delegation show <id>    Show a delegation proposal with its objective (read-only; --as)',
+  '  delegation approve <id> Approve a pending delegation proposal; it becomes a queued subtask (--as)',
+  '  delegation reject <id>  Reject a pending delegation proposal (--as)',
   '  vault init-key <path>   Create the vault master key (0600) outside the project',
   '  vault list              List vault entries, metadata only (read-only; needs GUBERN_VAULT_KEY_FILE)',
   '  vault generate <ref>    Generate a random secret, store it encrypted and show it once (--as)',
@@ -2565,7 +2571,7 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // byte-idêntico nos caminhos íntegros (catálogo presente, vazio ou não).
 // `gubern agent` e `gubern routine` (docs/57 §11, docs/58 §9): a lógica vive em
 // `cli-governance.ts`; aqui só o projeto, o estado e o registro de workspaces.
-async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vault' | 'ceo', args: ParsedArgs, io: CliIO): Promise<void> {
+async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vault' | 'ceo' | 'delegation', args: ParsedArgs, io: CliIO): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const readOnly = ['list', 'show', 'init-key', 'thread'].includes(args.positionals[0] ?? '');
   if (readOnly) await assertStateInsideProjectReadOnly(project);
@@ -2593,6 +2599,7 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vaul
   if (command === 'agent') await agentCommand(args, ctx);
   else if (command === 'vault') await vaultCommand(args, ctx);
   else if (command === 'ceo') await ceoCommand(args, ctx);
+  else if (command === 'delegation') await delegationCommand(args, ctx);
   else if (command === 'memory') await memoryCommand(args, ctx);
   else await routineCommand(args, ctx);
   } finally {
@@ -4364,6 +4371,8 @@ interface PreparedRuntimeStart {
   /** Prompt do montador único para tarefa de agente; ausente em tarefa comum. */
   readonly prompt?: string;
   readonly memoryNotes: number;
+  /** Propostas de delegação desta execução: aplicadas na hora ou à espera do dono (docs/58 §13). */
+  readonly delegationMode?: ProposalMode;
 }
 
 /** Validações somente leitura de plano/DAG/perfil/worktree compartilhadas por `runtime run` e `runtime retry` (docs/38 seção 5.2 passo 1). */
@@ -4431,9 +4440,49 @@ async function prepareRuntimeStart(
     throw new GubernError('A tarefa é do agente ' + agent.agent_id + ' e exige um perfil de protocolo v2; nada foi iniciado.');
   }
   const readsExternal = profile.external_content !== 'none';
+  const delegationMode: ProposalMode = readsExternal ? 'approval' : 'auto';
+  const reports = (await DurableAgentRoster.open(project.stateDirectory)).all()
+    .filter((a) => a.status === 'active' && a.profile.reports_to === agent.agent_id && a.profile.workspace_id === agent.workspace_id)
+    .map((a) => ({ agent_id: a.profile.agent_id, role: a.profile.role, max_risk_level: a.profile.max_risk_level, max_task_cost: a.profile.max_task_cost, currency: a.profile.currency }));
+  const delegation = reports.length ? {
+    reports, task_risk_level: plan.risk_level, task_max_cost: plan.budget.max_estimated_cost, task_currency: plan.budget.currency,
+    task_max_runtime_seconds: plan.budget.max_runtime_seconds, mode: delegationMode,
+  } : null;
   const memory = readsExternal ? [] : await agentMemoryForPrompt(project.stateDirectory, agent.agent_id);
-  const prompt = buildExecutionPrompt({ task: runtimeTask, mode: 'unattended', agent, reads_external_content: readsExternal, memory });
-  return { runtimeTask, profile, worktreePath: worktreeReal, planRevision, agent, prompt, memoryNotes: memory.length };
+  const prompt = buildExecutionPrompt({ task: runtimeTask, mode: 'unattended', agent, reads_external_content: readsExternal, memory, delegation });
+  return { runtimeTask, profile, worktreePath: worktreeReal, planRevision, agent, prompt, memoryNotes: memory.length, delegationMode };
+}
+
+interface AfterResultContext {
+  readonly stateDirectory: string;
+  readonly prepared: PreparedRuntimeStart;
+}
+
+/**
+ * Depois do resultado de uma execução (todas as entradas do runtime): grava a resposta de conversa do
+ * CEO e, em tarefa de agente concluída com sucesso, lê as propostas de delegação do worktree
+ * (docs/58 §13). A execução já está persistida; falhas aqui viram aviso sem mudar o desfecho.
+ */
+async function afterAgentResult(after: AfterResultContext, result: AgentResult, io?: CliIO): Promise<void> {
+  await recordCeoReply(after.stateDirectory, result.task_id, result.status, result.summary, io);
+  const { agent, delegationMode, worktreePath } = after.prepared;
+  if (!agent || delegationMode === undefined || result.status !== 'succeeded') return;
+  try {
+    const proposals = await readProposalFile(worktreePath);
+    if (proposals === null || !proposals.length) return;
+    const plan = await getTaskPlan(after.stateDirectory, result.task_id);
+    const outcomes = await (await DelegationProposals.open(after.stateDirectory)).intake({
+      parent_task_id: result.task_id, workspace_id: plan.workspace_id, from_agent: agent.agent_id, mode: delegationMode, proposals,
+    });
+    for (const o of outcomes) {
+      io?.stdout('Proposta de delegação ' + o.proposal_id + ' (' + o.request_id + '): '
+        + (o.status === 'delegated' ? 'tarefa filha ' + o.child_task_id
+          : o.status === 'pending' ? 'aguarda o dono (gubern delegation approve ' + o.proposal_id + ' --as <dono>)'
+            : 'recusada (' + (o.reason ?? o.status) + ')') + '\n');
+    }
+  } catch (error) {
+    io?.stderr('Aviso: propostas de delegação não registradas: ' + (error instanceof Error ? error.message : String(error)) + '\n');
+  }
 }
 
 /**
@@ -4466,14 +4515,14 @@ async function agentMemoryForPrompt(stateDirectory: string, agentId: string): Pr
   return chosen.reverse();
 }
 
-async function streamRuntimeEvents(adapter: RuntimeAdapter, handle: RuntimeSessionHandle, io: CliIO, stateDirectory?: string): Promise<void> {
+async function streamRuntimeEvents(adapter: RuntimeAdapter, handle: RuntimeSessionHandle, io: CliIO, after?: AfterResultContext): Promise<void> {
   for await (const event of adapter.stream(handle)) {
     if (event.type === 'text_delta') io.stdout(event.text);
     else if (event.type === 'tool') io.stderr('[tool] ' + event.name + ' — ' + event.status + '\n');
     else if (event.type === 'result') {
       io.stdout('\nResultado do agente: ' + event.result.status + '\n');
       io.stdout(event.result.summary + '\n');
-      if (stateDirectory !== undefined) await recordCeoReply(stateDirectory, event.result.task_id, event.result.status, event.result.summary, io);
+      if (after !== undefined) await afterAgentResult(after, event.result, io);
       if (event.result.files_changed?.length) {
         io.stdout('Arquivos informados: ' + event.result.files_changed.length + '\n');
       }
@@ -4530,7 +4579,7 @@ async function delegateSupervisorAutoRetry(
   }
   for await (const event of adapter.stream(handle)) {
     // Drena até o término; o tick só prossegue depois da criação concluída. Resposta de conversa do CEO é gravada.
-    if (event.type === 'result') await recordCeoReply(project.stateDirectory, event.result.task_id, event.result.status, event.result.summary);
+    if (event.type === 'result') await afterAgentResult({ stateDirectory: project.stateDirectory, prepared }, event.result);
   }
   const record = await adapter.status(handle);
   await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -4830,7 +4879,7 @@ async function runtimeCommand(
       throw new GubernError('Runtime Session não final requer reconciliação explícita.');
     }
 
-    await streamRuntimeEvents(adapter, handle, io, project.stateDirectory);
+    await streamRuntimeEvents(adapter, handle, io, { stateDirectory: project.stateDirectory, prepared });
 
     const record = await adapter.status(handle);
     await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -4901,7 +4950,7 @@ async function runtimeCommand(
       throw new GubernError('Runtime Session não final requer reconciliação explícita.');
     }
 
-    await streamRuntimeEvents(adapter, handle, io, project.stateDirectory);
+    await streamRuntimeEvents(adapter, handle, io, { stateDirectory: project.stateDirectory, prepared });
 
     const record = await adapter.status(handle);
     await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -4958,7 +5007,7 @@ async function runtimeCommand(
       throw new GubernError('Runtime Session não final requer reconciliação explícita.');
     }
 
-    await streamRuntimeEvents(adapter, handle, io, project.stateDirectory);
+    await streamRuntimeEvents(adapter, handle, io, { stateDirectory: project.stateDirectory, prepared });
 
     const record = await adapter.status(handle);
     await auditRuntimeSessionReplay(project.stateDirectory, record);
@@ -6050,7 +6099,7 @@ export async function runCli(
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
-    if (command === 'agent' || command === 'routine' || command === 'memory' || command === 'vault' || command === 'ceo') { await governanceCommand(command, args, io); return 0; }
+    if (command === 'agent' || command === 'routine' || command === 'memory' || command === 'vault' || command === 'ceo' || command === 'delegation') { await governanceCommand(command, args, io); return 0; }
     if (command === 'integration') { await integrationCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }

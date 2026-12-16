@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
 import { AgentAssignments } from './agent-assignment.js';
 import { CeoConversations } from './ceo-conversation.js';
+import { DelegationProposals, type Proposal } from './delegation-proposals.js';
 import { getTaskPlan } from './task-scheduler.js';
 import { DurableRoutineRegistry, type RoutineDefinition } from './routine-registry.js';
 import { RoutineEngine } from './routine-engine.js';
@@ -454,4 +455,50 @@ export async function ceoCommand(args: GovernanceArgs, ctx: GovernanceContext): 
 
 function indent(text: string): string {
   return text.split('\n').map((line) => '  ' + line).join('\n');
+}
+
+/**
+ * `gubern delegation` (docs/58 §13): propostas de delegação feitas por agentes em execução. Lista e
+ * detalhe são somente leitura; aprovar ou recusar é do dono patrocinador do agente que propôs.
+ */
+export async function delegationCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
+  const [operation, target, ...rest] = args.positionals;
+  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+  if (operation === 'list' && target === undefined) {
+    onlyOptions(args, ['config', 'as', 'output'], 'delegation list');
+    const actor = owner(args);
+    const proposals = (await DelegationProposals.open(ctx.stateDirectory)).list(actor);
+    if (jsonOutput(args)) { ctx.stdout(JSON.stringify({ proposals, read_only: true }, null, 2) + '\n'); return; }
+    if (!proposals.length) { ctx.stdout('Nenhuma proposta de delegação dos seus agentes.\n'); return; }
+    for (const p of proposals) ctx.stdout(proposalLine(p) + '\n');
+    return;
+  }
+  if (operation === 'show' && target !== undefined) {
+    onlyOptions(args, ['config', 'as', 'output'], 'delegation show');
+    const { proposal, text } = await (await DelegationProposals.open(ctx.stateDirectory)).details(target, owner(args));
+    if (jsonOutput(args)) { ctx.stdout(JSON.stringify({ proposal, text, tampered: text === null, read_only: true }, null, 2) + '\n'); return; }
+    ctx.stdout(proposalLine(proposal) + '\n');
+    if (!text) { ctx.stdout('ATENÇÃO: texto ausente ou adulterado; a proposta não pode ser aprovada.\n'); return; }
+    ctx.stdout('Objetivo:\n' + text.objective.split('\n').map((l) => '  ' + l).join('\n') + '\n');
+    ctx.stdout('Critérios de aceite:\n' + text.acceptance_criteria.map((c) => '  - ' + c).join('\n') + '\n');
+    if (text.constraints.length) ctx.stdout('Restrições:\n' + text.constraints.map((c) => '  - ' + c).join('\n') + '\n');
+    return;
+  }
+  if ((operation === 'approve' || operation === 'reject') && target !== undefined) {
+    onlyOptions(args, ['config', 'as'], 'delegation ' + operation);
+    const proposals = await DelegationProposals.open(ctx.stateDirectory);
+    const decided = operation === 'approve' ? await proposals.approve(target, owner(args)) : await proposals.reject(target, owner(args));
+    ctx.stdout(decided.status === 'delegated'
+      ? 'Proposta ' + decided.proposal_id + ' aprovada: tarefa filha ' + decided.child_task_id + ' (queued, do agente ' + decided.to_agent + ').\n'
+      : 'Proposta ' + decided.proposal_id + ' recusada (' + (decided.reason ?? 'rejected') + '); nenhuma tarefa criada.\n');
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern delegation list --as <dono>|show <proposta> --as <dono>|approve <proposta> --as <dono>|reject <proposta> --as <dono>.');
+}
+
+function proposalLine(p: Proposal): string {
+  return p.proposal_id + '  ' + p.status.padEnd(9) + ' ' + p.from_agent + ' -> ' + p.to_agent + '  ' + p.risk_level + '  '
+    + p.max_estimated_cost + '  mãe ' + p.parent_task_id
+    + (p.child_task_id ? '  filha ' + p.child_task_id : '') + (p.reason ? '  motivo ' + p.reason : '')
+    + (p.status === 'pending' ? (p.mode === 'approval' ? '  (aguarda o dono)' : '  (aplicação automática pendente)') : '');
 }
