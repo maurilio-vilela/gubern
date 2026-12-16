@@ -1886,6 +1886,12 @@ async function reviewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       throw new GubernError('Review ID inválido.');
     }
     await assertStateInsideProjectReadOnly(project);
+    // Frente 79 (GUB-010/GUB-017): como `plan show` (Frente 77) e
+    // `runtime status` (Frente 78), validar a listagem inteira antes de
+    // emitir o registro endereçado — revisão saudável não pode ser emitida
+    // destacada de um conjunto com registro corrompido/trocado. Revisão
+    // ausente com listagem válida segue não-encontrada abaixo.
+    await listReviewRecords(project.stateDirectory);
     let record;
     try {
       record = await readReviewRecord(project.stateDirectory, reviewId);

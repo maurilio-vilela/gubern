@@ -172,6 +172,65 @@ export async function saveGateCheckRecord(stateDirectory: string, record: GateCh
   return target;
 }
 
+const GATE_ITEM_STATUSES = new Set(['completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error']);
+const GATE_ITEM_FIELDS = new Set([
+  'gate_id', 'profile_id', 'required', 'status', 'command_sha256',
+  'duration_ms', 'exit_code', 'signal', 'stdout_bytes', 'stderr_bytes',
+]);
+
+// Frente 79 (GUB-009/GUB-017): validação estrita do registro persistido na
+// leitura — forma fechada do registro e de cada item, vínculo com o nome do
+// arquivo e coerência terminal que o writer (`gate check`) sempre produz:
+// `running` sem `finished_at`; `passed`/`failed` com `finished_at` não
+// anterior a `started_at`, ao menos um item, e veredito derivado dos itens
+// obrigatórios. Registro íntegro re-forjado de forma coerente é
+// indistinguível de estado legítimo para leitor local (mesmo limite das
+// Frentes 77/78); o que fecha é corrupção/adulteração pontual detectável.
+function validateGateCheckRecord(value: unknown, id: string): GateCheckRecord {
+  const invalid = (): never => { throw new Error('Registro de gate check inválido: ' + id + '.'); };
+  if (!isRecord(value) || value.schema_version !== 1 || value.check_id !== id
+    || typeof value.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(value.task_id)
+    || typeof value.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.workspace_id)
+    || typeof value.status !== 'string' || !['running', 'passed', 'failed'].includes(value.status)
+    || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))
+    || !Array.isArray(value.gates) || value.gates.length > MAX_GATES) invalid();
+  const topFields = new Set(['schema_version', 'check_id', 'task_id', 'workspace_id', 'status', 'started_at', 'finished_at', 'gates']);
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => !topFields.has(key))
+    || ['schema_version', 'check_id', 'task_id', 'workspace_id', 'status', 'started_at', 'gates']
+      .some((key) => !(key in record))) invalid();
+  if (record.finished_at !== undefined
+    && (typeof record.finished_at !== 'string' || !Number.isFinite(Date.parse(record.finished_at)))) invalid();
+  const gateIds = new Set<string>();
+  let failedRequired = 0;
+  for (const item of record.gates as unknown[]) {
+    if (!isRecord(item) || Object.keys(item).length !== GATE_ITEM_FIELDS.size
+      || Object.keys(item).some((key) => !GATE_ITEM_FIELDS.has(key))
+      || !validId(item.gate_id) || gateIds.has(item.gate_id)
+      || !validId(item.profile_id) || typeof item.required !== 'boolean'
+      || typeof item.status !== 'string' || !GATE_ITEM_STATUSES.has(item.status)
+      || typeof item.command_sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(item.command_sha256)
+      || !Number.isSafeInteger(item.duration_ms) || (item.duration_ms as number) < 0
+      || (item.exit_code !== null && !Number.isSafeInteger(item.exit_code))
+      || (item.signal !== null && (typeof item.signal !== 'string' || !/^[A-Z][A-Z0-9_-]{0,31}$/.test(item.signal)))
+      || !Number.isSafeInteger(item.stdout_bytes) || (item.stdout_bytes as number) < 0
+      || !Number.isSafeInteger(item.stderr_bytes) || (item.stderr_bytes as number) < 0) invalid();
+    const validItem = item as Record<string, unknown>;
+    gateIds.add(validItem.gate_id as string);
+    if (validItem.required === true && validItem.status !== 'completed') failedRequired += 1;
+  }
+  const gates = record.gates as unknown[];
+  if (record.status === 'running') {
+    if (record.finished_at !== undefined) invalid();
+  } else {
+    if (record.finished_at === undefined || gates.length === 0
+      || Date.parse(record.finished_at as string) < Date.parse(record.started_at as string)) invalid();
+    if (record.status === 'passed' && failedRequired > 0) invalid();
+    if (record.status === 'failed' && failedRequired === 0) invalid();
+  }
+  return value as unknown as GateCheckRecord;
+}
+
 export async function listGateCheckRecords(stateDirectory: string): Promise<readonly GateCheckRecord[]> {
   try {
     await realpath(stateDirectory);
@@ -183,14 +242,6 @@ export async function listGateCheckRecords(stateDirectory: string): Promise<read
     throw error;
   }
   const entries = await readPrivateJsonRecords(stateDirectory, 'gate-checks', /^[a-z0-9][a-z0-9-]{0,47}$/i, 256 * 1024);
-  const statuses = new Set(['running', 'passed', 'failed']);
-  return entries.map(({ id, value }) => {
-    if (!isRecord(value) || value.schema_version !== 1 || value.check_id !== id
-      || typeof value.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(value.task_id)
-      || typeof value.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.workspace_id)
-      || typeof value.status !== 'string' || !statuses.has(value.status)
-      || typeof value.started_at !== 'string' || !Number.isFinite(Date.parse(value.started_at))
-      || !Array.isArray(value.gates)) throw new Error('Registro de gate check inválido: ' + id + '.');
-    return value as unknown as GateCheckRecord;
-  }).sort((a, b) => b.started_at.localeCompare(a.started_at));
+  return entries.map(({ id, value }) => validateGateCheckRecord(value, id))
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
