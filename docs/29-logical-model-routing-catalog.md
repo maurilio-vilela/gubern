@@ -9,6 +9,7 @@ gubern route resolve <perfil-logico> [--task <task-id>] [--config <path>] [--out
 gubern route reserve <perfil-logico> --task <task-id> [--config <path>] [--output json]
 gubern route release <perfil-logico> --task <task-id> [--config <path>] [--output json]
 gubern route consume <perfil-logico> --task <task-id> --amount <valor> --currency <ISO> [--config <path>] [--output json]
+gubern route budget <perfil-logico> --task <task-id> [--config <path>] [--output json]
 ```
 
 `config/model-routing.yaml` descreve cinco perfis lógicos e suas capabilities. Candidate
@@ -234,6 +235,49 @@ não numérico, moeda divergente ou sintaticamente inválida, opção estranha/r
 ausente ou já liberada e excedente do teto falham antes de qualquer escrita, com exit
 não-zero e stdout vazio.
 
+## Projeção local somente leitura do teto efetivo (`route budget`, GUB-014, Frente 67)
+
+`route budget` compõe, **somente leitura e sem nenhuma escrita**, os registros já persistidos
+de reserva, baixa e consumos de um par perfil+tarefa e relata o acumulado local, o restante do
+teto declarado e o estado derivado — sempre `unverified`. Nenhum uso reportado por worker é
+importado, nenhum evento é gravado e nenhuma resolução fresca de catálogo/envelope é feita.
+
+Decisões de entrada fixadas antes do código (definição da Frente 67 no handoff):
+
+1. **Somente leitura real.** O verbo usa apenas as listagens já existentes
+   (`listRouteBudgetReservations`, `listRouteBudgetReleases`, `listRouteBudgetConsumptions`),
+   que validam **todos** os registros persistidos antes da seleção: adulteração de qualquer
+   registro falha fechado antes da saída. Nunca cria `.gubern` em projeto vazio e nunca escreve
+   registro, evento ou transição.
+2. **Seleção determinística do par exato.** A reserva é localizada por
+   `routeBudgetReservationId(task, perfil)` derivada do par informado; reserva ausente falha
+   fechado com erro estável sem criar estado (nada é inferido como zero) e registros de outro
+   perfil/tarefa nunca são somados ao escopo.
+3. **Cadeia de consumos revalidada na projeção.** Sequência contígua a partir de 1,
+   `accumulated_before`/`accumulated_after` coerentes com a soma das quantias, moeda igual à do
+   teto declarado, `reservation_id`+fingerprint iguais aos da reserva selecionada e nenhum
+   consumo posterior à baixa (`consumed_at` estritamente após `released_at`): qualquer
+   divergência — incluindo baixa duplicada/divergente do par — falha fechado antes da saída,
+   sem saída parcial.
+4. **Projeção honesta e sempre rotulada.** Teto declarado, acumulado local, restante
+   (= teto − acumulado, nunca negativo por construção validada) e contadores saem com
+   `cost_verification`/`quota_state` `unverified` e
+   `declared_ceiling_is_not_official_quota: true`; o estado derivado é um de `reserved` (sem
+   consumos), `partially_consumed`, `fully_consumed` (acumulado igual ao teto) ou `released`
+   (baixa persistida vinculada; o restante relatado é o do momento da baixa, pois consumo
+   posterior à baixa é recusado).
+5. **Nenhuma autoridade nova.** Sem permissão nova, sem seleção de provider/modelo/candidate,
+   sem reserva/baixa/consumo novo, sem importar `runtime cost`/uso de worker e sem dispatch;
+   o perfil lógico é validado como referência opaca contra o par informado, nunca resolvido
+   contra preços externos.
+
+Saída: texto revisável ou `--output json` com a projeção (`status`, teto declarado, acumulado,
+restante, moeda, `consumption_count`, `release_id`/`released_at` quando houver, e os rótulos
+`unverified` acima); nenhum candidate ref aparece em nenhum formato. Opções fechadas
+(`--config`/`--task`/`--output json`, cada uma no máximo uma vez, validadas antes de ler);
+perfil inválido, Task ID inválido, `--output` diferente de `json`, opção estranha/repetida e
+reserva ausente falham antes de qualquer saída, com exit não-zero e stdout vazio.
+
 ## Limites
 
 - Validação local não confirma que provider/runtime está instalado, habilitado, autenticado ou
@@ -244,7 +288,8 @@ não-zero e stdout vazio.
   baixa explícita desse registro e `route consume` persiste somente consumos parciais
   locais explícitos contra o mesmo teto declarado — sem expiração/TTL, sem baixa por uso
   automática, sem importar uso reportado por worker e sem seleção de provider/modelo;
-  nenhum dos quatro contata provider algum.
+  `route budget` apenas projeta esses registros persistidos em leitura, sem escrever nada;
+  nenhum dos cinco contata provider algum.
 - Não adicionar IDs de modelo sem verificar a interface e documentação oficial do provider no
   momento da integração.
 - Quota oficial, uso observado, custo estimado e billing oficial são métricas distintas; este

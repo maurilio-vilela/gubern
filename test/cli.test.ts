@@ -3923,6 +3923,167 @@ test('route consume persists chained partial consumptions, preserves reservation
   assert.equal((await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8')).split('\n').filter((line) => line.includes('route.budget_consumed')).length, 2);
 });
 
+test('route budget projects reserved, partial, full and released ceilings read-only and fails closed before writing', async (t) => {
+  const root = await setup(t);
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') };
+  const routingYaml = [
+    'version: 1',
+    'routes:',
+    '  architecture-planning:',
+    '    capability: high_reasoning',
+    '    candidates: []',
+    '    require_independent_review: true',
+    '  complex-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-complex]',
+    '    require_independent_review: true',
+    '  routine-engineering:',
+    '    capability: coding_and_tool_use',
+    '    candidates: [adapter-a, adapter-b]',
+    '  tests-and-documentation:',
+    '    capability: coding_and_validation',
+    '    candidates: []',
+    '  independent-review:',
+    '    capability: code_review_and_security_analysis',
+    '    candidates: []',
+    '    require_different_runtime_or_model: true',
+    'routing_rules:',
+    '  - provider_and_runtime_must_be_explicitly_enabled',
+    '  - validate_model_capabilities_at_dispatch',
+    '  - never_route_trial_provider_to_real_customer_data',
+    '  - never_route_trial_provider_to_production_business_actions',
+    '  - never_proxy_consumer_subscription_credentials',
+    '  - require_budget_reservation_before_start',
+    '  - require_independent_review_for_security_sensitive_changes',
+    '  - fail_closed_when_provider_policy_or_quota_state_is_unknown_for_high_risk_tasks',
+    '  - record_route_decision_and_fallback_reason',
+    '',
+  ].join('\n');
+  await writeFile(join(root, 'config', 'model-routing.yaml'), routingYaml);
+  const state = join(root, '.gubern');
+  const taskId = 'task_11111111-1111-4111-8111-111111111111';
+
+  // Inválidos e projeção sem reserva falham fechados em projeto vazio:
+  // nenhum estado é criado e nenhum evento é registrado.
+  for (const [args, pattern] of [
+    [['route', 'budget', 'routine-engineering'], /exige --task/],
+    [['route', 'budget'], /Uso inválido/],
+    [['route', 'budget', 'routine-engineering', 'extra', '--task', taskId], /Uso inválido/],
+    [['route', 'budget', 'Routine_Engineering', '--task', taskId], /Perfil lógico inválido/],
+    [['route', 'budget', 'routine-engineering', '--task', 'not-a-task-id'], /Task ID inválido/],
+    [['route', 'budget', 'routine-engineering', '--task', taskId, '--workspace', 'firmvs'], /route budget aceita somente/],
+    [['route', 'budget', 'routine-engineering', '--task', taskId, '--amount', '1'], /route budget aceita somente/],
+    [['route', 'budget', 'routine-engineering', '--task', taskId, '--output', 'yaml'], /--output aceita somente o valor json/],
+    [['route', 'budget', 'routine-engineering', '--task', taskId, '--task', taskId], /só pode ser informada uma vez/],
+    [['route', 'budget', 'routine-engineering', '--task', taskId], /Reserva de orçamento não encontrada para projeção/],
+    [['route', 'budget', 'unknown-profile', '--task', taskId], /Reserva de orçamento não encontrada para projeção/],
+  ] as const) {
+    const rejected = capture(root, env);
+    assert.equal(await runCli([...args], rejected.io), 1, JSON.stringify(args));
+    assert.match(rejected.output().stderr, pattern, JSON.stringify(args));
+    assert.equal(rejected.output().stdout, '');
+    await assert.rejects(stat(state));
+  }
+
+  // Reserva válida pela Frente 57 (fixture): a projeção `reserved` não toca
+  // arquivos nem o ledger.
+  await mkdir(join(state, 'plans'), { recursive: true, mode: 0o700 });
+  const planContent = JSON.stringify({
+    task_id: taskId, workspace_id: 'firmvs', objective: 'Project a declared budget ceiling locally',
+    status: 'draft', dependencies: [], context_refs: [], constraints: [],
+    acceptance_criteria: ['metadata-only reservation'], risk_level: 'L2',
+    budget: { max_estimated_cost: 10, currency: 'USD', max_runtime_seconds: 600, max_model_calls: 5 },
+    created_at: '2026-12-15T10:00:00.000Z',
+  }) + '\n';
+  await writeFile(join(state, 'plans', taskId + '.json'), planContent, { mode: 0o600 });
+  const reserved = capture(root, env);
+  assert.equal(await runCli(['route', 'reserve', 'routine-engineering', '--task', taskId, '--output', 'json'], reserved.io), 0, reserved.output().stderr);
+  const reservationRecord = JSON.parse(reserved.output().stdout) as Record<string, unknown>;
+  const reservationDirectory = join(state, 'route-reservations');
+  const snapshot = async () => ({
+    names: (await readdir(reservationDirectory)).sort(),
+    ledger: await readFile(join(state, 'events', 'ledger.ndjson'), 'utf8'),
+  });
+  const afterReserve = await snapshot();
+
+  const reservedBudget = capture(root, env);
+  assert.equal(await runCli(['route', 'budget', 'routine-engineering', '--task', taskId, '--output', 'json'], reservedBudget.io), 0, reservedBudget.output().stderr);
+  const reservedProjection = JSON.parse(reservedBudget.output().stdout) as Record<string, unknown>;
+  assert.equal(reservedProjection.status, 'reserved');
+  assert.equal(reservedProjection.declared_ceiling, 10);
+  assert.equal(reservedProjection.accumulated_amount, 0);
+  assert.equal(reservedProjection.remaining_amount, 10);
+  assert.equal(reservedProjection.consumption_count, 0);
+  assert.equal(reservedProjection.release_id, null);
+  assert.equal(reservedProjection.cost_verification, 'unverified');
+  assert.equal(reservedProjection.quota_state, 'unverified');
+  assert.equal(reservedProjection.declared_ceiling_is_not_official_quota, true);
+  assert.equal(reservedProjection.dispatch_authorized, false);
+  assert.equal(reservedProjection.reservation_id, reservationRecord.reservation_id);
+  assert.doesNotMatch(reservedBudget.output().stdout, /adapter-a|adapter-b/);
+  assert.deepEqual(await snapshot(), afterReserve);
+
+  // Consumo parcial, projeção parcial em texto, consumo até o teto e
+  // projeção integral: cada leitura deixa diretório e ledger intactos.
+  const firstConsume = capture(root, env);
+  assert.equal(await runCli(['route', 'consume', 'routine-engineering', '--task', taskId, '--amount', '2.5', '--currency', 'USD'], firstConsume.io), 0, firstConsume.output().stderr);
+  const afterFirstConsume = await snapshot();
+  const partialBudget = capture(root, env);
+  assert.equal(await runCli(['route', 'budget', 'routine-engineering', '--task', taskId], partialBudget.io), 0, partialBudget.output().stderr);
+  assert.match(partialBudget.output().stdout, /estado partially_consumed/);
+  assert.match(partialBudget.output().stdout, /Teto declarado: 10 USD \| acumulado local: 2\.5 USD \| restante do teto declarado: 7\.5 USD \| consumos locais: 1 \| custo: unverified \| quota: unverified/);
+  assert.doesNotMatch(partialBudget.output().stdout, /adapter-a|adapter-b/);
+  assert.deepEqual(await snapshot(), afterFirstConsume);
+
+  const secondConsume = capture(root, env);
+  assert.equal(await runCli(['route', 'consume', 'routine-engineering', '--task', taskId, '--amount', '7.5', '--currency', 'USD'], secondConsume.io), 0, secondConsume.output().stderr);
+  const afterSecondConsume = await snapshot();
+  const fullBudget = capture(root, env);
+  assert.equal(await runCli(['route', 'budget', 'routine-engineering', '--task', taskId, '--output', 'json'], fullBudget.io), 0, fullBudget.output().stderr);
+  const fullProjection = JSON.parse(fullBudget.output().stdout) as Record<string, unknown>;
+  assert.equal(fullProjection.status, 'fully_consumed');
+  assert.equal(fullProjection.accumulated_amount, 10);
+  assert.equal(fullProjection.remaining_amount, 0);
+  assert.equal(fullProjection.consumption_count, 2);
+  assert.deepEqual(await snapshot(), afterSecondConsume);
+
+  // Baixa explícita: a projeção vira `released` com o restante do momento.
+  const released = capture(root, env);
+  assert.equal(await runCli(['route', 'release', 'routine-engineering', '--task', taskId], released.io), 0, released.output().stderr);
+  const afterRelease = await snapshot();
+  const releasedBudget = capture(root, env);
+  assert.equal(await runCli(['route', 'budget', 'routine-engineering', '--task', taskId], releasedBudget.io), 0, releasedBudget.output().stderr);
+  assert.match(releasedBudget.output().stdout, /estado released/);
+  assert.match(releasedBudget.output().stdout, /restante do teto declarado: 0 USD/);
+  assert.match(releasedBudget.output().stdout, /Baixa local: [a-f0-9]{64} \| liberada em: /);
+  assert.deepEqual(await snapshot(), afterRelease);
+
+  // Consumo adulterado (quantia editada à mão) fecha a projeção antes da
+  // saída; consumo com timestamp posterior à baixa também (edição simulada
+  // do arquivo: o verbo consume recusa essa escrita pela CLI).
+  const consumptionName = afterRelease.names.find((name) => name.startsWith('consumption-'))!;
+  const consumptionPath = join(reservationDirectory, consumptionName);
+  const consumptionBytes = await readFile(consumptionPath, 'utf8');
+  const tamperedConsumption = JSON.parse(consumptionBytes) as Record<string, unknown>;
+  tamperedConsumption.amount = 9;
+  await writeFile(consumptionPath, JSON.stringify(tamperedConsumption, null, 2) + '\n', { mode: 0o600 });
+  const tamperedBudget = capture(root, env);
+  assert.equal(await runCli(['route', 'budget', 'routine-engineering', '--task', taskId], tamperedBudget.io), 1);
+  assert.match(tamperedBudget.output().stderr, /Registro de consumo de orçamento de rota inválido/);
+  assert.equal(tamperedBudget.output().stdout, '');
+  await writeFile(consumptionPath, consumptionBytes, { mode: 0o600 });
+
+  const restoredConsumption = JSON.parse(consumptionBytes) as Record<string, unknown>;
+  restoredConsumption.consumed_at = '2999-01-01T00:00:00.000Z';
+  await writeFile(consumptionPath, JSON.stringify(restoredConsumption, null, 2) + '\n', { mode: 0o600 });
+  const postReleaseBudget = capture(root, env);
+  assert.equal(await runCli(['route', 'budget', 'routine-engineering', '--task', taskId], postReleaseBudget.io), 1);
+  assert.match(postReleaseBudget.output().stderr, /projeção do teto declarado/);
+  assert.equal(postReleaseBudget.output().stdout, '');
+  await writeFile(consumptionPath, consumptionBytes, { mode: 0o600 });
+  assert.deepEqual(await snapshot(), afterRelease);
+});
+
 test('plan decompose is read-only, evaluates a structured proposal without persisting, and fails closed on invalid input', async (t) => {
   const root = await setup(t);
   const routingYaml = [

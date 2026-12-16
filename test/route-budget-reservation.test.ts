@@ -8,6 +8,7 @@ import {
   buildRouteBudgetConsumption,
   buildRouteBudgetRelease,
   buildRouteBudgetReservation,
+  buildRouteBudgetStatus,
   consumeRouteBudget,
   listRouteBudgetConsumptions,
   listRouteBudgetReleases,
@@ -611,6 +612,107 @@ test('budget consumption listing is empty without state and creates nothing', as
   await mkdir(join(parent, 'present'), { mode: 0o700 });
   assert.deepEqual(await listRouteBudgetConsumptions(join(parent, 'present')), []);
   await assert.rejects(stat(join(parent, 'no-state')));
+});
+
+test('budget status projects reserved, partial, full and released states from persisted records only', () => {
+  const reservation = buildRouteBudgetReservation({ resolution: resolved(), reserved_at: RESERVED_AT });
+  const reserved = buildRouteBudgetStatus({ reservation, releases: [], consumptions: [] });
+  assert.equal(reserved.status, 'reserved');
+  assert.equal(reserved.declared_ceiling, 10);
+  assert.equal(reserved.currency, 'USD');
+  assert.equal(reserved.accumulated_amount, 0);
+  assert.equal(reserved.remaining_amount, 10);
+  assert.equal(reserved.consumption_count, 0);
+  assert.equal(reserved.release_id, null);
+  assert.equal(reserved.released_at, null);
+  assert.equal(reserved.cost_verification, 'unverified');
+  assert.equal(reserved.quota_state, 'unverified');
+  assert.equal(reserved.declared_ceiling_is_not_official_quota, true);
+  assert.equal(reserved.dispatch_authorized, false);
+
+  const first = buildRouteBudgetConsumption({ reservation, consumptions: [], amount: 2.5, currency: 'USD', consumed_at: CONSUMED_AT });
+  const partial = buildRouteBudgetStatus({ reservation, releases: [], consumptions: [first] });
+  assert.equal(partial.status, 'partially_consumed');
+  assert.equal(partial.accumulated_amount, 2.5);
+  assert.equal(partial.remaining_amount, 7.5);
+  assert.equal(partial.consumption_count, 1);
+
+  const second = buildRouteBudgetConsumption({ reservation, consumptions: [first], amount: 7.5, currency: 'USD', consumed_at: '2026-12-16T04:45:00.000Z' });
+  const full = buildRouteBudgetStatus({ reservation, releases: [], consumptions: [first, second] });
+  assert.equal(full.status, 'fully_consumed');
+  assert.equal(full.accumulated_amount, 10);
+  assert.equal(full.remaining_amount, 0);
+  assert.equal(full.consumption_count, 2);
+
+  const release = buildRouteBudgetRelease({ reservation, released_at: '2026-12-16T05:00:00.000Z' });
+  const released = buildRouteBudgetStatus({ reservation, releases: [release], consumptions: [first] });
+  assert.equal(released.status, 'released');
+  assert.equal(released.accumulated_amount, 2.5);
+  assert.equal(released.remaining_amount, 7.5);
+  assert.equal(released.release_id, release.release_id);
+  assert.equal(released.released_at, '2026-12-16T05:00:00.000Z');
+});
+
+test('budget status fails closed on chain, currency, binding and post-release divergences and ignores other pairs', () => {
+  const reservation = buildRouteBudgetReservation({ resolution: resolved(), reserved_at: RESERVED_AT });
+  const first = buildRouteBudgetConsumption({ reservation, consumptions: [], amount: 2.5, currency: 'USD', consumed_at: CONSUMED_AT });
+  const second = buildRouteBudgetConsumption({ reservation, consumptions: [first], amount: 2.5, currency: 'USD', consumed_at: '2026-12-16T04:45:00.000Z' });
+  // Sequence gap: the chain does not start at 1 for this reservation.
+  assert.throws(
+    () => buildRouteBudgetStatus({ reservation, releases: [], consumptions: [second] }),
+    /cadeia de consumos da reserva/,
+  );
+  // Tampered amount/currency no longer recompute the consumption id.
+  assert.throws(
+    () => buildRouteBudgetStatus({ reservation, releases: [], consumptions: [{ ...first, amount: 9 }] }),
+    /Registro de consumo de orçamento de rota inválido/,
+  );
+  assert.throws(
+    () => buildRouteBudgetStatus({ reservation, releases: [], consumptions: [{ ...first, currency: 'BRL' }] }),
+    /Registro de consumo de orçamento de rota inválido/,
+  );
+  // Consumption posted after the release timestamp is refused.
+  const release = buildRouteBudgetRelease({ reservation, released_at: '2026-12-16T04:15:00.000Z' });
+  assert.throws(
+    () => buildRouteBudgetStatus({ reservation, releases: [release], consumptions: [first] }),
+    /projeção do teto declarado da reserva/,
+  );
+  // Duplicated or tampered release binding fails closed.
+  const okRelease = buildRouteBudgetRelease({ reservation, released_at: '2026-12-16T05:00:00.000Z' });
+  assert.throws(
+    () => buildRouteBudgetStatus({ reservation, releases: [okRelease, okRelease], consumptions: [] }),
+    /projeção do teto declarado da reserva/,
+  );
+  assert.throws(
+    () => buildRouteBudgetStatus({ reservation, releases: [{ ...okRelease, fingerprint_sha256: 'a'.repeat(64) }], consumptions: [] }),
+    /Registro de baixa de orçamento de rota inválido/,
+  );
+  // Tampered reservation (ceiling edited without the fingerprint) is refused.
+  const tamperedReservation = {
+    ...reservation,
+    budget: { ...reservation.budget, max_estimated_cost: 999 },
+  };
+  assert.throws(
+    () => buildRouteBudgetStatus({ reservation: tamperedReservation, releases: [], consumptions: [] }),
+    /Registro de reserva de orçamento de rota inválido/,
+  );
+  // Records of another task+profile pair are parsed but never summed in.
+  const otherReservation = buildRouteBudgetReservation({
+    resolution: resolved({ task_id: 'task_22222222-2222-4222-8222-222222222222' }),
+    reserved_at: RESERVED_AT,
+  });
+  const otherConsumption = buildRouteBudgetConsumption({
+    reservation: otherReservation, consumptions: [], amount: 4, currency: 'USD', consumed_at: CONSUMED_AT,
+  });
+  const otherRelease = buildRouteBudgetRelease({ reservation: otherReservation, released_at: '2026-12-16T05:00:00.000Z' });
+  const scoped = buildRouteBudgetStatus({
+    reservation, releases: [otherRelease], consumptions: [first, otherConsumption],
+  });
+  assert.equal(scoped.status, 'partially_consumed');
+  assert.equal(scoped.accumulated_amount, 2.5);
+  assert.equal(scoped.remaining_amount, 7.5);
+  assert.equal(scoped.consumption_count, 1);
+  assert.equal(scoped.release_id, null);
 });
 
 test('budget reservation listing is empty without state and creates nothing', async (t) => {

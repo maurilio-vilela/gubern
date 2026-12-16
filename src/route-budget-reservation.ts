@@ -533,7 +533,9 @@ export async function releaseRouteBudget(
 // may reach but never exceed the declared ceiling, and a released reservation
 // refuses consumption. Nothing here imports worker-reported usage, selects a
 // provider/model, releases the remainder or authorizes dispatch; the release
-// stays the separate `route release` verb. See docs/29.
+// stays the separate `route release` verb. The read-only `route budget`
+// projection (Frente 67) composes those persisted records without writing
+// anything. See docs/29.
 
 export interface RouteBudgetConsumptionRecord {
   readonly schema_version: 1;
@@ -836,4 +838,102 @@ export async function consumeRouteBudget(
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
+}
+
+// --- Read-only effective-ceiling projection (GUB-014, Frente 67) -----------
+//
+// Pure, read-only composition of the already-persisted reservation, releases
+// and consumptions of one exact task+profile pair: declared ceiling,
+// locally accumulated amount, remaining amount and a derived state
+// (`reserved`, `partially_consumed`, `fully_consumed` or `released`), always
+// `unverified`. It writes nothing, imports no worker-reported usage, makes no
+// fresh resolution and selects no provider/model. Every input record is
+// revalidated here (strict parsers), the consumption chain is recomputed
+// (contiguous sequence, coherent accumulated totals, declared currency,
+// echoes bound to the selected reservation, never over the ceiling), at most
+// one release may be bound to the reservation (fingerprint and echoed fields
+// equal to the persisted reservation) and no consumption may be posted after
+// that release. Any divergence fails closed before any projection is
+// returned; records of other task+profile pairs are parsed but never summed
+// into this scope. See docs/29.
+
+export type RouteBudgetStatus = 'reserved' | 'partially_consumed' | 'fully_consumed' | 'released';
+
+export interface RouteBudgetStatusProjection {
+  readonly reservation_id: string;
+  readonly logical_profile: string;
+  readonly capability: string;
+  readonly workspace_id: string;
+  readonly task_id: string;
+  readonly risk_level: string;
+  readonly fingerprint_sha256: string;
+  readonly status: RouteBudgetStatus;
+  readonly declared_ceiling: number;
+  readonly currency: string;
+  readonly accumulated_amount: number;
+  readonly remaining_amount: number;
+  readonly consumption_count: number;
+  readonly release_id: string | null;
+  readonly released_at: string | null;
+  readonly cost_verification: 'unverified';
+  readonly quota_state: 'unverified';
+  readonly declared_ceiling_is_not_official_quota: true;
+  readonly dispatch_authorized: false;
+}
+
+export function buildRouteBudgetStatus(input: {
+  readonly reservation: RouteBudgetReservationRecord;
+  readonly releases: readonly RouteBudgetReleaseRecord[];
+  readonly consumptions: readonly RouteBudgetConsumptionRecord[];
+}): RouteBudgetStatusProjection {
+  const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
+  const fail = (): never => { throw new Error('Registro de orçamento de rota inválido: projeção do teto declarado da reserva ' + reservation.reservation_id + '.'); };
+  const releases = input.releases
+    .map((record) => parseStoredRelease(RELEASE_FILE_PREFIX + record.release_id, record))
+    .filter((record) => record.reservation_id === reservation.reservation_id);
+  if (releases.length > 1) fail();
+  const release = releases[0];
+  if (release !== undefined
+    && (release.fingerprint_sha256 !== reservation.fingerprint_sha256
+      || release.logical_profile !== reservation.logical_profile
+      || release.capability !== reservation.capability
+      || release.workspace_id !== reservation.workspace_id
+      || release.task_id !== reservation.task_id
+      || release.risk_level !== reservation.risk_level)) fail();
+  const consumptions = input.consumptions
+    .map((record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record))
+    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const chain = validateConsumptionChain(reservation, consumptions);
+  if (release !== undefined
+    && consumptions.some((record) => Date.parse(record.consumed_at) > Date.parse(release.released_at))) fail();
+  const accumulated = chain.accumulated_before;
+  const ceiling = reservation.budget.max_estimated_cost;
+  const status: RouteBudgetStatus = release !== undefined
+    ? 'released'
+    : consumptions.length === 0
+      ? 'reserved'
+      : accumulated === ceiling
+        ? 'fully_consumed'
+        : 'partially_consumed';
+  return {
+    reservation_id: reservation.reservation_id,
+    logical_profile: reservation.logical_profile,
+    capability: reservation.capability,
+    workspace_id: reservation.workspace_id,
+    task_id: reservation.task_id,
+    risk_level: reservation.risk_level,
+    fingerprint_sha256: reservation.fingerprint_sha256,
+    status,
+    declared_ceiling: ceiling,
+    currency: reservation.budget.currency,
+    accumulated_amount: accumulated,
+    remaining_amount: ceiling - accumulated,
+    consumption_count: consumptions.length,
+    release_id: release?.release_id ?? null,
+    released_at: release?.released_at ?? null,
+    cost_verification: 'unverified',
+    quota_state: 'unverified',
+    declared_ceiling_is_not_official_quota: true,
+    dispatch_authorized: false,
+  };
 }
