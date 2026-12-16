@@ -127,6 +127,32 @@ exatamente o que o próprio worker reportou: `estimated_cost` é uma estimativa 
 billing oficial nem controle de quota, e `runtime_seconds` é a duração reportada pelo worker,
 não a duração medida pelo GUBERN. A CLI não soma, não calcula preço e não converte moeda.
 
+`gubern runtime cost [--workspace <id>] [--output json]` (Frente 60, GUB-017)
+é um relatório local somente leitura que agrega, por workspace e por moeda,
+somente o uso já reportado pelo worker e persistido nas sessões validadas pelo
+mesmo carregador de `runtime list` — nenhum preço é consultado, nenhuma
+sessão é reexecutada e nenhum valor é estimado pelo relatório. Aceita somente
+`--config`, `--workspace` e `--output json` (cada um no máximo uma vez,
+validados antes de ler); o workspace é exato, sintaticamente válido e exigido
+no registry configurado, e sessão inválida continua falhando fechado antes de
+qualquer saída parcial. Use a assertiva somente leitura do `state_dir`:
+projeto sem estado ou workspace sem sessões no escopo relatam zeros honestos
+com exit `0`, sem criar `.gubern`, gravar evento ou transicionar tarefa/sessão.
+Todo agregado monetário carrega `cost_verification: "unverified"` e fonte
+`worker_reported`, com `official_billing: false` explícito — é dado reportado
+pelo worker, nunca billing oficial nem fatura verificada. Totais monetários
+existem somente dentro da mesma moeda e do mesmo workspace (grupos por
+moeda, nunca um total entre moedas); `estimated_cost` sem `currency` é apenas
+contado à parte e nunca somado, assim como `currency` sem custo. Tokens e
+`runtime_seconds` só somam sessões que reportaram cada campo, sempre com o
+contador de sessões reportantes ao lado; sessão sem uso reportado é contada
+como `usage_unknown`, nunca como custo zero. O campo `complete` só é
+verdadeiro quando toda sessão no escopo reportou o conjunto completo de uso
+(tokens, custo com moeda e `runtime_seconds`); qualquer ausência, total ou
+parcial, declara `complete: false`. Grupos de workspace e de moeda são
+ordenados deterministicamente e o relatório é uma projeção: nenhum registro
+persistido é alterado, inclusive `runtime list`.
+
 ## Request enviado ao worker
 
 O processo recebe uma linha JSON no stdin e o canal é fechado logo depois:
