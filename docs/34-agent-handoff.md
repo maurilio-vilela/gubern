@@ -4441,3 +4441,24 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente (não autorizada):** com aprovação L4 do operador para o provider Claude Code
   `anthropic-api-service`, desenho do gateway local de credencial (`ANTHROPIC_BASE_URL`) e do
   ajuste do avaliador de egress, após leitura completa da página de LLM gateway da Anthropic.
+
+## Trilha B — GUB-008: redesenho para runtime por assinatura do dono (2026-12-16)
+
+- **Decisão do operador:** a orquestração consome os limites das assinaturas (padrão do
+  mission-control). `docs/51-owner-subscription-runtime.md` e ADR-0039 substituem a
+  recomendação de `docs/50` §4: o primeiro provider da classe B é o Claude Code oficial, logado
+  pelo próprio dono (`claude auth login --claudeai`, verificado no `--help` da 2.1.348) no VPS
+  dele, sob usuário Unix dedicado; o GUBERN nunca lê, copia ou guarda a credencial.
+  `setup-token` não é usado por padrão; a chave de API da Console vira perfil opcional.
+- **Regras:** dono único, workspaces `gubern_owner`, sem pool/rotação/proxy de modelo, pausa ao
+  atingir o limite sem fallback automático, teto de turnos automáticos, um perfil (e um UID)
+  por runtime. `--bare` não serve (ignora OAuth), então o `HOME` dedicado é mínimo e versionado.
+  Egress por host: modo CONNECT do avaliador ou firewall por UID (o que também atende o
+  Antigravity). OpenCode não usa a assinatura da Anthropic.
+- **Riscos residuais aceitos:** termos dos fornecedores não tratam explicitamente de
+  orquestrador em VPS; comprometimento do VPS equivale a acesso às contas; quota compartilhada
+  com o uso interativo.
+- **Validações:** `npm run check` verde (323 testes, 322 aprovados, 0 falhas, 1 skip),
+  blueprint verde, `git diff --check` limpo. Somente documentação; classe B segue bloqueada.
+- **Próxima frente (não autorizada):** modo CONNECT do avaliador de egress e manifesto de perfil
+  de dono por runtime (código local), depois o runbook do VPS.
