@@ -228,7 +228,8 @@ segredos de vault ou conteúdo de outros workspaces.
 
 | Fatia | Entrega | Pré-requisitos e limites |
 |---|---|---|
-| 2 | Núcleo sem rede: `LeaseStore` (concessão, fence, renovação, expiração com carência, acréscimo no boot), `WorkerRegistry` por replay do ledger com convite assinado, verificação de requisição assinada, dedup de eventos por `seq`. Testes com relógio injetado e matriz da seção 12. | Só módulos novos; sem `src/cli.ts`; sem porta. |
+| 2a | **Entregue** ([ADR-0042](adr/ADR-0042-control-plane-event-stream.md)): `ControlPlaneLeaseStore` (`src/control-plane-leases.ts`: concessão, fence durável, renovação, expiração com carência, acréscimo no boot, cancelamento durável), `EventJournal`/`StreamRelay`/`StreamSubscriber` (`src/control-plane-events.ts`: `seq` gravado uma vez, conflito sem sobrescrita, `epoch` + anel com `resync`, fila limitada com janela de acks), validação de corpos (`src/control-plane-frames.ts`). Cobre A4-A8 com relógio injetado. | Só módulos novos; sem `src/cli.ts`; sem porta. |
+| 2b | Núcleo sem rede: `WorkerRegistry` por replay do ledger com convite assinado, verificação de requisição assinada (`nonce`, janela, chave revogada), compatibilidade worker × lease. Cobre A1, A2, A3 e A9. | Só módulos novos; sem `src/cli.ts`; sem porta. |
 | 3 | Servidor HTTP do CP **só em loopback** e cliente de worker com spool; e2e com worker fake em outro processo cobrindo queda, reconnect, reinício do CP e eventos tardios. | Escolha da biblioteca HTTP (`node:http` ou Fastify, [docs/01](01-architecture.md)) registrada; comandos de operador dependem de `src/cli.ts` (Trilha A). |
 | 4 | Worker do dono no `firmvs` falando com um CP no mesmo host (loopback), depois CP remoto. | Aprovação do dono para cada exposição de rede (porta, TLS, DNS, firewall); bundle de artefatos em pedaços. |
 
