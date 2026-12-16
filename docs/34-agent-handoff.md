@@ -2318,3 +2318,16 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   resposta gravada na conversa.
 - **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
 - **Próxima frente:** delegação pelo agente em execução (canal de proposta do worker).
+
+## Trilha B — GUB-019: propostas de delegação do agente em execução (2026-12-17)
+
+- **Entrega:** branch `feat/human-delegation-proposals`. `src/delegation-proposals.ts`
+  (`DelegationProposals`, `readProposalFile`), seção de delegação no montador de prompt, leitura das
+  propostas ao fim de toda execução de agente, `gubern delegation list|show|approve|reject`,
+  ADR-0047, docs/58 §13 e 4 testes novos.
+- **Decisão:** proposta por arquivo no worktree; quem delega é o responsável pela tarefa; aplicada na
+  hora com `external_content: none`, senão aguarda o dono patrocinador.
+- **Validações:** `npm run check` verde (1736 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** eventos novos `agent.delegation_proposed`/`agent.delegation_resolved`; tarefas comuns e
+  agentes sem subordinados seguem iguais.
+- **Próxima frente:** prova real no firmvs com um CEO e um gerente, ou execução automática de filhas aprovadas.
