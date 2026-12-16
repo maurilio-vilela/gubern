@@ -51,6 +51,7 @@ required = [
     "src/owner-runtime-home.ts", "test/owner-runtime-home.test.ts", "src/owner-runtime-quota.ts", "test/owner-runtime-quota.test.ts",
     "config/owner-runtime-home/claude-code/settings.json", "docs/52-owner-runtime-vps-runbook.md",
     "scripts/run-tests.mjs",
+    "test/owner-runtime-runner.test.ts",
     "contracts/context-bridge-work-request.schema.json", "config/bridge-work-request.example.json", "src/context-bridge-work-request.ts", "test/context-bridge-work-request.test.ts",
     "config/task-envelope.example.json", "test/task-envelope.test.ts", "test/worktree-manager.test.ts",
 ]

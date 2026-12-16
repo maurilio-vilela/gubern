@@ -60,6 +60,8 @@ gravar a saída.
   `ownerProfileConnectPolicy`.
 - O sandbox do perfil de dono deixa de usar `--unshare-net` **somente** quando o firewall por
   UID estiver ativo e verificado; sem isso, a execução falha fechada.
+  O runner (`owner_plan`, `docs/51` §12) não verifica as regras sozinho: o operador confirma o
+  firewall antes de habilitar o worker e repete a confirmação a cada mudança de regra.
 
 ## 6. Operação
 
