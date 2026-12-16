@@ -4265,6 +4265,94 @@ com grants exatos e separados por workspace/permissão; isso não é um gateway 
   credencial, rede ou provider foi criada e nenhum acesso cross-workspace
   foi aberto.
 
+### Registro da Frente 58 (revisão/edição validada de plano draft — GUB-004)
+
+- Branch: `feat/gub-004-plan-revise`; worktree:
+  `.Codex/worktrees/feat-gub-004-plan-revise`, a partir de `origin/main`
+  `33ba7f4` (merge da PR #89, Frente 57).
+- Definição/decisões: sessão autônoma de sprint (Trilha A, operador
+  ausente) executando exatamente a "Próxima workstream exata" deixada
+  pela Frente 57. Decisões de entrada fixadas antes do código e registradas
+  em `docs/20` (nova seção de revisão): (1) somente `draft` é editável,
+  sem transição, dispatch nem reserva — plano ausente, outro estado,
+  opção fora do conjunto fechado ou revisão sem campo editável falham
+  fechados sem escrita nem evento; (2) validação completa antes da
+  escrita — envelope resultante por `validateTaskEnvelope` e grafo inteiro
+  com o envelope revisado aplicado em memória, com dependência cancelada
+  recusada como na criação; (3) escrita única atômica sob o lock por tarefa
+  (`savePlanAtomically`), preservando `task_id`, `workspace_id`, `status:
+  draft`, `created_at` e os campos não editados (inclusive
+  `runtime_profile`, `requested_by`, `deadline` e
+  `budget.max_model_calls`), com `updated_at` novo, e um único evento
+  metadata-only `task.plan.revised` (somente nomes de campos alterados e
+  contadores; chave de idempotência vinculada ao `updated_at`, para que
+  revisões sucessivas do mesmo plano gerem eventos distintos); sem
+  transação ACID entre plano e ledger; (4) nenhuma seleção de
+  runtime/provider/modelo nem inferência. Semântica fixada: campos
+  editáveis nomeados pelas opções de criação (`--objective`, `--risk`,
+  `--accept`, `--constraint`, `--context-ref`, `--depends-on`,
+  `--max-cost`, `--currency`, `--timeout`); opções simples no máximo uma
+  vez; listas presentes substituem o campo inteiro e ausentes o preservam
+  (esvaziar lista não é expressível por estas opções — limitação
+  explícita); revisão sem alteração efetiva é recusada sem escrita.
+- Entrega: projeção pura `buildRevisedTaskPlan` e persistência
+  `reviseDraftTaskPlan` em `src/task-scheduler.ts` (pré-checagem de plano
+  ausente sem criar estado/lock, lock exclusivo por tarefa, grafo validado
+  em memória, única escrita atômica); comando distinto
+  `gubern plan revise <task-id>` em `src/cli.ts` (conjunto fechado de
+  opções, `--output json` = envelope persistido, ajuda atualizada; a forma
+  exata de dois posicionais é o subcomando e qualquer outra forma
+  começando por "revise" continua criando plano); testes puros em
+  `test/task-envelope.test.ts` (cada campo editável, preservação de
+  identidade/workspace/`draft`/`created_at`/`max_model_calls`, entrada
+  nunca mutada, recusas por estado, campo inválido, campo não editável,
+  duplicidade/autorreferência e no-op) e de integração em
+  `test/cli.test.ts` (revisão válida completa persistida com evento
+  conferido sem objetivo/critérios no payload, segunda revisão com segundo
+  evento, `plan dag` enxergando o grafo, ciclo/dependência ausente/
+  cancelada/autorreferência recusados sem escrita, estado ausente sem
+  criar `.gubern`, plano não-`draft` recusado, objetivo começando por
+  "revise" ainda criando plano); registro em `docs/20` e ponteiros em
+  `docs/11` (GUB-004), `docs/25` (GUB-004), `README.md` e este handoff.
+  Nenhum arquivo de `contracts/`, `config/` ou
+  `scripts/validate-blueprint.sh` foi alterado (este último reivindicado
+  pela Trilha B; nenhum documento novo foi criado); nenhum comando além de
+  `plan revise`/`plan dag`/`ledger list`/`task ready`/`task cancel` de
+  fixture foi executado sobre estado real do usuário.
+- Validação: baseline sobre `33ba7f4` com `npm run check` verde (333
+  testes: 331 pass, 2 skips registrados); pós-implementação com
+  `npm run check` verde (336 testes: 335 pass, 1 skip registrado),
+  typecheck incluído; `bash ./scripts/validate-blueprint.sh` verde e
+  `git diff --check` limpo. O `package-lock.json` do `npm install` local
+  não é versionado e foi removido sem commit, no padrão anterior.
+- Orquestração: sessão autônoma sem subagentes pagos e sem reexploração
+  ampla — leitura direta do handoff, estado git/PRs, claims de
+  `.Codex/coord/` e somente os arquivos-alvo (`src/task-scheduler.ts`,
+  `src/cli.ts`, `test/task-envelope.test.ts`, `test/cli.test.ts`,
+  `docs/20`, `docs/11`, `docs/25`, `README.md`); agente principal
+  implementou sequencialmente e executou os gates. Nenhum segredo foi
+  lido ou delegado. A Trilha B seguiu ativa na Fatia 2 do GUB-008
+  (PR #90 aberta); nenhum `claimed_path` dela foi tocado, e os arquivos
+  quentes compartilhados foram reconciliados no fechamento sob rebase +
+  `with-merge-lock.sh`.
+- Limites e riscos residuais: GUB-004 permanece parcial — decomposição
+  automática de objetivos a partir de texto livre continua pendente; a
+  revisão não transiciona para `ready` (a transição continua exigindo o
+  fluxo existente), não reserva orçamento (a Frente 57 exige resolução
+  fresca sobre o envelope revisado) e não pode esvaziar listas por CLI;
+  sem transação ACID entre plano e ledger, falha ao registrar o evento
+  após a escrita do plano é relatada e visível em `ledger gaps`/`alerts`.
+  **PENDENTE DE APROVAÇÃO HUMANA (preservados, não aprovados nem
+  executados):** fase 2 P1–P10 em perfil real fora do arranjo qualificado,
+  Portão P8 (`automatic_retry` em perfil real), GUB-013 (integração
+  CLI/vault), GUB-012, GUB-008 (classe B segue bloqueada) e GUB-016.
+  Impacto de segurança/autorização e multi-workspace: nenhum novo acesso
+  — a revisão lê e escreve somente o arquivo do próprio plano `draft`
+  dentro do estado local, com workspace imutável e dependências validadas
+  na mesma fronteira de workspace (cross-workspace continua recusado);
+  nenhuma autoridade, grant, credencial, rede, provider ou escrita fora
+  do worktree da frente.
+
 ### Próxima workstream exata
 
 A fase 2 (`docs/45`) e o **Portão P8** (`docs/46`) foram executados na
@@ -4272,75 +4360,79 @@ Trilha B com aprovações humanas exatas, somente no contêiner persistente
 `gubern-qual-front21`: P1–P7/P10 e os 4 cenários automáticos PASS com
 contadores independentes; P9 não demonstrável (nenhum worker real v1).
 Perfis reais fora desse arranjo permanecem somente-manuais.
-A próxima workstream exata da Trilha A é a **Frente 58 — revisão/edição
-validada de plano draft (GUB-004, Camada 1a)**: permitir corrigir um
-envelope ainda `draft` (os planos criados por `gubern plan` ou pela
-materialização da Frente 56) antes de qualquer transição para o dispatch,
-com validação completa do envelope resultante e do grafo inteiro antes da
-única escrita — fechando a parte de “revisão/edição validada do DAG antes
-do dispatch” que falta ao GUB-004, sem decomposição automática de texto
-livre, sem seleção de provider/modelo e sem dispatch. Forma proposta a
-fixar na frente: comando distinto explícito `gubern plan revise <task-id>`
-com campos editáveis nomeados por opções fechadas repetíveis apenas onde
-o contrato já admite lista (a fixar; mínimo: objetivo, risco, orçamento e
-critérios de aceite/dependências somente se já expressíveis pelas opções
-existentes de criação), cada opção no máximo uma vez salvo lista, lendo o
-plano somente se `draft` e recusando qualquer outro estado. Os arquivos
-quentes compartilhados (`docs/11`/`25`/`34`, `README.md`, `src/cli.ts`,
-`scripts/validate-blueprint.sh`) seguem em rebase final sob merge lock,
-respeitando os `claimed_paths` vigentes da Trilha B em
+A próxima workstream exata da Trilha A é a **Frente 59 — baixa/release
+local auditável da reserva de teto declarado (GUB-014, Camada 1c)**:
+permitir liberar explicitamente uma reserva persistida pela Frente 57
+(`gubern route reserve <perfil> --task <id>`) quando o trabalho não será
+mais despachado contra aquele teto declarado, fechando o ciclo de vida
+local da reserva sem nenhum efeito financeiro, sem selecionar
+provider/modelo e sem dispatch. Forma proposta a fixar na frente: verbo
+explícito distinto `gubern route release <perfil> --task <id>` (nunca o
+`route resolve` somente leitura, nunca expiração automática por tempo
+nesta fatia), com replay idempotente da baixa já registrada e divergência
+de fingerprint recusada sem escrita, no mesmo padrão da reserva. Os
+arquivos quentes compartilhados (`docs/11`/`25`/`34`, `README.md`,
+`src/cli.ts`, `scripts/validate-blueprint.sh`) seguem em rebase final sob
+merge lock, respeitando os `claimed_paths` vigentes da Trilha B em
 `.Codex/coord/claim-human.md`. GUB-012, GUB-008, GUB-016, a integração
 CLI/vault do GUB-013 e a promoção do v2 permanecem **PENDENTE DE APROVAÇÃO
 HUMANA**, cada um em frente própria.
-Decisões de entrada obrigatórias da Frente 58 (registrar antes de escrever
-código): (1) somente `draft` é editável — qualquer outro status, plano
-ausente, workspace divergente do estado ou opção fora do conjunto fechado
-falha fechado sem escrita, e nenhuma revisão transiciona, despacha ou
-reserva orçamento (a reserva da Frente 57 continua exigindo resolução
-fresca sobre o envelope revisado); (2) validação completa antes da
-escrita — o envelope resultante inteiro passa por `validateTaskEnvelope`
-e o grafo de todos os planos persistidos por `listTaskPlans`/
-`validateDependencyGraph` com o envelope revisado aplicado em memória;
-entrada que introduza ciclo, dependência cross-workspace/cancelada/
-ausente, duplicidade ou campo fora do contrato é recusada sem tocar o
-arquivo persistido; (3) escrita única e auditável — substituição pelo
-mesmo formato/persistência atômica por arquivo dos planos (temporário
-`0600` + rename + fsync, no padrão de `savePlanAtomically`), preservando
-`task_id`, `workspace_id`, `status: draft` e `created_at`, sem apagar nem
-recriar outro plano, mais evento metadata-only no ledger
-(`task.plan.revised` ou o tipo equivalente já existente, a fixar) com
-somente os nomes dos campos alterados/contadores — nunca o objetivo ou
-critérios novos em payload; sem transação ACID entre plano e ledger
-(parcial de I/O relatado e visível em `ledger gaps`/`alerts`, como na
-Frente 56); (4) nenhuma seleção de runtime/provider/modelo nem inferência
-— campos não editáveis (inclusive qualquer perfil) permanecem exatamente
-como persistidos e nada é preenchido por ausência. Escopo dentro (proposta
-a detalhar na frente): projeção pura da revisão em `src/task-scheduler.ts`
-(construção/validação do envelope revisado e do grafo resultante sem
-escrita, testes puros de aceite/recusa por campo, estado e grafo) com
-persistência mínima reusando o padrão atômico existente; fiação em
-`src/cli.ts` no ramo `plan`/`task` que a frente fixar (opções fechadas,
-repetidas proibidas onde aplicável, `--output json` consistente com o
-envelope persistido, ajuda da CLI); registro em `docs/20` (planner) e, se
-um limite mudar, ADR própria; ponteiros em `docs/11` (GUB-004), `docs/25`,
-`README.md` e este handoff. Escopo fora: decomposição automática de texto
-livre, edição de planos não-`draft`, transições `ready`/`queue`, reserva
-de orçamento (Frente 57), dispatch/runtime, seleção de provider/modelo,
-release/consumo de reserva, GUB-016 e as frentes gated acima.
-Critérios de aceite: matriz determinística verde (puros: revisão válida de
-cada campo editável preserva identidade/estado/`created_at`; recusas para
-estado não-`draft`, campo inválido, ciclo/dependência inválida introduzidos
-e workspace divergente, todas sem mutar a entrada; CLI: revisão válida
-persiste o envelope substituído com o evento conferido e nenhum outro
-arquivo alterado, inválidos/opção estranha/repetida falham fechados sem
-escrita nem evento, `plan dag`/`task list` enxergam o grafo revisado),
-`npm run check`, `bash ./scripts/validate-blueprint.sh` and
-`git diff --check` verdes no worktree dedicado, sem `package-lock.json`
-versionado, e este handoff atualizado com o registro da frente e a
-seguinte exatamente definida. Branch/worktree sugeridos:
-`feat/gub-004-plan-revise`, worktree sob `.Codex/worktrees/` a partir da
-`main` integrada então vigente, respeitando os `claimed_paths` vigentes da
-Trilha B em `.Codex/coord/claim-human.md`.
+Decisões de entrada obrigatórias da Frente 59 (registrar antes de escrever
+código): (1) compatibilidade de replay da Frente 57 é inviolável —
+registros `reserved_unverified` já persistidos continuam validando e
+replaying byte-idênticos (o fingerprint `gubern.route-reservation.v1` de
+uma reserva ativa não muda); a forma da baixa (campo aditivo versionado
+no mesmo registro, registro de baixa separado, ou equivalente a fixar) só
+pode ser escolhida com fixture da Frente 57 provando que reserva antiga,
+replay da reserva e baixa nova coexistem sem reescrever o fingerprint
+original; (2) baixa explícita e singular por reserva — libera somente
+reserva existente do mesmo par tarefa+perfil (e fingerprint conferido
+contra resolução fresca, se a frente fixar esse vínculo), sem criar estado
+quando não há reserva, sem liberar reserva de outra tarefa/perfil e sem
+expiração/TTL automático nesta fatia; repetir a mesma baixa é replay
+idempotente sem duplicar arquivo nem evento, e divergência de fingerprint
+ou de estado falha fechado sem escrita; (3) escrita única e auditável —
+persistência atômica privada `0600` no mesmo diretório `route-reservations/`
+e um único evento metadata-only `route.budget_released` (ou o tipo
+equivalente a fixar), sem candidate refs, sem seleção de provider/modelo,
+com `cost_verification`/`quota_state` ainda `unverified` — o teto
+declarado nunca vira quota oficial, preço efetivo ou fatura; sem
+transação ACID entre registro e ledger (parcial visível em
+`ledger gaps`/`alerts`); (4) nenhuma inferência — a baixa não consome,
+não transfere nem reaproveita teto de outra reserva, não altera
+envelopes de tarefa nem a resolução de rotas, e uma nova reserva para o
+mesmo par após a baixa só ocorre pelo `route reserve` existente em
+invocação nova e explícita. Escopo dentro (proposta a detalhar na
+frente): motor de baixa em `src/route-budget-reservation.ts` (ou módulo
+irmão que reuse schema/fingerprint/registro existentes, com testes puros
+de aceite/recusa/replay e de compatibilidade com fixture da Frente 57);
+fiação em `src/cli.ts` no ramo `route` (verbo `release`, opções fechadas
+`--config`/`--task`/`--output json`, cada uma no máximo uma vez, ajuda da
+CLI); registro em `docs/29` (roteamento/catálogo lógico) e, se um limite
+mudar, ADR própria; ponteiros em `docs/11` (GUB-014), `docs/25`,
+`README.md` e este handoff; `contracts/` e
+`scripts/validate-blueprint.sh` somente se um contrato novo for
+introduzido, sob merge lock e respeitando os `claimed_paths` vigentes.
+Escopo fora: expiração/TTL e consumo/baixa parcial, quota oficial e
+teto efetivo com preços, fallback executado, dispatch/runtime, seleção
+de provider/modelo, edição de reservas alheias, GUB-016 e as frentes
+gated acima.
+Critérios de aceite: matriz determinística verde (puros: baixa válida
+preserva a reserva original e o fingerprint da Frente 57; recusas sem
+mutar a entrada para reserva ausente, par tarefa+perfil divergente,
+fingerprint divergente e campo inválido; CLI: baixa válida persiste o
+estado liberado com o evento conferido e nenhum outro arquivo alterado,
+replay da mesma baixa sem duplicar arquivo/evento, reserva antiga
+replaying idêntico antes e depois da baixa, inválidos/opção
+estranha/repetida e baixa sem reserva falham fechados sem escrita nem
+evento e sem criar estado em projeto vazio), `npm run check`,
+`bash ./scripts/validate-blueprint.sh` and `git diff --check` verdes no
+worktree dedicado, sem `package-lock.json` versionado, e este handoff
+atualizado com o registro da frente e a seguinte exatamente definida.
+Branch/worktree sugeridos: `feat/gub-014-route-release`, worktree sob
+`.Codex/worktrees/` a partir da `main` integrada então vigente,
+respeitando os `claimed_paths` vigentes da Trilha B em
+`.Codex/coord/claim-human.md`.
 
 - **Objetivo (GUB-013 implementação, gated L4):** somente após aprovação
   humana explícita e exata (ação L4 de mudança de autorização), implementar
@@ -4383,8 +4475,8 @@ Trilha B em `.Codex/coord/claim-human.md`.
   partir da `main` integrada então vigente.
 - **Sequência:** a Fatia 1 do GUB-013 foi integrada pela Trilha B com
   aprovação L4 explícita (PR #78; integração CLI/vault segue gated);
-  para a Trilha A, Frente 58 (GUB-004 revisão/edição validada de plano draft,
-  sem dispatch) → demais
+  para a Trilha A, Frente 59 (GUB-014 baixa/release local auditável da
+  reserva do teto declarado, sem efeito financeiro nem dispatch) → demais
   fatias locais da fila do sprint → demais frentes gated (GUB-012,
   GUB-008, GUB-016, promoção do v2), cada uma com definição e aprovação
   próprias. Ao concluir a frente

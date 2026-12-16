@@ -28,7 +28,7 @@ import { evaluateAuditGaps } from './audit-gaps.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
 import { evaluateOperationalAlerts } from './operational-alerts.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
-import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, saveNewTaskPlan, transitionTask, validateNewDependencies, type TaskStatus } from './task-scheduler.js';
+import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, reviseDraftTaskPlan, saveNewTaskPlan, transitionTask, validateNewDependencies, type TaskPlanRevision, type TaskStatus } from './task-scheduler.js';
 import {
   acquireRunnerLock,
   createRunnerRunId,
@@ -132,6 +132,7 @@ const HELP = [
   '  plan dag                 Print a read-only topological DAG projection by level, optionally filtered by --workspace (review before dispatch)',
   '  plan decompose --file <path> Evaluate a structured decomposition proposal inside the project (read-only unless --apply)',
   '                               With --apply, persist the evaluated steps as draft plans (explicit confirmation; never dispatches)',
+  '  plan revise <task-id>    Revise one draft plan in place with named fields only (validated; never transitions or dispatches)',
   '  help                    Show this help',
   '',
   'Plan options:',
@@ -155,12 +156,13 @@ const HELP = [
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
   '  --currency <ISO>        Currency for the budget (default: BRL)',
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
+  '  --objective <text>      Revised objective (plan revise only, draft plans only)',
   '  --apply                 Persist evaluated plan decomposition as draft plans (plan decompose only; explicit confirmation)',
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
   'Notes:',
   '  Only the exact forms "plan list", "plan show <task-id>", "plan dag" and "plan decompose --file <path>" (without --apply) are read-only plan commands;',
-  '  any other arguments after "plan" are treated as the objective.',
+  '  "plan revise <task-id>" edits one draft plan in place and never transitions or dispatches; any other arguments after "plan" are treated as the objective.',
   '',
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
@@ -200,6 +202,7 @@ const HELP = [
   '  gubern plan dag [--output json] [--workspace firmvs]',
   '  gubern plan decompose --file plano-proposta.json [--output json]',
   '  gubern plan decompose --file plano-proposta.json --apply [--output json]',
+  '  gubern plan revise task_11111111-1111-4111-8111-111111111111 --risk L2 --accept "Revised criterion" [--output json]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -243,7 +246,7 @@ const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
-  'apply',
+  'apply', 'objective',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -3523,6 +3526,106 @@ async function decomposePlan(args: ParsedArgs, io: CliIO): Promise<void> {
   lines.push('Revise a proposta e crie cada passo depois pelo fluxo existente gubern plan; esta avaliação não cria tarefas.');
   io.stdout(lines.join('\n') + '\n');
 }
+// `plan revise <task-id>` (Frente 58, GUB-004): edita um único plano ainda
+// `draft` pelos campos nomeados das opções de criação já existentes (mais
+// `--objective`, nomeado porque o positional é o Task ID). Opções de campo
+// simples no máximo uma vez; listas (`--accept`, `--depends-on`,
+// `--constraint`, `--context-ref`) substituem o campo inteiro quando
+// presentes — limpar uma lista para vazia não é expressível por estas
+// opções e o campo é preservado quando a opção está ausente. Workspace,
+// identidade, estado e `created_at` nunca são editáveis; nenhuma transição,
+// reserva de orçamento ou dispatch acontece aqui.
+async function revisePlan(args: ParsedArgs, io: CliIO): Promise<void> {
+  if ([...args.options.keys()].some((key) => !['config', 'output', 'objective', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on', 'max-cost', 'currency', 'timeout'].includes(key))) {
+    throw new GubernError('plan revise aceita somente --config, --output json, --objective, --risk, --accept, --constraint, --context-ref, --depends-on, --max-cost, --currency e --timeout.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError('plan revise aceita somente --output json.');
+  }
+  const taskId = args.positionals[1]!;
+  if (!/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
+    throw new GubernError('Task ID inválido.');
+  }
+  const editable = ['objective', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on', 'max-cost', 'currency', 'timeout'];
+  if (!editable.some((name) => args.options.has(name))) {
+    throw new GubernError('Informe ao menos um campo editável com --objective, --risk, --accept, --constraint, --context-ref, --depends-on, --max-cost, --currency ou --timeout.');
+  }
+  const revision: TaskPlanRevision = {};
+  const mutableRevision = revision as {
+    objective?: string;
+    risk_level?: string;
+    acceptance_criteria?: string[];
+    dependencies?: string[];
+    constraints?: string[];
+    context_refs?: string[];
+    budget?: { max_estimated_cost?: number; currency?: string; max_runtime_seconds?: number };
+  };
+  const objective = option(args, 'objective');
+  if (objective !== undefined) {
+    if (!objective.trim()) throw new GubernError('--objective não pode ser vazio.');
+    mutableRevision.objective = objective;
+  }
+  const risk = option(args, 'risk');
+  if (risk !== undefined) mutableRevision.risk_level = validateRisk(risk);
+  if (args.options.has('accept')) {
+    const criteria = repeated(args, 'accept');
+    if (criteria.length === 0 || criteria.some((item) => !item.trim())) {
+      throw new GubernError('Informe ao menos um critério não vazio com --accept.');
+    }
+    mutableRevision.acceptance_criteria = criteria;
+  }
+  if (args.options.has('depends-on')) mutableRevision.dependencies = repeated(args, 'depends-on');
+  if (args.options.has('constraint')) mutableRevision.constraints = repeated(args, 'constraint');
+  if (args.options.has('context-ref')) mutableRevision.context_refs = repeated(args, 'context-ref');
+  const maxCost = option(args, 'max-cost');
+  const currencyOption = option(args, 'currency');
+  const timeout = option(args, 'timeout');
+  if (maxCost !== undefined || currencyOption !== undefined || timeout !== undefined) {
+    const budget: { max_estimated_cost?: number; currency?: string; max_runtime_seconds?: number } = {};
+    if (maxCost !== undefined) {
+      const value = parseNumber(maxCost, 0, 'max-cost');
+      if (value < 0) throw new GubernError('--max-cost precisa ser um número finito não negativo.');
+      budget.max_estimated_cost = value;
+    }
+    if (currencyOption !== undefined) {
+      const currency = currencyOption.toUpperCase();
+      if (!/^[A-Z]{3}$/.test(currency)) throw new GubernError('--currency deve conter três letras.');
+      budget.currency = currency;
+    }
+    if (timeout !== undefined) {
+      const value = parseNumber(timeout, 1800, 'timeout');
+      if (!Number.isInteger(value) || value < 1) throw new GubernError('--timeout precisa ser um inteiro positivo.');
+      budget.max_runtime_seconds = value;
+    }
+    mutableRevision.budget = budget;
+  }
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const result = await reviseDraftTaskPlan(project.stateDirectory, taskId, mutableRevision);
+  const current = result.current;
+  await recordLocalEvent(project, {
+    event_type: 'task.plan.revised',
+    workspace_id: current.workspace_id,
+    correlation_id: taskId,
+    idempotency_key: 'task-plan-revised:' + taskId + ':' + current.updated_at,
+    payload: {
+      changed_fields: [...result.changed_fields],
+      changed_field_count: result.changed_fields.length,
+      risk_level: current.risk_level,
+      acceptance_count: current.acceptance_criteria.length,
+      dependency_count: current.dependencies.length,
+    },
+  }, io);
+  if (output === 'json') {
+    io.stdout(JSON.stringify(current, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Plano revisado: ' + taskId + '\n');
+  io.stdout('Workspace: ' + current.workspace_id + ' | Risco: ' + current.risk_level + ' | Estado: draft\n');
+  io.stdout('Campos alterados: ' + result.changed_fields.join(', ') + '\n');
+  io.stdout('O plano revisado permanece draft; nenhuma transição, reserva ou dispatch foi executada.\n');
+}
 async function showPlanDag(args: ParsedArgs, io: CliIO): Promise<void> {
   if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output' && key !== 'workspace')) {
     throw new GubernError('plan dag aceita somente --config, --output json e --workspace.');
@@ -3628,14 +3731,16 @@ export async function runCli(
     if (command === 'runtime') { await runtimeCommand(args, io, createRuntimeAdapter); return 0; }
     if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
     if (command === 'plan') {
-      // As formas exatas ["list"], ["show", <task-id>], ["dag"] e
-      // ["decompose"] são comandos de plano (leitura, salvo `decompose
-      // --apply`); qualquer outro positional continua sendo o objetivo de
+      // As formas exatas ["list"], ["show", <task-id>], ["dag"],
+      // ["decompose"] e ["revise", <task-id>] são comandos de plano
+      // (leitura, salvo `decompose --apply` e a edição `draft` de
+      // `revise`); qualquer outro positional continua sendo o objetivo de
       // criação do plano.
       if (args.positionals.length === 1 && args.positionals[0] === 'list') { await listPlanEnvelopes(args, io); return 0; }
       if (args.positionals.length === 1 && args.positionals[0] === 'dag') { await showPlanDag(args, io); return 0; }
       if (args.positionals.length === 1 && args.positionals[0] === 'decompose') { await decomposePlan(args, io); return 0; }
       if (args.positionals.length === 2 && args.positionals[0] === 'show') { await showPlanEnvelope(args, io); return 0; }
+      if (args.positionals.length === 2 && args.positionals[0] === 'revise') { await revisePlan(args, io); return 0; }
       await makePlan(args, io);
       return 0;
     }

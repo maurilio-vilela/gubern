@@ -7,6 +7,7 @@ import {
   TASK_ENVELOPE_REQUIRED_KEYS,
   TASK_ENVELOPE_STATUSES,
   buildTaskPlanDag,
+  buildRevisedTaskPlan,
   filterSchedulerQueue,
   filterTaskPlans,
   validateTaskEnvelope,
@@ -302,4 +303,125 @@ test('validator enforces timestamps and the strict ADR-0025 transition metadata'
   const noUpdatedAt = { ...transitioned } as Record<string, unknown>;
   delete noUpdatedAt.updated_at;
   assert.throws(() => validateTaskEnvelope(noUpdatedAt), /metadado de transição inconsistente/);
+});
+
+test('plan revision applies each editable field preserving identity, workspace, draft status and created_at without mutating the input', () => {
+  const base = dagPlan({
+    task_id: 'task_11111111-1111-4111-8111-111111111111',
+    runtime_profile: 'fixed-local-profile',
+    requested_by: 'test-user',
+    budget: { max_estimated_cost: 10, currency: 'BRL', max_runtime_seconds: 60, max_model_calls: 50 },
+  });
+  const dependencyId = 'task_22222222-2222-4222-8222-222222222222';
+  const snapshot = JSON.parse(JSON.stringify(base)) as TaskPlan;
+  const assertPreserved = (revised: TaskPlan): void => {
+    assert.equal(revised.task_id, base.task_id);
+    assert.equal(revised.workspace_id, base.workspace_id);
+    assert.equal(revised.status, 'draft');
+    assert.equal(revised.created_at, base.created_at);
+    assert.equal(revised.runtime_profile, 'fixed-local-profile');
+    assert.equal(revised.requested_by, 'test-user');
+  };
+
+  const byObjective = buildRevisedTaskPlan(base, { objective: 'Revised objective' });
+  assert.equal(byObjective.plan.objective, 'Revised objective');
+  assert.deepEqual(byObjective.changed_fields, ['objective']);
+  assertPreserved(byObjective.plan);
+
+  const byRisk = buildRevisedTaskPlan(base, { risk_level: 'L3' });
+  assert.equal(byRisk.plan.risk_level, 'L3');
+  assert.deepEqual(byRisk.changed_fields, ['risk_level']);
+  assertPreserved(byRisk.plan);
+
+  const byAcceptance = buildRevisedTaskPlan(base, { acceptance_criteria: ['New criterion', 'Second criterion'] });
+  assert.deepEqual(byAcceptance.plan.acceptance_criteria, ['New criterion', 'Second criterion']);
+  assert.deepEqual(byAcceptance.changed_fields, ['acceptance_criteria']);
+
+  const byDependencies = buildRevisedTaskPlan(base, { dependencies: [dependencyId] });
+  assert.deepEqual(byDependencies.plan.dependencies, [dependencyId]);
+  assert.deepEqual(byDependencies.changed_fields, ['dependencies']);
+  // A lista revisada é uma cópia: mutar a saída não toca a entrada.
+  byDependencies.plan.dependencies.push('task_33333333-3333-4333-8333-333333333333');
+  assert.deepEqual(base.dependencies, []);
+
+  const byLists = buildRevisedTaskPlan(base, { constraints: ['No external calls'], context_refs: ['docs/20'] });
+  assert.deepEqual(byLists.plan.constraints, ['No external calls']);
+  assert.deepEqual(byLists.plan.context_refs, ['docs/20']);
+  assert.deepEqual(byLists.changed_fields, ['constraints', 'context_refs']);
+
+  const byBudget = buildRevisedTaskPlan(base, { budget: { max_estimated_cost: 25.5 } });
+  assert.equal(byBudget.plan.budget.max_estimated_cost, 25.5);
+  assert.equal(byBudget.plan.budget.currency, 'BRL');
+  assert.equal(byBudget.plan.budget.max_runtime_seconds, 60);
+  // `max_model_calls` não é editável e é preservado exatamente.
+  assert.equal(byBudget.plan.budget.max_model_calls, 50);
+  assert.deepEqual(byBudget.changed_fields, ['budget']);
+
+  const combined = buildRevisedTaskPlan(base, {
+    objective: 'Combined revision',
+    risk_level: 'L4',
+    acceptance_criteria: ['Combined criterion'],
+    dependencies: [dependencyId],
+    constraints: ['Combined constraint'],
+    context_refs: ['README.md'],
+    budget: { currency: 'USD', max_runtime_seconds: 120 },
+  });
+  assert.deepEqual(combined.changed_fields, [
+    'objective', 'risk_level', 'acceptance_criteria', 'dependencies', 'constraints', 'context_refs', 'budget',
+  ]);
+  assertPreserved(combined.plan);
+  assert.equal(combined.plan.budget.max_model_calls, 50);
+  // A entrada nunca é mutada pela projeção.
+  assert.deepEqual(base, snapshot);
+});
+
+test('plan revision fails closed on non-draft state, invalid fields, identity changes and no-op revisions', () => {
+  const base = dagPlan({ task_id: 'task_11111111-1111-4111-8111-111111111111' });
+  const snapshot = JSON.parse(JSON.stringify(base)) as TaskPlan;
+  for (const status of ['ready', 'queued', 'running', 'waiting_approval', 'completed', 'failed', 'cancelled'] as const) {
+    assert.throws(
+      () => buildRevisedTaskPlan({ ...base, status }, { objective: 'Must not apply' }),
+      /Somente planos em estado draft/, 'status: ' + status,
+    );
+  }
+  assert.throws(() => buildRevisedTaskPlan(base, {}), /ao menos um campo editável/);
+  assert.throws(() => buildRevisedTaskPlan(base, { objective: base.objective }), /não altera nenhum campo/);
+  assert.throws(() => buildRevisedTaskPlan(base, { risk_level: base.risk_level }), /não altera nenhum campo/);
+  assert.throws(() => buildRevisedTaskPlan(base, { budget: { max_estimated_cost: base.budget.max_estimated_cost } }), /não altera nenhum campo/);
+  // Identidade/workspace/estado/perfil nunca são campos editáveis.
+  for (const revision of [
+    { workspace_id: 'dialogix' },
+    { task_id: 'task_22222222-2222-4222-8222-222222222222' },
+    { status: 'ready' },
+    { created_at: '2026-01-01T00:00:00.000Z' },
+    { runtime_profile: 'other-profile' },
+  ]) {
+    assert.throws(
+      () => buildRevisedTaskPlan(base, revision as never),
+      /campo não editável/, JSON.stringify(revision),
+    );
+  }
+  assert.throws(() => buildRevisedTaskPlan(base, { objective: '   ' }), /objetivo/);
+  assert.throws(() => buildRevisedTaskPlan(base, { risk_level: 'L9' }), /nível de risco/);
+  assert.throws(() => buildRevisedTaskPlan(base, { acceptance_criteria: [] }), /critérios de aceite/);
+  assert.throws(() => buildRevisedTaskPlan(base, { acceptance_criteria: ['ok', '  '] }), /critérios de aceite/);
+  assert.throws(() => buildRevisedTaskPlan(base, { dependencies: ['not-a-task-id'] }), /Task ID inválido/);
+  assert.throws(
+    () => buildRevisedTaskPlan(base, { dependencies: [base.task_id] }),
+    /não pode depender de si mesma/,
+  );
+  const dependencyId = 'task_22222222-2222-4222-8222-222222222222';
+  assert.throws(() => buildRevisedTaskPlan(base, { dependencies: [dependencyId, dependencyId] }), /duplicadas/);
+  assert.throws(() => buildRevisedTaskPlan(base, { constraints: [7 as never] }), /constraints/);
+  assert.throws(() => buildRevisedTaskPlan(base, { context_refs: 'docs/20' as never }), /context_refs/);
+  assert.throws(() => buildRevisedTaskPlan(base, { budget: {} }), /ao menos um campo de orçamento/);
+  assert.throws(
+    () => buildRevisedTaskPlan(base, { budget: { max_model_calls: 5 } as never }),
+    /campo de orçamento não editável/,
+  );
+  assert.throws(() => buildRevisedTaskPlan(base, { budget: { max_estimated_cost: -1 } }), /max_estimated_cost/);
+  assert.throws(() => buildRevisedTaskPlan(base, { budget: { currency: 'usd' } }), /currency/);
+  assert.throws(() => buildRevisedTaskPlan(base, { budget: { max_runtime_seconds: 1.5 } }), /max_runtime_seconds/);
+  // Nenhuma recusa muta a entrada.
+  assert.deepEqual(base, snapshot);
 });

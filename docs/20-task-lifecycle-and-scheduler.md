@@ -170,6 +170,70 @@ capability (`unverified`/`absent`) e orçamento declarado
 (`cost_verification: unverified`, `reservation: none`). A forma texto lista o
 mesmo mapa por nível e lembra que revisão humana precede `ready`/`queue`.
 
+### Revisão validada de plano `draft` (`plan revise`, Frente 58)
+
+`gubern plan revise <task-id> [--config] [--output json] [--objective <texto>]
+[--risk <L0-L4>] [--accept <texto>]... [--constraint <texto>]...
+[--context-ref <ref>]... [--depends-on <task-id>]... [--max-cost <número>]
+[--currency <ISO>] [--timeout <segundos>]` corrige, no próprio arquivo do
+plano, um envelope que ainda está em `draft` — criado por `gubern plan` ou
+pela materialização de `plan decompose --apply` — antes de qualquer
+transição para `ready`/`queue`. É a revisão humana do DAG antes do dispatch
+que faltava ao GUB-004; não decompõe texto livre, não seleciona
+provider/modelo, não reserva orçamento e não despacha nada.
+
+Decisões de entrada fixadas antes da escrita: **(1) somente `draft` é
+editável** — plano ausente, qualquer outro estado, Task ID inválido, opção
+fora do conjunto fechado, opção simples repetida ou revisão sem nenhum
+campo editável falham fechados sem escrita nem evento; nenhuma revisão
+transiciona o plano, e a reserva de orçamento da Frente 57 continua
+exigindo uma resolução fresca sobre o envelope revisado. **(2) Validação
+completa antes da escrita** — o envelope resultante inteiro passa por
+`validateTaskEnvelope` e o grafo de todos os planos persistidos é validado
+com o envelope revisado aplicado em memória (`listTaskPlans` sobre o estado
+existente, dependência cancelada recusada como na criação, depois a
+validação de referências, fronteira de workspace e ciclos); entrada que
+introduza ciclo, dependência ausente, cancelada ou de outro workspace,
+duplicidade ou campo inválido é recusada sem tocar o arquivo persistido.
+**(3) Escrita única e auditável** — substituição pelo mesmo formato e pela
+persistência atômica por arquivo dos planos (temporário `0600` + `fsync` +
+rename + `fsync` do diretório, sob o lock exclusivo por tarefa já usado
+pelas transições), preservando `task_id`, `workspace_id`, `status: draft`,
+`created_at` e todos os campos não editados, com `updated_at` novo; em
+seguida, um único evento metadata-only `task.plan.revised` no ledger
+(correlation = Task ID; chave de idempotência vinculada ao `updated_at` da
+revisão, para que revisões sucessivas do mesmo plano gerem eventos
+distintos), contendo somente os nomes dos campos alterados
+(`changed_fields`/`changed_field_count`) e contadores — nunca o objetivo ou
+os critérios novos. Não há transação ACID entre plano e ledger: se o
+registro do evento falhar depois da escrita do plano, o aviso é relatado e
+a lacuna segue visível em `ledger gaps`/`alerts`, sem retrofabricar
+evidência. **(4) Nenhuma inferência** — campos não editáveis (inclusive
+qualquer `runtime_profile`, `requested_by`, `deadline` e
+`budget.max_model_calls`) permanecem exatamente como persistidos e nada é
+preenchido por ausência.
+
+Semântica das opções: os campos editáveis são nomeados pelas opções já
+existentes de criação, acrescidas de `--objective` (nomeado porque o
+positional de `plan revise` é o Task ID). `--objective`, `--risk`,
+`--max-cost`, `--currency` (normalizada para maiúsculas, como na criação) e
+`--timeout` valem no máximo uma vez cada. As listas `--accept`,
+`--depends-on`, `--constraint` e `--context-ref` são repetíveis e, quando
+presentes, **substituem** o campo inteiro (`acceptance_criteria`,
+`dependencies`, `constraints`, `context_refs`); quando ausentes, o campo é
+preservado. Limitação explícita: esvaziar uma lista (`dependencies: []`)
+não é expressível por estas opções — para remover todas as dependências, o
+operador corrige o plano por outro meio antes do dispatch, e a leitura
+continua validando o grafo. Uma revisão cujos valores são idênticos aos já
+persistidos é recusada sem escrita (não altera nenhum campo), evitando
+churn de `updated_at` e eventos vazios. `--output json` imprime exatamente
+o envelope persistido após a revisão, no mesmo formato de `plan show`;
+sem ele, a saída texto lista os campos alterados e declara que o plano
+permanece `draft` sem transição, reserva ou dispatch. A forma exata de
+dois posicionais `revise <task-id>` é o subcomando; qualquer outra forma
+começando por "revise" (por exemplo, um objetivo de três palavras) continua
+criando um plano pelo fluxo de `gubern plan`.
+
 `gubern task scheduler --workspace <id>` (somente leitura; aceita apenas `--config` e
 `--workspace <id>` uma vez, validado no registry configurado) projeta somente a fila do
 workspace exato sobre a fila já derivada por `getSchedulerQueue`/`listTaskPlans` — a mesma
@@ -210,6 +274,7 @@ gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]
 gubern plan dag [--output json] [--workspace <id>]
 gubern plan decompose --file <path-dentro-do-projeto> [--apply] [--output json]
+gubern plan revise <task-id> [--objective <texto>] [--risk <L0-L4>] [--accept <texto>] [--constraint <texto>] [--context-ref <ref>] [--depends-on <task-id>] [--max-cost <número>] [--currency <ISO>] [--timeout <segundos>] [--output json]
 gubern task list [--status <status>] [--workspace <id>]
 gubern task show <task-id>
 gubern task ready <task-id>
@@ -258,6 +323,17 @@ gubern task scheduler [--workspace <id>]
   estranho ou opção desconhecida falham fechados sem envelope parcial; falha
   de I/O no meio é relatada sem alegar atomicidade (sem transação ACID entre
   planos e ledger).
+- `plan revise` edita somente plano `draft`, somente pelos campos nomeados
+  das opções fechadas, preservando identidade, workspace, estado e
+  `created_at`, sem mutar a entrada na projeção pura; estado não-`draft`,
+  campo inválido, opção estranha/repetida, revisão sem campo ou sem
+  alteração efetiva, e ciclo/dependência ausente, cancelada ou
+  cross-workspace introduzidos falham fechados sem escrita no arquivo nem
+  novo evento no ledger; revisão válida persiste o envelope substituído
+  (com `plan dag`/`task list` enxergando o grafo revisado) e registra um
+  único evento metadata-only `task.plan.revised` sem objetivo nem
+  critérios — sem transição, reserva de orçamento, seleção de
+  provider/modelo nem dispatch, e sem transação ACID entre plano e ledger.
 - Transições ilegais e reabertura de tarefa cancelada são rejeitadas.
 - Estado sobrevive ao encerramento do processo CLI.
 - A fila informa elegibilidade e dependências bloqueadoras sem iniciar processos.
