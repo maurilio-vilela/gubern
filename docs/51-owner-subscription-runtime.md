@@ -252,7 +252,8 @@ CONNECT), porque o firewall atual libera qualquer endereço público na porta 44
   e libera a vaga no `OwnerQuotaGate` e roda com `owner_plan`. O adapter continua dono do
   protocolo, da sessão durável, do lock e da auditoria; `runCli` já aceita o adapter injetado, sem
   mudança em `src/cli.ts`.
-- Pendente: sinal de quota esgotada do CLI (formato não verificado; hoje vira `failed`).
+- Pendente: sinal de quota esgotada do CLI (formato não verificado; hoje vira `failed`). Só será
+  classificado depois de capturado numa execução real; nenhum formato de erro do fornecedor é presumido.
 
 ## 16. Fatia 8: tarefa real pelo `runtime run`
 
@@ -262,7 +263,7 @@ CONNECT), porque o firewall atual libera qualquer endereço público na porta 44
 - `run` executa `gubern runtime run <task> --profile <runner>` pelo `runCli` real com o
   `SandboxedNdjsonRuntimeAdapter` usando o `OwnerRuntimeExecutionHost`, depois de recusar
   workspace fora de `authority_domain: gubern_owner` (ADR-0039). As janelas de quota vêm do
-  operador; o estado da quota vive no processo (persistência entre processos fica pendente).
+  operador; o estado da quota é durável entre processos com o `DurableOwnerQuotaGate` (§17).
 
 O manifesto de exemplo passa a usar `--permission-mode acceptEdits` (o worker precisa editar o
 worktree; com `denyInsteadOfPrompting` do `settings.json`, ferramentas fora disso são negadas, não
@@ -271,3 +272,20 @@ perguntadas) e `HTTPS_PROXY` para o proxy local da Fatia 6.
 Executado em 2026-12-16: tarefa real concluída, interrupção, recuperação e retry reconciliado no
 `firmvs` ([docs/53](53-owner-runtime-phase-proof.md)). As condições da §9 estão cumpridas para
 este perfil, com as pendências listadas em `docs/53` §4.
+
+## 17. Quota durável entre processos
+
+- `DurableOwnerQuotaGate` (`src/durable-owner-quota.ts`) grava cada mudança da quota como evento
+  `owner.quota.*` no Event Ledger (`started`, `finished`, `abandoned`, `exhausted`, `paused`,
+  `resumed`, `human_turn`) com o instante do relógio da quota, e reconstrói o estado reaplicando os
+  eventos no `OwnerQuotaGate` com o relógio posicionado em cada instante: as regras continuam num só
+  lugar.
+- Disputa entre processos: o lock do ledger ordena os inícios; um início só vale se o replay o aceita
+  nessa ordem, e quem perde recebe a negação (o evento fica registrado como rejeição de auditoria).
+- Pausa por quota esgotada, pausa do operador, tetos por janela e turnos automáticos valem para todos
+  os processos; um sinal inválido (reset no passado, perfil desconhecido) é recusado antes de gravar.
+- Execução que caiu sem registrar o fim é liberada por `recoverStale(maxAgeMs, actor)` (mínimo 1 min,
+  acima da duração máxima do runner), registrada como `owner.quota.abandoned`; um fim tardio é recusado.
+- O `OwnerRuntimeExecutionHost` aceita o gate em memória ou o durável (`OwnerQuotaController`).
+- Pendente: classificar o sinal de esgotamento do CLI (ver §15) e ligar a varredura `recoverStale` ao
+  supervisor quando a integração com a CLI estiver livre.
