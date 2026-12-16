@@ -231,3 +231,15 @@ conversa em 0600, dois eventos `ceo.*` no ledger, nenhum padrão de credencial n
   `conflict` e a primeira versão vale.
 - **CLI:** `delegation list` e `delegation show` são somente leitura e mostram só as propostas de
   agentes que o dono patrocina.
+
+**Prova real (2026-12-17, VPS `firmvs`, aprovada pelo dono):** GUBERN `e38df13` instalado com backup
+(`app.e0c2f48.bak`; proxy de egress idêntico, sem reinício). Gerente `cto` (L1, 1 USD) registrado
+abaixo do CEO de teste. Na conversa do CEO, o dono pediu que o item "objetivo das provas" fosse
+delegado ao `cto`. A execução do CEO (perfil `claude-owner`, worker 0.2.0, sessão `9f6cb6c5`,
+`succeeded` em 12,8 s) gravou uma proposta dentro dos tetos (L1, 1 USD, 900 s, quatro critérios,
+restrição de só alterar o README) sem tocar no repositório. Como o perfil não declara
+`external_content: none`, a proposta `prop-bf416db4cb8231ad` ficou pendente; `delegation list/show`
+mostraram o texto, gravado em 0600. Aprovada pelo dono, virou a filha
+`task_9d15086f-708d-5e12-8970-7a126a9fcb6e`, `queued` e atribuída ao `cto`. A execução da filha
+(sessão `6a5cbd90`, `succeeded` em 12,3 s) alterou só o `README.md` (+24 linhas); o `Bash` foi
+negado pela política do sandbox. Estado sem padrão de credencial e `gubern coherence` com 0 achados.
