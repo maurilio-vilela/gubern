@@ -234,6 +234,92 @@ function hashRecord(sequence: number, previousHash: string | null, event: Ledger
   return createHash('sha256').update(JSON.stringify(body), 'utf8').digest('hex');
 }
 
+// Frente 83 (GUB-017): o leitor passou a validar a forma gravada pelo writer
+// independentemente do hash — um evento shape-inválido com a cadeia
+// recomputada de forma coerente não é mais aceito como saudável. Espelha
+// exatamente os invariantes de `appendLedgerEvent`/`normalizePayload`:
+// conjunto fechado de campos, tipos/formatos de cada campo, payload escalar
+// limitado e proveniência de fonte completa ou ausente. Timestamps
+// repassados pelo chamador (`occurred_at`/`source_observed_at`) só exigem
+// parse finito, como no writer; os gerados pelo writer (`recorded_at`/
+// `source_received_at`) exigem a forma canônica de `toISOString()`.
+const LEDGER_RECORD_KEYS = ['event', 'previous_hash', 'record_hash', 'sequence'];
+const LEDGER_EVENT_REQUIRED_KEYS = ['actor', 'event_id', 'event_type', 'occurred_at', 'payload', 'recorded_at', 'source'];
+const LEDGER_EVENT_OPTIONAL_KEYS = [
+  'connection_id', 'correlation_id', 'idempotency_key', 'source_event_id',
+  'source_observed_at', 'source_received_at', 'source_system', 'workspace_id',
+];
+const LEDGER_SOURCE_KEYS = ['connection_id', 'source_event_id', 'source_observed_at', 'source_received_at', 'source_system'];
+const LEDGER_ACTOR_TYPES = ['agent', 'cli', 'connector', 'owner', 'system'];
+
+function isIdentifierValue(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0 && value.trim() === value
+    && value.length <= 128 && !/[\u0000-\u001f]/.test(value);
+}
+
+function isCanonicalTimestamp(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+function isValidPayloadValue(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.length <= 64 && value.every((item) => isValidPayloadValue(item) && !Array.isArray(item));
+  }
+  if (typeof value === 'string') return value.length <= MAX_STRING_LENGTH && !SUSPICIOUS_VALUE.test(value);
+  if (typeof value === 'number') return Number.isFinite(value);
+  return value === null || typeof value === 'boolean';
+}
+
+function validateLedgerEventShape(event: Record<string, unknown>, sequence: number): void {
+  const fail = (): never => {
+    throw new Error('Estrutura inválida no Event Ledger na sequência ' + sequence + '.');
+  };
+  const keys = Object.keys(event);
+  if (!LEDGER_EVENT_REQUIRED_KEYS.every((key) => keys.includes(key))
+    || keys.some((key) => !LEDGER_EVENT_REQUIRED_KEYS.includes(key) && !LEDGER_EVENT_OPTIONAL_KEYS.includes(key))) fail();
+  if (typeof event.event_id !== 'string'
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(event.event_id)) fail();
+  if (typeof event.event_type !== 'string'
+    || !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(event.event_type)) fail();
+  if (typeof event.occurred_at !== 'string' || !Number.isFinite(Date.parse(event.occurred_at))) fail();
+  if (!isCanonicalTimestamp(event.recorded_at)) fail();
+  if (event.source !== 'gubern-cli') fail();
+  if ('workspace_id' in event
+    && (typeof event.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(event.workspace_id))) fail();
+  if ('correlation_id' in event && !isIdentifierValue(event.correlation_id)) fail();
+  if ('idempotency_key' in event && !isIdentifierValue(event.idempotency_key)) fail();
+  const actor = event.actor;
+  if (!isRecord(actor)) fail();
+  const actorKeys = Object.keys(actor as Record<string, unknown>).sort();
+  if (actorKeys.length !== 2 || actorKeys[0] !== 'id' || actorKeys[1] !== 'type') fail();
+  if (typeof (actor as Record<string, unknown>).type !== 'string'
+    || !LEDGER_ACTOR_TYPES.includes((actor as Record<string, unknown>).type as string)) fail();
+  if (!isIdentifierValue((actor as Record<string, unknown>).id)) fail();
+  const payload = event.payload;
+  if (!isRecord(payload)) fail();
+  const payloadRecord = payload as Record<string, unknown>;
+  const payloadKeys = Object.keys(payloadRecord);
+  if (payloadKeys.length > MAX_PAYLOAD_KEYS) fail();
+  for (const key of payloadKeys) {
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(key) || FORBIDDEN_PAYLOAD_KEY.test(key)) fail();
+    if (!isValidPayloadValue(payloadRecord[key])) fail();
+  }
+  const presentSourceKeys = LEDGER_SOURCE_KEYS.filter((key) => key in event);
+  if (presentSourceKeys.length > 0) {
+    const provenanceInvalid = (): never => {
+      throw new Error('Proveniência de fonte inválida na sequência ' + sequence + '.');
+    };
+    if (presentSourceKeys.length !== LEDGER_SOURCE_KEYS.length) provenanceInvalid();
+    if (typeof event.source_system !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(event.source_system)) provenanceInvalid();
+    if (typeof event.source_event_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(event.source_event_id)) provenanceInvalid();
+    if (typeof event.connection_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(event.connection_id)) provenanceInvalid();
+    if (typeof event.source_observed_at !== 'string' || !Number.isFinite(Date.parse(event.source_observed_at))) provenanceInvalid();
+    if (!isCanonicalTimestamp(event.source_received_at)) provenanceInvalid();
+  }
+}
+
 function validateAndVerifyRecords(content: string): LedgerRecord[] {
   if (!content) return [];
   if (!content.endsWith('\n')) throw new Error('Event Ledger truncado: a última linha não foi concluída.');
@@ -244,25 +330,27 @@ function validateAndVerifyRecords(content: string): LedgerRecord[] {
     let parsed: unknown;
     try { parsed = JSON.parse(lines[index]!); }
     catch { throw new Error('Event Ledger contém JSON inválido na sequência ' + (index + 1) + '.'); }
+    // A linha gravada pelo writer é exatamente `JSON.stringify(record)`:
+    // qualquer desvio de forma bruta (CRLF, espaços, chave duplicada,
+    // escape unicode, número não-canônico/não-finito) não é ida nem volta
+    // de um parse e fecha a leitura, mesmo com o hash recomputado.
+    if (JSON.stringify(parsed) !== lines[index]) {
+      throw new Error('Estrutura inválida no Event Ledger na sequência ' + (index + 1) + '.');
+    }
     if (!isRecord(parsed) || typeof parsed.sequence !== 'number' || !Number.isSafeInteger(parsed.sequence) || parsed.sequence !== index + 1
       || (parsed.previous_hash !== null && typeof parsed.previous_hash !== 'string')
       || typeof parsed.record_hash !== 'string' || !isRecord(parsed.event)) {
       throw new Error('Estrutura inválida no Event Ledger na sequência ' + (index + 1) + '.');
     }
+    const recordKeys = Object.keys(parsed).sort();
+    if (recordKeys.length !== LEDGER_RECORD_KEYS.length || recordKeys.some((key, keyIndex) => key !== LEDGER_RECORD_KEYS[keyIndex])) {
+      throw new Error('Estrutura inválida no Event Ledger na sequência ' + (index + 1) + '.');
+    }
+    validateLedgerEventShape(parsed.event as Record<string, unknown>, index + 1);
     if (parsed.previous_hash !== previousHash) {
       throw new Error('Quebra na cadeia do Event Ledger na sequência ' + (index + 1) + '.');
     }
     const event = parsed.event as unknown as LedgerEvent;
-    const sourceFields = [event.source_system, event.source_event_id, event.source_observed_at, event.source_received_at, event.connection_id];
-    if (sourceFields.some((value) => value !== undefined)
-      && (sourceFields.some((value) => typeof value !== 'string')
-        || !/^[a-z][a-z0-9-]{0,63}$/.test(event.source_system!)
-        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(event.source_event_id!)
-        || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(event.connection_id!)
-        || !Number.isFinite(Date.parse(event.source_observed_at!))
-        || !Number.isFinite(Date.parse(event.source_received_at!)))) {
-      throw new Error('Proveniência de fonte inválida na sequência ' + (index + 1) + '.');
-    }
     const expectedHash = hashRecord(index + 1, previousHash, event);
     if (parsed.record_hash !== expectedHash) {
       throw new Error('Hash inválido no Event Ledger na sequência ' + (index + 1) + '.');
@@ -309,16 +397,21 @@ async function readLedgerContent(stateDirectory: string): Promise<string> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
     throw error;
   }
-  if (!before.isFile() || before.isSymbolicLink() || (before.mode & 0o077) !== 0) throw new Error('Arquivo do Event Ledger inválido ou com permissões amplas.');
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || (before.mode & 0o077) !== 0) throw new Error('Arquivo do Event Ledger inválido ou com permissões amplas.');
   if (before.size > MAX_LEDGER_BYTES) throw new Error('Event Ledger excede o limite de leitura de 16 MiB.');
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1) {
       throw new Error('Arquivo do Event Ledger mudou durante a leitura.');
     }
-    return await handle.readFile('utf8');
+    const content = await handle.readFile('utf8');
+    const after = await handle.stat();
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || after.nlink !== 1) {
+      throw new Error('Arquivo do Event Ledger mudou durante a leitura.');
+    }
+    return content;
   } finally {
     if (handle) await handle.close().catch(() => undefined);
   }
