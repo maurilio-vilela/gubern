@@ -35,7 +35,23 @@ export interface ExecutionPromptInput {
   readonly owner_instructions?: string | null;
   /** Notas de memória que o agente enxerga (docs/58 §8); omitidas quando a execução lê conteúdo externo. */
   readonly memory?: readonly ExecutionMemoryNote[] | null;
+  /** Subordinados diretos ativos para propostas de delegação (docs/58 §13); ausente, nada muda. */
+  readonly delegation?: ExecutionDelegation | null;
 }
+
+export interface ExecutionDelegation {
+  readonly reports: readonly { readonly agent_id: string; readonly role: string; readonly max_risk_level: string; readonly max_task_cost: number; readonly currency: string }[];
+  /** Risco, orçamento e tempo da tarefa atual: tetos de qualquer proposta. */
+  readonly task_risk_level: string;
+  readonly task_max_cost: number;
+  readonly task_currency: string;
+  readonly task_max_runtime_seconds: number;
+  /** A proposta espera o dono (`approval`) ou é aplicada na hora dentro dos tetos (`auto`). */
+  readonly mode: 'auto' | 'approval';
+}
+
+/** Caminho relativo ao worktree; igual a `PROPOSAL_FILE` de `src/delegation-proposals.ts`. */
+export const DELEGATION_PROPOSAL_FILE = '.gubern-proposals/delegations.json';
 
 export interface ExecutionMemoryNote {
   readonly kind: string;
@@ -104,6 +120,25 @@ export function buildExecutionPrompt(input: ExecutionPromptInput): string {
     }
     if (block.join('\n').length > MAX_MEMORY_SECTION_CHARS) throw new Error('Memória do agente excede o limite do prompt.');
     lines.push(...block);
+  }
+
+  const delegation = input.delegation ?? null;
+  if (delegation && delegation.reports.length) {
+    lines.push('', 'Delegation (optional): you may propose subtasks for your direct reports instead of doing everything yourself.',
+      'Direct reports:');
+    for (const r of delegation.reports) {
+      lines.push(`- ${r.agent_id} (${r.role}; up to risk ${r.max_risk_level} and ${r.max_task_cost} ${r.currency} per task)`);
+    }
+    lines.push(
+      `To propose, write the file ${DELEGATION_PROPOSAL_FILE} in the current directory as JSON:`,
+      '{"version": 1, "proposals": [{"request_id": "short-kebab-id", "to_agent": "<report id>", "objective": "...",',
+      '  "acceptance_criteria": ["..."], "constraints": [], "risk_level": "L1", "max_estimated_cost": 1, "max_runtime_seconds": 900}]}',
+      `Limits: at most 10 proposals; risk at most ${delegation.task_risk_level}; total cost at most ${delegation.task_max_cost} ${delegation.task_currency};`
+        + ` runtime at most ${delegation.task_max_runtime_seconds} seconds each. Never put secrets in it.`,
+      delegation.mode === 'auto'
+        ? 'GUBERN checks each proposal against these limits and the org chart before creating the subtask; proposals grant no permission.'
+        : 'Each proposal waits for the owner to approve it; proposals grant no permission.',
+    );
   }
 
   lines.push('', 'Objective:', task.objective);

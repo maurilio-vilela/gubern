@@ -64,7 +64,7 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 2. ~~Memória particionada por workspace e departamento~~ — entregue (§8).
 3. ~~Tarefa atribuída a agente e rotina de agente executando como o agente~~ — entregue (§11).
    ~~Conversa do CEO (GUB-018)~~ — entregue (§12).
-4. ~~CLI `gubern agent ...`~~ — entregue (§9); ~~`gubern memory`~~ — entregue (§10); `gubern delegate` entra com o agente persistente.
+4. ~~CLI `gubern agent ...`~~ — entregue (§9); ~~`gubern memory`~~ — entregue (§10); `gubern delegate` entra com o agente persistente; substituído pelas propostas do agente em execução (§13).
 
 ## 7. Montador único de prompt (Fatia 2, entregue)
 
@@ -195,3 +195,39 @@ persona do CEO; a resposta (três tópicos e uma decisão sugerida) foi gravada 
 conversa em 0600, dois eventos `ceo.*` no ledger, nenhum padrão de credencial no estado,
 `gubern coherence` com 0 achados, serviços do Swarm e do egress inalterados. O perfil não declara
 `external_content`, então a memória ficou fora do prompt, como esperado.
+
+## 13. Propostas de delegação do agente em execução (ADR-0047, entregue)
+
+- **Prompt:** um agente com subordinados diretos ativos recebe uma seção "Delegation (optional)". Ela
+  lista cada subordinado com seus tetos e os limites da tarefa atual (risco, custo total e tempo).
+  Sem subordinados, o prompt não muda.
+- **Formato:** o agente grava `.gubern-proposals/delegations.json` no worktree:
+  `{"version": 1, "proposals": [{request_id, to_agent, objective, acceptance_criteria, constraints?,
+  risk_level, max_estimated_cost, max_runtime_seconds}]}`.
+- **Leitura:** acontece ao fim de toda execução `succeeded` da tarefa de agente, em `run`, `retry`,
+  `auto-retry` e no supervisor. As regras são:
+  - arquivo comum de até 64 KiB, sem link simbólico;
+  - campos fechados, sem `from_agent`, e até 10 propostas;
+  - `request_id` único no arquivo, objetivo de até 4 000 caracteres e de 1 a 10 critérios;
+  - portão de credencial em todo texto.
+
+  Arquivo inválido vira aviso e nada é registrado.
+- **Quem delega:** é o agente responsável pela tarefa (§11). O `DelegationBook` confere de novo
+  hierarquia, risco, orçamento compartilhado e fan-out (§3) e cria a filha `queued` atribuída ao
+  subordinado.
+- **Modo:**
+
+| Perfil | Proposta |
+|---|---|
+| `external_content: none` | aplicada na hora (`decided_by: system`) |
+| `reads` ou ausente | pendente até `gubern delegation approve` ou `reject <proposta> --as <dono>` |
+
+- **Registro:** `agent.delegation_proposed` (ator: o agente) e `agent.delegation_resolved` (ator:
+  sistema ou dono patrocinador). O replay recusa resolução por outro ator, aplicação automática de
+  proposta que espera o dono, proposta desconhecida ou já decidida.
+- **Texto e idempotência:** o texto fica em `<estado>/delegation-proposals/<proposta>.json` (0600) com
+  digest no ledger. Texto adulterado faz a aprovação recusar com `text_tampered`. O id
+  `prop-<hash(mãe, request_id)>` torna o retry idempotente. Mesmo `request_id` com outro conteúdo é
+  `conflict` e a primeira versão vale.
+- **CLI:** `delegation list` e `delegation show` são somente leitura e mostram só as propostas de
+  agentes que o dono patrocina.
