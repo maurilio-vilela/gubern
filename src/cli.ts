@@ -30,7 +30,7 @@ import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './l
 import { evaluateOperationalAlerts } from './operational-alerts.js';
 import { buildRuntimeCostReport } from './runtime-cost-report.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
-import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, reviseDraftTaskPlan, saveNewTaskPlan, transitionTask, validateNewDependencies, type TaskPlanRevision, type TaskStatus } from './task-scheduler.js';
+import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, buildTaskPlanRisk, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, reviseDraftTaskPlan, saveNewTaskPlan, transitionTask, validateNewDependencies, type TaskPlanRevision, type TaskStatus } from './task-scheduler.js';
 import {
   acquireRunnerLock,
   createRunnerRunId,
@@ -140,6 +140,7 @@ const HELP = [
   '  plan decompose --file <path> Evaluate a structured decomposition proposal inside the project (read-only unless --apply)',
   '                               With --apply, persist the evaluated steps as draft plans (explicit confirmation; never dispatches)',
   '  plan revise <task-id>    Revise one draft plan in place with named fields only (validated; never transitions or dispatches)',
+  '  plan risk <task-id>      Print a read-only structural risk projection of one persisted plan (never transitions, reserves or dispatches)',
   '  help                    Show this help',
   '',
   'Plan options:',
@@ -169,8 +170,8 @@ const HELP = [
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
   'Notes:',
-  '  Only the exact forms "plan list", "plan show <task-id>", "plan dag" and "plan decompose --file <path>" (without --apply) are read-only plan commands;',
-  '  "plan revise <task-id>" edits one draft plan in place and never transitions or dispatches; any other arguments after "plan" are treated as the objective.',
+  '  Only the exact forms "plan list", "plan show <task-id>", "plan dag", "plan risk <task-id>" and "plan decompose --file <path>" (without --apply) are read-only plan commands;',
+  '  "plan revise <task-id>" edits one draft plan in place and never transitions or dispatches; "plan risk <task-id>" only diagnoses and never transitions, reserves or dispatches; any other arguments after "plan" are treated as the objective.',
   '',
   'Example:',
   '  gubern workspace context mundo-das-dunas --file README.md --file policies/operations.md',
@@ -214,6 +215,7 @@ const HELP = [
   '  gubern plan decompose --file plano-proposta.json [--output json]',
   '  gubern plan decompose --file plano-proposta.json --apply [--output json]',
   '  gubern plan revise task_11111111-1111-4111-8111-111111111111 --risk L2 --accept "Revised criterion" [--output json]',
+  '  gubern plan risk task_11111111-1111-4111-8111-111111111111 [--output json]',
   '',
   'Context retrieval is local, allowlisted and bounded; file contents are not persisted by that command.',
   'The local Event Ledger stores metadata-only events with a SHA-256 hash chain; it does not dispatch agents.',
@@ -4112,6 +4114,46 @@ async function showPlanDag(args: ParsedArgs, io: CliIO): Promise<void> {
   lines.push('Total: ' + dag.total_tasks + (dag.total_tasks === 1 ? ' tarefa' : ' tarefas') + ' em ' + dag.level_count + (dag.level_count === 1 ? ' nível.' : ' níveis.'));
   io.stdout(lines.join('\n') + '\n');
 }
+// `plan risk <task-id>` (Frente 64, GUB-004): diagnóstico somente leitura
+// dos riscos estruturais de um plano persistido (ver docs/20). Núcleo puro
+// em `buildTaskPlanRisk`; aqui somente opções fechadas, leitura validada
+// (`listTaskPlans` valida envelopes e grafo antes de qualquer saída) e
+// formatação — nenhuma escrita, transição, reserva ou dispatch.
+async function showPlanRisk(args: ParsedArgs, io: CliIO): Promise<void> {
+  if ([...args.options.keys()].some((key) => key !== 'config' && key !== 'output')) {
+    throw new GubernError('plan risk aceita somente --config e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError('plan risk aceita somente --output json.');
+  }
+  const taskId = args.positionals[1]!;
+  if (!/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
+    throw new GubernError('Task ID inválido.');
+  }
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const plans = await listTaskPlans(project.stateDirectory);
+  const risk = buildTaskPlanRisk(plans, taskId, new Date());
+  if (output === 'json') {
+    io.stdout(JSON.stringify(risk, null, 2) + '\n');
+    return;
+  }
+  const lines = [
+    'Análise de risco do plano (somente leitura; nenhuma transição, reserva ou dispatch):',
+    'Tarefa: ' + risk.task_id,
+    'Workspace: ' + risk.workspace_id + ' | Estado: ' + risk.status + ' | Risco: ' + risk.risk_level,
+    'Referência: ' + risk.reference_at,
+    'Bloqueado por: ' + (risk.blocked_by.length > 0 ? risk.blocked_by.join(', ') : '-'),
+    'Achados: ' + risk.counts.total + ' (bloqueantes: ' + risk.counts.blocking + ', avisos: ' + risk.counts.warning + ')',
+  ];
+  if (risk.findings.length === 0) lines.push('Nenhum achado estrutural.');
+  for (const finding of risk.findings) {
+    lines.push('  - [' + finding.severity + '] ' + finding.code + ': ' + finding.message);
+  }
+  lines.push('Achados são diagnóstico local e não autorizam execução; o teto de custo declarado permanece unverified e nenhuma reserva foi feita.');
+  io.stdout(lines.join('\n') + '\n');
+}
 export async function runCli(
   argv: string[],
   overrides: Partial<CliIO> = {},
@@ -4169,15 +4211,16 @@ export async function runCli(
     if (command === 'recovery') { await recoveryCommand(args, io); return 0; }
     if (command === 'plan') {
       // As formas exatas ["list"], ["show", <task-id>], ["dag"],
-      // ["decompose"] e ["revise", <task-id>] são comandos de plano
-      // (leitura, salvo `decompose --apply` e a edição `draft` de
-      // `revise`); qualquer outro positional continua sendo o objetivo de
-      // criação do plano.
+      // ["risk", <task-id>], ["decompose"] e ["revise", <task-id>] são
+      // comandos de plano (leitura, salvo `decompose --apply` e a edição
+      // `draft` de `revise`); qualquer outro positional continua sendo o
+      // objetivo de criação do plano.
       if (args.positionals.length === 1 && args.positionals[0] === 'list') { await listPlanEnvelopes(args, io); return 0; }
       if (args.positionals.length === 1 && args.positionals[0] === 'dag') { await showPlanDag(args, io); return 0; }
       if (args.positionals.length === 1 && args.positionals[0] === 'decompose') { await decomposePlan(args, io); return 0; }
       if (args.positionals.length === 2 && args.positionals[0] === 'show') { await showPlanEnvelope(args, io); return 0; }
       if (args.positionals.length === 2 && args.positionals[0] === 'revise') { await revisePlan(args, io); return 0; }
+      if (args.positionals.length === 2 && args.positionals[0] === 'risk') { await showPlanRisk(args, io); return 0; }
       await makePlan(args, io);
       return 0;
     }
