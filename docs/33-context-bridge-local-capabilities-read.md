@@ -225,7 +225,7 @@ Frente 63) → decidir. Decisões de entrada fixadas antes do código:
    consultas locais, nunca uma alegação falsa.
 5. **Nenhuma inferência:** aceitar não cria plano/tarefa (a transformação em plano
    local do líder é frente posterior exatamente definida), não reserva orçamento, não
-   despacha, não concede grant e não comenta em texto livre; rejeitar também não cria
+   despacha nem concede grant; rejeitar também não cria
    nada além do próprio registro. As opções são fechadas (`--config`, `--workspace`,
    `--request`, `--decision`, `--output json`, cada uma no máximo uma vez) e validadas
    antes de ler/escrever; `--output json` emite o registro de decisão acrescido de
@@ -288,6 +288,50 @@ auditável pedido↔plano. Decisões de entrada fixadas antes do código:
    antes de ler/escrever; `--output json` emite o vínculo acrescido do envelope completo em
    `plan` e de `plan_created`/`plan_replayed`.
 
+## Comentário local do produtor endereçado (`bridge request-comment`, Frente 68)
+
+```bash
+gubern bridge request-comment <producer-workspace> --workspace <consumer-workspace> --request <request-id> --comment <texto> [--output json]
+```
+
+O produtor endereçado anexa um comentário textual delimitado a um work request já persistido
+(Frentes 62/63/65/66), pendente ou já decidido, sem mudar o estado do pedido nem o da decisão.
+Decisões de entrada fixadas antes do código:
+
+1. **Permissão nova e exata `project.work_request.comment`:** separada de create/read/review/plan
+   e das leituras de capabilities/métricas — comentar não implica nenhuma outra autoridade.
+   O enum de
+   [`contracts/context-bridge-access.schema.json`](../contracts/context-bridge-access.schema.json)
+   é estendido e `authorizeContextBridgeWorkRequestComment` exige o grant exato
+   consumer→producer `approved` **antes** de ler ou escrever; grant ausente/`revoked`, par
+   invertido, outro par ou workspace fora do registry/desabilitado negam com a mesma mensagem
+   genérica, sem criar estado em projeto vazio. Os grants continuam vazios por padrão.
+2. **Texto delimitado e limitado:** valor único de `--comment`, após trim de 1 a 500 caracteres,
+   sem caracteres de controle nem quebra de linha, persistido somente no campo `comment` do
+   próprio registro (nunca no evento do ledger, que carrega apenas `comment_length`).
+3. **Pré-condição verificável e originais intactos:** o pedido precisa existir nas listagens
+   persistidas (que validam **todos** os registros antes da seleção por par) endereçado
+   exatamente ao par informado: desconhecido, de outro par, do par invertido ou adulterado
+   falha fechado antes de qualquer escrita, com pedido e decisão (se houver) byte-idênticos.
+   O comentário é permitido com o pedido `pending_local_review` ou já decidido e nunca altera
+   esse estado. Nenhum arquivo é escrito na raiz do produtor — registros moram no estado local.
+4. **Append-only por invocação, encadeado por sequência:** repetir o mesmo texto é um comentário
+   novo, nunca replay. Cada registro mora em
+   `bridge-work-request-comments/comment-<comment_id>.json` (`0700`/`0600`, publicação exclusiva
+   por temporário + hard link + fsync), com `sequence` contígua a partir de 1 por pedido,
+   `request_id`, par exato, `request_fingerprint_sha256` recalculado do pedido persistido,
+   `dispatch_authorized: false`, `plan_created: false`, `commented_at` e fingerprint próprio
+   recalculado na releitura; lacuna de sequência, vínculo divergente ou adulteração de qualquer
+   comentário falha fechado na listagem e antes de nova escrita. Cada comentário grava um único
+   evento metadata-only `contextbridge.work_request.commented` (sem o texto nem o título).
+   Não há transação ACID entre registro e ledger — falha relatada deixa o estado inspecionável
+   pelas consultas locais, nunca uma alegação falsa.
+5. **Nenhuma inferência:** comentar não transiciona o pedido nem a decisão, não cria plano/tarefa
+   (isso é `bridge request-plan`, Frente 66), não reserva orçamento, não concede grant e não
+   despacha. As opções são fechadas (`--config`, `--workspace`, `--request`, `--comment`,
+   `--output json`, cada uma no máximo uma vez) e validadas antes de ler/escrever;
+   `--output json` emite o registro do comentário acrescido de `comment_created: true`.
+
 ## Limites de autoridade
 
 - O grant é configuração local do operador GUBERN, não consentimento OAuth nem grant do
@@ -307,5 +351,8 @@ auditável pedido↔plano. Decisões de entrada fixadas antes do código:
   separado de revisão, gravando somente o registro de decisão no mesmo estado local;
   o `bridge request-plan` transforma somente o pedido `accepted` do par exato, sob o
   grant exato e separado de planejamento, num plano `draft` do produtor persistido no
-  mesmo estado local (sem escrita na raiz do produtor, sem transição nem dispatch).
-  Comentar o pedido com texto livre e qualquer gateway autenticado seguem pendentes.
+  mesmo estado local (sem escrita na raiz do produtor, sem transição nem dispatch);
+  o `bridge request-comment` anexa somente o comentário delimitado do produtor
+  endereçado, sob o grant exato e separado de comentário, num registro append-only
+  encadeado no mesmo estado local, sem mudar o estado do pedido ou da decisão e
+  sem criar plano ou dispatch. Qualquer gateway autenticado segue pendente.

@@ -17,9 +17,9 @@ import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetReleases, listRouteBudgetReservations, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
 import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
-import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
+import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestComment, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
 import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
-import { assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRequest, buildContextBridgeWorkRequestPlan, CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE, contextBridgeWorkRequestFingerprint, createContextBridgeWorkRequest, createContextBridgeWorkRequestPlan, listContextBridgeWorkRequestPlans, listContextBridgeWorkRequestReviews, listContextBridgeWorkRequests, reviewContextBridgeWorkRequest, selectAcceptedContextBridgeWorkRequest, selectContextBridgeWorkRequestsForPair, validateContextBridgeWorkRequestDecision, validateContextBridgeWorkRequestTitle } from './context-bridge-work-request.js';
+import { assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRequest, buildContextBridgeWorkRequestPlan, commentContextBridgeWorkRequest, CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE, contextBridgeWorkRequestFingerprint, createContextBridgeWorkRequest, createContextBridgeWorkRequestPlan, listContextBridgeWorkRequestPlans, listContextBridgeWorkRequestReviews, listContextBridgeWorkRequests, reviewContextBridgeWorkRequest, selectAcceptedContextBridgeWorkRequest, selectContextBridgeWorkRequestsForPair, validateContextBridgeWorkRequestComment, validateContextBridgeWorkRequestDecision, validateContextBridgeWorkRequestTitle } from './context-bridge-work-request.js';
 import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
 import { syncDirectory } from './durable-fs.js';
 import { discoverWorkspace } from './workspace-discovery.js';
@@ -125,6 +125,7 @@ const HELP = [
   '  bridge requests <producer>     List local work requests addressed to a workspace (exact grant required; read-only, never writes)',
   '  bridge request-review <producer> Accept or reject a pending local work request (exact review grant required; never creates a plan or dispatches)',
   '  bridge request-plan <producer>   Turn an accepted local work request into a leader draft plan (exact plan grant required; never transitions or dispatches)',
+  '  bridge request-comment <producer> Append a local producer comment to a work request (exact comment grant required; never changes its state or dispatches)',
   '  runtime run <task>       Run an authorized NDJSON agent worker in the sandbox',
   '  runtime status <session> Show a persisted Runtime Session record (read-only)',
   '  runtime recover <session> Mark a v2/v3 session interrupted after explicit operator confirmation',
@@ -169,8 +170,9 @@ const HELP = [
   '  --timeout <seconds>     Maximum runtime (default: 1800)',
   '  --objective <text>      Revised objective (plan revise only, draft plans only)',
   '  --title <text>          Work request title, 1-160 chars (bridge request only)',
-  '  --request <id>          Work request ID (bridge request-review/request-plan only)',
+  '  --request <id>          Work request ID (bridge request-review/request-plan/request-comment only)',
   '  --decision <decision>   Producer decision accepted|rejected (bridge request-review only)',
+  '  --comment <text>        Producer comment, 1-500 chars (bridge request-comment only)',
   '  --apply                 Persist evaluated plan decomposition as draft plans (plan decompose only; explicit confirmation)',
   '  --config <path>         Configuration file (default: ./gubern.yaml)',
   '',
@@ -190,6 +192,7 @@ const HELP = [
   '  gubern bridge requests dialogix --workspace mundo-das-dunas [--output json]',
   '  gubern bridge request-review dialogix --workspace mundo-das-dunas --request <id> --decision accepted [--output json]',
   '  gubern bridge request-plan dialogix --workspace mundo-das-dunas --request <id> --risk L1 --accept "Criterion" [--output json]',
+  '  gubern bridge request-comment dialogix --workspace mundo-das-dunas --request <id> --comment "Text" [--output json]',
   '  gubern ledger verify',
   '  gubern ledger gaps [--workspace firmvs] [--output json]',
   '  gubern ledger trace --correlation <task-id> [--output json]',
@@ -266,7 +269,7 @@ const ALLOWED_OPTIONS = new Set([
   'config', 'directory', 'workspace', 'risk', 'accept', 'constraint', 'context-ref', 'depends-on',
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
-  'apply', 'objective', 'amount', 'title', 'request', 'decision',
+  'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -3017,6 +3020,98 @@ async function contextBridgeRequestPlanCommand(args: ParsedArgs, io: CliIO): Pro
   io.stdout('Nenhuma transição para ready/queue, reserva de orçamento ou dispatch foi executado; revise o plano draft pelo fluxo existente.\n');
 }
 
+// `bridge request-comment` (GUB-015, Frente 68) appends the addressed
+// producer's bounded text comment to one local work request of the exact
+// pair (pending or already decided): it requires the exact, separate
+// `project.work_request.comment` grant before reading or writing, persists
+// a new append-only chained record per invocation (repeating the text is a
+// new comment, never a replay) and a metadata-only ledger event without the
+// comment text. It never changes the request or decision state, creates no
+// plan, reserves budget or dispatches. Ver docs/33.
+async function contextBridgeRequestCommentCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  const denied = 'Acesso ao Context Bridge negado.';
+  if (args.positionals.length !== 2) {
+    throw new GubernError('Uso inválido. Execute gubern bridge request-comment <producer> --workspace <consumer> --request <request-id> --comment <texto> [--output json].');
+  }
+  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'request', 'comment', 'output'].includes(key))) {
+    throw new GubernError('bridge request-comment aceita somente --config, --workspace, --request, --comment e --output json.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError('bridge request-comment aceita somente --output json.');
+  }
+  const consumerId = option(args, 'workspace');
+  if (!consumerId) throw new GubernError('Informe --workspace com o workspace consumidor.');
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(consumerId)) {
+    throw new GubernError('--workspace inválido para bridge request-comment.');
+  }
+  const producerId = args.positionals[1]!;
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(producerId)) {
+    throw new GubernError('Workspace produtor inválido para bridge request-comment.');
+  }
+  const requestOption = option(args, 'request');
+  if (requestOption === undefined) throw new GubernError('Informe --request com o request_id do work request.');
+  if (!/^[a-f0-9]{64}$/.test(requestOption)) {
+    throw new GubernError('--request inválido para bridge request-comment.');
+  }
+  const commentOption = option(args, 'comment');
+  if (commentOption === undefined) throw new GubernError('Informe --comment com o texto do comentário.');
+  let comment: string;
+  try { comment = validateContextBridgeWorkRequestComment(commentOption); }
+  catch (error) { throw new GubernError(error instanceof Error ? error.message : 'Comentário do work request inválido.'); }
+  if (consumerId === producerId) throw new GubernError(denied);
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const workspaces = await loadWorkspaces(project);
+  const consumer = workspaces.find((workspace) => workspace.id === consumerId && workspace.enabled);
+  const producer = workspaces.find((workspace) => workspace.id === producerId && workspace.enabled);
+  if (!consumer || !producer) throw new GubernError(denied);
+  let grants: Awaited<ReturnType<typeof loadContextBridgeAccess>>;
+  try { grants = await loadContextBridgeAccess(project.stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    grants = [];
+  }
+  try { authorizeContextBridgeWorkRequestComment(grants, consumer.id, producer.id); }
+  catch { throw new GubernError(denied); }
+  // commentContextBridgeWorkRequest validates every persisted request and
+  // comment before selecting the target in the exact pair and before writing
+  // anything; the target must exist there (unknown/other-pair/inverted ids
+  // fail closed) and the original request and any decision are never
+  // rewritten. Only after that precondition passes is state ensured.
+  const result = await commentContextBridgeWorkRequest(project.stateDirectory, {
+    consumer_workspace_id: consumer.id,
+    producer_workspace_id: producer.id,
+    request_id: requestOption,
+    comment,
+    commented_at: new Date().toISOString(),
+  });
+  await appendLedgerEvent(project.stateDirectory, {
+    event_type: CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE,
+    workspace_id: consumer.id,
+    payload: {
+      producer_workspace_id: producer.id,
+      request_id: result.record.request_id,
+      comment_id: result.record.comment_id,
+      sequence: result.record.sequence,
+      comment_length: result.record.comment_length,
+      dispatch_authorized: false,
+      plan_created: false,
+      request_fingerprint_sha256: result.record.request_fingerprint_sha256,
+      fingerprint_sha256: result.record.fingerprint_sha256,
+    },
+  });
+  if (output === 'json') {
+    io.stdout(JSON.stringify({ ...result.record, comment_created: true }, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Comentário de work request do Context Bridge | consumer=' + result.record.consumer_workspace_id
+    + ' producer=' + result.record.producer_workspace_id
+    + ' | sequência ' + result.record.sequence + ' | registrado\n');
+  io.stdout('Pedido: ' + result.record.request_id + ' | comentário: ' + result.record.comment + '\n');
+  io.stdout('O estado do pedido e da decisão permanece inalterado; nenhum plano ou tarefa foi criado e nenhum dispatch foi autorizado.\n');
+}
+
 async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const operation = args.positionals[0];
   if (operation === 'brief') { await contextBridgeBriefCommand(args, io); return; }
@@ -3024,6 +3119,7 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
   if (operation === 'requests') { await contextBridgeRequestsCommand(args, io); return; }
   if (operation === 'request-review') { await contextBridgeRequestReviewCommand(args, io); return; }
   if (operation === 'request-plan') { await contextBridgeRequestPlanCommand(args, io); return; }
+  if (operation === 'request-comment') { await contextBridgeRequestCommentCommand(args, io); return; }
   if ((operation !== 'capabilities' && operation !== 'metrics') || args.positionals.length !== 2) {
     throw new GubernError('Uso inválido. Execute gubern bridge capabilities <producer> --workspace <consumer>,'
       + ' gubern bridge metrics <producer> --workspace <consumer>,'
@@ -3031,7 +3127,8 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
       + ' gubern bridge request <producer> --workspace <consumer> --title <texto> [--output json],'
       + ' gubern bridge requests <producer> --workspace <consumer> [--output json],'
       + ' gubern bridge request-review <producer> --workspace <consumer> --request <request-id> --decision accepted|rejected [--output json] ou'
-      + ' gubern bridge request-plan <producer> --workspace <consumer> --request <request-id> --risk <L0-L4> --accept <texto> [--output json].');
+      + ' gubern bridge request-plan <producer> --workspace <consumer> --request <request-id> --risk <L0-L4> --accept <texto> [--output json] ou'
+      + ' gubern bridge request-comment <producer> --workspace <consumer> --request <request-id> --comment <texto> [--output json].');
   }
   const permission: ContextBridgePermission = operation === 'metrics' ? 'project.metrics.read' : 'project.capabilities.read';
   const denied = operation === 'metrics' ? 'Acesso às métricas do Context Bridge negado.' : 'Acesso ao pacote de capabilities negado.';

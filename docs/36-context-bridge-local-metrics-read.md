@@ -98,7 +98,13 @@ separado `project.work_request.plan` — o de create/read/review nunca a autoriz
 e persiste o envelope `draft` no workspace produtor no mesmo estado local, com
 vínculo append-only singular pedido↔plano, sem reescrever pedido ou decisão, sem
 transição, reserva ou dispatch. Contrato completo: [`docs/33`](33-context-bridge-local-capabilities-read.md)
-seção “Transformação em plano local do líder”.
+seção “Transformação em plano local do líder”. O comentário local do produtor
+endereçado (`bridge request-comment`, Frente 68) usa o grant separado
+`project.work_request.comment` — o de create/read/review/plan nunca o autoriza —
+e persiste um registro append-only encadeado por sequência por pedido, sem mudar
+o estado do pedido ou da decisão e sem criar plano ou despachar. Contrato completo:
+[`docs/33`](33-context-bridge-local-capabilities-read.md) seção “Comentário local
+do produtor endereçado”.
 
 ## Limites de autoridade
 
@@ -113,5 +119,6 @@ seção “Transformação em plano local do líder”.
   grants exatos), o registro local de work request (`bridge request`, Frente 62) e sua
   leitura somente leitura pelo produtor endereçado (`bridge requests`, Frente 63) e sua
   decisão local pelo produtor endereçado (`bridge request-review`, Frente 65) e sua
-  transformação em plano `draft` do líder (`bridge request-plan`, Frente 66) estão
-  implementados, e o gateway remoto segue pendente.
+  transformação em plano `draft` do líder (`bridge request-plan`, Frente 66) e o
+  comentário local do produtor endereçado (`bridge request-comment`, Frente 68)
+  estão implementados, e o gateway remoto segue pendente.

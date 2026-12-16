@@ -6,21 +6,28 @@ import { join } from 'node:path';
 import {
   assertContextBridgeWorkRequestPlanLinkMatches,
   buildContextBridgeWorkRequest,
+  buildContextBridgeWorkRequestComment,
   buildContextBridgeWorkRequestPlan,
   buildContextBridgeWorkRequestReview,
+  commentContextBridgeWorkRequest,
+  contextBridgeWorkRequestCommentFingerprint,
+  contextBridgeWorkRequestCommentId,
   contextBridgeWorkRequestFingerprint,
   contextBridgeWorkRequestId,
   contextBridgeWorkRequestPlanFingerprint,
   contextBridgeWorkRequestReviewFingerprint,
   createContextBridgeWorkRequest,
+  createContextBridgeWorkRequestComment,
   createContextBridgeWorkRequestPlan,
   createContextBridgeWorkRequestReview,
+  listContextBridgeWorkRequestComments,
   listContextBridgeWorkRequests,
   listContextBridgeWorkRequestPlans,
   listContextBridgeWorkRequestReviews,
   reviewContextBridgeWorkRequest,
   selectAcceptedContextBridgeWorkRequest,
   selectContextBridgeWorkRequestsForPair,
+  validateContextBridgeWorkRequestComment,
   validateContextBridgeWorkRequestDecision,
   validateContextBridgeWorkRequestTitle,
 } from '../src/context-bridge-work-request.js';
@@ -454,5 +461,190 @@ test('work request plan link listing without local state is empty and creates no
   t.after(async () => rm(root, { recursive: true, force: true }));
   const state = join(root, '.gubern');
   assert.deepEqual(await listContextBridgeWorkRequestPlans(state), []);
+  await assert.rejects(stat(state), { code: 'ENOENT' });
+});
+
+const commentInput = {
+  consumer_workspace_id: 'mundo-das-dunas',
+  producer_workspace_id: 'dialogix',
+  comment: 'Confirmo o recebimento e o escopo local.',
+  commented_at: '2026-12-16T07:00:00.000Z',
+};
+
+test('work request comment build is bounded, chained by sequence and bound to the request fingerprint', () => {
+  const request = buildContextBridgeWorkRequest(input);
+  const comment = buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: request.request_id,
+    sequence: 1,
+    comment: commentInput.comment,
+    request_fingerprint_sha256: contextBridgeWorkRequestFingerprint(request),
+    commented_at: commentInput.commented_at,
+  });
+  assert.equal(comment.sequence, 1);
+  assert.equal(comment.dispatch_authorized, false);
+  assert.equal(comment.plan_created, false);
+  assert.equal(comment.comment_length, [...commentInput.comment].length);
+  assert.equal(comment.request_fingerprint_sha256, request.fingerprint_sha256);
+  assert.equal(comment.comment_id, contextBridgeWorkRequestCommentId({
+    request_id: request.request_id,
+    request_fingerprint_sha256: request.fingerprint_sha256,
+    sequence: 1,
+    comment: commentInput.comment,
+  }));
+  assert.equal(comment.fingerprint_sha256, contextBridgeWorkRequestCommentFingerprint(comment));
+
+  assert.equal(validateContextBridgeWorkRequestComment('a'), 'a');
+  assert.equal(validateContextBridgeWorkRequestComment('x'.repeat(500)).length, 500);
+  for (const bad of ['', '   ', ' comentário', 'comentário ', 'x'.repeat(501), 'com\nquebra', 'com\ttab', 'com\rcr', 42, null]) {
+    assert.throws(() => validateContextBridgeWorkRequestComment(bad), /Comentário do work request inválido/);
+  }
+  assert.throws(() => buildContextBridgeWorkRequestComment({ ...comment, consumer_workspace_id: 'dialogix' }), /distintos/);
+  assert.throws(() => buildContextBridgeWorkRequestComment({ ...comment, request_id: 'xyz' }), /Request ID/);
+  assert.throws(() => buildContextBridgeWorkRequestComment({ ...comment, request_fingerprint_sha256: 'zzzz' }), /Fingerprint/);
+  assert.throws(() => buildContextBridgeWorkRequestComment({ ...comment, sequence: 0 }), /Sequência/);
+  assert.throws(() => buildContextBridgeWorkRequestComment({ ...comment, sequence: 1.5 }), /Sequência/);
+  assert.throws(() => buildContextBridgeWorkRequestComment({ ...comment, commented_at: 'amanha' }), /Timestamp/);
+});
+
+test('work request comment appends a new chained private record per invocation and never rewrites the request', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-comment-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const state = join(root, '.gubern');
+  await mkdir(state, { mode: 0o700 });
+  const created = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest(input));
+  const requestPath = join(state, 'bridge-work-requests', created.record.request_id + '.json');
+  const requestBytesBefore = await readFile(requestPath, 'utf8');
+
+  const first = await commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id,
+    comment: commentInput.comment,
+    commented_at: commentInput.commented_at,
+  });
+  assert.equal(first.created, true);
+  assert.equal(first.record.sequence, 1);
+  assert.equal(first.record.request_fingerprint_sha256, created.record.fingerprint_sha256);
+  assert.equal(first.record.dispatch_authorized, false);
+  assert.equal(first.record.plan_created, false);
+  const directory = join(state, 'bridge-work-request-comments');
+  assert.equal((await stat(directory)).mode & 0o077, 0);
+  assert.deepEqual(await readdir(directory), ['comment-' + first.record.comment_id + '.json']);
+  assert.equal((await stat(join(directory, 'comment-' + first.record.comment_id + '.json'))).mode & 0o777, 0o600);
+  assert.equal(await readFile(requestPath, 'utf8'), requestBytesBefore);
+  assert.deepEqual((await listContextBridgeWorkRequests(state)).map((r) => r.status), ['pending_local_review']);
+
+  // Repeating the same text is a new comment in the chain, never a replay.
+  const second = await commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id,
+    comment: commentInput.comment,
+    commented_at: '2026-12-16T08:00:00.000Z',
+  });
+  assert.equal(second.created, true);
+  assert.equal(second.record.sequence, 2);
+  assert.notEqual(second.record.comment_id, first.record.comment_id);
+  assert.deepEqual((await listContextBridgeWorkRequestComments(state)).map((r) => r.sequence), [1, 2]);
+
+  // A comment after a persisted decision still works and changes neither record.
+  const reviewed = await reviewContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id,
+    decision: 'accepted',
+    decided_at: '2026-12-16T09:00:00.000Z',
+  });
+  const reviewPath = join(state, 'bridge-work-request-reviews', created.record.request_id + '.json');
+  const reviewBytesBefore = await readFile(reviewPath, 'utf8');
+  const third = await commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id,
+    producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id,
+    comment: 'Plano local será avaliado em frente própria.',
+    commented_at: '2026-12-16T10:00:00.000Z',
+  });
+  assert.equal(third.record.sequence, 3);
+  assert.equal(reviewed.record.decision, 'accepted');
+  assert.equal(await readFile(requestPath, 'utf8'), requestBytesBefore);
+  assert.equal(await readFile(reviewPath, 'utf8'), reviewBytesBefore);
+  assert.equal((await readdir(directory)).length, 3);
+  assert.equal((await listContextBridgeWorkRequests(state))[0]!.status, 'pending_local_review');
+});
+
+test('work request comment requires the target in the exact pair and fails closed on tampering', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-comment-target-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const state = join(root, '.gubern');
+  await mkdir(state, { mode: 0o700 });
+  const created = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest(input));
+  const otherPair = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest({
+    consumer_workspace_id: 'dialogix', producer_workspace_id: 'mundo-das-dunas',
+    title: 'Pedido do par invertido', created_at: input.created_at,
+  }));
+  const commentsDirectory = join(state, 'bridge-work-request-comments');
+  const attempt = (requestId: string, consumer = input.consumer_workspace_id, producer = input.producer_workspace_id) =>
+    commentContextBridgeWorkRequest(state, {
+      consumer_workspace_id: consumer, producer_workspace_id: producer,
+      request_id: requestId, comment: commentInput.comment, commented_at: commentInput.commented_at,
+    });
+  await assert.rejects(attempt('0'.repeat(64)), /não encontrado/);
+  await assert.rejects(attempt(otherPair.record.request_id), /não encontrado/);
+  await assert.rejects(attempt(created.record.request_id, 'dialogix', 'mundo-das-dunas'), /não encontrado/);
+  await assert.rejects(stat(commentsDirectory), { code: 'ENOENT' });
+
+  // The low-level store refuses a candidate that does not continue the chain.
+  const request = created.record;
+  const skipped = buildContextBridgeWorkRequestComment({
+    consumer_workspace_id: request.consumer_workspace_id,
+    producer_workspace_id: request.producer_workspace_id,
+    request_id: request.request_id, sequence: 2, comment: commentInput.comment,
+    request_fingerprint_sha256: contextBridgeWorkRequestFingerprint(request),
+    commented_at: commentInput.commented_at,
+  });
+  await assert.rejects(createContextBridgeWorkRequestComment(state, skipped), /divergente da cadeia/);
+  await assert.rejects(stat(commentsDirectory), { code: 'ENOENT' });
+
+  // One valid comment persists; a tampered comment file then fails closed on reread.
+  const first = await attempt(request.request_id);
+  assert.equal(first.record.sequence, 1);
+  const path = join(commentsDirectory, 'comment-' + first.record.comment_id + '.json');
+  const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+  await writeFile(path, JSON.stringify({ ...stored, comment: 'Comentário adulterado' }) + '\n', { mode: 0o600 });
+  await assert.rejects(listContextBridgeWorkRequestComments(state), /comentário de work request do Context Bridge inválido/);
+  await assert.rejects(attempt(request.request_id), /comentário de work request do Context Bridge inválido/);
+  assert.deepEqual(await readdir(commentsDirectory), ['comment-' + first.record.comment_id + '.json']);
+});
+
+test('work request comment chain detects a sequence gap on reread', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-comment-gap-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const state = join(root, '.gubern');
+  await mkdir(state, { mode: 0o700 });
+  const created = await createContextBridgeWorkRequest(state, buildContextBridgeWorkRequest(input));
+  const first = await commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id, comment: commentInput.comment, commented_at: commentInput.commented_at,
+  });
+  await commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: created.record.request_id, comment: 'Segundo comentário.', commented_at: '2026-12-16T08:00:00.000Z',
+  });
+  const directory = join(state, 'bridge-work-request-comments');
+  await rm(join(directory, 'comment-' + first.record.comment_id + '.json'));
+  await assert.rejects(listContextBridgeWorkRequestComments(state), /cadeia de comentários/);
+});
+
+test('work request comment without local state finds no target and creates nothing', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-comment-empty-'));
+  t.after(async () => rm(root, { recursive: true, force: true }));
+  const state = join(root, '.gubern');
+  assert.deepEqual(await listContextBridgeWorkRequestComments(state), []);
+  await assert.rejects(commentContextBridgeWorkRequest(state, {
+    consumer_workspace_id: input.consumer_workspace_id, producer_workspace_id: input.producer_workspace_id,
+    request_id: '0'.repeat(64), comment: commentInput.comment, commented_at: commentInput.commented_at,
+  }), /não encontrado/);
   await assert.rejects(stat(state), { code: 'ENOENT' });
 });

@@ -2796,6 +2796,182 @@ test('Context Bridge request-plan turns only an accepted request into one leader
   assert.deepEqual(await readdir(plansDirectory), planNames);
 });
 
+test('Context Bridge request-comment appends producer comments only with the exact comment grant', async (t) => {
+  const root = await setup(t);
+  const producerRoot = join(root, 'dialogix');
+  await mkdir(producerRoot);
+  const workspaces = JSON.parse(registry) as { workspaces: Array<Record<string, unknown>> };
+  workspaces.workspaces.push({
+    ...workspaces.workspaces[0], id: 'dialogix', display_name: 'Dialogix', root_path_env: 'GUBERN_WORKSPACE_DIALOGIX',
+  });
+  await writeFile(join(root, 'config', 'workspaces.yaml'), JSON.stringify({ version: 1, platform: 'gubern', ...workspaces }));
+  const stateDirectory = join(root, '.gubern');
+  const env = { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs'), GUBERN_WORKSPACE_DIALOGIX: producerRoot };
+  const requestsDirectory = join(stateDirectory, 'bridge-work-requests');
+  const reviewsDirectory = join(stateDirectory, 'bridge-work-request-reviews');
+  const commentsDirectory = join(stateDirectory, 'bridge-work-request-comments');
+  const title = 'Revisar contrato SENTINELA-WR68';
+  const commentText = 'Escopo confirmado SENTINELA-COMENTARIO-WR68';
+  const comment = async (extra: string[] = [], producer = 'dialogix', consumer = 'firmvs', requestId = '0'.repeat(64), text = commentText) => {
+    const run = capture(root, env);
+    const args = ['bridge', 'request-comment', producer, '--workspace', consumer, '--request', requestId, '--comment', text, ...extra];
+    return { run, code: await runCli(args, run.io) };
+  };
+  const assertDenied = (run: ReturnType<typeof capture>, code: number) => {
+    assert.equal(code, 1);
+    assert.match(run.output().stderr, /Acesso ao Context Bridge negado/);
+    assert.equal(run.output().stdout, '');
+  };
+
+  // Projeto sem estado: nega sem criar .gubern.
+  const empty = await comment();
+  assertDenied(empty.run, empty.code);
+  await assert.rejects(stat(stateDirectory), { code: 'ENOENT' });
+
+  await mkdir(stateDirectory, { mode: 0o700 });
+  const grantFile = async (grants: Array<{ consumer: string; producer: string; permission: string; status?: string }>) => {
+    const lines = ['version: 1', 'grants:'];
+    for (const grant of grants) {
+      lines.push('  - consumer_workspace_id: ' + grant.consumer, '    producer_workspace_id: ' + grant.producer,
+        '    permission: ' + grant.permission, '    status: ' + (grant.status ?? 'approved'));
+    }
+    await writeFile(join(stateDirectory, 'bridge-access.yaml'), lines.join('\n') + '\n', { mode: 0o600 });
+  };
+  const assertNoComments = async () => {
+    await assert.rejects(stat(commentsDirectory), { code: 'ENOENT' });
+  };
+
+  // Grants de create/read/review/plan nunca autorizam comentar; revogado/invertido/fantasma negam sem escrita.
+  await grantFile([
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.read' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.review' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.plan' },
+  ]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await comment()));
+  await grantFile([{ consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.comment', status: 'revoked' }]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await comment()));
+  await grantFile([{ consumer: 'dialogix', producer: 'firmvs', permission: 'project.work_request.comment' }]);
+  assertDenied(...((r) => [r.run, r.code] as const)(await comment()));
+  const ghost = await comment([], 'dialogix', 'fantasma');
+  assertDenied(ghost.run, ghost.code);
+  await assertNoComments();
+
+  // Abre um pedido pelo verbo existente (grant create) e captura seus bytes.
+  await grantFile([
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.create' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.review' },
+    { consumer: 'firmvs', producer: 'dialogix', permission: 'project.work_request.comment' },
+  ]);
+  const opened = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request', 'dialogix', '--workspace', 'firmvs', '--title', title, '--output', 'json'], opened.io), 0, opened.output().stderr);
+  const openedRecord = JSON.parse(opened.output().stdout) as Record<string, unknown>;
+  const requestId = String(openedRecord.request_id);
+  const requestPath = join(requestsDirectory, requestId + '.json');
+  const requestBytes = await readFile(requestPath, 'utf8');
+
+  // Inválidos com o grant aprovado falham fechados antes de qualquer escrita.
+  const missingRequest = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request-comment', 'dialogix', '--workspace', 'firmvs', '--comment', commentText], missingRequest.io), 1);
+  assert.match(missingRequest.output().stderr, /Informe --request/);
+  const missingComment = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request-comment', 'dialogix', '--workspace', 'firmvs', '--request', requestId], missingComment.io), 1);
+  assert.match(missingComment.output().stderr, /Informe --comment/);
+  const badRequest = await comment([], 'dialogix', 'firmvs', 'xyz');
+  assert.equal(badRequest.code, 1);
+  assert.equal(badRequest.run.output().stdout, '');
+  assert.match(badRequest.run.output().stderr, /--request inválido/);
+  for (const badText of ['', 'x'.repeat(501), 'com\nquebra SENTINELA-WR68', ' com borda']) {
+    const bad = await comment([], 'dialogix', 'firmvs', requestId, badText);
+    assert.equal(bad.code, 1);
+    // The empty string is already refused by the option parser; the rest by the validator.
+    assert.match(bad.run.output().stderr, /Comentário do work request inválido|--comment precisa de um valor/);
+  }
+  const badOutput = await comment(['--output', 'yaml'], 'dialogix', 'firmvs', requestId);
+  assert.equal(badOutput.code, 1);
+  assert.match(badOutput.run.output().stderr, /bridge request-comment aceita somente --output json/);
+  const unknownOption = await comment(['--title', 'x'], 'dialogix', 'firmvs', requestId);
+  assert.equal(unknownOption.code, 1);
+  assert.match(unknownOption.run.output().stderr, /bridge request-comment aceita somente/);
+  const repeatedComment = await comment(['--comment', 'outro'], 'dialogix', 'firmvs', requestId);
+  assert.equal(repeatedComment.code, 1);
+  assert.match(repeatedComment.run.output().stderr, /só pode ser informada uma vez/);
+  await assertNoComments();
+
+  // Pedido desconhecido (hex válido) falha fechado sem criar registro de comentário.
+  const unknown = await comment([], 'dialogix', 'firmvs', 'f'.repeat(64));
+  assert.equal(unknown.code, 1);
+  assert.equal(unknown.run.output().stdout, '');
+  assert.match(unknown.run.output().stderr, /não encontrado/);
+  await assertNoComments();
+
+  // Primeiro comentário em texto: registro privado encadeado, pedido byte-idêntico, um evento sem texto/título.
+  const first = await comment([], 'dialogix', 'firmvs', requestId);
+  assert.equal(first.code, 0, first.run.output().stderr);
+  assert.equal(first.run.output().stderr, '');
+  assert.match(first.run.output().stdout, /sequência 1/);
+  assert.match(first.run.output().stdout, /estado do pedido e da decisão permanece inalterado/);
+  const firstNames = await readdir(commentsDirectory);
+  assert.equal(firstNames.length, 1);
+  assert.match(firstNames[0]!, /^comment-[a-f0-9]{64}\.json$/);
+  const firstPath = join(commentsDirectory, firstNames[0]!);
+  assert.equal((await stat(firstPath)).mode & 0o777, 0o600);
+  const firstRecord = JSON.parse(await readFile(firstPath, 'utf8')) as Record<string, unknown>;
+  assert.equal(firstRecord.request_id, requestId);
+  assert.equal(firstRecord.consumer_workspace_id, 'firmvs');
+  assert.equal(firstRecord.producer_workspace_id, 'dialogix');
+  assert.equal(firstRecord.sequence, 1);
+  assert.equal(firstRecord.comment, commentText);
+  assert.equal(firstRecord.request_fingerprint_sha256, openedRecord.fingerprint_sha256);
+  assert.equal(firstRecord.dispatch_authorized, false);
+  assert.equal(firstRecord.plan_created, false);
+  assert.equal(await readFile(requestPath, 'utf8'), requestBytes);
+  assert.deepEqual(await readdir(producerRoot), []);
+  const ledgerAfterFirst = await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8');
+  assert.equal(ledgerAfterFirst.split('contextbridge.work_request.commented').length - 1, 1);
+  assert.equal(ledgerAfterFirst.includes(commentText), false);
+  assert.equal(ledgerAfterFirst.includes(title), false);
+
+  // Repetir o mesmo texto é um NOVO comentário (sequência 2), nunca replay.
+  const second = await comment(['--output', 'json'], 'dialogix', 'firmvs', requestId);
+  assert.equal(second.code, 0, second.run.output().stderr);
+  const secondParsed = JSON.parse(second.run.output().stdout) as Record<string, unknown>;
+  assert.equal(secondParsed.comment_created, true);
+  assert.equal(secondParsed.sequence, 2);
+  assert.equal(secondParsed.request_id, requestId);
+  assert.notEqual(secondParsed.comment_id, firstRecord.comment_id);
+  assert.equal((await readdir(commentsDirectory)).length, 2);
+  assert.equal((await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8'))
+    .split('contextbridge.work_request.commented').length - 1, 2);
+
+  // Decisão do produtor não muda com comentários, e comentar após decidir também funciona.
+  const decided = capture(root, env);
+  assert.equal(await runCli(['bridge', 'request-review', 'dialogix', '--workspace', 'firmvs', '--request', requestId, '--decision', 'accepted'], decided.io), 0, decided.output().stderr);
+  const reviewPath = join(reviewsDirectory, requestId + '.json');
+  const reviewBytes = await readFile(reviewPath, 'utf8');
+  const third = await comment(['--output', 'json'], 'dialogix', 'firmvs', requestId, 'Após a decisão SENTINELA-WR68');
+  assert.equal(third.code, 0, third.run.output().stderr);
+  assert.equal((JSON.parse(third.run.output().stdout) as Record<string, unknown>).sequence, 3);
+  assert.equal(await readFile(requestPath, 'utf8'), requestBytes);
+  assert.equal(await readFile(reviewPath, 'utf8'), reviewBytes);
+  assert.equal((await readdir(commentsDirectory)).length, 3);
+  assert.equal((await readFile(join(stateDirectory, 'events', 'ledger.ndjson'), 'utf8'))
+    .split('contextbridge.work_request.commented').length - 1, 3);
+
+  const verify = capture(root, env);
+  assert.equal(await runCli(['ledger', 'verify'], verify.io), 0, verify.output().stderr);
+  assert.match(verify.output().stdout, /Integridade OK:/);
+
+  // Registro de comentário adulterado fecha o próximo comentário antes de qualquer escrita nova.
+  const storedFirst = JSON.parse(await readFile(firstPath, 'utf8')) as Record<string, unknown>;
+  await writeFile(firstPath, JSON.stringify({ ...storedFirst, comment: 'Texto adulterado WR68' }) + '\n');
+  const tampered = await comment([], 'dialogix', 'firmvs', requestId, 'Não deve persistir');
+  assert.equal(tampered.code, 1);
+  assert.equal(tampered.run.output().stdout, '');
+  assert.match(tampered.run.output().stderr, /comentário de work request do Context Bridge inválido/);
+  assert.equal((await readdir(commentsDirectory)).length, 3);
+});
+
 test('worktree create isolates a plan in its own branch and remove keeps the branch', async (t) => {
   const root = await setup(t);
   const workspaceRoot = join(root, 'firmvs');
