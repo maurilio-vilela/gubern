@@ -57,7 +57,7 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
 | Falhas seguidas | 3 falhas (timeout conta) pausam a rotina; sucesso zera; sobreposição e cancelamento são neutros; retomada humana recomeça a contagem |
 | Sobreposição | disparo com execução da mesma rotina em andamento é pulado (`skipped_overlap`), nunca empilhado; execução presa há 30 min é dada como `timed_out` |
 | Recuperação | só o disparo perdido mais recente, com até 24 h, e só se o próximo estiver a 30 min ou mais |
-| Rotina de agente | intervalo mínimo de 10 min entre disparos (bloqueante, avaliado numa semana de agenda) |
+| Rotina de agente | intervalo mínimo de 10 min entre disparos (bloqueante; varredura de um ciclo de calendário de 4 anos, com encerramento antecipado em padrão denso sustentado) |
 | Horário silencioso | no fuso da rotina, pode cruzar a meia-noite; adia alertas não urgentes, nunca prolonga aprovação L3/L4 |
 
 ## 6. Agentes persistentes (desenho)

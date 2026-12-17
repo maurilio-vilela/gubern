@@ -3211,3 +3211,56 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   de guardas, bordas de janela/limite, fail-closed; verificar antes `git grep -l` do módulo em
   `test/` — `test/routine-guards.test.ts` já existe). `docs/34` com ~240 KB < 300 KB: a
   rotação C6-25 não dispara nesta passagem.
+
+## Frente 122-AUTO — C6-09: guardas de rotina com matriz fail-closed, bordas exatas e intervalo mínimo de agente varrido no ciclo de calendário (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/routine-guards.test.ts`
+  (run key estável, 3 falhas pausam/sucesso zera/neutros/retomada, overlap e timeout, catch-up
+  só-último ≤24 h com folga do próximo, intervalo mínimo de agente, quiet hours com meia-noite);
+  `test/routine-engine*.test.ts`, `routine-ticker*.test.ts`, `routine-registry-chaos` e
+  `routine-schedule` exercitam as guardas via motor/registro. A lacuna era a superfície direta das
+  guardas puras com entradas impossíveis/forjadas e as bordas exatas (24 h, 30 min, timeout ±1 ms).
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `routineRunKey` coagia id não-string
+  pelo regex (`null`/`123`/objeto com `toString` geravam chave válida) e aceitava instante negativo;
+  (2) `shouldPauseAfterFailures` lançava `TypeError` cru (coleção/entrada nula) ou ignorava em silêncio
+  desfecho desconhecido (`FAILED`, `error`), tempos `NaN`/string e retomada inválida — uma pausa podia
+  ser suprimida por registro adulterado; empate no mesmo instante dependia da ordem de entrada;
+  (3) `overlapDecision(null, NaN)` respondia `start` e `catchUpRun` com `nextMs=NaN` liberava a
+  recuperação ignorando a folga de 30 min (comprimento de guarda suprimido por `NaN`);
+  (4) slot exatamente 24 h estava fora da recuperação (`runsBetween` é `(from,to]`), contra o
+  "no máximo 24 h" do docs/57 §5; (5) `agentRoutineAllowed` avaliava só 7 dias: rajada mensal
+  (dia 1), anual (1º de janeiro) e só-29-fev escapavam como `true` — e estender a janela exige saltar o
+  horizonte de 366 dias do `nextRun`, senão o 29 fev continua invisível; (6) `isQuietAt` lançava
+  `RangeError` cru de `Intl` (instante inválido/fuso) e `TypeError` cru (janela `undefined`), e coagia
+  `start` não-string via regex. Já corretos e apenas pinados: relógio voltando nunca inicia por cima
+  no overlap; exatamente 30 min de folga recupera e 29:59 não; início da janela quieta é inclusivo e
+  o fim exclusivo; janela nula/igual segue desabilitada sem consultar fuso/relógio.
+- **Entrega:** correção mínima fail-closed em `src/routine-guards.ts` — validações estruturais prévias
+  com erro estável em português (nunca `TypeError`/`RangeError` cru): instantes `safe integer ≥ 0`,
+  agenda com os cinco `Set`s numéricos e restritivos booleanos, desfecho em conjunto fechado, id de
+  rotina `string` antes do regex; pausa com desempate canônico por desfecho no mesmo instante
+  (determinística sob permutação, entrada não mutada); catch-up inclui o slot exatamente no limite de
+  24 h sem reabrir o último disparo; `agentRoutineAllowed` varre um ciclo de calendário de 1465 dias
+  saltando o horizonte de 366 dias do `nextRun` entre chamadas, com encerramento antecipado após 1000
+  disparos limpos consecutivos (padrão denso sustentado) para não penalizar horários frequentes
+  permitidos — padrões esparsos são varridos por inteiro; quiet hours valida janela/fuso/instante com
+  os erros estáveis do `routine-schedule` e não ecoa mais o valor inválido na mensagem. Suíte nova
+  `test/routine-guards-chaos.test.ts` (10 testes); pré-fix, 9/10 falhavam (sonda + suíte vermelha
+  antes do `src/`), 1 pinando bordas já corretas. `docs/57` §5 atualizado para a nova régua de varredura.
+- **Validações:** focadas `routine-guards` (nova+existente) 16/16 e vizinhas
+  `routine-engine`/`-chaos`/`ticker`/`registry-chaos`/`schedule` 49/49 no conjunto rodado;
+  `npm run check` verde (1926 paralelos + 40 seriais, 0 falhas); `bash
+  ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; as guardas seguem puras e o
+  motor/registro não mudam para entradas válidas (todos os chamadores passam instantes inteiros de
+  `getTime()` e agendas de `parseCron`). Mudanças de comportamento apenas para entradas impossíveis:
+  erro estável em vez de cru/coerção/supressão silenciosa, slot exatamente 24 h recuperável (régua já
+  documentada) e rotina de agente com rajada só em datas específicas — antes aceita — agora bloqueada
+  na criação; custo é a varredura de calendário na criação de rotina de agente (padrões densos encerram
+  cedo). Limitação honesta da varredura: encerra no primeiro dos limites (1465 dias ou 1000 disparos
+  limpos); um padrão denso sustentado não é varrido até o fim do ciclo. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-10 — `src/context-bridge-access.ts` (matriz fail-closed de
+  acesso entre workspaces/produtor/consumidor; verificar antes `git grep -l` do módulo em `test/`).
+  `docs/34` com ~248 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
