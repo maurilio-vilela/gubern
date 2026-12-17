@@ -2600,3 +2600,49 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `test/cli-ergonomics-observability.test.ts` (~linha 261) falha sob carga paralela e passa
   isolado; reproduzir sob concorrência, achar a causa raiz e corrigir de forma determinística
   sem remover o teste, sem `skip`, sem só aumentar timeout e sem afrouxar asserções.
+
+## Frente 110-AUTO — C5-1: flake "status rico" eliminado na causa (GUB-017) — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
+  operador em 2026-12-17 (~12:10). `claim-sprint` e `claim-human` em `idle` (sem
+  `claimed_paths`) antes e depois; worktree exclusivo `.Codex/worktrees/c5-1-status-flake`
+  na branch `feat/c5-1-status-rich-flake`. Nenhum `src/` alterado.
+- **Causa raiz (provada, não hipotetizada):** em `test/cli-ergonomics-observability.test.ts`,
+  o teste "status rico" comparava o relatório `alerts` de `gubern status --output json`
+  com o de `gubern alerts --output json` removendo apenas `evaluated_at`. As duas
+  invocações são sequenciais e cada uma captura o seu `new Date()`; os avaliadores
+  (`evaluateOperationalAlerts`, `summarizeSourceFreshness`) derivam
+  `age_seconds`/`observed_age_seconds`/`received_age_seconds` como piso em segundos
+  entre o carimbo persistido e esse instante. Cruzada a fronteira de 1s entre as duas
+  avaliações — provável sob a carga da fase paralela, rara isolado — as idades diferem
+  legitimamente e o `deepEqual` falha. Sonda determinística pré-fix (mesma fixture rica,
+  sleep de 1,2s entre as chamadas): `age_seconds` 30296315 → 30296316 com todo o resto
+  byte-idêntico. Não era relógio do sistema, ordem de testes, estado compartilhado nem
+  timeout: era a premissa "mesmo segundo" embutida na asserção.
+- **Correção (somente teste, sem afrouxar):** helper `normalizeAlertsByOwnClock` confere
+  cada campo de idade presente exatamente contra o `evaluated_at` do próprio relatório
+  (mesma fórmula dos avaliadores), pina a presença de cada campo por alerta e mantém o
+  `deepEqual` integral de todo o restante (totais, contagens, demais campos de cada
+  alerta). Regressão sintética determinística no mesmo teste: dois relatórios a 1,2s de
+  distância com idades diferindo de 1 normalizam iguais; uma idade adulterada (99) é
+  recusada com erro nomeado. Nenhum `skip`, nenhum timeout alterado, nenhuma asserção
+  removida — a comparação ficou mais forte (idades agora conferidas contra o próprio
+  relógio de cada relatório, não só por igualdade mútua).
+- **Validações:** suíte focada 6/6 verde; 10 cópias paralelas do teste "status rico" sob
+  hogs de CPU 10/10 verdes pós-fix (pré-fix, nesta máquina sem saturação da suíte
+  completa: 8 cópias paralelas e 6 execuções sob hogs verdes — a reprodução ao vivo
+  depende da saturação dos ~1800 testes; o mecanismo está provado pela sonda).
+  `npm run check` final verde (typecheck limpo; 1794 paralelos + 38 seriais, 0 falhas,
+  2 skips honestos de probe) — a 1ª corrida completa falhou só no probe de sandbox da
+  fase serial (teto `--nproc` do UID consumido por hogs de CPU residuais desta própria
+  sessão, já encerrados; verdes na reexecução). `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; entrega somente-testes
+  sobre comportamento já mergeado, sem rede/provider e sem tocar gates. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C5-2 — resíduo da C4-4: recusas de segunda ordem
+  sem estado prematuro (GUB-017): checagens puras e somente leitura (parse/shape/
+  existência/estado lido sem criar o ledger) movidas para antes da preparação de estado
+  SOMENTE onde demonstradas; autorização permanece onde está, com a mesma ordem e
+  mensagens. Testes primeiro em `test/governance-cli-conformance.test.ts` ou suíte própria.
