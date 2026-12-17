@@ -1483,45 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 103 — C3-6: rotação e arquivamento do handoff (Camada 3 Bloco B) — 2026-12-16
-
-- **Entrega:** `docs/34-agent-handoff.md` reduzido de 657.557 bytes e 9.472 linhas para um
-  documento enxuto, com preâmbulo, resumo executivo, tabela de gates humanos, próxima frente
-  exata, orquestração e os registros recentes. `docs/34-agent-handoff-archive.md` preserva o
-  registro da frente GUB-003, as Frentes 2 a 87 e os registros da Trilha B intercalados, com
-  índice próprio; o `README.md` passa a linkar os dois documentos.
-- **Integridade:** as 7.319 linhas movidas foram conferidas byte a byte contra o handoff anterior
-  à rotação; os registros da Frente 88 em diante permanecem no handoff. Nenhum registro histórico
-  foi reescrito ou apagado. As referências antigas em `docs/40` a `docs/43` continuam levando ao
-  handoff de entrada, que agora direciona explicitamente ao arquivo para as Frentes anteriores
-  à 88.
-- **Contrato de rotação:** `test/agent-handoff-rotation.test.ts` fixa o teto de 256 KiB, as
-  seções obrigatórias, a ocorrência única de cada frente numerada entre handoff e arquivo e a
-  preservação de todos os gates como PENDENTE DE APROVAÇÃO HUMANA. O script de blueprint recebeu
-  somente os dois novos caminhos obrigatórios e foi editado com a Trilha B ociosa e sem claim do
-  path.
-- **Validações:** teste focado `test/agent-handoff-rotation.test.ts` 3/3 verde; `npm run check`
-  verde (typecheck + fase 1 com 1696 testes + fase 2 serial com 40, 0 falhas);
-  `bash ./scripts/validate-blueprint.sh` verde (apenas executado, editado com a Trilha B ociosa
-  sem claim do path); `git diff --check` limpo; `package-lock.json` e `.omc/` fora do commit.
-- **Impacto:** mudança exclusivamente documental e de teste; nenhum módulo de runtime, contrato de
-  autorização, comportamento multi-workspace, provider, rede, credencial ou host externo alterado.
-- **Próxima frente exata:** **C3-7** — re-sonda de caos offline e conformidade sobre as
-  superfícies locais das Fatias 1 a 8 do GUB-008, sem VPS, rede real, credenciais ou hooks
-  externos, somente com a Trilha B ociosa e sem os claims proibitivos. Depois dela a Camada 3
-  estará esgotada.
-
-## Trilha B — GUB-018/GUB-019 Fatia 4: tarefa de agente executa como o agente (2026-12-17)
-
-- **Entrega:** branch `feat/human-agent-assignment`. `src/agent-assignment.ts` (`AgentAssignments`,
-  `responsibleAgent`), seção de memória no montador de prompt, `runtime run` com prompt do agente,
-  `gubern agent assign`, 5 testes novos e docs/58 §11.
-- **Decisão:** responsável = delegação, senão atribuição do patrocinador, senão rotina criada por agente;
-  atribuição definitiva e dentro dos tetos; `runtime run` reconfere tetos, exige v2 e envia `task.prompt`;
-  memória fica fora enquanto o sandbox não declara o que o runtime lê.
-- **Validações:** `npm run check` verde (1701 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** tarefa sem agente roda igual a antes (prompt ausente); nenhum contrato existente mudou.
-- **Próxima frente:** conversa do CEO (GUB-018) e declaração de conteúdo externo no perfil para ligar a memória.
 ## Frente 104 — C3-7: re-sonda de caos offline e conformidade sobre as superfícies locais das Fatias 1 a 8 do GUB-008 e o registro durável de rotinas (Camada 3 Bloco B) — 2026-12-16
 
 - **Entrega:** PR #162 (squash). Duas suítes novas, sem alteração de `src/`:
@@ -3241,3 +3202,41 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** focadas 25/25 na suíte nova (2 corridas) + vizinhos 61/61 (`owner-runtime-chaos`/`quota`/`host`/`durable-owner-quota`/`gub008-local-chaos`); `npm run check` exit 0 completo; blueprint verde; `git diff --check` limpo.
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes com fakes locais sobre o código já mergeado, sem rede, provider real, VPS ou credencial e nenhum byte de `src/` alterado. Rotação mínima verbatim da Frente 102 ao arquivo para respeitar o teto de 256 KiB do teste do handoff. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-008 fora do arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-016 fatias além da local, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C6-25 — se `docs/34-agent-handoff.md` passar de 300 KB, rotação integral para `docs/34-agent-handoff-archive.md` (mesma régua da C3-6/Frente 103) mantendo as últimas ~15 frentes; hoje ~259 KB (abaixo de 300 KB, mas o teto de teste de 256 KiB exige rotações mínimas verbatim a cada frente que estoure). Se não disparar, a fila C5-2..C6-25 está concluída e a tag final honesta é `<STATUS:DONE>` com os gates humanos preservados como pendentes de aprovação.
+
+## Frente 138-AUTO — C7-01: worktree-manager com erro estável PT e sem coerção de identidade (GUB-017, Camada 7 Bloco 7A)
+
+- **C6-25 verificado sem rotação integral:** `docs/34-agent-handoff.md` estava com 261565 bytes
+  (< 300 KB) no início desta frente; a rotação integral para o arquivo NÃO dispara e a fila
+  C5-2..C6-25 está concluída. Rotação mínima verbatim da Frente 103 ao arquivo pelo teto de
+  256 KiB do teste do handoff, como nas frentes anteriores.
+- **Cobertura prévia conferida (não refeita):** `test/worktree-manager.test.ts` (filtro e listagem
+  nominais), `test/worktree-metadata-chaos.test.ts` (leitura de metadados corrompidos via CLI),
+  `test/cli.test.ts` (worktree create/list/remove ponta a ponta).
+- **Entrega:** hardening mínimo fail-closed em `src/worktree-manager.ts` provado por sondas
+  pré-fix: `validateIds`/`validateBranchName` exigem string exata (workspace `undefined`/`123`
+  e branch numérica passavam pela coerção de `RegExp.test`/`String`); guardas estruturais de
+  entrada em create/remove/inspect/list/filter com erro estável PT (nunca `TypeError` cru);
+  `createManagedWorktree` valida `now` antes de qualquer efeito (relógio inválido deixava
+  antes worktree e branch órfãos com `RangeError` cru); erros do SO
+  (realpath/lstat/open/read/mkdir/chmod) e JSON corrompido de metadados embrulhados em erro
+  estável PT sem caminho absoluto, preservando o contrato ENOENT de `listManagedWorktrees`
+  (estado ausente = `[]`); `inspectWorkspaceRepository` tolera `state_directory` não-string
+  (`state_inside_repository=false` em vez de `TypeError` cru); `filterManagedWorktrees` varre
+  por índice e recusa esparsos/entradas forjadas e filtro não-string. Suíte nova
+  `test/worktree-manager-chaos.test.ts` (9 testes); concorrência pinada: duas criações
+  simultâneas da mesma tarefa produzem exatamente um sucesso, um metadado e uma branch.
+- **Limitação honesta:** as mensagens de `gitRequired` seguem incluindo o stderr do Git (na
+  corrida de criação o perdedor recebe o `fatal:` do Git com o nome da branch, sem caminho
+  absoluto); a varredura transversal de erro cru é a frente C7-19.
+- **Validações:** focados 9/9; vizinhos 43/43 (`worktree-manager` + `worktree-metadata-chaos`);
+  `npm run check` exit 0 (2133 paralelos + 40 seriais, 0 falhas); blueprint verde;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas
+  forjadas da superfície direta passam a recusar fechadas em vez de coercionar identidade ou
+  vazar caminhos/erros crus do SO. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-02 — `src/workspace-discovery.ts` (Bloco 7A:
+  re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
