@@ -3020,3 +3020,64 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   extremas/malformadas, limiares nas bordas, determinismo; verificar antes
   `git grep -l operational-alerts test/`). `docs/34` com ~227 KB < 300 KB: a rotação
   C6-25 não dispara nesta passagem.
+
+## Frente 119-AUTO — C6-06: alertas operacionais fail-closed e determinísticos também nos empates (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/operational-alerts.test.ts`
+  (6 testes — vazio/contagens, stale além do limiar, locks presente/stale, agregado de
+  lacunas e códigos de fonte, ordem determinística nominal, relógio/limiar inválidos);
+  `test/cli-ergonomics-observability.test.ts` compara `alerts` com o `status` rico via CLI
+  sobre estado real. A lacuna era só a superfície direta do avaliador sob entradas
+  malformadas/extremas e empates de ordenação.
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `TypeError` cru para
+  entrada nula/string, `now` não-`Date` (inclusive objeto falso com `getTime`), coleções
+  não-iteráveis e entradas nulas; (2) coleção string contada como sessões-caractere e
+  fontes-caractere fabricando `source_future_dated` sem campos; (3) status de fonte
+  desconhecido (`unknown`, `FRESH`, número, objeto) rotulado `source_future_dated`;
+  (4) `gaps.total_gaps` `NaN`/negativo/objeto suprimindo o alerta de auditoria em silêncio
+  e `"2"`/`0.5`/`Infinity`/`2^60` produzindo saída corrompida, com `counts_by_code`
+  por referência (mutação externa vazava para a saída); (5) `started_at` numérico ou objeto
+  com `toString` coagido por `Date.parse`; (6) empates de chave (mesma sessão/fonte/lock com
+  status, idade ou metadado divergentes) mantendo a ordem de entrada — saída dependente da
+  permutação. Já corretos e apenas pinados: idade exatamente no limiar não é stale (fronteira
+  `>`), piso de segundos, limiares 1 e 31_536_000 nas bordas, idades futuras/extremas exatas.
+- **Entrega:** correção mínima fail-closed em `src/operational-alerts.ts` — validações
+  prévias, antes de qualquer alerta: entrada e coleções-objeto/`runtime`/`runner`/`locks`/
+  `sources` com o erro estável `Entradas inválidas para os alertas operacionais.` (nunca
+  `TypeError` cru); `now` como `Date` real (mesma mensagem temporal vigente); status
+  conferidos contra os enums dos produtores (sessão de runtime conforme o carregador de
+  `runtime-session.ts`, runner, espécie/metadado de lock, status de fonte
+  `fresh|stale|future-dated`); identificadores e timestamps como string (opcionais só os que
+  o contrato já declara opcionais), idades de fonte inteiras seguras; `total_gaps` inteiro
+  seguro ≥ 0 e soma de `counts_by_code` (inteiros seguros ≥ 0) exatamente igual ao total —
+  relatório adulterado não suprime nem fabrica o alerta; `counts_by_code` copiado para a
+  saída. Ordenação canônica estendida a todos os campos restantes (strings, números e
+  último recurso JSON canônico), determinística sob qualquer permutação inclusive nos
+  empates. Nenhuma validação de formato novo (ids seguem copiados como persistidos; o
+  carregador é a autoridade de formato). Suíte nova `test/operational-alerts-chaos.test.ts`
+  (12 testes); pré-fix, 10 falhavam (sonda + suíte vermelha antes do `src/`). Correção
+  colateral de fixture em `test/operational-alerts.test.ts`: o status terminal da sessão
+  de teste era `completed` (domínio do runner; o carregador de sessões de runtime só admite
+  `succeeded` etc.) — trocado para `succeeded`, intenção do teste ("terminal ignorado")
+  preservada.
+- **Validações:** focados `operational-alerts` (nova+existente) +
+  `cli-ergonomics-observability` 24/24; `npm run check` verde (1895 paralelos + 39/40
+  seriais com 1 skip honesto de probe, 0 falhas; corrida completa repetida apenas para
+  capturar o exit code, ambas verdes — sem flake de probe nesta passagem);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Sonda pós-fix:
+  zero `TypeError` cru nos vetores e empates idênticos sob reversão.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; os alertas
+  seguem composição pura e somente leitura sobre diagnósticos já validados, sem escrever,
+  sem transicionar nada e sem tocar autorização. A única mudança de comportamento é
+  entradas que os carregadores/produtores já rejeitam no caminho persistido passarem a
+  falhar fechadas também na superfície direta, em vez de `TypeError` cru, coerção silenciosa
+  ou saída dependente da ordem de entrada. Nenhum chamador atual afetado (a CLI consome só
+  diagnósticos validados). Objetos hostis com getters que lançam não são representáveis no
+  JSON persistido que alimenta o caminho real (mesma nota das Frentes 115–118-AUTO). Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-07 — `src/execution-prompt.ts` (saída
+  determinística e limitada; nunca inclui segredo, caminho de credencial ou conteúdo
+  externo não declarado — `external_content` do perfil; texto hostil não escapa dos
+  delimitadores; verificar antes `git grep -l execution-prompt test/`). `docs/34` com
+  ~233 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
