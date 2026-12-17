@@ -29,12 +29,22 @@ function str(p: Readonly<Record<string, LedgerPayloadValue>>, key: string): stri
   return v;
 }
 
+function isRecordValue(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
 /** Recusa se a tarefa pede mais do que o agente pode: risco, custo por tarefa ou moeda. */
 export function ceilingRejection(plan: Pick<TaskPlan, 'risk_level' | 'budget' | 'workspace_id'>, agent: AgentProfile): string | null {
+  // Estruturalmente impossível falha fechado com erro estável — nunca TypeError cru de leitura.
+  if (!isRecordValue(plan) || !isRecordValue(agent) || !isRecordValue(plan.budget)) {
+    throw new Error('Plano ou agente inválido.');
+  }
   if (plan.workspace_id !== agent.workspace_id) return 'workspace_mismatch';
   if (riskRank(plan.risk_level) > riskRank(agent.max_risk_level)) return 'risk_above_agent_ceiling';
   if (plan.budget.currency !== agent.currency) return 'currency_mismatch';
-  if (plan.budget.max_estimated_cost > agent.max_task_cost + 1e-9) return 'budget_above_agent_ceiling';
+  // Custo não-finito/não-numérico nunca escorrega pela comparação: NaN > teto é false e passaria.
+  if (typeof plan.budget.max_estimated_cost !== 'number' || !Number.isFinite(plan.budget.max_estimated_cost)
+    || plan.budget.max_estimated_cost > agent.max_task_cost + 1e-9) return 'budget_above_agent_ceiling';
   return null;
 }
 
@@ -54,6 +64,7 @@ export class AgentAssignments {
   #syncing: Promise<void> | null = null;
 
   private constructor(stateDirectory: string) {
+    if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) throw new Error('Diretório de estado inválido.');
     this.#stateDirectory = stateDirectory;
     // Quadro próprio, conduzido em ordem: cada atribuição é validada contra o quadro daquele ponto.
     this.#roster = DurableAgentRoster.detached(stateDirectory);
@@ -75,7 +86,9 @@ export class AgentAssignments {
 
   /** O dono patrocinador atribui uma tarefa ainda não iniciada a um agente ativo dela. */
   public async assign(taskId: string, agentId: string, ownerId: string): Promise<void> {
-    if (!TASK_ID.test(taskId) || !ID.test(agentId) || !ID.test(ownerId)) throw new Error('Atribuição inválida.');
+    // typeof exata antes do regex: array/objeto não aliasa o id legítimo via coerção do RegExp.test.
+    if (typeof taskId !== 'string' || typeof agentId !== 'string' || typeof ownerId !== 'string'
+      || !TASK_ID.test(taskId) || !ID.test(agentId) || !ID.test(ownerId)) throw new Error('Atribuição inválida.');
     await this.sync();
     const agent = this.#roster.active(agentId);
     if (!agent) throw new Error('Agente desconhecido ou aposentado.');
@@ -145,6 +158,9 @@ export class AgentAssignments {
  * responsável foi aposentado ou se o plano passou a pedir mais do que os tetos dele.
  */
 export async function responsibleAgent(stateDirectory: string, plan: TaskPlan): Promise<AgentProfile | null> {
+  if (!isRecordValue(plan) || typeof plan.task_id !== 'string' || typeof plan.workspace_id !== 'string') {
+    throw new Error('Plano inválido.');
+  }
   const delegations = await DelegationBook.open(stateDirectory);
   const assignments = await AgentAssignments.open(stateDirectory);
   const agentId = delegations.assignee(plan.task_id) ?? assignments.assigned(plan.task_id) ?? await routineOwner(stateDirectory, plan);
@@ -158,7 +174,9 @@ export async function responsibleAgent(stateDirectory: string, plan: TaskPlan): 
 }
 
 async function routineOwner(stateDirectory: string, plan: TaskPlan): Promise<string | null> {
-  const match = /^routine:([a-z0-9][a-z0-9-]{0,63})$/.exec(plan.requested_by ?? '');
+  // String exata: um array ['routine:…'] não pode nomear o dono da rotina via coerção do exec.
+  const match = typeof plan.requested_by === 'string'
+    ? /^routine:([a-z0-9][a-z0-9-]{0,63})$/.exec(plan.requested_by) : null;
   if (!match) return null;
   const routine = (await DurableRoutineRegistry.open(stateDirectory)).get(match[1]!);
   if (!routine || routine.definition.workspace_id !== plan.workspace_id) return null;

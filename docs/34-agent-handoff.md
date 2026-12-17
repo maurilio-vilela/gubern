@@ -1483,51 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 115-AUTO — C6-02: diagnóstico de lacunas sobre ledger forjado/corrompido sem erro cru (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/audit-gaps.test.ts` (5 testes —
-  vazio/consistente, par plano↔criação com dedupe, mismatches de workspace, sessão v2 sem
-  start/exceção v1/órfãs, filtro + não-vazamento + não-mutação); `test/event-ledger-chaos.test.ts`
-  fecha o leitor `ledger gaps` (exit 1, stdout vazio, estado byte-idêntico, sem vazamento de
-  sentinela) sob toda corrupção/truncamento/forja da cadeia persistida, inclusive com hash
-  recomputado; `test/runtime-session-chaos.test.ts` fecha o mesmo leitor sob sessão persistida
-  corrompida; `test/operational-alerts.test.ts` consome o relatório indiretamente.
-- **Lacuna real provada por sonda (direta, antes do fix):** `evaluateAuditGaps` lançava
-  `TypeError` cru ("Cannot read properties of null/undefined …") para entradas estruturalmente
-  impossíveis — coleções nulas, entrada nula de plano/sessão/registro, registro sem `event` e
-  `payload` nulo/ausente em evento `started` forjado. Via CLI esses formatos já falhavam fechados
-  nos carregadores; a superfície direta, porém, vazava erro cru de runtime, contra a régua da C6-02.
-- **Entrega:** correção mínima fail-closed em `src/audit-gaps.ts` — coleções ausentes e entradas
-  nulas/sem evento lançam `Error` estável PT ("Entradas inválidas para o diagnóstico de lacunas
-  de auditoria."), nunca `TypeError`; `payload` não-objeto em `started` é tratado como ausente
-  (mesma tolerância já vigente para ids não-string) e vira achado `start_event_without_session`
-  sem `session_id`, em vez de lançar. Nenhum descarte silencioso de fonte: descartar um plano/
-  sessão/registro mascararia lacunas no diagnóstico. Suíte nova `test/audit-gaps-chaos.test.ts`
-  (8 testes): erro estável sem `TypeError` em 9 formatos impossíveis (vermelhos pré-fix, junto
-  com o caso de payload nulo); `started` forjado sem `session_id` utilizável (ausente, vazia,
-  numérica, payload nulo/string) e sem workspace/correlação; criação forjada sem `correlation_id`
-  utilizável com dedupe por `sequence`; duplicados divergentes first-wins determinísticos
-  (criação, plano, sessão v1/v2) com contadores incluindo duplicados; tipo de evento exato
-  (`accepted` com payload de start não cobre a sessão; caixa diferente é ignorada); canário de
-  payload/objetivo nunca vaza; filtro de workspace exclui achado sem workspace; estabilidade sob
-  reversão das três coleções, sem mutação da entrada e dedupe sob inundação (1200 forjas → 2
-  achados); CLI com plano persistido truncado fecha `ledger gaps` (exit 1, stdout vazio, stderr
-  estável, estado byte-idêntico).
-- **Validações:** focadas 13/13 (audit-gaps + nova) e vizinhas 35/35 (operational-alerts,
-  coherence-diagnostic); pré-fix os 2 testes do hardening falhavam (sonda + reversão do `src/`);
-  `npm run check` exit 0 (1821 paralelos + 40 seriais, 0 falhas); `bash ./scripts/validate-blueprint.sh`
-  verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o diagnóstico segue
-  somente leitura, sem backfill e metadata-only. A única mudança de comportamento é em entradas
-  que os carregadores já rejeitam antes da comparação (erro estável em vez de `TypeError` cru na
-  superfície direta) e no payload não-objeto de `started` forjado, que passa a ser relatado como
-  achado. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
-  GUB-012, integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-03 — `src/ledger-trace.ts`: mesma régua da C6-02 para o
-  rastreio do ledger (verificar antes `git grep -l ledger-trace test/`; a camada persistida já é
-  coberta por `test/event-ledger-chaos.test.ts`, leitor `trace` incluso — cobrir só lacunas reais
-  da superfície direta/do filtro).
-
 ## Frente 116-AUTO — C6-03: rastreio do ledger sobre registros forjados sem erro cru (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/ledger-trace.test.ts` (5 testes —
@@ -3112,3 +3067,47 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-14 — `src/agent-roster.ts` + `src/agent-assignment.ts`
   (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 151-AUTO — C7-14: roster e atribuição de agentes fail-closed na superfície direta (GUB-017, Camada 7 Bloco 7A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/agent-roster.test.ts` (nominal),
+  `test/agent-assignment.test.ts` (nominal + CLI + rotina), `test/agent-state-chaos.test.ts`
+  (CEO/memória — não é roster), `test/delegation-assignment-chaos.test.ts` (C5-3, persistido) e
+  `test/delegation-proposals.test.ts`. A superfície direta forjada não era exercitada.
+- **Sonda pré-fix provou:** `get`/`active`/`all` devolviam os objetos **vivos** do quadro — mutar o
+  retorno escalava `max_risk_level` L2→L4, trocava `sponsor_id` e aposentava o agente na instância;
+  `validateAgentProfile(null)` e `register`/`retire` com ator `null` vazavam `TypeError` cru;
+  `currency: ['USD']` passava pela coerção do `RegExp.test` como se fosse a moeda legítima;
+  `ingest(null)`/`ingest({})`, `open(123)`, `ceilingRejection` com plano/orçamento `null` e
+  `responsibleAgent(state, null)` vazavam `TypeError` cru; custo `NaN` escapava do teto porque
+  `NaN > teto` é falso; `riskRank` ecoava o valor forjado na mensagem (`[object Object]`);
+  `requested_by` em array casava o regex do dono de rotina por coerção e nomeava o agente errado.
+  Registro concorrente idêntico resolvia dos dois lados com um só evento (idempotente — pinado).
+- **Entrega:** hardening mínimo fail-closed em `src/agent-roster.ts` e `src/agent-assignment.ts`
+  (nenhum byte de ledger muda para entradas válidas). Roster: `validateAgentProfile` recusa perfil
+  não-objeto e confere `currency` como string exata antes do regex; `riskRank` exige string exata e
+  falha com mensagem estável sem ecoar o valor; `register`/`retire` validam o ator (objeto com
+  `type`/`id` strings) antes de qualquer leitura/escrita; `get`/`active`/`all` devolvem snapshots
+  congelados destacados; `ingest` recusa registro estruturalmente impossível (sequência não inteira
+  segura, evento ausente) com erro estável sem avançar o cursor; construtor recusa diretório de estado
+  não-string/vazio. Atribuição: `assign` exige `typeof` string exata nos três ids antes dos regexes;
+  `ceilingRejection` recusa plano/agente/orçamento impossíveis com erro estável e trata custo
+  não-finito/não-numérico como `budget_above_agent_ceiling` (nunca passa pelo teto);
+  `responsibleAgent` recusa plano impossível antes de abrir os livros e `routineOwner` só casa
+  `requested_by` string exata. Suíte nova `test/agent-roster-assignment-direct-chaos.test.ts`
+  (9 testes, 8 vermelhos pré-fix com o `src/` original; o de concorrência idêntica já era verde e
+  foi pinado).
+- **Validações:** focados 49/49 (nova + roster + assignment + state-chaos + delegation-assignment);
+  vizinhos agent-delegation/delegation-proposals/ceo/agent-memory/execution-prompt 40/40;
+  `npm run check` exit 0 (2252+40); blueprint verde; `git diff --check` limpo. Rotação mínima
+  verbatim da Frente 115-AUTO ao archive (teto de 256 KiB; `docs/34` ~257 KB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; mutar o perfil devolvido
+  por uma leitura não escala mais risco, orçamento nem patrocinador do agente na instância viva,
+  identidade forjada por array/objeto não aliasa ids, moeda, ator nem dono de rotina legítimos, e
+  custo impossível não escorrega pelo teto do agente. Nenhuma regra de hierarquia, patente ou teto
+  mudou para entradas válidas. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-15 — `src/event-ledger.ts` (leitura/reescrita concorrente
+  além da Frente 98; Bloco 7A).
