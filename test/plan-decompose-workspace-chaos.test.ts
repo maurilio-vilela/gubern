@@ -72,6 +72,15 @@ import { discoverWorkspace } from '../src/workspace-discovery.js';
 //   Residual: an in-place rewrite landing entirely after the post-read
 //   stat still presents the previous coherent bytes — inherent to
 //   reading the operator's own live tree without a prior inventory.
+// C7-18: same-inode in-place writer probed directly (60 rounds x10 runs):
+// mixed bytes never inventoried (mtime/ctime/size reconference holds), but
+// the truncate instant was inventoried whenever the whole read sequence
+// fit inside the writer's truncate->write gap. Discovery now re-reads the
+// handle from the start and requires byte-equality plus a second stable
+// stat, so a straddled/mixed read degrades regardless of timestamp
+// granularity; the paused-writer empty instant remains a coherent state
+// (see the in-place test below) and context retrieval fails closed on it
+// by SHA binding.
 // Everything runs over copies in a test temp directory; no real
 // proposal, workspace source or state is ever touched.
 
@@ -543,6 +552,57 @@ test('workspace discovery: concurrent rename-swap never inventories the wrong in
         assert.ok(allowed.has(entry.sha256),
           'inventário misturou conteúdo de duas escritas: ' + entry.sha256);
         assert.equal(entry.size_bytes, Buffer.byteLength(contentA));
+      } else {
+        assert.equal(manifest.inventory.truncated, true,
+          'alvo sumiu do inventário sem truncamento honesto');
+      }
+    }
+  } finally {
+    stop = true;
+    await writer;
+  }
+});
+
+test('workspace discovery: concurrent in-place writer never inventories mixed bytes (front 96 residual, C7-18)', async (t) => {
+  const fixture = await makeFixture(t);
+  const target = join(fixture.workspaceRoot, 'docs', 'target.md');
+  const contentA = '# Target\n' + 'a'.repeat(32 * 1024) + '\n';
+  const contentB = '# Target\n' + 'b'.repeat(32 * 1024) + '\n';
+  await writeFile(target, contentA);
+  const shaOf = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+  const allowed = new Set([shaOf(contentA), shaOf(contentB)]);
+  const emptySha = shaOf('');
+  // In-place rewrite (same inode, truncate+write) is the residual Frente 96
+  // documented: the double-read reconference (C7-18) makes mixed bytes
+  // impossible to inventory (two reads must agree byte-for-byte and re-stat
+  // must not drift), degrading any straddle to absent + truncated. The one
+  // coherent instant a reader cannot rule out without a prior baseline is
+  // the truncate instant itself (0-byte file, sha of empty input) while the
+  // writer is paused between truncate and write — indistinguishable from a
+  // genuinely empty file; `workspace context` still fails closed on it by
+  // SHA binding whenever the file has since been rewritten.
+  let stop = false;
+  const writer = (async () => {
+    let turn = false;
+    while (!stop) {
+      turn = !turn;
+      await writeFile(target, turn ? contentA : contentB).catch(() => undefined);
+    }
+  })();
+  try {
+    for (let round = 0; round < 12; round += 1) {
+      const manifest = await discoverWorkspace({
+        id: 'firmvs', displayName: 'FIRMVS ERP', kind: 'business_operations',
+        authorityDomain: 'product_workspace', policy: 'probe-policy', defaultBranch: 'main',
+        contextSources: ['AGENTS.md', 'docs/**'], rootPath: fixture.workspaceRoot,
+      });
+      const entry = manifest.context_files.find((file) => file.path === 'docs/target.md');
+      if (entry) {
+        const coherentNonEmpty = allowed.has(entry.sha256)
+          && entry.size_bytes === Buffer.byteLength(contentA);
+        const truncateInstant = entry.size_bytes === 0 && entry.sha256 === emptySha;
+        assert.ok(coherentNonEmpty || truncateInstant,
+          'inventário misturou conteúdo de duas escritas in-place: ' + entry.sha256);
       } else {
         assert.equal(manifest.inventory.truncated, true,
           'alvo sumiu do inventário sem truncamento honesto');
