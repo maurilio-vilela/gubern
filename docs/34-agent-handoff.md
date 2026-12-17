@@ -3036,3 +3036,35 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   com status **Proposto**, implementação `PENDENTE DE APROVAÇÃO HUMANA`, zero
   código) da transação/consistência entre registros locais (`docs/20`
   ~linha 318: "ainda não existe transação ACID entre eles") (Bloco 7C).
+## Frente 160-AUTO — C7-23: transação entre registros locais desenhada no ADR-0049 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
+
+- **Resíduo conferido (`docs/20` §Persistência, ~linha 318):** "cada escrita é atômica
+  isoladamente, mas ainda não existe transação ACID entre eles" — o arquivo de plano e o Event
+  Ledger são dois recursos locais sem coordenação. A ADR-0025 já registrou as saídas adiadas
+  (outbox local / transação única) e mitiga a janela do par canônico por repetição idempotente
+  do comando; nada reconcilia divergência na próxima escrita de outro caminho, e o diagnóstico
+  de coerência expõe sem reparar.
+- **Entrega (somente documentação):** ADR-0049 novo com status **Proposto** — journal de
+  intenção write-ahead (`.gubern/transactions/<tx-id>.json`, esquema fechado metadata-only com
+  `before_hash`/`after_hash`, `tx_id` determinístico sobre a idempotency key vigente),
+  protocolo ordenado (validação pura → locks em ordem global fixa → intenção durável → plano →
+  ledger → commit durável), tabela de recuperação determinística por janela de crash
+  (abort/roll-forward/quarentena fail-closed, journal adulterado nunca avança), retenção do
+  journal, limites honestos (não é ACID: estados intermediários visíveis fora do protocolo,
+  vale só onde `fsync` é honrado) e rollout em fases (Fase 0 detecção somente leitura; Fase 1
+  só transição de tarefa atrás de habilitação explícita; pares além desse sob evidência própria).
+  Implementação `PENDENTE DE APROVAÇÃO HUMANA`; quatro questões abertas registradas no ADR
+  (abort vs roll-forward no caso nada-aplicado, retenção, nome/esquema da habilitação, futuro
+  comando de reparo de quarentena). Índice em `docs/adr/README.md`, ponteiro em `docs/20` §Persistência
+  e entrada na lista do `validate-blueprint.sh` (ninguém reivindicava o script; claims idle
+  conferidos). Nenhum `src/` ou teste tocado.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde ("GUBERN documentation
+  structure OK"); `npm run check` exit 0 na corrida única (typecheck + paralelos + seriais
+  40/40); `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que preserva
+  integralmente pares de transição, recusas puras e autorização onde estão — só ordenaria a
+  persistência do que já foi decidido. Gates humanos preservados `PENDENTE DE APROVAÇÃO
+  HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048 e ADR-0049).
+- **Próxima frente exata desta fila:** C7-24 — rotação da chave mestra do cofre (ADR-0046):
+  desenho somente documentação, ADR **Proposto**, gate GUB-012, zero código (Bloco 7C).
