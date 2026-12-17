@@ -1483,67 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 106-AUTO — C4-3: caos offline do cofre cifrado e do endpoint de webhook (GUB-012, Camada 4) — 2026-12-17
-
-- **Contexto de coordenação:** sessão headless da Trilha A, um dia de sprint após a C4-1 (Frente 105).
-  A C4-2 permanece com a sessão interativa da Trilha A (PR #170 aberta à data deste registro);
-  nenhum arquivo dela foi tocado (`test/agent-state-chaos.test.ts`, `src/ceo-conversation.ts`,
-  `src/agent-memory.ts`) e a "Próxima workstream exata" da C4-2 não foi reescrita. `claim-human`
-  (Trilha B) estava `idle` com `claimed_paths: []`.
-- **Entrega (somente testes, nenhum `src/` alterado):** suíte nova
-  `test/vault-webhook-chaos.test.ts` (16 testes) sobre o cofre cifrado em arquivo (ADR-0046) e o
-  endpoint `gubern routine serve` (só loopback), tudo em diretórios temporários e porta efêmera em
-  127.0.0.1, com valores sintéticos — nenhum segredo real, rede externa ou cofre do operador.
-  Vetores do cofre: arquivo truncado/vazio/não-JSON/versão errada/`entries` malformado/campo
-  ausente/domínio ou workspace inválido/arquivo acima de 4 MiB recusam em `list`/`resolve`/`put`/
-  `remove` sem sobrescrever os bytes corrompidos e sem evento no ledger; flip de um caractere em
-  ciphertext, tag ou IV, flip dos rótulos workspace/domínio e troca integral de entradas entre refs
-  do mesmo escopo nunca devolvem valor (AAD); symlink no lugar de `secrets.json`, diretório no
-  lugar do arquivo e permissão 0640 falham fechados; chave mestra em maiúsculas, com newline dupla,
-  truncada, estendida, não-hex, vazia, como diretório ou dentro do estado é recusada, e
-  `createVaultKey` nunca sobrescreve a existente; lease descartado e cofre descartado não entregam
-  nada, mutação do buffer dentro de `lease.use` não contamina o valor guardado e leases são cópias
-  independentes; matriz de `put` inválido (ref/workspace/domínio/owner/valor vazio/valor acima de
-  16 KiB/não-Buffer/duplicado) sem mudança de estado nem de ledger, com as fronteiras exatas
-  aceitas (16 KiB, ref de 128 caracteres) e rotação por remove+put; oito escritores concorrentes
-  em duas instâncias serializam pelo lock e a corrida pela mesma ref tem exatamente um vencedor,
-  com o ledger conferindo o total; lock órfão de processo morto é recuperado e lock de processo
-  vivo recusa com "Cofre ocupado" sem criar a entrada; `UnavailableSecretVault` sempre recusa e o
-  vault em memória copia o buffer do chamador. Vetores do webhook (unidade e HTTP real):
-  fronteira exata de ±300 s aceita e ±301 s recusado como `stale_timestamp`, formatos de timestamp
-  malformados recusados, assinatura em maiúsculas/truncada/com prefixo errado/zero à esquerda
-  recusada, corpo e nonce adulterados após assinar recusados, nonce curto/com espaço/longo demais
-  e routine_id fora do formato recusados como `malformed`, reutilização cruzada de assinatura entre
-  duas rotinas que compartilham o mesmo segredo recusada (a mensagem amarra o `routine_id`),
-  rotina pausada recusa `inactive` e volta a disparar após resume, corpo de exatamente 256 KiB
-  dispara e 256 KiB+1 recusa mesmo validamente assinado, replay pelo nonce (idêntico ou com corpo
-  novo validamente assinado) recusado e quatro entregas idênticas em paralelo disparam exatamente
-  uma vez com um único evento `routine.triggered`; integração com o cofre real em arquivo — entrada
-  adulterada, segredo em outro workspace, ref ausente e cofre descartado recusam como
-  `secret_unavailable` sem criar tarefa, e o arquivo restaurado volta a verificar (a entrega
-  seguinte barra apenas como `busy`, pela run aberta do controle); no servidor HTTP, método errado
-  (405), caminho com barra final/dupla/extra/percent-encoded (404), ausência de cabeçalhos,
-  assinatura forjada, cabeçalho de assinatura duplicado e query string sem assinatura recusam com
-  corpo público genérico sem vazar o motivo, corpo acima do limite é recusado declarado (413) e em
-  fluxo chunked sem chegar ao handler, e a entrega válida seguinte dispara normalmente.
-- **Fail-open:** nenhum vetor demonstrou fail-open; por isso nenhum `src/` foi alterado, conforme o
-  gate GUB-012 desta frente. **Resíduo honesto:** JSON nem sequer parseável no arquivo do cofre faz
-  `JSON.parse` vazar o `SyntaxError` cru em vez de `FileVaultError` — continua fail-closed (recusa
-  total, bytes preservados, nenhum evento), mas a taxonomia de erro é inconsistente; fica registrado
-  para eventual frente própria de endurecimento, sem correção oportunista nesta frente somente-testes.
-- **Impacto de autorização/multi-workspace:** nenhum poder novo, grant ou efeito; somente leitura
-  comportamental em diretórios temporários. As partições por workspace/domínio do cofre e o
-  escopo da resolução do segredo do webhook são exercitados como fronteiras de recusa
-  (`secret_unavailable`/`scope_denied` convertidos), sem afrouxar validação alguma.
-- **Validações:** suíte nova 16/16 e vizinhas (`file-secret-vault`, `secret-vault`,
-  `routine-webhook`, `routine-webhook-server`) 17/17; `npm run check` verde (exit 0; 1757 testes
-  na fase paralela + 40 na fase serial, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde;
-  `git diff --check` limpo.
-- **Próxima frente exata desta fila:** C4-4 — resíduo da C4-1: escritores de governança
-  (`agent|routine|memory|ceo|delegation`) sem criar estado prematuro quando arquivo/entidade
-  inexistente é conferido depois de `ensureStateInsideProject` (GUB-017); `vault` fora (gate
-  GUB-012). A C4-2 segue em paralelo na sessão interativa e não deve ser tocada por esta fila.
-
 ## Frente 107-AUTO — C4-4: escritores de governança sem estado prematuro sob arquivo/entidade inexistente (GUB-017, Camada 4) — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, após a C4-3 (Frente 106-AUTO, PR #171).
@@ -3213,4 +3152,38 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
   GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-05 — `src/execution-report.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 142-AUTO — C7-05: execution-report fail-closed na superfície direta, sem erro cru do SO nem coerção de `kind`/identidades (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/execution-report-chaos.test.ts`
+  (Frente 80 via CLI: persistido corrompido/trocado, symlink/permissões/hardlink, vínculo
+  `report_id`×arquivo, integration evaluate) e o `report create` nominal em `cli.test.ts`.
+  Lacuna real provada por sonda pré-fix na superfície direta: `executionReportFingerprint(null)`
+  hasheava `"null"`, snapshot/`undefined` vazavam `TypeError` cru (circular idem); `list/save/read`
+  com diretório `null`/número vazavam `TypeError` cru e estado ausente vazava `ENOENT` com caminho
+  absoluto; `read` com JSON corrompido vazava `SyntaxError` cru; `collect(null)`/worktree
+  impossível vazava `TypeError`/`ENOENT` cru, `base_commit` em array era coagido pelo regex até o
+  git, e o erro do git vazava comando/stderr com caminho; `kind` em array passava por `String()`
+  no parser e podia ser persistido coagido.
+- **Entrega:** hardening mínimo fail-closed em `src/execution-report.ts`: `kind` exige string exata
+  (`typeof` antes do conjunto fechado) e `files` é varrido por índice (esparso recusado); helper
+  `wrapOsError` converte erro cru do SO em erro estável PT sem caminho absoluto em
+  collect/describe/save/read/list, preservando só o código `ENOENT` (contrato do CLI
+  "não encontrado" e o `[]` de listagem sem estado); `collectExecutionReport` valida a entrada
+  antes de qualquer efeito (task/workspace/branch/base/worktree sem coerção), embrulha a falha do
+  git em `Comando Git falhou; relatório bloqueado.` e devolve o relatório pelo parser fechado;
+  `read` embrulha `JSON.parse` em `Relatório inválido.`; fingerprints recusam não-objeto/circular
+  com erro estável PT. Suíte nova `test/execution-report-direct-chaos.test.ts` (7 testes, 6
+  vermelhos pré-fix; o de esparso já fechava e foi pinado). Nenhum byte muda para entradas válidas.
+- **Validações:** focados 57/57 (nova + `execution-report-chaos` + `review-adapter`);
+  `npm run check` exit 0 (2170 paralelos + 40 seriais, 0 falhas); blueprint verde;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 106-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas da
+  superfície direta passam a recusar fechadas em vez de coercionar `kind`/identidades, hashear
+  `null` ou vazar caminhos/erros crus do SO e do git. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-06 — `src/review-adapter.ts` (Bloco 7A: re-sonda de
   entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).

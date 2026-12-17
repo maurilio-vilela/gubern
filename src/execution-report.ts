@@ -17,6 +17,25 @@ const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_REPORT_BYTES = 16 * 1024 * 1024;
 
+// C7-05 (GUB-017): OS errors on the direct surface become stable PT errors
+// without absolute paths; the ENOENT code alone is preserved because the CLI
+// maps it to "não encontrado". Stable PT errors (no OS code) pass through.
+function wrapOsError(error: unknown, message: string): Error {
+  if (error instanceof Error && !(error as NodeJS.ErrnoException).code) return error;
+  const stable = new Error(message);
+  if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+    (stable as NodeJS.ErrnoException).code = 'ENOENT';
+  }
+  return stable;
+}
+
+function assertStateDirectory(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error('Diretório de estado local inválido.');
+  }
+  return value;
+}
+
 export interface ReportWorktreeInput {
   readonly task_id: string;
   readonly workspace_id: string;
@@ -65,7 +84,9 @@ function safeGitEnvironment(): NodeJS.ProcessEnv {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const result = await execFileAsync('git', [
+  let result;
+  try {
+    result = await execFileAsync('git', [
     '-C', cwd,
     '-c', 'core.fsmonitor=false',
     '-c', 'core.untrackedCache=false',
@@ -76,8 +97,11 @@ async function git(cwd: string, args: string[]): Promise<string> {
     timeout: 20_000,
     maxBuffer: MAX_GIT_OUTPUT_BYTES,
     windowsHide: true,
-    encoding: 'utf8',
-  });
+      encoding: 'utf8',
+    });
+  } catch {
+    throw new Error('Comando Git falhou; relatório bloqueado.');
+  }
   return result.stdout;
 }
 
@@ -145,14 +169,15 @@ function parseExecutionReport(value: unknown): ExecutionReport {
   const files: ReportFile[] = [];
   let byteTotal = 0;
   const paths = new Set<string>();
-  for (const candidate of item.files) {
+  for (let index = 0; index < item.files.length; index += 1) {
+    const candidate = item.files[index];
     if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) throw new Error('Entrada de arquivo no relatório inválida.');
     const entry = candidate as Record<string, unknown>;
     const keys = new Set(['path', 'git_status', 'kind', 'size_bytes', 'sha256']);
     if (Object.keys(entry).length !== keys.size || Object.keys(entry).some((key) => !keys.has(key))
       || typeof entry.path !== 'string' || Buffer.byteLength(entry.path, 'utf8') > MAX_PATH_BYTES
       || typeof entry.git_status !== 'string' || !(/^(?:committed|[MADRCU?]{1,2})$/.test(entry.git_status))
-      || !['file', 'directory', 'deleted'].includes(String(entry.kind))
+      || typeof entry.kind !== 'string' || !['file', 'directory', 'deleted'].includes(entry.kind)
       || !Number.isSafeInteger(entry.size_bytes) || (entry.size_bytes as number) < 0
       || (entry.size_bytes as number) > MAX_FILE_BYTES
       || (entry.sha256 !== null && (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.sha256)))) {
@@ -199,7 +224,7 @@ async function describePath(root: string, path: string, gitStatus: string, total
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return { file: { path: safePath, git_status: gitStatus, kind: 'deleted', size_bytes: 0, sha256: null }, total_bytes: totalBytes };
     }
-    throw error;
+    throw wrapOsError(error, 'Arquivo alterado não pôde ser inspecionado; relatório bloqueado.');
   }
   if (info.isSymbolicLink()) throw new Error('Arquivo alterado é link simbólico; relatório bloqueado: ' + safePath + '.');
   if (info.isDirectory()) return { file: { path: safePath, git_status: gitStatus, kind: 'directory', size_bytes: 0, sha256: null }, total_bytes: totalBytes };
@@ -207,8 +232,9 @@ async function describePath(root: string, path: string, gitStatus: string, total
   if (info.size > MAX_FILE_BYTES || totalBytes + info.size > MAX_TOTAL_BYTES) {
     throw new Error('Arquivos alterados excedem os limites do relatório de 64 MiB por arquivo ou 512 MiB totais.');
   }
-  const handle = await open(candidate, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let handle;
   try {
+    handle = await open(candidate, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
     const openedBefore = await handle.stat();
     if (!openedBefore.isFile() || openedBefore.dev !== info.dev || openedBefore.ino !== info.ino) {
       throw new Error('Arquivo mudou durante a leitura do relatório: ' + safePath + '.');
@@ -231,27 +257,62 @@ async function describePath(root: string, path: string, gitStatus: string, total
       },
       total_bytes: totalBytes + bytes.length,
     };
-  } finally { await handle.close(); }
+  } catch (error) {
+    throw wrapOsError(error, 'Arquivo alterado não pôde ser lido; relatório bloqueado.');
+  } finally { await handle?.close().catch(() => undefined); }
+}
+
+function validateReportWorktreeInput(input: unknown): ReportWorktreeInput {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new Error('Entrada do relatório inválida.');
+  }
+  const item = input as Record<string, unknown>;
+  if (typeof item.task_id !== 'string'
+    || !/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.task_id)
+    || typeof item.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(item.workspace_id)
+    || typeof item.branch !== 'string' || item.branch.length < 1 || item.branch.length > 200 || /[\u0000-\u001f]/.test(item.branch)
+    || typeof item.base_commit !== 'string' || !/^[a-f0-9]{40,64}$/i.test(item.base_commit)
+    || typeof item.worktree_path !== 'string' || item.worktree_path.length === 0) {
+    throw new Error('Entrada do relatório inválida.');
+  }
+  return item as unknown as ReportWorktreeInput;
 }
 
 export async function collectExecutionReport(input: ReportWorktreeInput): Promise<ExecutionReport> {
-  const worktree = await realpath(input.worktree_path);
-  const rootInfo = await lstat(input.worktree_path);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || worktree !== input.worktree_path) {
+  const validInput = validateReportWorktreeInput(input);
+  let worktree: string;
+  let rootInfo;
+  try {
+    worktree = await realpath(validInput.worktree_path);
+    rootInfo = await lstat(validInput.worktree_path);
+  } catch (error) {
+    throw wrapOsError(error, 'Worktree do relatório não pôde ser resolvido.');
+  }
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || worktree !== validInput.worktree_path) {
     throw new Error('Worktree do relatório precisa ser um diretório real.');
   }
-  await assertRunnerWorkspaceSafe(worktree);
+  try {
+    await assertRunnerWorkspaceSafe(worktree);
+  } catch (error) {
+    throw wrapOsError(error, 'Worktree do relatório não pôde ser inspecionado.');
+  }
   const gitRoot = (await git(worktree, ['rev-parse', '--show-toplevel'])).trim();
-  if (await realpath(gitRoot) !== worktree) throw new Error('Git aponta para outra raiz; relatório bloqueado.');
+  let gitRootReal: string;
+  try {
+    gitRootReal = await realpath(gitRoot);
+  } catch {
+    throw new Error('Git aponta para outra raiz; relatório bloqueado.');
+  }
+  if (gitRootReal !== worktree) throw new Error('Git aponta para outra raiz; relatório bloqueado.');
   const headCommit = (await git(worktree, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
-  if (!/^[a-f0-9]{40,64}$/i.test(headCommit) || !/^[a-f0-9]{40,64}$/i.test(input.base_commit)) {
+  if (!/^[a-f0-9]{40,64}$/i.test(headCommit) || !/^[a-f0-9]{40,64}$/i.test(validInput.base_commit)) {
     throw new Error('Revisão Git inválida para relatório.');
   }
   const statuses = parsePorcelain(await git(worktree, [
     'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all',
   ]));
   const changedPaths = parseDiffNames(await git(worktree, [
-    'diff', '--name-only', '-z', '--no-ext-diff', '--no-renames', input.base_commit, '--',
+    'diff', '--name-only', '-z', '--no-ext-diff', '--no-renames', validInput.base_commit, '--',
   ]));
   for (const path of statuses.keys()) changedPaths.add(path);
   if (changedPaths.size > MAX_CHANGED_PATHS) throw new Error('Worktree excede 10.000 caminhos alterados; relatório bloqueado.');
@@ -263,33 +324,44 @@ export async function collectExecutionReport(input: ReportWorktreeInput): Promis
     files.push(result.file);
     totalBytes = result.total_bytes;
   }
-  return {
+  return parseExecutionReport({
     schema_version: 1,
     report_id: randomUUID(),
-    task_id: input.task_id,
-    workspace_id: input.workspace_id,
-    branch: input.branch,
-    base_commit: input.base_commit,
+    task_id: validInput.task_id,
+    workspace_id: validInput.workspace_id,
+    branch: validInput.branch,
+    base_commit: validInput.base_commit,
     head_commit: headCommit,
     generated_at: new Date().toISOString(),
     changed_file_count: files.length,
     total_bytes: totalBytes,
     files,
-  };
+  });
 }
 
 export async function saveExecutionReport(stateDirectory: string, report: ExecutionReport): Promise<string> {
+  assertStateDirectory(stateDirectory);
   const validatedReport = parseExecutionReport(report);
   const content = JSON.stringify(validatedReport, null, 2) + '\n';
   if (Buffer.byteLength(content, 'utf8') > MAX_REPORT_BYTES) throw new Error('Relatório excede o limite de 16 MiB.');
-  const stateRoot = await realpath(stateDirectory);
-  const directory = join(stateRoot, 'reports');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const directoryInfo = await lstat(directory);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
-    throw new Error('Diretório local de relatórios inválido ou com permissões amplas.');
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch (error) {
+    throw wrapOsError(error, 'Diretório de estado local não pôde ser resolvido.');
   }
-  const directoryReal = await realpath(directory);
+  const directory = join(stateRoot, 'reports');
+  let directoryReal: string;
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const directoryInfo = await lstat(directory);
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+      throw new Error('Diretório local de relatórios inválido ou com permissões amplas.');
+    }
+    directoryReal = await realpath(directory);
+  } catch (error) {
+    throw wrapOsError(error, 'Diretório local de relatórios não pôde ser preparado.');
+  }
   if (!withinRoot(stateRoot, directoryReal)) throw new Error('Diretório de relatórios resolve para fora do estado local.');
   const filename = basename(report.report_id) + '.json';
   const target = join(directoryReal, filename);
@@ -306,27 +378,56 @@ export async function saveExecutionReport(stateDirectory: string, report: Execut
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
+    throw wrapOsError(error, 'Relatório não pôde ser gravado.');
   }
   return target;
 }
 
 export async function readExecutionReport(path: string, stateDirectory: string): Promise<ExecutionReport> {
-  const stateRoot = await realpath(stateDirectory);
-  const directory = join(stateRoot, 'reports');
-  const directoryInfo = await lstat(directory);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
-    throw new Error('Diretório local de relatórios inválido ou com permissões amplas.');
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new Error('Caminho do relatório inválido.');
   }
-  const directoryReal = await realpath(directory);
+  assertStateDirectory(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch (error) {
+    throw wrapOsError(error, 'Diretório de estado local não pôde ser resolvido.');
+  }
+  const directory = join(stateRoot, 'reports');
+  let directoryReal: string;
+  try {
+    const directoryInfo = await lstat(directory);
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+      throw new Error('Diretório local de relatórios inválido ou com permissões amplas.');
+    }
+    directoryReal = await realpath(directory);
+  } catch (error) {
+    throw wrapOsError(error, 'Diretório local de relatórios não pôde ser resolvido.');
+  }
   if (!withinRoot(stateRoot, directoryReal)) throw new Error('Diretório de relatórios resolve para fora do estado local.');
-  const info = await lstat(path);
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    throw wrapOsError(error, 'Relatório não pôde ser lido.');
+  }
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 16 * 1024 * 1024 || (info.mode & 0o077) !== 0) {
     throw new Error('Relatório inválido ou com permissões amplas.');
   }
-  const canonical = await realpath(path);
+  let canonical: string;
+  try {
+    canonical = await realpath(path);
+  } catch (error) {
+    throw wrapOsError(error, 'Relatório não pôde ser lido.');
+  }
   if (!withinRoot(directoryReal, canonical)) throw new Error('Relatório resolve para fora do diretório local.');
-  const handle = await open(canonical, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let handle;
+  try {
+    handle = await open(canonical, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    throw wrapOsError(error, 'Relatório não pôde ser lido.');
+  }
   let content: string;
   try {
     const opened = await handle.stat();
@@ -336,8 +437,16 @@ export async function readExecutionReport(path: string, stateDirectory: string):
       throw new Error('Relatório mudou durante a leitura.');
     }
     content = await handle.readFile('utf8');
-  } finally { await handle.close(); }
-  const report = parseExecutionReport(JSON.parse(content));
+  } catch (error) {
+    throw wrapOsError(error, 'Relatório não pôde ser lido.');
+  } finally { await handle.close().catch(() => undefined); }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error('Relatório inválido.');
+  }
+  const report = parseExecutionReport(parsed);
   // Frente 80 (GUB-010/GUB-017): o leitor único confere o vínculo
   // `report_id`×arquivo como `listExecutionReports` — conteúdo trocado entre
   // arquivos não pode ser emitido sob o ID pedido.
@@ -354,11 +463,12 @@ const REPORT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a
 // directory yields an empty list without creating anything; a malformed
 // or mismatched record fails the whole listing closed.
 export async function listExecutionReports(stateDirectory: string): Promise<readonly ExecutionReport[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw wrapOsError(error, 'Diretório de estado local não pôde ser resolvido.');
   }
   const entries = await readPrivateJsonRecords(stateDirectory, 'reports', REPORT_ID_PATTERN, MAX_REPORT_BYTES);
   return entries.map(({ id, value }) => {
@@ -368,17 +478,39 @@ export async function listExecutionReports(stateDirectory: string): Promise<read
   }).sort((a, b) => b.generated_at.localeCompare(a.generated_at) || b.report_id.localeCompare(a.report_id));
 }
 
+function assertFingerprintableReport(report: unknown): asserts report is ExecutionReport {
+  if (typeof report !== 'object' || report === null || Array.isArray(report)) {
+    throw new Error('Relatório inválido.');
+  }
+}
+
 export function executionReportFingerprint(report: ExecutionReport): string {
-  return createHash('sha256').update(JSON.stringify(report), 'utf8').digest('hex');
+  assertFingerprintableReport(report);
+  let payload: string | undefined;
+  try {
+    payload = JSON.stringify(report);
+  } catch {
+    throw new Error('Relatório inválido.');
+  }
+  if (typeof payload !== 'string') throw new Error('Relatório inválido.');
+  return createHash('sha256').update(payload, 'utf8').digest('hex');
 }
 
 export function executionReportSnapshotFingerprint(report: ExecutionReport): string {
-  return createHash('sha256').update(JSON.stringify({
-    task_id: report.task_id,
-    workspace_id: report.workspace_id,
-    branch: report.branch,
-    base_commit: report.base_commit,
-    head_commit: report.head_commit,
-    files: report.files,
-  }), 'utf8').digest('hex');
+  assertFingerprintableReport(report);
+  let payload: string | undefined;
+  try {
+    payload = JSON.stringify({
+      task_id: report.task_id,
+      workspace_id: report.workspace_id,
+      branch: report.branch,
+      base_commit: report.base_commit,
+      head_commit: report.head_commit,
+      files: report.files,
+    });
+  } catch {
+    throw new Error('Relatório inválido.');
+  }
+  if (typeof payload !== 'string') throw new Error('Relatório inválido.');
+  return createHash('sha256').update(payload, 'utf8').digest('hex');
 }
