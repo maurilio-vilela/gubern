@@ -1,16 +1,17 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
-import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
-import { AgentAssignments } from './agent-assignment.js';
-import { CeoConversations, CEO_ASKED_EVENT } from './ceo-conversation.js';
+import { DurableAgentRoster, validateAgentProfile, type AgentProfile } from './agent-roster.js';
+import { AgentAssignments, ceilingRejection } from './agent-assignment.js';
+import { DelegationBook } from './agent-delegation.js';
+import { CeoConversations, assertMessage, CEO_ASKED_EVENT } from './ceo-conversation.js';
 import { readEventLedger } from './event-ledger.js';
 import { DelegationProposals, type Proposal } from './delegation-proposals.js';
 import { getTaskPlan } from './task-scheduler.js';
-import { DurableRoutineRegistry, type RoutineDefinition } from './routine-registry.js';
+import { DurableRoutineRegistry, validateRoutineDefinition, type RoutineDefinition } from './routine-registry.js';
 import { RoutineEngine } from './routine-engine.js';
 import { readRoutineTickerStatus } from './routine-ticker.js';
-import { AgentMemory, MEMORY_DELETED_EVENT, MEMORY_WRITTEN_EVENT, SHARED_DEPARTMENT } from './agent-memory.js';
+import { AgentMemory, assertNoteAllowed, MEMORY_DELETED_EVENT, MEMORY_WRITTEN_EVENT, SHARED_DEPARTMENT } from './agent-memory.js';
 import type { AuthorityDomain } from './authorization-gateway.js';
 import { FileSecretVault, VAULT_KEY_ENV, createVaultKey } from './file-secret-vault.js';
 import { createRoutineWebhookServer, listenLoopback } from './routine-webhook-server.js';
@@ -683,6 +684,17 @@ const CONVERSATION_ID = /^conv-[0-9a-f]{16}$/;
  * sondar; `vault` nem chega aqui (gate GUB-012). As bibliotecas abrem o ledger em modo somente
  * leitura (`readEventLedger` devolve vazio sem estado criado), então sondar entidade em projeto
  * fresco não cria nada.
+ *
+ * C5-2 (GUB-017, resíduo da C4-4): recusas de segunda ordem que são puras ou somente leitura —
+ * parse/shape do arquivo de definição (`readDefinitionFile`/`pick`/`assertWorkspace` e os
+ * validadores exportados das bibliotecas), corpo de nota (`assertNoteAllowed`) e de mensagem
+ * (`assertMessage`), id duplicado, proposta já decidida, rotina em estado errado, aposentadoria
+ * repetida e atribuição prévia/estado/tetos — também são lançadas aqui, na mesma ordem e com a
+ * mesma mensagem do caminho do handler, antes da preparação de estado. Onde o handler confere
+ * patrocínio antes da recusa de estado (assign, register, delegation), a sonda replica essa ordem
+ * com a mensagem idêntica; o handler continua sendo a imposição. O restante (hierarquia e limites
+ * do quadro, dono/workspace da conversa continuada, CEO aposentado, `assertCanWrite` da memória)
+ * segue só no handler, alcançável apenas com estado já existente.
  */
 export async function assertGovernanceTargetsExist(
   command: 'agent' | 'routine' | 'memory' | 'ceo' | 'delegation',
@@ -698,27 +710,78 @@ export async function assertGovernanceTargetsExist(
       const agent = (await DurableAgentRoster.open(ctx.stateDirectory)).active(agentId);
       if (!agent) throw new Error('Agente desconhecido ou aposentado.');
       if (agent.sponsor_id !== actor) throw new Error('Somente o dono patrocinador atribui tarefas ao agente.');
-      // Plano inexistente lança aqui a mesma mensagem que o handler lançaria depois do estado.
-      await getTaskPlan(ctx.stateDirectory, taskId);
+      // Segunda ordem (C5-2), na ordem do handler: atribuição prévia, delegação, plano, estado e tetos.
+      if ((await AgentAssignments.open(ctx.stateDirectory)).assigned(taskId) !== null) {
+        throw new Error('A tarefa já foi atribuída; a atribuição é definitiva.');
+      }
+      if ((await DelegationBook.open(ctx.stateDirectory)).assignee(taskId) !== null) {
+        throw new Error('Tarefa de delegação já tem responsável.');
+      }
+      const plan = await getTaskPlan(ctx.stateDirectory, taskId);
+      if (!['draft', 'ready', 'queued'].includes(plan.status)) {
+        throw new Error('Só tarefas em draft, ready ou queued podem ser atribuídas.');
+      }
+      const ceiling = ceilingRejection(plan, agent);
+      if (ceiling !== null) throw new Error('Atribuição recusada: ' + ceiling + '.');
       return;
     }
-    if (operation === 'register' && target === undefined) await assertProjectFile(ctx, single(args, 'file'));
-    else if (operation === 'retire' && target !== undefined) {
+    if (operation === 'register' && target === undefined) {
+      // Conteúdo (C5-2): parse, campos conhecidos, workspace do arquivo e forma do perfil são
+      // checagens puras do handler antes de qualquer estado; duplicidade lê o quadro sem criá-lo.
+      const actor = owner(args);
+      const raw = await readDefinitionFile(ctx, single(args, 'file'));
+      const profile = pick<AgentProfile>({ reports_to: null, persona: '', ...raw }, AGENT_KEYS, 'Agente');
+      assertWorkspace(ctx, profile.workspace_id);
+      validateAgentProfile(profile);
+      if (actor !== profile.sponsor_id) throw new Error('Registro de agente recusado: not_sponsor.');
       const roster = await DurableAgentRoster.open(ctx.stateDirectory);
-      if (!roster.get(target)) throw new Error('Aposentadoria recusada: unknown_or_retired.');
+      if (roster.get(profile.agent_id)) throw new Error('Registro de agente recusado: duplicate_id.');
+    } else if (operation === 'retire' && target !== undefined) {
+      const roster = await DurableAgentRoster.open(ctx.stateDirectory);
+      const agent = roster.get(target);
+      if (!agent || agent.status !== 'active') throw new Error('Aposentadoria recusada: unknown_or_retired.');
     }
     return;
   }
   if (command === 'routine') {
-    if (operation === 'create' && target === undefined) await assertProjectFile(ctx, single(args, 'file'));
-    else if (['approve', 'pause', 'resume'].includes(operation ?? '') && target !== undefined) {
+    if (operation === 'create' && target === undefined) {
+      // Conteúdo (C5-2): parse, campos conhecidos, workspace do arquivo, template e a definição
+      // inteira são checagens puras do handler; duplicidade lê o registro sem criá-lo.
+      const actor = owner(args);
+      const raw = pick<Record<string, unknown>>(await readDefinitionFile(ctx, single(args, 'file')), ROUTINE_KEYS, 'Rotina');
+      assertWorkspace(ctx, raw.workspace_id);
+      if (typeof raw.template !== 'object' || raw.template === null || Array.isArray(raw.template)) throw new Error('Rotina sem template.');
+      const template = pick<RoutineDefinition['template']>({ constraints: [], context_refs: [], ...(raw.template as Record<string, unknown>) }, TEMPLATE_KEYS, 'Template');
+      const definition: RoutineDefinition = {
+        routine_id: raw.routine_id as string,
+        workspace_id: raw.workspace_id as string,
+        schedule: (raw.schedule ?? null) as string | null,
+        time_zone: raw.time_zone as string,
+        webhook_secret_ref: (raw.webhook_secret_ref ?? null) as string | null,
+        created_by_type: 'owner',
+        created_by: actor,
+        template,
+      };
+      validateRoutineDefinition(definition, (ctx.now ?? (() => new Date()))().getTime());
       const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, ctx.now ? { now: ctx.now } : {});
-      if (!registry.get(target)) throw new Error('Rotina desconhecida: ' + target + '.');
+      if (registry.get(definition.routine_id)) throw new Error('Rotina já existe: ' + definition.routine_id + '.');
+    } else if (['approve', 'pause', 'resume'].includes(operation ?? '') && target !== undefined) {
+      const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, ctx.now ? { now: ctx.now } : {});
+      const routine = registry.get(target);
+      if (!routine) throw new Error('Rotina desconhecida: ' + target + '.');
+      // Estado errado (C5-2): mesma ordem do registro — o estado precede o aprovador no approve.
+      if (operation === 'approve' && routine.status !== 'pending_approval') throw new Error('Rotina não aguarda aprovação.');
+      if (operation === 'pause' && routine.status !== 'active') throw new Error('Pausa inválida.');
+      if (operation === 'resume' && routine.status !== 'paused') throw new Error('Retomada inválida.');
     }
     return;
   }
   if (command === 'memory') {
-    if (operation === 'write' && target === undefined) await assertProjectFile(ctx, single(args, 'file'));
+    if (operation === 'write' && target === undefined) {
+      // Corpo (C5-2): tipo/título/texto são puros na biblioteca, antes do patrocínio da partição.
+      const text = (await readProjectFile(ctx, single(args, 'file'))).replace(/\s+$/, '');
+      assertNoteAllowed(single(args, 'kind') ?? '', single(args, 'title') ?? '', text);
+    }
     else if (operation === 'remove' && target !== undefined) {
       // Sem getter público de nota: presença derivada dos eventos written/deleted do ledger.
       let present = false;
@@ -734,14 +797,23 @@ export async function assertGovernanceTargetsExist(
   if (command === 'delegation') {
     if ((operation === 'approve' || operation === 'reject') && target !== undefined) {
       if (!PROPOSAL_ID.test(target)) throw new Error('Proposta ou dono inválido.');
+      const actor = owner(args);
       const proposals = await DelegationProposals.open(ctx.stateDirectory);
-      if (!proposals.get(target)) throw new Error('Proposta desconhecida.');
+      const proposal = proposals.get(target);
+      if (!proposal) throw new Error('Proposta desconhecida.');
+      // Decidida (C5-2) depois do patrocínio, como no handler (`pendingFor`).
+      const roster = await DurableAgentRoster.open(ctx.stateDirectory);
+      if (roster.get(proposal.from_agent)?.profile.sponsor_id !== actor) {
+        throw new Error('Somente o dono patrocinador do agente decide a proposta.');
+      }
+      if (proposal.status !== 'pending') throw new Error('A proposta já foi decidida (' + proposal.status + ').');
     }
     return;
   }
   if (operation === 'ask' && target === undefined) {
     const actor = owner(args);
-    await assertProjectFile(ctx, single(args, 'file'));
+    // Corpo (C5-2): a mensagem é conferida antes da conversa, como em `CeoConversations.ask`.
+    assertMessage((await readProjectFile(ctx, single(args, 'file'))).replace(/\s+$/, ''));
     const conversation = single(args, 'conversation');
     if (conversation !== undefined) {
       if (!CONVERSATION_ID.test(conversation)) throw new Error('Conversa inválida.');

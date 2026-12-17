@@ -2604,7 +2604,8 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vaul
   // C4-1 (GUB-017): invocação sintaticamente inválida falha antes de criar `.gubern/`;
   // `vault` fica fora desta validação prévia (gate GUB-012, vira frente própria).
   if (command !== 'vault') assertGovernanceInvocation(command, args, ctx.enabledWorkspaces);
-  // C4-4 (GUB-017): arquivo/entidade inexistente falha antes de criar `.gubern/`; `vault` fora (gate GUB-012).
+  // C4-4/C5-2 (GUB-017): arquivo/entidade e recusas puras ou somente leitura de segunda ordem
+  // falham antes de criar `.gubern/`; `vault` fora (gate GUB-012).
   if (command !== 'vault') await assertGovernanceTargetsExist(command, args, ctx);
   const readOnly = ['list', 'show', 'init-key', 'thread'].includes(args.positionals[0] ?? '');
   if (readOnly) await assertStateInsideProjectReadOnly(project);
