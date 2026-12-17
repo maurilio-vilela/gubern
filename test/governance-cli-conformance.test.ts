@@ -156,14 +156,14 @@ test('writers reject missing files and unknown entities on a fresh project witho
   const root = await project(t);
   const missingTask = 'task_11111111-1111-4111-8111-111111111111';
   // Arquivo inexistente/fora do projeto nos escritores com --file.
-  await assertInvalid(root, ['agent', 'register', '--file', 'missing.yaml', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'missing.yaml', '--as', 'owner-user'], /Não foi possível ler o arquivo informado/);
   await assertInvalid(root, ['agent', 'register', '--file', '../fora.yaml', '--as', 'owner-user'], /dentro do projeto/);
-  await assertInvalid(root, ['routine', 'create', '--file', 'missing.yaml', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'missing.yaml', '--as', 'owner-user'], /Não foi possível ler o arquivo informado/);
   await assertInvalid(root, ['routine', 'create', '--file', '../fora.yaml', '--as', 'owner-user'], /dentro do projeto/);
   const memoryWrite = ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'fact', '--title', 'x', '--as', 'owner-user'];
-  await assertInvalid(root, [...memoryWrite, '--file', 'missing.md'], /ENOENT/);
+  await assertInvalid(root, [...memoryWrite, '--file', 'missing.md'], /Não foi possível ler o arquivo informado/);
   await assertInvalid(root, [...memoryWrite, '--file', '../fora.md'], /dentro do projeto/);
-  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'missing.md', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'missing.md', '--as', 'owner-user'], /Não foi possível ler o arquivo informado/);
   await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', '../fora.md', '--as', 'owner-user'], /dentro do projeto/);
   // Entidade inexistente nos escritores com alvo.
   await assertInvalid(root, ['agent', 'retire', 'ghost-agent', '--as', 'owner-user'], /Aposentadoria recusada: unknown_or_retired/);
@@ -192,9 +192,9 @@ test('seeded writers reject missing files/entities with identical tree, healthy 
   await assertInvalid(root, ['memory', 'remove', 'note-' + '0'.repeat(32), '--as', 'owner-user'], /Nota desconhecida/);
   await assertInvalid(root, ['delegation', 'approve', 'prop-' + '0'.repeat(16), '--as', 'owner-user'], /Proposta desconhecida/);
   await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'msg.md', '--conversation', 'conv-' + '0'.repeat(16), '--as', 'owner-user'], /Conversa desconhecida/);
-  await assertInvalid(root, ['agent', 'register', '--file', 'missing.yaml', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'missing.yaml', '--as', 'owner-user'], /Não foi possível ler o arquivo informado/);
   await assertInvalid(root, ['routine', 'create', '--file', '../fora.yaml', '--as', 'owner-user'], /dentro do projeto/);
-  await assertInvalid(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'fact', '--title', 'x', '--file', 'missing.md', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'fact', '--title', 'x', '--file', 'missing.md', '--as', 'owner-user'], /Não foi possível ler o arquivo informado/);
 
   const listed = JSON.parse((await cli(root, ['agent', 'list', '--output', 'json'])).stdout);
   assert.deepEqual(listed.agents.map((a: { agent_id: string }) => a.agent_id), ['ceo']);
@@ -260,12 +260,12 @@ test('writers reject malformed definitions, unknown fields, disabled workspace i
   await writeFile(join(root, 'empty.md'), '');
 
   // Definições YAML: parse, campos desconhecidos, workspace desabilitado no arquivo e forma inválida.
-  await assertInvalid(root, ['agent', 'register', '--file', 'bad-agent.yaml', '--as', 'owner-user'], /Implicit keys of flow sequence|Flow sequence|did not find expected|YAMLParseError/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'bad-agent.yaml', '--as', 'owner-user'], /Arquivo de definição inválido/);
   await assertInvalid(root, ['agent', 'register', '--file', 'unknown-agent.yaml', '--as', 'owner-user'], /campo desconhecido: bogus_field/);
   await assertInvalid(root, ['agent', 'register', '--file', 'disabled-agent.yaml', '--as', 'owner-user'], /Workspace inexistente ou desabilitado no registro do projeto: off/);
   await assertInvalid(root, ['agent', 'register', '--file', 'bad-role.yaml', '--as', 'owner-user'], /Papel inválido/);
   await assertInvalid(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'other-owner'], /Registro de agente recusado: not_sponsor/);
-  await assertInvalid(root, ['routine', 'create', '--file', 'bad-routine.yaml', '--as', 'owner-user'], /Implicit keys of flow sequence|Flow sequence|did not find expected|YAMLParseError/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'bad-routine.yaml', '--as', 'owner-user'], /Arquivo de definição inválido/);
   await assertInvalid(root, ['routine', 'create', '--file', 'unknown-routine.yaml', '--as', 'owner-user'], /campo desconhecido: bogus_field/);
   await assertInvalid(root, ['routine', 'create', '--file', 'disabled-routine.yaml', '--as', 'owner-user'], /Workspace inexistente ou desabilitado no registro do projeto: off/);
   await assertInvalid(root, ['routine', 'create', '--file', 'no-template.yaml', '--as', 'owner-user'], /Rotina sem template/);

@@ -527,9 +527,10 @@ export async function probeSandboxTools(): Promise<SandboxProbe> {
       encoding: 'utf8',
     });
     return { available: true, tools: { bwrap_path: bwrap, prlimit_path: prlimit }, detail: 'Bubblewrap, user/pid/network namespaces e limites prlimit disponíveis.' };
-  } catch (error) {
-    const reason = error instanceof Error ? error.message.slice(0, 240) : 'falha no teste de isolamento';
-    return { available: false, detail: 'Sandbox indisponível ou user namespaces bloqueados: ' + reason + '. Nenhum comando de projeto foi iniciado.' };
+  } catch {
+    // C7-19: o erro cru do probe (comando, caminhos, códigos do SO) nunca é
+    // embutido no detalhe público; o diagnóstico estável basta ao operador.
+    return { available: false, detail: 'Sandbox indisponível ou user namespaces bloqueados: o teste de isolamento falhou. Nenhum comando de projeto foi iniciado.' };
   } finally {
     await rm(directory, { recursive: true, force: true }).catch(() => undefined);
   }

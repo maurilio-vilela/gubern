@@ -85,19 +85,26 @@ async function assertProjectFile(ctx: GovernanceContext, path: string | undefine
   const absolute = resolve(ctx.cwd, path);
   const rel = relative(ctx.projectRoot, absolute);
   if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) throw new Error('O arquivo de definição deve ficar dentro do projeto.');
-  const info = await lstat(absolute);
+  let info;
+  try { info = await lstat(absolute); }
+  catch { throw new Error('Não foi possível ler o arquivo informado.'); }
   if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_FILE_BYTES) throw new Error('Arquivo de definição inválido.');
   return absolute;
 }
 
 /** Lê um arquivo de entrada dentro da raiz do projeto, sem seguir link simbólico, até 64 KiB. */
 async function readProjectFile(ctx: GovernanceContext, path: string | undefined): Promise<string> {
-  return readFile(await assertProjectFile(ctx, path), 'utf8');
+  const absolute = await assertProjectFile(ctx, path);
+  try { return await readFile(absolute, 'utf8'); }
+  catch { throw new Error('Não foi possível ler o arquivo informado.'); }
 }
 
 /** Lê um arquivo YAML/JSON de definição com as regras de `readProjectFile`. */
 async function readDefinitionFile(ctx: GovernanceContext, path: string | undefined): Promise<Record<string, unknown>> {
-  const value = parse(await readProjectFile(ctx, path)) as unknown;
+  const text = await readProjectFile(ctx, path);
+  let value: unknown;
+  try { value = parse(text) as unknown; }
+  catch { throw new Error('Arquivo de definição inválido.'); }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('A definição deve ser um objeto.');
   return value as Record<string, unknown>;
 }
