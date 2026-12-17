@@ -2746,3 +2746,40 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   aprovação humana, idempotência, falhas, auditoria no Event Ledger, kill switch, fora de escopo),
   implementação marcada `PENDENTE DE APROVAÇÃO HUMANA`; conferir antes o `claim-human.md` para
   `docs/58`. Não implementar código.
+
+## Frente 113-AUTO — C5-4: desenho (somente documentação) da execução automática das filhas aprovadas (GUB-019, Camada 5) — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, última frente da fila da Camada 5
+  definida pelo operador em 2026-12-17 (~12:10), após C5-0..C5-3 (Frentes 109-AUTO..112-AUTO).
+  `claim-human`, `claim-sprint` e `claim-sprint-auto` (claim próprio) conferidos antes de editar:
+  Trilha B e sessão interativa em `idle`, `claimed_paths` vazios; `docs/58` não reservado.
+  Worktree exclusivo `.Codex/worktrees/c5-4-auto-delegation` na branch
+  `feat/c5-4-auto-delegation-design`.
+- **Entrega (somente documentação, nenhum `src/`, nenhum teste alterado):** nova seção em
+  `docs/58-persistent-agents-and-delegation.md` (nova §14) e ADR-0048 novo com status **Proposto**
+  (registrado também em `docs/adr/README.md` e na lista obrigatória de
+  `scripts/validate-blueprint.sh`). O desenho cobre: quem dispara (duas etapas desligadas por
+  padrão — comando explícito do operador reusando `runtime run`, depois fase no tick do supervisor
+  local single-instance, só com a primeira provada); de qual estado (filha de delegação `queued`
+  com proposta aplicada, rechecagem fail-closed de hierarquia/workspace/tetos/quota no despacho);
+  tetos e orçamento (rechecados no despacho, limites por tick/concorrência propostos, retry vigente);
+  patrocínio e aprovação humana preservados (modos do ADR-0047 intactos; `waiting_approval` L3/L4
+  segue esperando ADR-0043; despacho automático não aprova proposta); idempotência (evento com id
+  determinístico de proposta+tarefa, recuperação de dispatch de docs/37); falhas fail-closed
+  deixando a filha `queued` para o operador; auditoria proposta `agent.delegation_dispatched` com
+  replay recusando forja/duplicado/teto divergente; kill switch desligado por padrão (workspace +
+  global) sem migração ao desligar; fora de escopo explícito (modos ADR-0047, tetos §3, tarefas não
+  filhas, GUB-016, promoção do `v2`, P8, aprovação automática de qualquer portão). Implementação
+  marcada `PENDENTE DE APROVAÇÃO HUMANA` no ADR e na §14; aceite do ADR é pré-condição de qualquer
+  frente de implementação, cujos critérios (caos offline do despacho, zero mudança com o interruptor
+  desligado) estão registrados na §14.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo;
+  `npm run check` verde (nenhum `src/`/`test/` tocado — relatório na entrega da sessão).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento, permissão ou
+  autonomia alterado — desenho somente; o estado vigente segue ADR-0047 ("nada roda sozinho").
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`), e a
+  implementação desenhada nesta frente soma-se a essa lista até aprovação humana explícita.
+- **Próxima frente exata desta fila:** nenhuma — C5-0..C5-4 concluídas. Fila da Camada 5 esgotada;
+  parada em checkpoint estável até nova definição do operador (frente gated específica aprovada ou
+  nova fatia local definida). Não há PR aberta desta sessão após o merge desta frente.

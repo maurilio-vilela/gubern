@@ -49,3 +49,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0045 — Agentes persistentes num quadro do ledger e delegação que só desce e nunca amplia (GUB-018/GUB-019)](ADR-0045-persistent-agents-and-delegation.md)
 - [ADR-0046 — Cofre cifrado em arquivo com chave mestra fora do projeto](ADR-0046-encrypted-file-vault.md)
 - [ADR-0047 — Agente em execução propõe delegações por arquivo no worktree, aplicadas conforme o perfil (GUB-019)](ADR-0047-delegation-proposals.md)
+- [ADR-0048 — Execução automática das filhas de delegação aprovadas: desenho proposto (GUB-019)](ADR-0048-approved-delegation-auto-execution.md)

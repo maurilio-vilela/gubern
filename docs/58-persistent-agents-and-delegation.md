@@ -243,3 +243,48 @@ mostraram o texto, gravado em 0600. Aprovada pelo dono, virou a filha
 `task_9d15086f-708d-5e12-8970-7a126a9fcb6e`, `queued` e atribuída ao `cto`. A execução da filha
 (sessão `6a5cbd90`, `succeeded` em 12,3 s) alterou só o `README.md` (+24 linhas); o `Bash` foi
 negado pela política do sandbox. Estado sem padrão de credencial e `gubern coherence` com 0 achados.
+
+## 14. Execução automática das filhas aprovadas (ADR-0048, desenho proposto)
+
+> **Status do desenho:** Proposto (ADR-0048). **Implementação `PENDENTE DE APROVAÇÃO HUMANA`** —
+> nenhum código muda por esta seção, e o comportamento vigente segue o de ADR-0047 ("nada roda
+> sozinho": a filha nasce `queued` e só executa pelo caminho normal do runtime, iniciado pelo
+> operador). Esta seção registra apenas o desenho para uma frente futura.
+
+- **Quem dispara (proposto, em duas etapas desligadas por padrão):** primeiro um comando explícito
+  do operador que despacha filhas elegíveis sob demanda, reusando o caminho `runtime run` atual;
+  depois — só com a primeira etapa provada em uso real — uma fase no tick do supervisor local
+  (já single-instance, backoff + rotinas, docs/40–42), com limites por lote. Ligar a segunda etapa
+  exige configuração explícita do workspace (§7 do ADR-0048); o padrão é desligado.
+- **De qual estado:** só filhas de delegação (`requested_by: agent:<delegante>`) em `queued`, com
+  proposta aplicada (automática em perfil `external_content: none` ou aprovada pelo dono — ADR-0047
+  não muda), destinatário ativo no mesmo workspace/domínio e evento `agent.delegated` válido no
+  replay. Divergência qualquer = recusa fail-closed: a filha fica `queued`, nada executa e o motivo
+  é auditável. Filha em `waiting_approval` (L3/L4) segue esperando aprovação interativa (ADR-0043);
+  despacho automático não aprova proposta nenhuma.
+- **Tetos e orçamento:** rechecados no despacho, não só na criação — risco, moeda, custo por tarefa
+  do destinatário, soma das filhas ≤ custo máximo da mãe, tempo e fan-out ≤ 10 (§3), além do portão
+  de quota do dono aceitando nova reserva. Limite adicional proposto para o tick: poucos despachos
+  por tick e poucas execuções automáticas simultâneas por workspace. Retry segue o vigente
+  (docs/40–42), sem orçamento extra.
+- **Idempotência:** despacho reivindicado por evento com id determinístico de
+  (proposta, tarefa filha); repetir é replay e não reexecuta. Crash entre reivindicar e iniciar
+  usa a recuperação de dispatch de docs/37. Reiniciar o supervisor nunca reexecuta tarefa terminal.
+- **Auditoria:** evento proposto `agent.delegation_dispatched` (sistema no tick, operador no
+  comando), só com ids e tetos conferidos; o replay recusa despacho forjado (ator errado, proposta
+  não aplicada, teto divergente, duplicado). Recusa visível em `status`/alertas, nunca silenciosa.
+- **Kill switch:** configuração por workspace desligada por padrão + interruptor global do processo;
+  desligar volta ao comportamento atual sem migração e não cancela filhas já em execução.
+- **Falhas:** conferência que falha deixa a filha `queued` para o operador; o despacho manual atual
+  permanece o único escape, auditável e sem atalho novo. Erro de provider/worker vale o tratamento
+  vigente.
+- **Fora de escopo:** mudar os modos do ADR-0047, os tetos do §3 ou o formato de propostas (§13);
+  despachar automaticamente tarefas que não nasceram de delegação (rotinas têm seu tick, docs/57);
+  control plane remoto (GUB-016), promoção do `v2`, P8 fora do arranjo e qualquer chamada nova de
+  provider fora do caminho atual. Aprovação automática de propostas ou de portões L3/L4: fora,
+  sempre.
+
+Critérios de aceite de uma futura implementação (quando aprovada): suíte de caos offline do
+despacho (replay forjado, duplicado, teto divergente, kill switch, crash entre reivindicar e
+iniciar), zero mudança de comportamento com o interruptor desligado, e prova de que nenhuma
+superfície nova chama provider fora do caminho vigente.
