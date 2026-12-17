@@ -3,13 +3,14 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
 import { AgentAssignments } from './agent-assignment.js';
-import { CeoConversations } from './ceo-conversation.js';
+import { CeoConversations, CEO_ASKED_EVENT } from './ceo-conversation.js';
+import { readEventLedger } from './event-ledger.js';
 import { DelegationProposals, type Proposal } from './delegation-proposals.js';
 import { getTaskPlan } from './task-scheduler.js';
 import { DurableRoutineRegistry, type RoutineDefinition } from './routine-registry.js';
 import { RoutineEngine } from './routine-engine.js';
 import { readRoutineTickerStatus } from './routine-ticker.js';
-import { AgentMemory, SHARED_DEPARTMENT } from './agent-memory.js';
+import { AgentMemory, MEMORY_DELETED_EVENT, MEMORY_WRITTEN_EVENT, SHARED_DEPARTMENT } from './agent-memory.js';
 import type { AuthorityDomain } from './authorization-gateway.js';
 import { FileSecretVault, VAULT_KEY_ENV, createVaultKey } from './file-secret-vault.js';
 import { createRoutineWebhookServer, listenLoopback } from './routine-webhook-server.js';
@@ -74,15 +75,23 @@ function jsonOutput(args: GovernanceArgs): boolean {
   return output === 'json';
 }
 
-/** Lê um arquivo de entrada dentro da raiz do projeto, sem seguir link simbólico, até 64 KiB. */
-async function readProjectFile(ctx: GovernanceContext, path: string | undefined): Promise<string> {
+/**
+ * Confere existência/localização/tipo de um arquivo de entrada dentro da raiz do projeto, sem lê-lo
+ * (sonda prévia C4-4 e leitura dos handlers compartilham exatamente as mesmas mensagens).
+ */
+async function assertProjectFile(ctx: GovernanceContext, path: string | undefined): Promise<string> {
   if (!path) throw new Error('Informe o arquivo com --file <caminho>.');
   const absolute = resolve(ctx.cwd, path);
   const rel = relative(ctx.projectRoot, absolute);
   if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) throw new Error('O arquivo de definição deve ficar dentro do projeto.');
   const info = await lstat(absolute);
   if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_FILE_BYTES) throw new Error('Arquivo de definição inválido.');
-  return readFile(absolute, 'utf8');
+  return absolute;
+}
+
+/** Lê um arquivo de entrada dentro da raiz do projeto, sem seguir link simbólico, até 64 KiB. */
+async function readProjectFile(ctx: GovernanceContext, path: string | undefined): Promise<string> {
+  return readFile(await assertProjectFile(ctx, path), 'utf8');
 }
 
 /** Lê um arquivo YAML/JSON de definição com as regras de `readProjectFile`. */
@@ -520,7 +529,8 @@ function webhookPort(args: GovernanceArgs): number {
  * pertencimento ao registro de workspaces), para que uma invocação inválida falhe fechada antes de
  * `ensureStateInsideProject` criar `.gubern/` (Frentes 90–96: nenhum escritor cria estado sob opção
  * inválida/entidade ausente). Os handlers repetem as mesmas checagens por construção; arquivo e
- * entidade só são conferidos nos handlers, depois da preparação de estado.
+ * entidade são conferidos na sonda somente leitura seguinte (`assertGovernanceTargetsExist`, C4-4),
+ * também antes da preparação de estado.
  */
 export function assertGovernanceInvocation(
   command: 'agent' | 'routine' | 'memory' | 'ceo' | 'delegation',
@@ -657,4 +667,95 @@ export function assertGovernanceInvocation(
     return;
   }
   throw new Error('Uso inválido. Execute gubern ceo ask --workspace <ws> --file <mensagem> [--conversation <id>] --as <dono>|list --as <dono>|thread <conversa> --as <dono>.');
+}
+
+const TASK_ID = /^task_[0-9a-f-]{36}$/i;
+const PROPOSAL_ID = /^prop-[0-9a-f]{16}$/;
+const CONVERSATION_ID = /^conv-[0-9a-f]{16}$/;
+
+/**
+ * Sonda somente leitura dos alvos dos escritores de governança (C4-4, resíduo da C4-1, GUB-017):
+ * arquivo de definição e entidade nomeada são conferidos antes de `ensureStateInsideProject`, para
+ * que vetor inválido não crie `.gubern/` em projeto fresco. Só o caso "inexistente" é lançado aqui,
+ * com a mesma mensagem do handler; qualquer outra recusa (estado da entidade, tetos, dono da
+ * conversa...) segue no handler, que repete a checagem por construção — o que só é alcançável com
+ * estado já existente. Leitores, `routine tick` e `routine serve` não têm alvo e retornam sem
+ * sondar; `vault` nem chega aqui (gate GUB-012). As bibliotecas abrem o ledger em modo somente
+ * leitura (`readEventLedger` devolve vazio sem estado criado), então sondar entidade em projeto
+ * fresco não cria nada.
+ */
+export async function assertGovernanceTargetsExist(
+  command: 'agent' | 'routine' | 'memory' | 'ceo' | 'delegation',
+  args: GovernanceArgs,
+  ctx: GovernanceContext,
+): Promise<void> {
+  const [operation, target] = args.positionals;
+  if (command === 'agent') {
+    if (operation === 'assign' && args.positionals.length === 3) {
+      const actor = owner(args);
+      const [, taskId, agentId] = args.positionals as [string, string, string];
+      if (!TASK_ID.test(taskId) || !ID.test(agentId)) throw new Error('Atribuição inválida.');
+      const agent = (await DurableAgentRoster.open(ctx.stateDirectory)).active(agentId);
+      if (!agent) throw new Error('Agente desconhecido ou aposentado.');
+      if (agent.sponsor_id !== actor) throw new Error('Somente o dono patrocinador atribui tarefas ao agente.');
+      // Plano inexistente lança aqui a mesma mensagem que o handler lançaria depois do estado.
+      await getTaskPlan(ctx.stateDirectory, taskId);
+      return;
+    }
+    if (operation === 'register' && target === undefined) await assertProjectFile(ctx, single(args, 'file'));
+    else if (operation === 'retire' && target !== undefined) {
+      const roster = await DurableAgentRoster.open(ctx.stateDirectory);
+      if (!roster.get(target)) throw new Error('Aposentadoria recusada: unknown_or_retired.');
+    }
+    return;
+  }
+  if (command === 'routine') {
+    if (operation === 'create' && target === undefined) await assertProjectFile(ctx, single(args, 'file'));
+    else if (['approve', 'pause', 'resume'].includes(operation ?? '') && target !== undefined) {
+      const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, ctx.now ? { now: ctx.now } : {});
+      if (!registry.get(target)) throw new Error('Rotina desconhecida: ' + target + '.');
+    }
+    return;
+  }
+  if (command === 'memory') {
+    if (operation === 'write' && target === undefined) await assertProjectFile(ctx, single(args, 'file'));
+    else if (operation === 'remove' && target !== undefined) {
+      // Sem getter público de nota: presença derivada dos eventos written/deleted do ledger.
+      let present = false;
+      for (const record of await readEventLedger(ctx.stateDirectory)) {
+        if (record.event.payload.note_id !== target) continue;
+        if (record.event.event_type === MEMORY_WRITTEN_EVENT) present = true;
+        else if (record.event.event_type === MEMORY_DELETED_EVENT) present = false;
+      }
+      if (!present) throw new Error('Nota desconhecida.');
+    }
+    return;
+  }
+  if (command === 'delegation') {
+    if ((operation === 'approve' || operation === 'reject') && target !== undefined) {
+      if (!PROPOSAL_ID.test(target)) throw new Error('Proposta ou dono inválido.');
+      const proposals = await DelegationProposals.open(ctx.stateDirectory);
+      if (!proposals.get(target)) throw new Error('Proposta desconhecida.');
+    }
+    return;
+  }
+  if (operation === 'ask' && target === undefined) {
+    const actor = owner(args);
+    await assertProjectFile(ctx, single(args, 'file'));
+    const conversation = single(args, 'conversation');
+    if (conversation !== undefined) {
+      if (!CONVERSATION_ID.test(conversation)) throw new Error('Conversa inválida.');
+      const records = await readEventLedger(ctx.stateDirectory);
+      if (!records.some((r) => r.event.event_type === CEO_ASKED_EVENT && r.event.payload.conversation === conversation)) {
+        throw new Error('Conversa desconhecida.');
+      }
+      return;
+    }
+    const workspace = single(args, 'workspace');
+    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
+    const candidates = roster.all().filter((a) => a.status === 'active' && a.profile.role === 'ceo'
+      && a.profile.workspace_id === workspace && a.profile.sponsor_id === actor);
+    if (!candidates.length) throw new Error('Nenhum CEO ativo seu neste workspace; registre um com gubern agent register.');
+    if (candidates.length > 1) throw new Error('Mais de um CEO seu neste workspace (domínios diferentes); a conversa não escolhe por você.');
+  }
 }

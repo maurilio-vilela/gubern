@@ -239,6 +239,13 @@ const PROPOSAL = JSON.stringify({
   ],
 }, null, 2) + '\n';
 
+// Definição de CEO dos exemplos de governança do HELP (C4-4): registrada pelo exemplo
+// `agent register` e patrocinada por owner-user, habilita `memory write`/`ceo ask` seguintes.
+const HELP_AGENT_DEFINITION = [
+  'agent_id: help-ceo', 'role: ceo', 'sponsor_id: owner-user', 'domain: gubern_owner', 'workspace_id: firmvs',
+  'department_id: board', 'max_risk_level: L3', 'max_task_cost: 10', 'currency: USD', 'max_turns: 60', 'persona: Direto.', '',
+].join('\n');
+
 interface Fixture {
   readonly root: string;
   readonly env: NodeJS.ProcessEnv;
@@ -281,6 +288,9 @@ async function seed(t: test.TestContext): Promise<Fixture> {
   await writeFile(join(root, 'config', 'workspaces.yaml'), REGISTRY, { mode: 0o644 });
   await writeFile(join(root, 'config', 'model-routing.yaml'), HEALTHY_ROUTING, { mode: 0o644 });
   await writeFile(join(root, 'plano-proposta.json'), PROPOSAL, { mode: 0o644 });
+  await writeFile(join(root, 'agent-definition.yaml'), HELP_AGENT_DEFINITION, { mode: 0o644 });
+  await writeFile(join(root, 'note.md'), 'Releases só às terças.\n', { mode: 0o644 });
+  await writeFile(join(root, 'message.md'), 'Qual é o estado do workspace?\n', { mode: 0o644 });
   await initializeGitRepository(firmvs);
 
   const stateDir = join(root, '.gubern');
@@ -422,6 +432,7 @@ test('HELP: cada exemplo executável roda com exit 0 na fixture íntegra e as op
     }
 
     const args = tokens.map((token) => {
+      if (token === '<owner-id>') return 'owner-user';
       if (token === '<session-id>') return SESSION_ID;
       if (token === '<id>') {
         assert.ok(requestId, 'exemplo usa <id> antes de bridge request criar o pedido: ' + line);
