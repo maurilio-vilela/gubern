@@ -3089,8 +3089,9 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   (não-lista/buraco/não-objeto = erro estável PT), `now` exige `Date`, `workspace_id` de
   filtro/resumo/frescor exige string exata, proveniência parcial ou com tipo/impossível no frescor
   recusa em vez de comparar via `NaN`, e o desempate do frescor é canônico (recebido, observado, id
-  de origem). Leitura e escrita embrulham todo erro do SO em PT sem caminho nem código, preservando
-  só o contrato `ENOENT` de estado ausente (ledger vazio sem criar estado). Suíte nova
+  de origem). Leitura e escrita embrulham todo erro do SO em PT sem caminho na mensagem (só o `code` na
+  propriedade, contrato dos embrulhos consumidores como o routine-registry), preservando só o
+  contrato `ENOENT` de estado ausente (ledger vazio sem criar estado). Suíte nova
   `test/event-ledger-direct-chaos.test.ts` (10 testes, 9 vermelhos pré-fix; leitura durante escritas
   concorrentes já era prefixo-válido e foi pinada). Concorrência idempotente pinada: 5 appends
   simultâneos com a mesma chave runtime v2 geram exatamente um registro.
