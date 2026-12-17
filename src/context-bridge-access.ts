@@ -37,7 +37,7 @@ export function parseContextBridgeAccess(value: unknown): readonly ContextBridge
       || typeof item.producer_workspace_id !== 'string' || !ID.test(item.producer_workspace_id)
       || item.consumer_workspace_id === item.producer_workspace_id
       || !PERMISSIONS.includes(item.permission as ContextBridgePermission)
-      || !['approved', 'revoked'].includes(String(item.status))) {
+      || typeof item.status !== 'string' || !['approved', 'revoked'].includes(item.status)) {
       throw new Error('Grant ' + index + ' do Context Bridge inválido.');
     }
     const key = item.consumer_workspace_id + ':' + item.producer_workspace_id + ':' + item.permission;
@@ -52,19 +52,34 @@ export function parseContextBridgeAccess(value: unknown): readonly ContextBridge
   });
 }
 
+function bridgeAccessDeniedMessage(permission: string): string {
+  return permission === 'project.metrics.read'
+    ? 'Acesso às métricas do Context Bridge negado.'
+    : PERMISSIONS.slice(2).includes(permission as ContextBridgePermission)
+      ? 'Acesso ao work request do Context Bridge negado.'
+      : 'Acesso ao pacote de capabilities negado.';
+}
+
 export function authorizeContextBridgeRead(
   grants: readonly ContextBridgeGrant[], consumerWorkspaceId: string, producerWorkspaceId: string,
   permission: ContextBridgePermission = 'project.capabilities.read',
 ): void {
-  const allowed = grants.some((grant) => grant.consumer_workspace_id === consumerWorkspaceId
+  // Fail closed on impossible inputs before touching the collection: a
+  // hand-built self-grant, an unknown permission or a non-string identity
+  // must deny with the stable message, never match by equality accident
+  // (undefined === undefined) or leak a raw TypeError.
+  if (typeof consumerWorkspaceId !== 'string' || typeof producerWorkspaceId !== 'string'
+    || consumerWorkspaceId === producerWorkspaceId
+    || !PERMISSIONS.includes(permission)
+    || !Array.isArray(grants)) {
+    throw new Error(bridgeAccessDeniedMessage(permission));
+  }
+  const allowed = grants.some((grant) => grant !== null && typeof grant === 'object'
+    && grant.consumer_workspace_id === consumerWorkspaceId
     && grant.producer_workspace_id === producerWorkspaceId && grant.permission === permission
     && grant.status === 'approved');
   if (!allowed) {
-    throw new Error(permission === 'project.metrics.read'
-      ? 'Acesso às métricas do Context Bridge negado.'
-      : permission === 'project.work_request.create' || permission === 'project.work_request.read' || permission === 'project.work_request.review' || permission === 'project.work_request.plan' || permission === 'project.work_request.comment' || permission === 'project.work_request.comment.read' || permission === 'project.work_request.review.read' || permission === 'project.work_request.plan.read'
-        ? 'Acesso ao work request do Context Bridge negado.'
-        : 'Acesso ao pacote de capabilities negado.');
+    throw new Error(bridgeAccessDeniedMessage(permission));
   }
 }
 
@@ -141,20 +156,35 @@ export function authorizeContextBridgeWorkRequestPlanRead(
   authorizeContextBridgeRead(grants, consumerWorkspaceId, producerWorkspaceId, 'project.work_request.plan.read');
 }
 
+function policyReadFailure(error: unknown): NodeJS.ErrnoException {
+  // Stable message without OS text or absolute paths; ENOENT keeps its code
+  // because CLI callers map a missing state directory to deny-by-default.
+  const failure = new Error('Não foi possível ler a policy do Context Bridge.') as NodeJS.ErrnoException;
+  if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') failure.code = 'ENOENT';
+  return failure;
+}
+
 export async function loadContextBridgeAccess(stateDirectory: string): Promise<readonly ContextBridgeGrant[]> {
-  const root = await realpath(stateDirectory);
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) {
+    throw new Error('Diretório de estado do Context Bridge inválido.');
+  }
+  let root: string;
+  try { root = await realpath(stateDirectory); }
+  catch (error) { throw policyReadFailure(error); }
   const path = join(root, 'bridge-access.yaml');
   let before;
   try { before = await lstat(path); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw policyReadFailure(error);
   }
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
     || before.size > MAX_POLICY_BYTES || (before.mode & 0o077) !== 0) {
     throw new Error('Policy do Context Bridge inválida; use arquivo regular privado de até 256 KiB.');
   }
-  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let handle;
+  try { handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch (error) { throw policyReadFailure(error); }
   let content: string;
   try {
     const opened = await handle.stat();
@@ -163,6 +193,9 @@ export async function loadContextBridgeAccess(stateDirectory: string): Promise<r
       throw new Error('Policy do Context Bridge mudou durante a leitura.');
     }
     content = await handle.readFile('utf8');
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Policy do Context Bridge mudou durante a leitura.') throw error;
+    throw policyReadFailure(error);
   } finally { await handle.close(); }
   let value: unknown;
   try { value = parse(content, { uniqueKeys: true }); }
