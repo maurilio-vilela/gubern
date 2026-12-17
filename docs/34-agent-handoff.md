@@ -3068,3 +3068,36 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048 e ADR-0049).
 - **Próxima frente exata desta fila:** C7-24 — rotação da chave mestra do cofre (ADR-0046):
   desenho somente documentação, ADR **Proposto**, gate GUB-012, zero código (Bloco 7C).
+## Frente 161-AUTO — C7-24: rotação da chave mestra do cofre desenhada no ADR-0050 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
+
+- **Resíduo conferido (`docs/adr/ADR-0046-encrypted-file-vault.md`, Consequências):** "Rotação
+  da chave mestra (recifrar tudo) fica para uma fatia futura." Hoje há uma única chave de 32
+  bytes fora do projeto/estado (`GUBERN_VAULT_KEY_FILE`, `src/file-secret-vault.ts`), o arquivo
+  é `{ version: 1, entries }` sem identificação de chave por entrada, e trocar a chave pelo
+  arquivo do operador torna todas as entradas ilegíveis de uma vez — sem recifra nem transição.
+- **Entrega (somente documentação):** ADR-0050 novo com status **Proposto** — arquivo
+  `version: 2` com `keys` registradas e `key_id` público não-secreto por entrada (a decifragem
+  escolhe a chave só pelo `key_id`; desconhecida/ausente = `vault_unavailable`, nunca tentativa
+  cruzada), protocolo ordenado (pré-condições puras com as recusas integrais de ADR-0046 →
+  lock exclusivo do cofre com indisponibilidade declarada → registrar a chave nova → recifrar
+  entrada a entrada com escrita atômica por entrada → aposentar a antiga por último, sem o
+  código apagar o arquivo de chave do operador), eventos `vault.key_rotation_started`/`rotated`
+  só com metadados, tabela de recuperação por janela de crash (misto nomeado, reexecução
+  idempotente, adulterado fail-closed) e migração v1→v2 só na primeira rotação, nunca na
+  abertura. Limites honestos no ADR: não recupera chave perdida, não apaga cópias antigas do
+  arquivo, não rotaciona outros estados, não endurece a taxonomia de erro do cofre (gate
+  próprio). Rollout em fases (Fase 1 API sob aprovação; Fase 2 comando sob aprovação própria
+  GUB-012) e quatro questões abertas registradas. Implementação `PENDENTE DE APROVAÇÃO HUMANA`;
+  ponteiro em ADR-0046, índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh`
+  (ninguém reivindicava o script; claims idle conferidos). Nenhum `src/` ou teste tocado.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que preserva crifra,
+  AAD, escopo e eventos de ADR-0046 — só ordenaria a troca da chave que cifra o já decidido.
+  O cofre segue sob gate: nenhuma superfície nova é criada por este ADR. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012
+  cofre/rotação/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016,
+  promoção do `v2`, implementação dos ADR-0048, ADR-0049 e ADR-0050).
+- **Próxima frente exata desta fila:** C7-25 — índice incremental do `sync()` de grants
+  (`docs/54` ~linha 98): desenho somente documentação, ADR **Proposto**, gate GUB-012, zero
+  código (Bloco 7C).

@@ -51,3 +51,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0047 — Agente em execução propõe delegações por arquivo no worktree, aplicadas conforme o perfil (GUB-019)](ADR-0047-delegation-proposals.md)
 - [ADR-0048 — Execução automática das filhas de delegação aprovadas: desenho proposto (GUB-019)](ADR-0048-approved-delegation-auto-execution.md)
 - [ADR-0049 — Transação entre registros locais: desenho proposto (GUB-017)](ADR-0049-local-record-transaction.md)
+- [ADR-0050 — Rotação da chave mestra do cofre: desenho proposto (GUB-012)](ADR-0050-vault-master-key-rotation.md)

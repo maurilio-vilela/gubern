@@ -38,4 +38,4 @@ backend precisa funcionar igual na máquina local e no VPS e não deve trazer de
 - Perder a chave mestra torna os segredos irrecuperáveis. O dono precisa guardar cópia fora da máquina.
 - Quem tem a chave e o arquivo do cofre lê todos os segredos daquele estado. A proteção é a de um
   arquivo 0600 do usuário: adequada ao console local de um dono, não a multiusuário na mesma conta.
-- Rotação da chave mestra (recifrar tudo) fica para uma fatia futura.
+- Rotação da chave mestra (recifrar tudo) fica para uma fatia futura — desenho proposto em ADR-0050 (Proposto, implementação pendente de aprovação humana, gate GUB-012).
