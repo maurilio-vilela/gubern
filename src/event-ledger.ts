@@ -75,24 +75,69 @@ export interface SourceFreshnessEntry {
   readonly status: 'fresh' | 'stale' | 'future-dated';
 }
 
+// C7-15 (GUB-017): as superfícies puras recebem registros já verificados pelo loader, mas a
+// chamada direta com estruturas impossíveis (não-lista, buraco, entrada/evento não-objeto)
+// falhava com TypeError cru. A conferência por índice recusa o impossível com erro estável PT;
+// campos projetados forjados seguem tolerados só onde o resumo já os bucketava (invalid/unscoped).
+function assertLedgerRecordEntries(records: unknown, requireEvent: boolean): asserts records is readonly LedgerRecord[] {
+  if (!Array.isArray(records)) throw new Error('Registros do Event Ledger inválidos.');
+  for (let index = 0; index < records.length; index += 1) {
+    if (!(index in records)) throw new Error('Registros do Event Ledger inválidos.');
+    const record: unknown = records[index];
+    if (!isRecord(record) || (requireEvent && !isRecord((record as Record<string, unknown>).event))) {
+      throw new Error('Registros do Event Ledger inválidos.');
+    }
+  }
+}
+
+// Erro do SO (com código, p.ex. ENOTDIR com caminho absoluto) vira erro estável PT sem caminho,
+// preservando só o código na propriedade (contrato dos embrulhos dos consumidores, p.ex.
+// routine-registry); erros estáveis existentes do módulo passam intactos.
+function wrapLedgerOsError(error: unknown, message: string): Error {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  if (error instanceof Error && typeof code === 'string') {
+    const wrapped = new Error(message) as Error & { code: string };
+    wrapped.code = code;
+    return wrapped;
+  }
+  return error instanceof Error ? error : new Error(message);
+}
+
 export function summarizeSourceFreshness(
   records: readonly LedgerRecord[],
   now: Date,
   staleAfterSeconds: number,
   workspaceId?: string,
 ): readonly SourceFreshnessEntry[] {
-  if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(staleAfterSeconds)
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime()) || !Number.isSafeInteger(staleAfterSeconds)
     || staleAfterSeconds < 1 || staleAfterSeconds > 31_536_000) {
     throw new Error('Referência temporal ou limite de frescor inválido.');
   }
+  if (workspaceId !== undefined && typeof workspaceId !== 'string') {
+    throw new Error('Workspace do resumo de frescor inválido.');
+  }
+  assertLedgerRecordEntries(records, true);
   const latestBySource = new Map<string, LedgerEvent>();
   for (const record of records) {
     const event = record.event;
     if (workspaceId !== undefined && event.workspace_id !== workspaceId) continue;
-    if (!event.source_system || !event.connection_id || !event.source_observed_at || !event.source_received_at) continue;
+    const provenance = [event.source_system, event.connection_id, event.source_observed_at, event.source_received_at];
+    if (provenance.every((value) => value === undefined)) continue;
+    const provenanceInvalid = provenance.some((value) => typeof value !== 'string' || value.length === 0)
+      || (event.workspace_id !== undefined && typeof event.workspace_id !== 'string')
+      || !Number.isFinite(Date.parse(event.source_observed_at as string))
+      || !Number.isFinite(Date.parse(event.source_received_at as string));
+    if (provenanceInvalid) throw new Error('Proveniência de fonte inválida no resumo de frescor.');
     const key = JSON.stringify([event.workspace_id ?? null, event.source_system, event.connection_id]);
     const current = latestBySource.get(key);
-    if (!current || Date.parse(event.source_received_at) > Date.parse(current.source_received_at!)) {
+    // Desempate canônico (recebido, observado, id de origem): o resultado não depende da ordem.
+    const wins = !current
+      || Date.parse(event.source_received_at!) > Date.parse(current.source_received_at!)
+      || (Date.parse(event.source_received_at!) === Date.parse(current.source_received_at!)
+        && (Date.parse(event.source_observed_at!) > Date.parse(current.source_observed_at!)
+          || (Date.parse(event.source_observed_at!) === Date.parse(current.source_observed_at!)
+            && (event.source_event_id ?? '') > (current.source_event_id ?? ''))));
+    if (wins) {
       latestBySource.set(key, event);
     }
   }
@@ -130,12 +175,16 @@ export function filterEventRecords(
   records: readonly LedgerRecord[],
   filter: EventLedgerListFilter = {},
 ): readonly LedgerRecord[] {
-  if (filter.workspace_id !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(filter.workspace_id)) {
+  if (!isRecord(filter)) throw new Error('Filtro de ledger list inválido.');
+  if (filter.workspace_id !== undefined
+    && (typeof filter.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(filter.workspace_id))) {
     throw new Error('Filtro de workspace inválido para ledger list.');
   }
-  if (filter.event_type !== undefined && !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(filter.event_type)) {
-    throw new Error('Filtro de tipo de evento inválido para ledger list: ' + String(filter.event_type) + '.');
+  if (filter.event_type !== undefined
+    && (typeof filter.event_type !== 'string' || !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(filter.event_type))) {
+    throw new Error('Filtro de tipo de evento inválido para ledger list.');
   }
+  assertLedgerRecordEntries(records, true);
   return records.filter((record) => (filter.workspace_id === undefined || record.event.workspace_id === filter.workspace_id)
     && (filter.event_type === undefined || record.event.event_type === filter.event_type));
 }
@@ -144,8 +193,12 @@ export function summarizeEventRecords(
   records: readonly LedgerRecord[],
   workspaceId?: string,
 ): EventLedgerSummary {
+  if (workspaceId !== undefined && typeof workspaceId !== 'string') {
+    throw new Error('Workspace do resumo do Event Ledger inválido.');
+  }
+  assertLedgerRecordEntries(records, false);
   const selected = workspaceId === undefined ? records
-    : records.filter((record) => record.event.workspace_id === workspaceId);
+    : records.filter((record) => record.event?.workspace_id === workspaceId);
   const eventTypes = new Map<string, number>();
   const workspaces = new Map<string, number>();
   const timestamps: string[] = [];
@@ -188,8 +241,8 @@ function isWithinRoot(root: string, candidate: string): boolean {
   return path === '' || (path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path));
 }
 
-function validateIdentifier(value: string, label: string): void {
-  if (!value || value.trim() !== value || value.length > 128 || /[\u0000-\u001f]/.test(value)) {
+function validateIdentifier(value: unknown, label: string): void {
+  if (typeof value !== 'string' || !value || value.trim() !== value || value.length > 128 || /[\u0000-\u001f]/.test(value)) {
     throw new Error(label + ' inválido.');
   }
 }
@@ -206,16 +259,25 @@ function normalizePayload(payload: Readonly<Record<string, LedgerPayloadValue>> 
     }
     const value: unknown = payload[key];
     if (Array.isArray(value)) {
-      if (value.length > 64 || value.some((item) => item !== null && typeof item !== 'string' && typeof item !== 'number' && typeof item !== 'boolean')) {
+      if (value.length > 64) {
         throw new Error('Lista de payload inválida para ' + key + '.');
       }
-      for (const item of value) {
+      // Por índice e copiada: `some`/`for…of` viram buraco em silêncio (null no JSON) e o array
+      // do chamador ficava aliasado no evento gravado.
+      const items: LedgerScalar[] = [];
+      for (let index = 0; index < value.length; index += 1) {
+        if (!(index in value)) throw new Error('Lista de payload inválida para ' + key + '.');
+        const item: unknown = value[index];
+        if (item !== null && typeof item !== 'string' && typeof item !== 'number' && typeof item !== 'boolean') {
+          throw new Error('Lista de payload inválida para ' + key + '.');
+        }
         if (typeof item === 'string' && (item.length > MAX_STRING_LENGTH || SUSPICIOUS_VALUE.test(item))) {
           throw new Error('Valor potencialmente sensível bloqueado no Event Ledger.');
         }
         if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('Número não finito no payload.');
+        items.push(item as LedgerScalar);
       }
-      normalized[key] = value as LedgerPayloadValue;
+      normalized[key] = items;
       continue;
     }
     if (value !== null && typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
@@ -369,6 +431,9 @@ function validateAndVerifyRecords(content: string): LedgerRecord[] {
 }
 
 async function readLedgerContent(stateDirectory: string): Promise<string> {
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) {
+    throw new Error('Diretório de estado do Event Ledger inválido.');
+  }
   let stateRoot: string;
   try {
     stateRoot = await realpath(stateDirectory);
@@ -377,26 +442,27 @@ async function readLedgerContent(stateDirectory: string): Promise<string> {
     // em projeto vazio): ledger vazio, sem criar estado. Os chamadores que
     // escrevem preparam o estado antes e não dependem deste ENOENT.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
-    throw error;
+    throw wrapLedgerOsError(error, 'Diretório de estado do Event Ledger inacessível.');
   }
   const eventsDirectory = join(stateRoot, 'events');
   let directoryInfo;
   try { directoryInfo = await lstat(eventsDirectory); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
-    throw error;
+    throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.');
   }
   if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
     throw new Error('Diretório do Event Ledger inválido; links simbólicos não são aceitos.');
   }
-  const eventsReal = await realpath(eventsDirectory);
+  const eventsReal = await realpath(eventsDirectory).catch((error: unknown) =>
+    { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
   if (!isWithinRoot(stateRoot, eventsReal)) throw new Error('Diretório do Event Ledger resolve para fora do estado local.');
   const filePath = join(eventsReal, LEDGER_FILENAME);
   let before;
   try { before = await lstat(filePath); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
-    throw error;
+    throw wrapLedgerOsError(error, 'Arquivo do Event Ledger inacessível.');
   }
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || (before.mode & 0o077) !== 0) throw new Error('Arquivo do Event Ledger inválido ou com permissões amplas.');
   if (before.size > MAX_LEDGER_BYTES) throw new Error('Event Ledger excede o limite de leitura de 16 MiB.');
@@ -413,6 +479,8 @@ async function readLedgerContent(stateDirectory: string): Promise<string> {
       throw new Error('Arquivo do Event Ledger mudou durante a leitura.');
     }
     return content;
+  } catch (error) {
+    throw wrapLedgerOsError(error, 'Arquivo do Event Ledger inacessível.');
   } finally {
     if (handle) await handle.close().catch(() => undefined);
   }
@@ -563,7 +631,9 @@ async function acquireLedgerLock(lockPath: string): Promise<{
     try {
       handle = await open(lockPath, 'wx', 0o600);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw wrapLedgerOsError(error, 'Arquivo de trava do Event Ledger inacessível.');
+      }
       if (await stealStaleLedgerLock(lockPath)) {
         unknownIdentity = '';
         continue;
@@ -591,7 +661,7 @@ async function acquireLedgerLock(lockPath: string): Promise<{
     } catch (error) {
       await handle.close().catch(() => undefined);
       await rm(lockPath, { force: true }).catch(() => undefined);
-      throw error;
+      throw wrapLedgerOsError(error, 'Arquivo de trava do Event Ledger inacessível.');
     }
     const opened = await handle.stat();
     return { handle, dev: opened.dev, ino: opened.ino };
@@ -610,29 +680,38 @@ export async function appendLedgerEvent(
   stateDirectory: string,
   input: LedgerEventInput,
 ): Promise<{ readonly record: LedgerRecord; readonly duplicate: boolean }> {
-  if (!/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(input.event_type)) {
+  // C7-15: sem `typeof` antes dos regexes, um array passava por coerção (`RegExp.test`
+  // converte) e era persistido — o leitor fechado recusava a própria escrita e o ledger
+  // ficava ilegível para sempre. Toda identidade confere como string exata antes de gravar.
+  if (!isRecord(input)) throw new Error('Evento do Event Ledger inválido.');
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) {
+    throw new Error('Diretório de estado do Event Ledger inválido.');
+  }
+  if (typeof input.event_type !== 'string' || !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){1,4}$/.test(input.event_type)) {
     throw new Error('Tipo de evento inválido.');
   }
   const workspaceId = input.workspace_id;
-  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+  if (workspaceId !== undefined
+    && (typeof workspaceId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId))) {
     throw new Error('Workspace inválido no evento.');
   }
   const actorType = input.actor_type ?? 'cli';
-  if (!['cli', 'owner', 'agent', 'connector', 'system'].includes(actorType)) throw new Error('Tipo de ator inválido.');
+  if (typeof actorType !== 'string' || !['cli', 'owner', 'agent', 'connector', 'system'].includes(actorType)) throw new Error('Tipo de ator inválido.');
   const actorId = input.actor_id ?? 'gubern-cli';
   validateIdentifier(actorId, 'Identidade do ator');
   if (input.correlation_id !== undefined) validateIdentifier(input.correlation_id, 'Correlation ID');
   if (input.idempotency_key !== undefined) validateIdentifier(input.idempotency_key, 'Idempotency key');
   const occurredAt = input.occurred_at ?? new Date().toISOString();
-  if (!Number.isFinite(Date.parse(occurredAt))) throw new Error('Timestamp do evento inválido.');
+  if (typeof occurredAt !== 'string' || !Number.isFinite(Date.parse(occurredAt))) throw new Error('Timestamp do evento inválido.');
   const provenanceFields = [input.source_system, input.source_event_id, input.source_observed_at, input.connection_id];
   if (provenanceFields.some((value) => value !== undefined) && provenanceFields.some((value) => value === undefined)) {
     throw new Error('Proveniência de fonte exige system, event ID, observed_at e connection ID.');
   }
-  if (input.source_system !== undefined && !/^[a-z][a-z0-9-]{0,63}$/.test(input.source_system)) throw new Error('Sistema de origem inválido.');
-  if (input.source_event_id !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.source_event_id)) throw new Error('ID de evento de origem inválido.');
-  if (input.connection_id !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.connection_id)) throw new Error('Connection ID inválido.');
-  if (input.source_observed_at !== undefined && !Number.isFinite(Date.parse(input.source_observed_at))) {
+  if (input.source_system !== undefined && (typeof input.source_system !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(input.source_system))) throw new Error('Sistema de origem inválido.');
+  if (input.source_event_id !== undefined && (typeof input.source_event_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.source_event_id))) throw new Error('ID de evento de origem inválido.');
+  if (input.connection_id !== undefined && (typeof input.connection_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(input.connection_id))) throw new Error('Connection ID inválido.');
+  if (input.source_observed_at !== undefined
+    && (typeof input.source_observed_at !== 'string' || !Number.isFinite(Date.parse(input.source_observed_at)))) {
     throw new Error('Timestamp observado na origem inválido.');
   }
   const sourceReceivedAt = new Date().toISOString();
@@ -655,12 +734,16 @@ export async function appendLedgerEvent(
     payload: normalizePayload(input.payload),
   };
 
-  const stateRoot = await realpath(stateDirectory);
+  const stateRoot = await realpath(stateDirectory).catch((error: unknown) =>
+    { throw wrapLedgerOsError(error, 'Diretório de estado do Event Ledger inacessível.'); });
   const eventsDirectory = join(stateRoot, 'events');
-  await mkdir(eventsDirectory, { recursive: true, mode: 0o700 });
-  const eventsInfo = await lstat(eventsDirectory);
+  await mkdir(eventsDirectory, { recursive: true, mode: 0o700 }).catch((error: unknown) =>
+    { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
+  const eventsInfo = await lstat(eventsDirectory).catch((error: unknown) =>
+    { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
   if (!eventsInfo.isDirectory() || eventsInfo.isSymbolicLink() || (eventsInfo.mode & 0o077) !== 0) throw new Error('Diretório do Event Ledger inválido ou com permissões amplas.');
-  const eventsReal = await realpath(eventsDirectory);
+  const eventsReal = await realpath(eventsDirectory).catch((error: unknown) =>
+    { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
   if (!isWithinRoot(stateRoot, eventsReal)) throw new Error('Diretório do Event Ledger resolve para fora do estado local.');
 
   const lockPath = join(eventsReal, LEDGER_FILENAME + '.lock');
@@ -700,7 +783,9 @@ export async function appendLedgerEvent(
     let before;
     try { before = await lstat(filePath); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw wrapLedgerOsError(error, 'Arquivo do Event Ledger inacessível.');
+      }
     }
     if (before && (!before.isFile() || before.isSymbolicLink() || (before.mode & 0o077) !== 0)) throw new Error('Arquivo do Event Ledger inválido ou com permissões amplas.');
     if (before && before.size + Buffer.byteLength(JSON.stringify(record) + '\n') > MAX_LEDGER_BYTES) {
@@ -717,10 +802,13 @@ export async function appendLedgerEvent(
       }
       await ledgerHandle.writeFile(JSON.stringify(record) + '\n', 'utf8');
       await ledgerHandle.sync();
+    } catch (error) {
+      throw wrapLedgerOsError(error, 'Arquivo do Event Ledger inacessível.');
     } finally {
       if (ledgerHandle) await ledgerHandle.close().catch(() => undefined);
     }
-    await syncDirectory(eventsReal);
+    await syncDirectory(eventsReal).catch((error: unknown) =>
+      { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
     return { record, duplicate: false };
   } finally {
     await releaseLedgerLock(lockPath, lock.handle, lock.dev, lock.ino);

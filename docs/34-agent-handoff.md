@@ -1483,54 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 116-AUTO — C6-03: rastreio do ledger sobre registros forjados sem erro cru (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/ledger-trace.test.ts` (5 testes —
-  seleção exata em ordem com contadores/duração derivada, correlação desconhecida/vazia,
-  `unscoped` e evento único, timestamps inválidos/decrescentes, validação do ID);
-  `test/event-ledger-chaos.test.ts` fecha o leitor `ledger trace` (exit 1, stdout vazio,
-  estado byte-idêntico, sem vazamento) sob toda corrupção/truncamento/forja/reencadeamento
-  da cadeia persistida, inclusive com hash recomputado; o loader
-  `validateAndVerifyRecords` já garante forma/tipos dos registros persistidos.
-- **Lacuna real provada por sonda (direta, antes do fix):** `evaluateLedgerCorrelationTrace`
-  lançava `TypeError` cru para entradas estruturalmente impossíveis — coleção nula/ausente/
-  string, registro nulo/sem evento, evento nulo e `correlation_id` não-string da consulta.
-  Pior: evento correspondente forjado com `actor` nulo/ausente/sem campos, `actor.id` numérico,
-  `event_type` numérico, `sequence` string, `recorded_at` numérico ou `occurred_at` nulo
-  produzia projeção silenciosamente corrompida (ex.: `first_recorded_at: 123`,
-  contadores `"undefined:undefined"`), violando os tipos declarados da saída.
-- **Entrega:** correção mínima fail-closed em `src/ledger-trace.ts` — coleção não-array e
-  qualquer registro sem evento-objeto lançam `Error` estável PT ("Registros inválidos para o
-  ledger trace."), antes de qualquer seleção (nada é descartado para montar rastreio parcial);
-  `correlation_id` não-string da consulta cai na validação estável já existente; campos
-  projetados de evento correspondente (`sequence` finita, `event_type`/`occurred_at`/
-  `recorded_at` string, `actor` objeto com `type`/`id` string não-vazios) com tipo impossível
-  lançam o mesmo erro estável. Campos não lidos de eventos não correspondentes seguem sem
-  validação (ator nulo forjado fora da correlação não derruba o rastreio) e `workspace_id`
-  não-string/vazio segue `unscoped`, como antes. Suíte nova `test/ledger-trace-chaos.test.ts`
-  (10 testes): erro estável sem `TypeError` nos formatos impossíveis e nas 20 forjas de campo
-  (vermelhos pré-fix, junto com o caso de entrada que lançava deixando-a byte-idêntica);
-  exatidão da igualdade (caixa, espaço nas bordas do evento forjado, NFC×NFD nunca casam;
-  espaço interno casa exatamente); workspace tolerante; ordem da entrada preservada como dada
-  (sequências fora de ordem não são reordenadas; duração por posição, nunca por relógio),
-  contadores com chaves ordenadas e estabilidade sob reversão; bordas de duração (último
-  timestamp inválido, fração de 0,5s); inundação de 1200 forjas com contadores exatos, sem
-  vazamento de payload/canário e sem mutação da entrada (inclusive a saída adulterada).
-- **Validações:** focadas 24/24 (nova + `ledger-trace` + `event-ledger`) e vizinhas 83/83
-  (`event-ledger-chaos`, `audit-gaps` ×2, `operational-alerts`); pré-fix os testes de
-  hardening falhavam (sonda + suíte vermelha antes do `src/`); `npm run check`, blueprint e
-  `git diff --check` na entrega da sessão.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o rastreio segue
-  somente leitura, metadata-only e sem inferência de correlação. A única mudança de
-  comportamento é em entradas que o loader já rejeita antes da projeção no caminho
-  persistido (erro estável em vez de `TypeError` cru ou saída corrompida na superfície
-  direta); nenhum chamador atual afetado (CLI consome só registros verificados).
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
-  GUB-012, integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-04 — `src/recovery-inspection.ts` (verificar antes
-  `test/recovery-locks-chaos.test.ts` e `git grep -l recovery-inspection test/`; cobrir só
-  lacunas reais). `docs/34` com ~216 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
-
 ## Frente 117-AUTO — C6-04: inspeção de recuperação direta sem erro cru do SO (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/recovery-locks-chaos.test.ts`
@@ -3111,3 +3063,49 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-15 — `src/event-ledger.ts` (leitura/reescrita concorrente
   além da Frente 98; Bloco 7A).
+
+## Frente 152-AUTO — C7-15: Event Ledger fail-closed na superfície direta (sem envenenamento por coerção, sem erro cru do SO) (GUB-017, Camada 7 Bloco 7A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/event-ledger.test.ts` (nominal, lock da
+  Frente 98 — concorrência, roubo de lock órfão, PID vivo, lock vazio/corrompido),
+  `test/event-ledger-chaos.test.ts` (persistido forjado: truncamento, hash/cadeia, forma bruta) e
+  consumidores (`audit-gaps`, `ledger-trace`, `operational-alerts`, `runtime-session`). A superfície
+  direta forjada não era exercitada.
+- **Sonda pré-fix provou fail-open com envenenamento:** `event_type`/`workspace_id` em array e
+  `occurred_at` numérico passavam pelos regexes/`Date.parse` por coerção e eram persistidos — o
+  próprio leitor fechado recusava a escrita (`Estrutura inválida na sequência 1`) e todo append
+  seguinte falhava para sempre; `actor_id` em array vazava `TypeError` cru (`value.trim`);
+  `summarizeSourceFreshness`/`filterEventRecords`/`summarizeEventRecords` com registros
+  nulos/esparsos/forjados vazavam `TypeError` cru, aceitavam filtro em array em silêncio (regex
+  coagido, casamento vazio) e ecoavam `workspace_id` não-string no resumo; estado em arquivo vazava
+  `ENOTDIR` com caminho absoluto em leitura e append; empate de proveniência no frescor dependia da
+  ordem de entrada; lista de payload do chamador ficava aliasada no evento gravado.
+- **Entrega:** hardening mínimo fail-closed em `src/event-ledger.ts` (nenhum byte de ledger muda
+  para entradas válidas). `appendLedgerEvent` exige input-objeto, diretório string e `typeof` string
+  exata em `event_type`/`workspace_id`/`actor_type`/`occurred_at` e nos quatro campos de
+  proveniência antes de qualquer escrita — identidade forjada recusa sem tocar o disco;
+  `validateIdentifier` confere string exata; `normalizePayload` copia listas por índice (buraco
+  recusado, sem aliasing com o chamador). As três superfícies puras conferem a coleção por índice
+  (não-lista/buraco/não-objeto = erro estável PT), `now` exige `Date`, `workspace_id` de
+  filtro/resumo/frescor exige string exata, proveniência parcial ou com tipo/impossível no frescor
+  recusa em vez de comparar via `NaN`, e o desempate do frescor é canônico (recebido, observado, id
+  de origem). Leitura e escrita embrulham todo erro do SO em PT sem caminho na mensagem (só o `code` na
+  propriedade, contrato dos embrulhos consumidores como o routine-registry), preservando só o
+  contrato `ENOENT` de estado ausente (ledger vazio sem criar estado). Suíte nova
+  `test/event-ledger-direct-chaos.test.ts` (10 testes, 9 vermelhos pré-fix; leitura durante escritas
+  concorrentes já era prefixo-válido e foi pinada). Concorrência idempotente pinada: 5 appends
+  simultâneos com a mesma chave runtime v2 geram exatamente um registro.
+- **Validações:** focados 10/10 + vizinhos 162/162 (`event-ledger`, `-chaos`, `audit-gaps(-chaos)`,
+  `ledger-trace(-chaos)`, `operational-alerts(-chaos)`, `runtime-session(-chaos)`);
+  `npm run check` exit 0; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da
+  Frente 116-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; uma identidade forjada
+  por array/objeto não é mais gravada no ledger compartilhado (antes envenenava o estado de todos os
+  workspaces leitores), e nenhum caminho absoluto do host vaza em erro de leitura/escrita. Nenhuma
+  regra de hash/cadeia, idempotência, lock ou formato gravado mudou para entradas válidas. Nenhum
+  claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-16 — lock residual após crash da fila de tarefas
+  (ADR-0009: "recuperação automática fica para etapa futura"): conferir se já existe; se não,
+  recuperação determinística do lock órfão como a Frente 98 fez no ledger (Bloco 7B).
