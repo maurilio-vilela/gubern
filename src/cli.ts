@@ -14,7 +14,7 @@ import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.
 import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
 import { computeSkillDigest } from './skill-integrity.js';
 import { loadConnectorRegistry } from './connector-registry.js';
-import { agentCommand, assertGovernanceInvocation, ceoCommand, delegationCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
+import { agentCommand, assertGovernanceInvocation, assertGovernanceTargetsExist, ceoCommand, delegationCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from './cli-governance.js';
 import { RoutineTicker } from './routine-ticker.js';
 import { responsibleAgent } from './agent-assignment.js';
 import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
@@ -275,6 +275,9 @@ const HELP = [
   '  gubern connector list [--output json]',
   '  gubern connector validate [--output json]',
   '  gubern agent list [--output json]',
+  '  gubern agent register --file agent-definition.yaml --as <owner-id>',
+  '  gubern memory write --domain gubern_owner --workspace firmvs --kind rule --title "Janela de releases" --file note.md --as <owner-id>',
+  '  gubern ceo ask --workspace firmvs --file message.md --as <owner-id>',
   '  gubern routine list [--output json]',
   '  gubern routine tick [--output json]',
   '  gubern route list [--output json]',
@@ -2587,6 +2590,8 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vaul
   // C4-1 (GUB-017): invocação sintaticamente inválida falha antes de criar `.gubern/`;
   // `vault` fica fora desta validação prévia (gate GUB-012, vira frente própria).
   if (command !== 'vault') assertGovernanceInvocation(command, args, ctx.enabledWorkspaces);
+  // C4-4 (GUB-017): arquivo/entidade inexistente falha antes de criar `.gubern/`; `vault` fora (gate GUB-012).
+  if (command !== 'vault') await assertGovernanceTargetsExist(command, args, ctx);
   const readOnly = ['list', 'show', 'init-key', 'thread'].includes(args.positionals[0] ?? '');
   if (readOnly) await assertStateInsideProjectReadOnly(project);
   else await ensureStateInsideProject(project);

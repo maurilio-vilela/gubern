@@ -151,6 +151,54 @@ test('seeded readers reject invalid --output with identical tree, healthy paths 
   assert.equal((await cli(root, ['routine', 'tick', '--output', 'json'])).code, 0);
 });
 
+test('writers reject missing files and unknown entities on a fresh project without creating state (C4-4)', async (t) => {
+  const root = await project(t);
+  const missingTask = 'task_11111111-1111-4111-8111-111111111111';
+  // Arquivo inexistente/fora do projeto nos escritores com --file.
+  await assertInvalid(root, ['agent', 'register', '--file', 'missing.yaml', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['agent', 'register', '--file', '../fora.yaml', '--as', 'owner-user'], /dentro do projeto/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'missing.yaml', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['routine', 'create', '--file', '../fora.yaml', '--as', 'owner-user'], /dentro do projeto/);
+  const memoryWrite = ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'fact', '--title', 'x', '--as', 'owner-user'];
+  await assertInvalid(root, [...memoryWrite, '--file', 'missing.md'], /ENOENT/);
+  await assertInvalid(root, [...memoryWrite, '--file', '../fora.md'], /dentro do projeto/);
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'missing.md', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', '../fora.md', '--as', 'owner-user'], /dentro do projeto/);
+  // Entidade inexistente nos escritores com alvo.
+  await assertInvalid(root, ['agent', 'retire', 'ghost-agent', '--as', 'owner-user'], /Aposentadoria recusada: unknown_or_retired/);
+  await assertInvalid(root, ['agent', 'assign', missingTask, 'ghost-agent', '--as', 'owner-user'], /Agente desconhecido ou aposentado/);
+  await assertInvalid(root, ['routine', 'approve', 'ghost-routine', '--as', 'owner-user'], /Rotina desconhecida: ghost-routine/);
+  await assertInvalid(root, ['routine', 'pause', 'ghost-routine', '--as', 'owner-user'], /Rotina desconhecida: ghost-routine/);
+  await assertInvalid(root, ['routine', 'resume', 'ghost-routine', '--as', 'owner-user'], /Rotina desconhecida: ghost-routine/);
+  await assertInvalid(root, ['memory', 'remove', 'note-' + '0'.repeat(32), '--as', 'owner-user'], /Nota desconhecida/);
+  await assertInvalid(root, ['delegation', 'approve', 'prop-' + '0'.repeat(16), '--as', 'owner-user'], /Proposta desconhecida/);
+  await assertInvalid(root, ['delegation', 'reject', 'prop-' + '0'.repeat(16), '--as', 'owner-user'], /Proposta desconhecida/);
+  // CEO/conversa inexistente no ceo ask (arquivo válido, nenhum CEO/conversa).
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'msg.md', '--as', 'owner-user'], /Nenhum CEO ativo seu neste workspace/);
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'msg.md', '--conversation', 'conv-' + '0'.repeat(16), '--as', 'owner-user'], /Conversa desconhecida/);
+});
+
+test('seeded writers reject missing files/entities with identical tree, healthy paths still work (C4-4)', async (t) => {
+  const root = await project(t);
+  assert.equal((await cli(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'owner-user'])).code, 0);
+  assert.equal((await cli(root, ['routine', 'create', '--file', 'routine.yaml', '--as', 'owner-user'])).code, 0);
+  assert.equal((await cli(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'rule', '--title', 'Janela', '--file', 'note.md', '--as', 'owner-user'])).code, 0);
+  assert.equal((await cli(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'msg.md', '--as', 'owner-user'])).code, 0);
+
+  await assertInvalid(root, ['agent', 'retire', 'ghost-agent', '--as', 'owner-user'], /Aposentadoria recusada: unknown_or_retired/);
+  await assertInvalid(root, ['agent', 'assign', 'task_11111111-1111-4111-8111-111111111111', 'ceo', '--as', 'owner-user'], /Plano não encontrado/);
+  await assertInvalid(root, ['routine', 'pause', 'ghost-routine', '--as', 'owner-user'], /Rotina desconhecida: ghost-routine/);
+  await assertInvalid(root, ['memory', 'remove', 'note-' + '0'.repeat(32), '--as', 'owner-user'], /Nota desconhecida/);
+  await assertInvalid(root, ['delegation', 'approve', 'prop-' + '0'.repeat(16), '--as', 'owner-user'], /Proposta desconhecida/);
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'msg.md', '--conversation', 'conv-' + '0'.repeat(16), '--as', 'owner-user'], /Conversa desconhecida/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'missing.yaml', '--as', 'owner-user'], /ENOENT/);
+  await assertInvalid(root, ['routine', 'create', '--file', '../fora.yaml', '--as', 'owner-user'], /dentro do projeto/);
+  await assertInvalid(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'fact', '--title', 'x', '--file', 'missing.md', '--as', 'owner-user'], /ENOENT/);
+
+  const listed = JSON.parse((await cli(root, ['agent', 'list', '--output', 'json'])).stdout);
+  assert.deepEqual(listed.agents.map((a: { agent_id: string }) => a.agent_id), ['ceo']);
+});
+
 test('HELP lists every governance subcommand and coherence', async (t) => {
   const root = await project(t);
   const help = await cli(root, ['--help']);
@@ -166,4 +214,8 @@ test('HELP lists every governance subcommand and coherence', async (t) => {
     const pattern = new RegExp('(^|\\n)\\s*' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\s|<)');
     assert.match(help.stdout, pattern, `HELP deveria listar ${token}`);
   }
+  // Exemplos executáveis que faltavam para os escritores de governança (C4-4).
+  assert.match(help.stdout, /gubern agent register --file/);
+  assert.match(help.stdout, /gubern memory write --domain/);
+  assert.match(help.stdout, /gubern ceo ask --workspace/);
 });
