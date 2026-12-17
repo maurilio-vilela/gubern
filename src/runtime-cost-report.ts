@@ -13,7 +13,11 @@ import type { RuntimeSessionRecord } from './runtime-session.js';
 // zero — tokens/tempo só somam sessões que os reportaram, com o denominador
 // ao lado. `complete` só é verdadeiro quando toda sessão no escopo reportou
 // o conjunto completo de uso (tokens, custo com moeda e `runtime_seconds`);
-// qualquer ausência, total ou parcial, torna o relatório incompleto.
+// qualquer ausência, total ou parcial, torna o relatório incompleto. Campos
+// de padrão são conferidos como string antes do regex (sem coerção), totais
+// inteiros fora da faixa segura e somas monetárias que transbordam falham
+// fechados, e a soma monetária usa ordem canônica ascendente dos valores —
+// determinística sob qualquer ordem de entrada, sem arredondamento inventado.
 
 const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
@@ -66,17 +70,18 @@ function validateIntegerField(value: number | undefined, field: string): void {
 }
 
 function validateSessionUsage(session: RuntimeSessionRecord): void {
-  if (!WORKSPACE_ID_PATTERN.test(session.workspace_id)) {
+  if (typeof session.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(session.workspace_id)) {
     fail('Sessão de runtime com workspace_id inválido no relatório de custo.');
   }
   validateIntegerField(session.input_tokens, 'input_tokens');
   validateIntegerField(session.output_tokens, 'output_tokens');
   validateIntegerField(session.runtime_seconds, 'runtime_seconds');
   if (session.estimated_cost !== undefined
-    && (!Number.isFinite(session.estimated_cost) || session.estimated_cost < 0)) {
+    && (typeof session.estimated_cost !== 'number' || !Number.isFinite(session.estimated_cost) || session.estimated_cost < 0)) {
     fail('Campo de uso reportado inválido no relatório de custo: estimated_cost.');
   }
-  if (session.currency !== undefined && !CURRENCY_PATTERN.test(session.currency)) {
+  if (session.currency !== undefined
+    && (typeof session.currency !== 'string' || !CURRENCY_PATTERN.test(session.currency))) {
     fail('Campo de uso reportado inválido no relatório de custo: currency.');
   }
 }
@@ -94,7 +99,7 @@ interface WorkspaceAccumulator {
   runtime_seconds_total: number;
   estimated_cost_without_currency: number;
   currency_without_estimated_cost: number;
-  costs_by_currency: Map<string, { estimated_cost_total: number; sessions_reported: number }>;
+  costs_by_currency: Map<string, number[]>;
   sessions_with_complete_usage: number;
 }
 
@@ -113,13 +118,25 @@ export function buildRuntimeCostReport(
   sessions: readonly RuntimeSessionRecord[],
   options: { readonly workspaceId?: string } = {},
 ): RuntimeCostReport {
+  if (!Array.isArray(sessions)) {
+    fail('Coleção de sessões inválida no relatório de custo.');
+  }
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+    fail('Opções inválidas para o relatório de custo.');
+  }
   const workspaceId = options.workspaceId;
-  if (workspaceId !== undefined && !WORKSPACE_ID_PATTERN.test(workspaceId)) {
+  if (workspaceId !== undefined
+    && (typeof workspaceId !== 'string' || !WORKSPACE_ID_PATTERN.test(workspaceId))) {
     fail('Workspace inválido para o relatório de custo.');
   }
   // Validação fail-closed de todas as sessões carregadas, antes de qualquer
   // agregação: sessão inválida nunca produz relatório parcial.
-  for (const session of sessions) validateSessionUsage(session);
+  for (const session of sessions) {
+    if (session === null || typeof session !== 'object' || Array.isArray(session)) {
+      fail('Sessão de runtime inválida no relatório de custo.');
+    }
+    validateSessionUsage(session);
+  }
 
   const groups = new Map<string, WorkspaceAccumulator>();
   let sessionsInScope = 0;
@@ -161,21 +178,28 @@ export function buildRuntimeCostReport(
     if (session.input_tokens !== undefined) {
       group.input_tokens_reported += 1;
       group.input_tokens_total += session.input_tokens;
+      if (!Number.isSafeInteger(group.input_tokens_total)) {
+        fail('Campo de uso reportado inválido no relatório de custo: input_tokens.');
+      }
     }
     if (session.output_tokens !== undefined) {
       group.output_tokens_reported += 1;
       group.output_tokens_total += session.output_tokens;
+      if (!Number.isSafeInteger(group.output_tokens_total)) {
+        fail('Campo de uso reportado inválido no relatório de custo: output_tokens.');
+      }
     }
     if (session.runtime_seconds !== undefined) {
       group.runtime_seconds_reported += 1;
       group.runtime_seconds_total += session.runtime_seconds;
+      if (!Number.isSafeInteger(group.runtime_seconds_total)) {
+        fail('Campo de uso reportado inválido no relatório de custo: runtime_seconds.');
+      }
     }
     if (session.estimated_cost !== undefined && session.currency !== undefined) {
-      const currencyTotal = group.costs_by_currency.get(session.currency)
-        ?? { estimated_cost_total: 0, sessions_reported: 0 };
-      currencyTotal.estimated_cost_total += session.estimated_cost;
-      currencyTotal.sessions_reported += 1;
-      group.costs_by_currency.set(session.currency, currencyTotal);
+      const currencyValues = group.costs_by_currency.get(session.currency) ?? [];
+      currencyValues.push(session.estimated_cost);
+      group.costs_by_currency.set(session.currency, currencyValues);
     } else if (session.estimated_cost !== undefined) {
       group.estimated_cost_without_currency += 1;
     } else if (session.currency !== undefined) {
@@ -200,11 +224,23 @@ export function buildRuntimeCostReport(
       currency_without_estimated_cost: group.currency_without_estimated_cost,
       costs_by_currency: [...group.costs_by_currency.entries()]
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([currency, total]) => ({
-          currency,
-          estimated_cost_total: total.estimated_cost_total,
-          sessions_reported: total.sessions_reported,
-        })),
+        .map(([currency, values]) => {
+          // Ordem canônica ascendente: o total não depende da ordem de
+          // entrada (a soma em ponto flutuante não é associativa).
+          const ordered = [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+          let estimatedCostTotal = 0;
+          for (const value of ordered) {
+            estimatedCostTotal += value;
+            if (!Number.isFinite(estimatedCostTotal)) {
+              fail('Campo de uso reportado inválido no relatório de custo: estimated_cost.');
+            }
+          }
+          return {
+            currency,
+            estimated_cost_total: estimatedCostTotal,
+            sessions_reported: values.length,
+          };
+        }),
     }));
 
   return {
