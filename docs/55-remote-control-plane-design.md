@@ -273,5 +273,10 @@ segredos de vault ou conteúdo de outros workspaces.
   reconciliação de efeitos (v2) é a proteção de fundo.
 - **Escala:** arquivo + processo único limita a um CP; a troca para banco/motor de workflow muda
   a implementação das interfaces, não a API.
+  A guarda de instância única (lock de processo publicado completo, roubo só com dono morto
+  comprovado, recusa estável ao segundo processo) está desenhada no
+  [ADR-0052](adr/ADR-0052-control-plane-process-lock.md) (`Proposto`, gate GUB-016), para
+  implementação junto do servidor da Fatia 3 — enquanto isso, a premissa de escritor único é
+  apenas declarada, não imposta.
 - **Chave do worker no host:** comprometimento do host = comprometimento do worker; mitigação é
   revogação rápida e escopo mínimo no convite.
