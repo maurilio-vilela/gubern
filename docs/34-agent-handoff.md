@@ -1483,52 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 117-AUTO — C6-04: inspeção de recuperação direta sem erro cru do SO (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/recovery-locks-chaos.test.ts`
-  exercita a inspeção via CLI (`recovery plan`, `alerts`, `doctor`): conteúdo das três espécies
-  de lock (degradação sem campos forjados), dano estrutural com um filho/espécie por vetor,
-  arquivos estranhos ignorados, diretórios de lock ausentes e a re-forja coerente como resíduo
-  documentado; `test/runtime-recovery.test.ts` (N8) importa `inspectRecoveryState` uma vez;
-  `validateRuntimeAttemptChains` já é coberto direto e via reader `alerts` em
-  `test/runtime-session-chaos.test.ts` — cadeia quebrada já fecha a inspeção, não refeito.
-- **Lacuna real provada por sonda (direta, antes do fix):** erros crus do SO atravessavam
-  `inspectRecoveryState` com caminho absoluto em inglês — `ENOENT` cru do `lstat` para
-  diretório de estado ausente (inclusive string vazia), `EACCES` cru do `lstat`/`scandir` para
-  estado e diretórios de lock em `0000`, e `EACCES` cru vindo dos `list*Records` via
-  `Promise.all` (`runtime-sessions` em `0000`). Todos os demais vetores sondados já falhavam
-  fechados ou degradavam corretamente (estado arquivo/symlink/permissões amplas, barra final,
-  pai symlink; matriz symlink/hardlink/permissões/diretório/teto por espécie de lock; fronteira
-  de 16 KiB; nome de arquivo em caixa alta; `pid` inteiro inseguro; `operation: 'recover'`) —
-  pinados sem mudança de comportamento.
-- **Entrega:** correção mínima fail-closed em `src/recovery-inspection.ts` — todo erro do SO
-  (inclusive o propagado pelos leitores de registros na composição) vira `Error` estável em
-  português, sem caminho (`Diretório de estado local não encontrado.` / `inválido ou ilegível`,
-  `Diretório local de locks … ilegível`, `Arquivo de lock inválido…` /
-  `Lock mudou durante a leitura…`, `Estado local não pôde ser inspecionado.`); o único código
-  preservado é o `ENOENT` do diretório de estado, contrato de `loadRecoveryDiagnosis` em
-  `src/cli.ts` (distingue estado ausente de ilegível) — `doctor`/`alerts`/`status` mantêm a
-  semântica idêntica. Suíte nova `test/recovery-inspection.test.ts` (43 testes): superfície do
-  diretório de estado (10), leituras saudáveis `available`/`empty` por espécie sem escrita,
-  variante `recover`, caixa alta, `pid` inseguro, fronteira exata de 16 KiB (16384 degrada,
-  16385 fecha) (5), matriz estrutural por filho — symlink/arquivo/permissões amplas/`0000` —
-  mais o teto de entradas em `runtime-locks` (13), matriz estrutural por espécie —
-  symlink/hardlink/permissões amplas/diretório/teto — com snapshot byte-idêntico (15);
-  pré-fix, exatamente os 7 testes da classe erro cru estavam vermelhos.
-- **Validações:** focados `recovery-inspection` + `recovery-locks-chaos` + `runtime-recovery`
-  114/114; `npm run check` exit 0 (1874 paralelos + 40 seriais, 0 falhas); blueprint verde;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a inspeção segue
-  somente leitura e nunca escreve. A única mudança de comportamento é a forma do erro em
-  caminhos que já falhavam fechados (mensagem estável sem vazar caminho absoluto, em vez de
-  erro cru do SO na superfície direta). Gates humanos preservados `PENDENTE DE APROVAÇÃO
-  HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013, GUB-008 fora
-  do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-05 — `src/runtime-cost-report.ts` (relatórios de
-  execução malformados/adulterados, somas e arredondamento determinísticos; NUNCA inventar
-  preço oficial; verificar antes `git grep -l runtime-cost-report test/`).
-  `docs/34` com ~220 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
-
 ## Frente 118-AUTO — C6-05: relatório de custo de runtime determinístico e fail-closed sem coerção (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/runtime-cost-report.test.ts`
@@ -3109,3 +3063,47 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C7-16 — lock residual após crash da fila de tarefas
   (ADR-0009: "recuperação automática fica para etapa futura"): conferir se já existe; se não,
   recuperação determinística do lock órfão como a Frente 98 fez no ledger (Bloco 7B).
+
+## Frente 153-AUTO — C7-16: lock residual da fila de tarefas recuperado deterministicamente (ADR-0009) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/task-envelope.test.ts`,
+  `test/task-plan-chaos.test.ts` e `test/task-scheduler-direct-chaos.test.ts` (C7-09) exercitam
+  envelope/transições bem-tipadas e a superfície direta, mas nenhum exercício de lock residual:
+  `transitionTask`/`reviseDraftTaskPlan` abriam `.lock` vazio com `wx` e recusavam qualquer
+  `EEXIST` — um crash deixava o lock órfão indistinguível de escritor vivo para sempre
+  (ADR-0009: "recuperação automática fica para etapa futura"). O padrão da Frente 98 no ledger
+  já provava a solução; não existia para a fila de tarefas.
+- **Sonda/suíte pré-fix (4 vermelhos):** lock órfão com dono de PID morto bloqueava transição e
+  revisão; duas transições concorrentes idênticas faziam a segunda falhar por contenção em vez
+  de replay idempotente; a inspeção de recuperação classificava o lock de tarefa com dono
+  canônico como `invalid`.
+- **Entrega:** helper único de lock por tarefa em `src/task-scheduler.ts` (nenhum byte de plano
+  muda para entradas válidas): detentor grava `{pid, token, acquired_at}` logo após o `wx`;
+  contendente aguarda escritor vivo até 2 s (polls de 10 ms), rouba somente com PID
+  comprovadamente morto (ESRCH — EPERM/PID reutilizado tratam como vivo), inode/conteúdo
+  reconferidos estáveis e rename verificado com restauração por `link`; lock
+  vazio/corrompido/forjado/symlink/designação divergente falha fechado após grace de 250 ms sem
+  mutação; liberação só remove se dev/ino conferem (nunca apaga lock alheio). As duas escritoras
+  compartilham o helper. `src/recovery-inspection.ts` passa a classificar o lock de tarefa com
+  dono canônico como `available` (pid, `started_at` projetado de `acquired_at`, task_id do nome);
+  vazio segue `empty`, demais formas `invalid` sem campos. ADR-0009 atualizado. Suíte nova
+  `test/task-lock-recovery.test.ts` (7 testes: órfão morto recuperado nas duas escritoras, vivo/
+  próprio fail-closed intocado, 9 variantes malformadas sem roubo, symlink sem seguir o alvo,
+  concorrência idêntica serializada com um avanço + um replay, diagnóstico available/empty).
+  Resíduo honesto e já pinado: lock vazio (crash entre o `wx` e a gravação do dono) segue
+  fail-closed sem roubo — é o escopo da C7-17.
+- **Validações:** focados 168/168 (nova + task-scheduler-direct-chaos + task-envelope +
+  task-plan-chaos + recovery-inspection + recovery-locks-chaos); `npm run check` exit 0
+  (serial 40/40); blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da
+  Frente 117-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; um crash durante
+  transição/revisão não trava mais a tarefa para sempre, e nenhum caminho de roubo abre para
+  PID vivo, próprio, reutilizado ou dono incerto — contenção segue fail-closed com a mesma
+  mensagem estável. Nenhuma regra de transição, envelope ou grafo mudou para entradas válidas.
+  Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado).
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-17 — resíduo registrado no handoff: "SIGKILL entre o
+  `wx` e a gravação do dono deixa lock vazio" — localizar o registro, reproduzir e tratar o
+  lock vazio de forma determinística e fail-closed (Bloco 7B).
