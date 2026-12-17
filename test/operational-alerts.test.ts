@@ -109,7 +109,7 @@ test('operational alerts: stale runtime/runner beyond threshold, fresh within th
       runtime: [
         session({ started_at: '2026-12-15T10:59:59.000Z' }), // 3601s > 3600
         session({ session_id: SESSION2, status: 'waiting', started_at: '2026-12-15T11:00:01.000Z' }), // 3599s
-        session({ session_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', status: 'completed', started_at: '2026-12-15T08:00:00.000Z' }),
+        session({ session_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', status: 'succeeded', started_at: '2026-12-15T08:00:00.000Z' }),
       ],
       runner: [
         runnerRun({ started_at: '2026-12-15T10:00:00.000Z' }), // 7200s

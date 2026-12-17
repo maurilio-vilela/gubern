@@ -12,7 +12,13 @@ import type { RecoveryInspection } from './recovery-inspection.js';
 // ilegível não gera alerta de stale por idade (o lock continua relatado
 // como presente) e nenhum PID é usado para alegar vida. A validação das
 // fontes é responsabilidade dos carregadores; qualquer fonte inválida
-// falha fechado antes de qualquer alerta ser produzido.
+// falha fechado antes de qualquer alerta ser produzido. Na superfície
+// direta, entrada estruturalmente impossível (coleção ausente ou não-lista,
+// entrada não-objeto, status fora do contrato do produtor, campo numerado
+// fora da faixa segura, total de lacunas que não fecha com a soma por
+// código) falha fechada com erro estável — nunca erro cru de runtime nem
+// coerção silenciosa que suprima ou fabrique um alerta; a ordenação é
+// canônica inclusive nos empates de chave, sob qualquer permutação.
 
 export type OperationalAlertCode =
   | 'runtime_session_stale'
@@ -70,8 +76,84 @@ export interface OperationalAlertsInput {
 
 const RUNTIME_NONTERMINAL = new Set(['starting', 'running', 'waiting']);
 
+const RUNTIME_SESSION_STATUSES = new Set([
+  'starting', 'running', 'waiting', 'succeeded', 'failed', 'blocked', 'needs_approval',
+  'cancelled', 'timed_out', 'output_limit', 'spawn_error', 'protocol_error', 'interrupted',
+]);
+const RUNNER_RUN_STATUSES = new Set([
+  'running', 'completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error',
+]);
+const LOCK_KINDS = new Set(['execution', 'task-transition', 'runtime-session']);
+const LOCK_METADATA = new Set(['available', 'empty', 'invalid']);
+const SOURCE_STATUSES = new Set(['fresh', 'stale', 'future-dated']);
+
+const INVALID_OPERATIONAL_ALERTS_INPUT = 'Entradas inválidas para os alertas operacionais.';
+
+function failInput(): never {
+  throw new Error(INVALID_OPERATIONAL_ALERTS_INPUT);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === 'string';
+}
+
+function validateOperationalAlertsInput(input: OperationalAlertsInput): void {
+  if (!isRecord(input.recovery)
+    || !Array.isArray(input.recovery.runtime)
+    || !Array.isArray(input.recovery.runner)
+    || !Array.isArray(input.recovery.locks)) failInput();
+  for (const session of input.recovery.runtime) {
+    if (!isRecord(session)
+      || !(typeof session.status === 'string' && RUNTIME_SESSION_STATUSES.has(session.status))
+      || !isString(session.workspace_id) || !isString(session.task_id) || !isString(session.session_id)
+      || !isOptionalString(session.started_at)) failInput();
+  }
+  for (const run of input.recovery.runner) {
+    if (!isRecord(run)
+      || !(typeof run.status === 'string' && RUNNER_RUN_STATUSES.has(run.status))
+      || !isString(run.workspace_id) || !isString(run.task_id) || !isString(run.run_id)
+      || !isOptionalString(run.started_at)) failInput();
+  }
+  for (const lock of input.recovery.locks) {
+    if (!isRecord(lock)
+      || !(typeof lock.kind === 'string' && LOCK_KINDS.has(lock.kind))
+      || !isString(lock.name)
+      || !(typeof lock.metadata === 'string' && LOCK_METADATA.has(lock.metadata))
+      || !isOptionalString(lock.workspace_id) || !isOptionalString(lock.task_id)
+      || !isOptionalString(lock.session_id) || !isOptionalString(lock.started_at)) failInput();
+  }
+  if (!isRecord(input.gaps)
+    || !Number.isSafeInteger(input.gaps.total_gaps) || input.gaps.total_gaps < 0
+    || !isRecord(input.gaps.counts_by_code)) failInput();
+  let countsSum = 0;
+  for (const value of Object.values(input.gaps.counts_by_code)) {
+    if (!Number.isSafeInteger(value) || value < 0) failInput();
+    countsSum += value;
+    if (!Number.isSafeInteger(countsSum)) failInput();
+  }
+  if (countsSum !== input.gaps.total_gaps) failInput();
+  if (!Array.isArray(input.sources)) failInput();
+  for (const source of input.sources) {
+    if (!isRecord(source)
+      || !(typeof source.status === 'string' && SOURCE_STATUSES.has(source.status))
+      || !(source.workspace_id === null || isString(source.workspace_id))
+      || !isString(source.source_system) || !isString(source.connection_id)
+      || !isString(source.observed_at) || !isString(source.received_at)
+      || !Number.isSafeInteger(source.observed_age_seconds)
+      || !Number.isSafeInteger(source.received_age_seconds)) failInput();
+  }
+}
+
 function ageSeconds(startedAt: string | undefined, nowMs: number): number | null {
-  if (startedAt === undefined) return null;
+  if (typeof startedAt !== 'string') return null;
   const startedMs = Date.parse(startedAt);
   if (!Number.isFinite(startedMs)) return null;
   return Math.floor((nowMs - startedMs) / 1000);
@@ -79,6 +161,13 @@ function ageSeconds(startedAt: string | undefined, nowMs: number): number | null
 
 function isStale(age: number | null, threshold: number): boolean {
   return age !== null && age > threshold;
+}
+
+function compareAlertNumbers(left: number | undefined, right: number | undefined): number {
+  if (left === right) return 0;
+  if (left === undefined) return -1;
+  if (right === undefined) return 1;
+  return left < right ? -1 : 1;
 }
 
 function compareAlerts(left: OperationalAlert, right: OperationalAlert): number {
@@ -91,6 +180,15 @@ function compareAlerts(left: OperationalAlert, right: OperationalAlert): number 
     (alert) => alert.lock_name ?? '',
     (alert) => alert.source_system ?? '',
     (alert) => alert.connection_id ?? '',
+    // Desempates canônicos: sem eles, alertas com as chaves acima iguais
+    // manteriam a ordem de entrada e a saída dependeria da permutação.
+    (alert) => alert.status ?? '',
+    (alert) => alert.lock_kind ?? '',
+    (alert) => alert.lock_metadata ?? '',
+    (alert) => alert.started_at ?? '',
+    (alert) => alert.observed_at ?? '',
+    (alert) => alert.received_at ?? '',
+    (alert) => alert.source_status ?? '',
   ];
   for (const key of keys) {
     const a = key(left);
@@ -98,6 +196,19 @@ function compareAlerts(left: OperationalAlert, right: OperationalAlert): number 
     if (a < b) return -1;
     if (a > b) return 1;
   }
+  for (const key of [
+    (alert: OperationalAlert) => alert.age_seconds,
+    (alert: OperationalAlert) => alert.total_gaps,
+    (alert: OperationalAlert) => alert.observed_age_seconds,
+    (alert: OperationalAlert) => alert.received_age_seconds,
+  ]) {
+    const order = compareAlertNumbers(key(left), key(right));
+    if (order !== 0) return order;
+  }
+  const leftJson = JSON.stringify(left);
+  const rightJson = JSON.stringify(right);
+  if (leftJson < rightJson) return -1;
+  if (leftJson > rightJson) return 1;
   return 0;
 }
 
@@ -110,11 +221,13 @@ function countByCode(alerts: readonly OperationalAlert[]): Record<string, number
 }
 
 export function evaluateOperationalAlerts(input: OperationalAlertsInput): OperationalAlertsReport {
+  if (!isRecord(input)) failInput();
   const { staleAfterSeconds, now } = input;
-  if (!Number.isFinite(now.getTime()) || !Number.isSafeInteger(staleAfterSeconds)
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime()) || !Number.isSafeInteger(staleAfterSeconds)
     || staleAfterSeconds < 1 || staleAfterSeconds > 31_536_000) {
     throw new Error('Referência temporal ou limite de frescor inválido.');
   }
+  validateOperationalAlertsInput(input);
   const nowMs = now.getTime();
   const alerts: OperationalAlert[] = [];
 
@@ -178,7 +291,7 @@ export function evaluateOperationalAlerts(input: OperationalAlertsInput): Operat
     alerts.push({
       code: 'audit_gaps_present',
       total_gaps: input.gaps.total_gaps,
-      counts_by_code: input.gaps.counts_by_code,
+      counts_by_code: { ...input.gaps.counts_by_code },
     });
   }
 
