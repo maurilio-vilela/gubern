@@ -50,6 +50,31 @@ const BLOCKED_REASONS = new Set([
   'reviewed_report_mismatch',
 ]);
 
+const INVALID_PLAN_MESSAGE = 'Plano inválido para avaliação de integração.';
+const INVALID_EVIDENCE_MESSAGE = 'Evidência inválida para avaliação de integração.';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Coleção por índice: não-lista, buraco esparso ou entrada não-objeto é
+// estruturalmente impossível e falha fechada com erro estável — nunca
+// `TypeError` cru, descarte silencioso de buraco nem leitura de propriedade
+// de `null`. Só registros da tarefa entram na avaliação.
+function matchingRecords<T extends { readonly task_id: string }>(
+  records: readonly T[],
+  taskId: string,
+): T[] {
+  if (!Array.isArray(records)) throw new Error(INVALID_EVIDENCE_MESSAGE);
+  const matched: T[] = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index];
+    if (!isRecord(record)) throw new Error(INVALID_EVIDENCE_MESSAGE);
+    if (record.task_id === taskId) matched.push(record as T);
+  }
+  return matched;
+}
+
 function latest<T>(
   records: readonly T[],
   timeOf: (record: T) => string,
@@ -66,15 +91,41 @@ function latest<T>(
 }
 
 export function evaluateIntegrationEvidence(input: IntegrationEvidenceInput): IntegrationEvaluation {
-  const { plan } = input;
+  const rawInput: unknown = input;
+  if (!isRecord(rawInput) || !isRecord(rawInput.plan)
+    || typeof rawInput.plan.task_id !== 'string' || typeof rawInput.plan.workspace_id !== 'string'
+    || typeof rawInput.plan.status !== 'string' || typeof rawInput.plan.risk_level !== 'string') {
+    throw new Error(INVALID_PLAN_MESSAGE);
+  }
+  const plan = rawInput.plan as TaskPlan;
   const reasons: string[] = [];
   const add = (code: string): void => { if (!reasons.includes(code)) reasons.push(code); };
 
   if (plan.status !== 'queued') add('task_not_queued');
 
-  const gateChecks = input.gateChecks.filter((record) => record.task_id === plan.task_id);
-  const reviews = input.reviews.filter((record) => record.task_id === plan.task_id);
-  const reports = input.reports.filter((record) => record.task_id === plan.task_id);
+  const gateChecks = matchingRecords(input.gateChecks, plan.task_id);
+  const reviews = matchingRecords(input.reviews, plan.task_id);
+  const reports = matchingRecords(input.reports, plan.task_id);
+  // Instantes projetados e comparados (seleção do mais novo, ordens e
+  // campos da saída) precisam ser strings exatas: número/objeto forjado nem
+  // compara lexicograficamente nem sai no resultado como mentira de tipo.
+  for (const record of gateChecks) {
+    if (typeof record.started_at !== 'string'
+      || (record.finished_at !== undefined && typeof record.finished_at !== 'string')) {
+      throw new Error(INVALID_EVIDENCE_MESSAGE);
+    }
+  }
+  for (const record of reviews) {
+    if (typeof record.started_at !== 'string'
+      || (record.finished_at !== undefined && typeof record.finished_at !== 'string')) {
+      throw new Error(INVALID_EVIDENCE_MESSAGE);
+    }
+  }
+  for (const record of reports) {
+    if (typeof record.report_id !== 'string' || typeof record.generated_at !== 'string') {
+      throw new Error(INVALID_EVIDENCE_MESSAGE);
+    }
+  }
   if (gateChecks.some((record) => record.workspace_id !== plan.workspace_id)
     || reviews.some((record) => record.workspace_id !== plan.workspace_id)
     || reports.some((record) => record.workspace_id !== plan.workspace_id)) {
@@ -82,23 +133,33 @@ export function evaluateIntegrationEvidence(input: IntegrationEvidenceInput): In
   }
 
   const gate = latest(gateChecks, (record) => record.started_at, (record) => record.check_id);
-  const failedRequired: string[] = [];
-  const failedOptional: string[] = [];
+  let failedRequired: string[] = [];
+  let failedOptional: string[] = [];
   if (!gate) {
     add('missing_gate_check');
   } else {
+    if (typeof gate.check_id !== 'string' || typeof gate.status !== 'string' || !Array.isArray(gate.gates)) {
+      throw new Error(INVALID_EVIDENCE_MESSAGE);
+    }
     if (gate.workspace_id !== plan.workspace_id) add('gate_check_workspace_mismatch');
-    for (const item of gate.gates) {
+    for (let index = 0; index < gate.gates.length; index += 1) {
+      const item = gate.gates[index];
+      if (!isRecord(item) || typeof item.gate_id !== 'string' || typeof item.required !== 'boolean') {
+        throw new Error(INVALID_EVIDENCE_MESSAGE);
+      }
       if (item.status === 'completed') continue;
       (item.required ? failedRequired : failedOptional).push(item.gate_id);
     }
-    failedRequired.sort();
-    failedOptional.sort();
+    failedRequired = [...new Set(failedRequired)].sort();
+    failedOptional = [...new Set(failedOptional)].sort();
     if (gate.gates.length === 0) add('missing_gate_evidence');
     if (gate.status === 'running') {
       add('gate_check_running');
     } else {
-      const inconsistent = gate.finished_at === undefined
+      // Status fora do conjunto dos produtores (`running|passed|failed`) é
+      // registro inconsistente e bloqueia — nunca "sem evidência impeditiva".
+      const inconsistent = (gate.status !== 'passed' && gate.status !== 'failed')
+        || gate.finished_at === undefined
         || gate.finished_at < gate.started_at
         || (gate.status === 'passed' && failedRequired.length > 0)
         || (gate.status === 'failed' && failedRequired.length === 0);
@@ -108,11 +169,14 @@ export function evaluateIntegrationEvidence(input: IntegrationEvidenceInput): In
   }
 
   const review = latest(reviews, (record) => record.started_at, (record) => record.review_id);
-  const blockingFindings: string[] = [];
+  let blockingFindings: string[] = [];
   let reviewedReport: ExecutionReport | undefined;
   if (!review) {
     add('missing_review');
   } else {
+    if (typeof review.review_id !== 'string' || typeof review.status !== 'string') {
+      throw new Error(INVALID_EVIDENCE_MESSAGE);
+    }
     if (review.workspace_id !== plan.workspace_id) add('review_workspace_mismatch');
     if (review.status !== 'completed') {
       add('review_not_completed');
@@ -120,8 +184,15 @@ export function evaluateIntegrationEvidence(input: IntegrationEvidenceInput): In
       if (review.finished_at === undefined || review.finished_at < review.started_at) {
         add('review_inconsistent');
       }
-      blockingFindings.push(...review.findings.filter((finding) => finding.blocking).map((finding) => finding.finding_id));
-      blockingFindings.sort();
+      if (!Array.isArray(review.findings)) throw new Error(INVALID_EVIDENCE_MESSAGE);
+      for (let index = 0; index < review.findings.length; index += 1) {
+        const finding = review.findings[index];
+        if (!isRecord(finding) || typeof finding.finding_id !== 'string' || typeof finding.blocking !== 'boolean') {
+          throw new Error(INVALID_EVIDENCE_MESSAGE);
+        }
+        if (finding.blocking) blockingFindings.push(finding.finding_id);
+      }
+      blockingFindings = [...new Set(blockingFindings)].sort();
       if (blockingFindings.length > 0) add('blocking_review_findings');
       reviewedReport = input.reports.find((record) => record.report_id === review.report_id);
       if (!reviewedReport) {
