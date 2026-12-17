@@ -1483,68 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 105 — C4-1: conformidade de opções/saída/HELP dos comandos `agent|routine|memory|ceo|delegation` (GUB-017, Camada 4) — 2026-12-17
-
-- **Entrega:** suíte nova `test/governance-cli-conformance.test.ts` (5 testes) sobre os comandos de
-  governança e `coherence`, nas matrizes das Frentes 90–96: leitores em projeto fresco rejeitam
-  `--output`/opções estranhas sem criar estado; escritores rejeitam opção estranha, `--as` ausente/
-  duplicado, `--domain`/`--workspace`/`--port` inválidos e subcomando/shape inválido sem criar
-  `.gubern/`; vetores semeados (agente, rotina, nota, conversa) provam árvore idêntica sob
-  `--output yaml` — inclusive `routine tick`, que executava o tick antes de validar a saída — e o
-  HELP lista todos os subcomandos. Antes da correção, a suíte demonstrava 3 falhas: `.gubern/`
-  criada antes da validação nos escritores e em subcomando desconhecido, e `--output` tardio em
-  `memory show`/`ceo thread` mascaredo pelo erro de entidade.
-- **Correção mínima (escopo expandido em relação à proposta somente-testes porque `src/cli.ts` foi
-  liberado pela Trilha B no merge do #165):** `assertGovernanceInvocation` em `src/cli-governance.ts`
-  espelha as checagens sintáticas que os handlers já faziam primeiro e `governanceCommand` em
-  `src/cli.ts` a executa (após carregar o registro de workspaces, sem escrita) antes de
-  `ensureStateInsideProject`/`assertStateInsideProjectReadOnly`; `routine tick` valida `--output`
-  antes de disparar. Nenhuma mensagem muda; precedência nova apenas para combinação de opção
-  inválida com entidade/arquivo inválido (erro de opção vence, fail-closed na fronteira). `vault`
-  fica fora da validação prévia (gate GUB-012; C4-3).
-- **Resíduo honesto:** arquivo inexistente/fora do projeto e entidade inexistente em escritor de
-  governança seguem conferidos nos handlers, depois da preparação de estado (`.gubern/` pode ser
-  criada nesses vetores, sem evento, plano ou nota); o HELP não ganhou exemplos novos para
-  `agent register`/`memory`/`ceo` além das linhas de comando já existentes.
-- **Validações:** `npm run check` verde sobre a base pós-#168 (1741 testes na fase
-  paralela + 40 na fase serial, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde,
-  `git diff --check` limpo. Suítes vizinhas focadas verdes antes do gate completo. O comando
-  `delegation` do #167 entrou no validador prévio e nos vetores na mesma frente.
-- **Impacto de autorização/multi-workspace:** nenhum novo poder, grant ou efeito; somente ordenação
-  de validação local antes da preparação de estado. Partições e patrocínio seguem conferidos nas
-  bibliotecas como antes.
-- **Próxima frente exata:** Frente 106/C4-2 (ver "Próxima workstream exata").
-## Frente 106 — C4-2: caos offline do estado persistido de `CeoConversations`/`AgentMemory` (Camada 4) — 2026-12-17
-
-- **Entrega:** suíte nova `test/agent-state-chaos.test.ts` (27 testes, somente testes, sem
-  rede/provider) em diretórios temporários: baselines saudáveis (thread/notas legíveis, arquivos
-  de texto em 0600, ledger sem conteúdo de mensagem/nota/resposta); ausência, corrupção JSON,
-  oversize (64 KiB/16 KiB) e afrouxamento de permissão (0644/0640) dos arquivos de ask/reply/nota
-  marcados `tampered` sem devolver o texto; symlink para cópia externa idêntica recusado; texto
-  adulterado e forja com digest reprocessado localmente recusados pela âncora do ledger; matrizes
-  de replay forjado — `ceo.asked` (`not_owner`, `malformed`, `out_of_order`, `duplicate_task`,
-  `conversation_mismatch`), `ceo.replied` (`not_system`, `unknown_turn`, `duplicate_reply`),
-  `memory.written` (`outside_own_partition`, `owner_writes_shared_only`, `not_sponsor`,
-  `unknown_agent`, `malformed`) e `memory.deleted` (`unknown_note`, `outside_own_partition`) —
-  todos rejeitados sem mutar o estado válido; escrita autorizada com digest divergente e arquivo
-  plantado omitida como `tampered`; ledger truncado diverge numa instância já sincronizada e
-  `record_hash` adulterado falha a abertura.
-- **Correção em `src/`:** nenhuma. Nenhum vetor demonstrou fail-open; a suíte prova ainda que uma
-  nota com cara de credencial, forjada de forma coerente (digest válido no ledger e no arquivo),
-  é recusada pelo portão de carga `assertNoteAllowed` em `AgentMemory.loadNote`.
-- **Resíduo honesto:** arquivo coerentemente re-forjado com forma e digest válidos no ledger
-  segue indistinguível sem âncora externa (resíduo herdado das suítes irmãs de caos);
-  `readText`/`loadNote` não verificam `nlink` nem o modo de diretórios pais — qualquer desvio aí,
-  porém, continua barrado pelo digest do ledger ou omitido como `tampered`, sem devolver conteúdo
-  adulterado. A corrida entre `lstat` e leitura sem lock permanece como nas suítes irmãs.
-- **Validações:** suíte nova verde em duas execuções direcionadas (27/27) e dentro do gate
-  completo; `npm run check` verde (typecheck, build e suíte `node:test`, 0 falhas; fase serial
-  40/40), `bash ./scripts/validate-blueprint.sh` verde, `git diff --check` limpo.
-- **Impacto de autorização/multi-workspace:** nenhum. Mudança somente em testes; patrocínio,
-  partições de memória e pertencimento a workspace seguem conferidos nas bibliotecas como antes,
-  sem alteração de fronteira entre tenants/workspaces. `vault` segue fora até a C4-3, sob o gate
-  GUB-012.
-- **Próxima frente exata:** Frente 107/C4-3 (ver "Próxima workstream exata").
 ## Frente 106-AUTO — C4-3: caos offline do cofre cifrado e do endpoint de webhook (GUB-012, Camada 4) — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, um dia de sprint após a C4-1 (Frente 105).
@@ -3234,4 +3172,40 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-04 — `src/gate-registry.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 141-AUTO — C7-04: gate-registry fail-closed na superfície direta, sem traversal pelo `check_id` nem erro cru do SO (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/gate-registry.test.ts` (nominal: parser,
+  filtro válido, loader permissões/ENOENT, save+list roundtrip), `test/gate-review-chaos.test.ts`
+  (persistido via CLI: trocas de conteúdo/workspace, symlink/permissões/hardlink/diretório
+  disfarçado, doctor degrada), `test/review-integration-chaos.test.ts` e
+  `test/execution-report-chaos.test.ts` (consumidores). Lacuna real provada por sonda pré-fix:
+  `saveGateCheckRecord` com `check_id="../../outside"` escrevia fora do diretório de estado
+  (traversal confirmado em disco); `parseQualityGates` aceitava array esparso como nulls
+  silenciosos; `filterQualityGates` coagia `workspace_id` não-string via `RegExp.test`
+  (array/objeto/número virando filtro silencioso) e vazava `TypeError` cru; loaders vazavam
+  `ENOTDIR` cru com caminho absoluto.
+- **Entrega:** hardening mínimo fail-closed em `src/gate-registry.ts`:
+  `parseQualityGates` itera por índice (buraco = `Gate N precisa ser um objeto.`);
+  `filterQualityGates` exige lista, filtro objeto e `workspace_id` string exata antes do regex,
+  além de entradas-objeto com `workspace_id` string (erro estável PT, nunca coerção nem
+  `TypeError` cru); `saveGateCheckRecord` valida `check_id` como segmento único do contrato de
+  leitura (`/^[a-z0-9][a-z0-9-]{0,47}$/i`, o mesmo de `listGateCheckRecords`) antes de qualquer
+  fs e pré-serializa o registro (circular recusado sem temporário), embrulhando erros do SO em
+  erro estável PT sem caminho; `loadQualityGates`/`listGateCheckRecords` embrulham
+  `ENOTDIR`/`EACCES` em PT preservando só o contrato `ENOENT` (estado ausente = `[]`). Suíte nova
+  `test/gate-registry-chaos.test.ts` (8 testes, 7 vermelhos pré-fix; o de paridade nas bordas
+  48/caixa/UUID verde nos dois lados).
+- **Validações:** focados 125/125 (nova + `gate-registry` + `gate-review-chaos` +
+  `review-integration-chaos` + `execution-report-chaos`); suíte nova pré-fix 7/8 vermelha com o
+  `src/` revertido; `npm run check` exit 0 (0 falhas; seriais 40/40); blueprint verde;
+  `git diff --check` limpo. Rotação mínima verbatim das Frentes 105–106 ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a escrita de
+  evidência de gates não sai mais do diretório `gate-checks` do estado local sob `check_id`
+  hostil, e leituras/filtros forjados recusam fechados em vez de coercionar ou vazar erro cru.
+  Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado).
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-05 — `src/execution-report.ts` (Bloco 7A: re-sonda de
   entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).

@@ -64,7 +64,11 @@ export function parseQualityGates(value: unknown): readonly QualityGate[] {
     throw new Error('Registry de gates inválido: esperado version: 1 e gates em lista.');
   }
   const keys = new Set<string>();
-  return value.gates.map((item, index) => {
+  // C7-04: laço por índice — `map` pula buracos de array esparso e devolveria
+  // nulls aceitos em silêncio; buraco vira erro estável como entrada inválida.
+  const parsedGates: QualityGate[] = [];
+  for (let index = 0; index < value.gates.length; index += 1) {
+    const item: unknown = value.gates[index];
     if (!isRecord(item)) throw new Error('Gate ' + index + ' precisa ser um objeto.');
     const allowed = new Set(['id', 'workspace_id', 'profile_id', 'required']);
     if (Object.keys(item).length !== allowed.size || Object.keys(item).some((key) => !allowed.has(key))) {
@@ -77,13 +81,14 @@ export function parseQualityGates(value: unknown): readonly QualityGate[] {
     const key = item.workspace_id + ':' + item.id;
     if (keys.has(key)) throw new Error('ID de gate duplicado no workspace ' + item.workspace_id + '.');
     keys.add(key);
-    return {
+    parsedGates.push({
       id: item.id,
       workspace_id: item.workspace_id,
       profile_id: item.profile_id,
       required: item.required,
-    };
-  });
+    });
+  }
+  return parsedGates;
 }
 
 export interface QualityGateListFilter {
@@ -102,10 +107,26 @@ export function filterQualityGates(
   gates: readonly QualityGate[],
   filter: QualityGateListFilter = {},
 ): readonly QualityGate[] {
-  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+  // C7-04: superfície direta fail-closed — sem coerção via RegExp.test
+  // (array/objeto/número virariam filtro silencioso) e sem TypeError cru
+  // para coleção/filtro/entradas estruturalmente impossíveis.
+  if (!Array.isArray(gates)) throw new Error('Lista de gates inválida para gate list.');
+  if (!isRecord(filter)) throw new Error('Filtro de workspace inválido para gate list.');
+  if (filter.workspace_id !== undefined
+    && (typeof filter.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(filter.workspace_id))) {
     throw new Error('Filtro de workspace inválido para gate list.');
   }
-  return gates.filter((gate) => filter.workspace_id === undefined || gate.workspace_id === filter.workspace_id);
+  const filtered: QualityGate[] = [];
+  for (let index = 0; index < gates.length; index += 1) {
+    const gate: unknown = gates[index];
+    if (!isRecord(gate) || typeof gate.workspace_id !== 'string') {
+      throw new Error('Gate ' + index + ' inválido para gate list.');
+    }
+    if (filter.workspace_id === undefined || gate.workspace_id === filter.workspace_id) {
+      filtered.push(gate as unknown as QualityGate);
+    }
+  }
+  return filtered;
 }
 
 export async function loadQualityGates(stateDirectory: string): Promise<readonly QualityGate[]> {
@@ -118,7 +139,9 @@ export async function loadQualityGates(stateDirectory: string): Promise<readonly
     // preparam o estado antes e não dependem deste ENOENT. Um estado
     // existente sem `gates.yaml` continua falhando fechado abaixo.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    // C7-04: demais erros do SO (ENOTDIR/EACCES) viram erro estável PT sem
+    // caminho absoluto; só o ENOENT do diretório de estado é contrato.
+    throw new Error('Registry de gates inválido: estado local ilegível.');
   }
   const path = join(stateRoot, REGISTRY_FILE);
   let before;
@@ -127,7 +150,7 @@ export async function loadQualityGates(stateDirectory: string): Promise<readonly
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new Error('Registry de gates não encontrado. Execute gubern init e configure .gubern/' + REGISTRY_FILE + '.');
     }
-    throw error;
+    throw new Error('Registry de gates inválido: estado local ilegível.');
   }
   // Frente 86: `nlink=1` e reconferência completa no handle aberto,
   // espelhando reviewers/skills — hardlink para fora do estado é
@@ -135,7 +158,9 @@ export async function loadQualityGates(stateDirectory: string): Promise<readonly
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > MAX_REGISTRY_BYTES || (before.mode & 0o077) !== 0) {
     throw new Error('Registry de gates inválido: use arquivo regular com permissões 0600 e até 128 KiB.');
   }
-  const opened = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let opened: Awaited<ReturnType<typeof open>>;
+  try { opened = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch { throw new Error('Registry de gates inválido: estado local ilegível.'); }
   let content: string;
   try {
     const after = await opened.stat();
@@ -151,22 +176,45 @@ export async function loadQualityGates(stateDirectory: string): Promise<readonly
 
 export function createGateCheckId(): string { return randomUUID(); }
 
+const GATE_CHECK_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/i;
+
 export async function saveGateCheckRecord(stateDirectory: string, record: GateCheckRecord): Promise<string> {
-  const stateRoot = await realpath(stateDirectory);
-  const directory = join(stateRoot, 'gate-checks');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const directoryInfo = await lstat(directory);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
-    throw new Error('Diretório local de gate checks inválido ou com permissões amplas.');
+  // C7-04: `check_id` é usado como nome de arquivo — sem segmento único do
+  // contrato de leitura (`listGateCheckRecords`), '../' escaparia do
+  // diretório de gate checks. Validação pré-efeito, antes de qualquer fs;
+  // a serialização prévia recusa registro circular sem criar temporário.
+  if (!isRecord(record) || typeof record.check_id !== 'string'
+    || !GATE_CHECK_ID_PATTERN.test(record.check_id)) {
+    throw new Error('Registro de gate check inválido: check_id fora do contrato.');
   }
-  const directoryReal = await realpath(directory);
-  if (!isWithinRoot(stateRoot, directoryReal)) throw new Error('Diretório de gate checks resolve para fora do estado local.');
+  let payload: string;
+  try { payload = JSON.stringify(record, null, 2) + '\n'; }
+  catch { throw new Error('Registro de gate check inválido: conteúdo não serializável.'); }
+  let stateRoot: string;
+  try { stateRoot = await realpath(stateDirectory); }
+  catch { throw new Error('Registro de gate check inválido: estado local ilegível.'); }
+  const directory = join(stateRoot, 'gate-checks');
+  let directoryReal: string;
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const directoryInfo = await lstat(directory);
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+      throw new Error('Diretório local de gate checks inválido ou com permissões amplas.');
+    }
+    directoryReal = await realpath(directory);
+    if (!isWithinRoot(stateRoot, directoryReal)) throw new Error('Diretório de gate checks resolve para fora do estado local.');
+  } catch (error) {
+    if (error instanceof Error
+      && (error.message.startsWith('Diretório local de gate checks')
+        || error.message.startsWith('Diretório de gate checks'))) throw error;
+    throw new Error('Falha ao gravar registro de gate check no estado local.');
+  }
   const target = join(directoryReal, record.check_id + '.json');
   const temporary = join(directoryReal, '.' + record.check_id + '.' + randomUUID() + '.tmp');
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(temporary, 'wx', 0o600);
-    await handle.writeFile(JSON.stringify(record, null, 2) + '\n', 'utf8');
+    await handle.writeFile(payload, 'utf8');
     await handle.sync();
     await handle.close();
     handle = undefined;
@@ -175,7 +223,12 @@ export async function saveGateCheckRecord(stateDirectory: string, record: GateCh
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
+    // C7-04: erros estáveis PT do próprio módulo passam; o restante (SO cru
+    // com caminho absoluto) vira um único erro estável, sem vazar caminho.
+    if (error instanceof Error
+      && (error.message.startsWith('Diretório local de gate checks')
+        || error.message.startsWith('Diretório de gate checks'))) throw error;
+    throw new Error('Falha ao gravar registro de gate check no estado local.');
   }
   return target;
 }
@@ -247,9 +300,18 @@ export async function listGateCheckRecords(stateDirectory: string): Promise<read
     // em projeto vazio): nenhum gate check registrado, sem criar estado. Os
     // demais chamadores preparam o estado antes e não dependem deste ENOENT.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    // C7-04: demais erros do SO viram erro estável PT sem caminho absoluto.
+    throw new Error('Estado local de gate checks ilegível.');
   }
-  const entries = await readPrivateJsonRecords(stateDirectory, 'gate-checks', /^[a-z0-9][a-z0-9-]{0,47}$/i, 256 * 1024);
+  let entries: Awaited<ReturnType<typeof readPrivateJsonRecords>>;
+  try {
+    entries = await readPrivateJsonRecords(stateDirectory, 'gate-checks', /^[a-z0-9][a-z0-9-]{0,47}$/i, 256 * 1024);
+  } catch (error) {
+    // C7-04: erros estáveis PT de local-records passam; SO cru (ENOTDIR com
+    // caminho absoluto quando o estado é um arquivo) vira erro estável.
+    if (error instanceof Error && error.message.startsWith('Diretório de registros')) throw error;
+    throw new Error('Estado local de gate checks ilegível.');
+  }
   return entries.map(({ id, value }) => validateGateCheckRecord(value, id))
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
