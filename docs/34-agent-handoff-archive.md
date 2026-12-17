@@ -7782,3 +7782,86 @@ exatamente uma vez entre o handoff e este arquivo.
   definida pelo operador. O Bloco B (C3-6/C3-7) segue condicional à Trilha B em `idle` sem
   reivindicar `scripts/validate-blueprint.sh` nem a Fatia 8 do GUB-008, e o pedido da Trilha
   B de opção de CLI em `runtime run|retry` permanece registrado para depois do Bloco A.
+
+## Frente 100 — C3-3: estorno auditável de consumo local de reserva de orçamento (GUB-014, Camada 3 Bloco A) — 2026-12-16
+
+- **Entrega:** `gubern route refund <perfil> --task <id> --amount <n> --currency <ISO> [--output json]`
+  em `src/route-budget-reservation.ts` e `src/cli.ts`, com contrato em `docs/29` (seção própria
+  da Frente 100 e emendas às seções de consumo/projeção), cláusulas GUB-014 em
+  `docs/11`/`docs/25`/`README.md` e suítes novas `test/route-budget-refund.test.ts` (9 testes)
+  e `test/route-budget-refund-chaos.test.ts` (15 testes). Nenhum teste removido ou afrouxado;
+  `scripts/validate-blueprint.sh` apenas executado, nunca editado.
+- **Semântica:** cada estorno é um registro separado append-only
+  (`refund-<refund_id>.json` `0600` no mesmo `route-reservations/`), vinculado à reserva
+  persistida por `reservation_id`+fingerprint v1 e encadeado por sequência própria e
+  `refunded_before`/`refunded_after`, com ID determinístico
+  `gubern.route-refund.v1|…` e status `refunded_unverified`. Repetir o valor é estorno
+  novo, nunca replay (espelhando `route consume`): resubmeter o mesmo registro falha
+  fechado porque a cadeia avançou. O total estornado nunca excede o bruto efetivamente
+  consumido validado (parcial e total permitidos), a moeda normalizada deve ser a
+  declarada, e a cadeia inteira de consumos e estornos é recalculada antes de cada
+  escrita. Nenhum consumo é reescrito e nenhum valor é movido; um único evento
+  `route.budget_refunded` (chave `route-refund:<refund_id>`) registra os totais locais.
+- **Fail-closed:** reserva ausente, já liberada (`route release`) ou expirada no instante
+  do estorno (`refunded_at >= expires_at`, fronteira inclusiva da Frente 99, recusada no
+  construtor puro e na loja) recusam o estorno sem criar estado — nem em projeto vazio.
+  Divergência de fingerprint/ecos/moeda, sequência lacunar, registro adulterado e
+  estorno montado sobre instantâneo mais rico que o persistido falham fechados na loja
+  antes de qualquer escrita. A CLI valida perfil, tarefa, valor, moeda e opções fechadas
+  antes de ler o estado, como em `route consume`.
+- **Efeito líquido:** o acumulado efetivo é líquido = bruto consumido − total estornado.
+  `route consume` passa a limitar o novo consumo pelo líquido (o teto estornado pode ser
+  reconsumido até o teto declarado; o bruto da cadeia pode passar do teto somente pelo
+  total já estornado) e expõe `refunded_amount`/`net_consumed_amount` no JSON, no evento
+  e no texto quando houver estorno. `route budget` (somente leitura) compõe os estornos,
+  revalida a cadeia deles (nunca acima do bruto, nunca após a baixa nem na/após a
+  expiração) e expõe `gross_consumed_amount`, `refunded_amount`, `accumulated_amount`
+  líquido, `remaining_amount` e `refund_count`; consumo totalmente estornado volta ao
+  restante integral permanecendo `partially_consumed` (histórico não se apaga).
+  Construtor/projeção sem estornos mantêm o comportamento bruto legado byte-idêntico.
+- **Validações:** suítes novas verdes (24/24); irmãs e conformidade verdes
+  (`route-budget-reservation` + `route-budget-chaos` + `route-budget-ttl-chaos` +
+  `route-resolution` + conformidades de escritor/ajuda/saída/contrato +
+  `local-layers-reverification` 108/108; `cli` 97/97); `npm run check` verde
+  (1557 + 40 testes, 0 falhas, 0 skips na corrida final — uma corrida intermediária
+  exibiu 1 falha serial de probe pré-existente sob carga e outra 1 skip honesto do
+  mesmo probe, ambas sem relação com o diff e verdes nas reruns integrais);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Segurança, autorização e multi-workspace:** nenhum impacto novo — o estorno é
+  metadado local ao diretório de estado de cada workspace, vinculado ao par exato
+  tarefa+perfil, sem rede, sem credencial, sem preço oficial, sem movimentação
+  financeira, sem seleção de provider/modelo, sem dispatch e sem mudança de
+  permissão/escopo; expiração/baixa continuam apenas recusando escritores e
+  classificando em leitura. Gates humanos preservados como PENDENTE DE APROVAÇÃO
+  HUMANA (GUB-012, GUB-008 fora do arranjo provado do perfil Claude Code por assinatura,
+  GUB-016, integração CLI/vault do GUB-013, promoção do v2); nenhum deles aprovado,
+  executado ou removido por esta frente.
+- **Resíduo honesto:** a validação de histórico verifica os totais finais
+  (estornado ≤ bruto consumido, líquido ≤ teto); a garantia de nunca exceder vale em cada
+  escrita, imposta pelos escritores no momento de cada invocação — um histórico montado à
+  mão com intercalação temporal impossível pode satisfazer os totais finais, mesmo modelo
+  de confiança do estado local das Frentes 57/59/61/99 (o fingerprint é público e sem
+  chave: a proteção é contra corrupção/divergência acidental, não contra editor
+  deliberado do próprio estado). Sem avaliações retroativas: `refunded_at` é sempre o
+  instante da invocação e não entra no ID do estorno.
+- **Próxima frente exata:** Frente 101 — C3-4 (`GUB-015` local: TTL e expiração
+  determinística de work requests no Context Bridge — `--ttl-seconds`/`expires_at`
+  opcional aditivo, pedidos expirados bloqueados fail-closed para aceite/revisão positiva
+  (`bridge request-review`) e conversão em plano (`bridge request-plan`), auditáveis em
+  leitura somente leitura sem mutar disco, com caos offline e isolamento entre
+  workspaces), conforme a fila da Camada 3 definida pelo operador. O Bloco B (C3-6/C3-7)
+  segue condicional à Trilha B em `idle` sem reivindicar `scripts/validate-blueprint.sh`
+  nem a Fatia 8 do GUB-008, e o pedido da Trilha B de comandos `gubern grant …`
+  (integração CLI/vault GUB-012/GUB-013) permanece registrado para depois do Bloco A.
+
+## Trilha B — GUB-016 Fatia 1: desenho do Control Plane remoto (2026-12-16)
+
+- **Entrega:** `docs/55-remote-control-plane-design.md` e ADR-0041 (só documentação).
+- **Decisões:** CP autoritativo único; workers discam por HTTPS; enrollment por convite assinado
+  (esquema do ADR-0040) e uso único; requisição assinada por Ed25519 sem bearer token; lease com
+  `fence` crescente persistido; worker se autoencerra antes de `ttl − margem`, CP declara
+  `interrupted` após `ttl + carência`; spool com `seq` e reconnect do fluxo de eventos; eventos
+  tardios só auditoria; reinício do CP mantém leases + um TTL; Temporal/PostgreSQL adiados.
+- **Validações:** `npm run check` verde; blueprint verde; links conferidos.
+- **Próximo:** Fatia 2 (núcleo sem rede, módulos novos, sem `src/cli.ts`). Fatia 3 precisa de
+  `src/cli.ts` para comandos de operador; fatia 4 precisa de aprovação de rede do dono.
