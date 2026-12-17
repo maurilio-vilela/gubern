@@ -1483,56 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 123-AUTO — C6-10: acesso ao Context Bridge fail-closed com erro estável PT, sem coerção de status e sem auto-grant/permissão forjada (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/context-bridge.test.ts` (cada
-  wrapper nomeado contra todas as outras concessões e o par invertido; duplicado
-  aprovado+revogado; permissão desconhecida); `test/remaining-catalogs-chaos.test.ts` (vetores de
-  conteúdo do `bridge-access.yaml` via CLI); `test/context-bridge-chaos.test.ts` e
-  `context-bridge-work-request`/`bridge-work-request-ttl*` (registros persistidos). A lacuna era a
-  superfície direta: parse com tipos impossíveis, `authorize*` com coleções/identidades impossíveis
-  ou concessões forjadas à mão, fronteiras exatas (512 concessões, 64/65 caracteres, 256 KiB) e as
-  condições de arquivo de `loadContextBridgeAccess` (diretamente: ausente→`[]`, 0644, symlink,
-  diretório, hardlink, tamanho — hoje só indiretas via CLI).
-- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `status` era conferido via
-  `String(item.status)`: lista `['approved']`, objeto com `toString()` e `new String('approved')`
-  passavam no parse e voltavam com tipo não-string (mentira de tipo; o `authorize` negava por
-  igualdade estrita, mas o contrato do parser estava furado); (2) `authorizeContextBridgeRead`
-  lançava `TypeError` cru para concessões `null`/não-lista e para entrada `null` na lista;
-  (3) fail-open do portão com concessões forjadas à mão (o parse da policy impede, mas o portão é a
-  última linha): auto-concessão (`consumer === producer`) autorizava, permissão desconhecida
-  (`project.admin.read`) concedida+pedida autorizava, e concessões sem ids casavam com
-  argumentos `undefined`; (4) `loadContextBridgeAccess` vazava erro cru do SO com caminho absoluto
-  (`ENOENT ... realpath '/...'`) para diretório de estado ausente e `TypeError` cru para diretório
-  não-string. Já corretos e apenas pinados: matriz 10×10 exata (nenhuma permissão implica outra),
-  par invertido e terceiros negam tudo, teto de 512 concessões, ids de 64 aceitos/65 negados,
-  duplicado por tripla mesmo com status divergente, arquivo ausente → `[]` (nega por ausência).
-- **Entrega:** correção mínima fail-closed em `src/context-bridge-access.ts` — `status` exige string
-  exata (`approved`/`revoked`) sem coerção; `authorizeContextBridgeRead` valida antes de tocar a
-  coleção (identidades string, `consumer !== producer`, permissão no conjunto fechado de 10,
-  concessões em lista) e ignora entradas não-objeto sem desreferenciar cru, sempre com a mensagem
-  estável de negação já existente por família de permissão (nenhum byte de mensagem muda para
-  entradas válidas); `loadContextBridgeAccess` rejeita diretório não-string/vazio com erro estável
-  e embrulha `realpath`/`lstat`/`open`/`stat`/`readFile` em erro estável PT sem caminho, preservando
-  apenas o código `ENOENT` (contrato dos chamadores da CLI, que mapeiam diretório ausente para
-  negar por ausência). Suíte nova `test/context-bridge-access-chaos.test.ts` (15 testes; pré-fix,
-  6/15 falhavam — sonda + suíte vermelha antes do `src/`). Nenhum byte muda para policies válidas:
-  chamadores reais (CLI `bridge *`) passam ids de workspaces já resolvidos e permissões literais.
-- **Validações:** focada nova 15/15 + vizinhas `context-bridge`/`-chaos`/`-work-request`/
-  `bridge-work-request-ttl*`/`remaining-catalogs-chaos` 235/235 no conjunto rodado; `npm run check`
-  e `bash ./scripts/validate-blueprint.sh` verdes (ver fechamento da frente); `git diff --check`
-  limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; ao contrário, o portão
-  fecha duas vias que só existiam para chamadores fora do caminho do parser (auto-concessão e
-  permissão desconhecida forjadas) e elimina coerção de tipo na fronteira onde a policy é lida do
-  disco. Sem mudança de wire, de formato de arquivo ou de semântica para concessões válidas; `docs/34`
-  com ~251 KB < 300 KB: a rotação C6-25 não dispara nesta passagem. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
-  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-11 — `src/plan-decomposition.ts` (invariantes: ciclos, ids
-  duplicados, dependência inexistente, tamanho/profundidade extremos; verificar a Frente 94 e
-  `git grep -l` do módulo em `test/` antes).
-
 ## Frente 124-AUTO — C6-11: decomposição de planos com invariantes diretas fail-closed, sem TypeError cru nem avaliação forjada aceita (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/plan-decomposition.test.ts`
@@ -3100,4 +3050,40 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   promoção do `v2`, implementação dos ADR-0048, ADR-0049 e ADR-0050).
 - **Próxima frente exata desta fila:** C7-25 — índice incremental do `sync()` de grants
   (`docs/54` ~linha 98): desenho somente documentação, ADR **Proposto**, gate GUB-012, zero
+  código (Bloco 7C).
+## Frente 162-AUTO — C7-25: índice incremental do `sync()` de grants desenhado no ADR-0051 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
+
+- **Resíduo conferido (`docs/54-durable-grants-and-vault.md` §8 e ADR-0040, Consequências):**
+  "`sync()` relê o ledger inteiro (limite de 16 MiB do ledger); índice incremental fica para
+  quando o volume pedir" / "O custo do `sync()` cresce com o ledger até haver índice
+  incremental." Hoje `syncOnce` (`src/durable-connector-grants.ts`) chama `readEventLedger`
+  inteiro a cada decisão (parse + reverificação da cadeia de todos os registros), confere o
+  prefixo já sincronizado por `#lastSequence`/`#headHash` e aplica só a cauda
+  `records.slice(#lastSequence)` com verificação de assinatura Ed25519/`issuance_hash` por
+  evento novo — o custo dominante é reler o histórico para descobrir que quase nada mudou.
+- **Entrega (somente documentação):** ADR-0051 novo com status **Proposto** — Fase 1: leitura
+  incremental em memória (cursor offset+sequência+`record_hash` no processo que já verificou o
+  prefixo, conferência de identidade/tamanho por `stat`, verificação da cadeia a partir da
+  âncora, divergência cai no erro fechado vigente; nenhum estado persistido novo). Fase 2
+  (checkpoint persistido) registrada só como requisitos para decisão própria: cache descartável
+  com âncora sequência+hash no ledger e hash canônico do estado derivado, divergência ⇒ descarte
+  e replay completo, nunca confiança no derivado. Rollout condicionado à Fase 0 (medir o custo e
+  confirmar que o volume pede); 4 questões abertas (handle mantido vs reaberto, sinal de "nada
+  mudou", registro parcial na EOF a pinar por teste, reverificação periódica na Fase 2).
+  Implementação `PENDENTE DE APROVAÇÃO HUMANA` (gate GUB-012); ponteiros em ADR-0040 e docs/54
+  §8, índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh` (ninguém reivindicava
+  o script; claims idle conferidos). Nenhum `src/` ou teste tocado.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 123-AUTO ao archive
+  (teto de 256 KiB; docs/34 volta a ~257 KB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que preserva
+  integralmente a verificação de assinatura, as recusas do replay e a ordem total do ledger —
+  só mudaria como o `sync()` encontra os eventos novos, e só sob aprovação. Nenhum
+  `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas editado nesta
+  frente por estar livre, como nas C7-23/C7-24). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants/sync/taxonomia de
+  erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
+  ADR-0048, ADR-0049, ADR-0050 e ADR-0051).
+- **Próxima frente exata desta fila:** C7-26 — lock de processo do control plane (ADR-0042,
+  "fica para a Fatia 3"): desenho somente documentação, ADR **Proposto**, gate GUB-016, zero
   código (Bloco 7C).
