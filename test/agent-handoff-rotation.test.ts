@@ -50,18 +50,24 @@ test('handoff enxuto: abaixo do teto e com as seções de retomada', async () =>
 
 test('rotação sem perda: cada frente aparece exatamente uma vez entre handoff e arquivo', async () => {
   const [handoff, archive] = await Promise.all([read(HANDOFF), read(ARCHIVE)]);
-  const frontNumbers = (text: string): number[] =>
-    [...text.matchAll(/^#{2,3} (?:Registro da )?Frente (\d+)/gm)].map((match) => Number(match[1]));
-  const counts = new Map<number, number>();
-  for (const number of [...frontNumbers(handoff), ...frontNumbers(archive)]) {
-    counts.set(number, (counts.get(number) ?? 0) + 1);
+  // Rótulo completo: sessões paralelas numeraram a mesma base com sufixo distinto
+  // (Frente 106 da C4-2 interativa e Frente 106-AUTO da C4-3 headless são registros
+  // diferentes); duplicidade é por rótulo, e a cobertura numérica 2..maior segue exigida.
+  const frontLabels = (text: string): string[] =>
+    [...text.matchAll(/^#{2,3} (?:Registro da )?Frente (\d+(?:-AUTO)?)/gm)].map((match) => String(match[1]));
+  const counts = new Map<string, number>();
+  for (const label of [...frontLabels(handoff), ...frontLabels(archive)]) {
+    counts.set(label, (counts.get(label) ?? 0) + 1);
   }
-  const highest = Math.max(...counts.keys());
+  const numbers = new Set([...counts.keys()].map((label) => Number.parseInt(label, 10)));
+  const highest = Math.max(...numbers);
   assert.ok(highest >= 103, `última frente registrada: ${highest}`);
   const problems: string[] = [];
+  for (const [label, count] of counts) {
+    if (count !== 1) problems.push(`Frente ${label}: ${count} ocorrências`);
+  }
   for (let front = 2; front <= highest; front += 1) {
-    const count = counts.get(front) ?? 0;
-    if (count !== 1) problems.push(`Frente ${front}: ${count} ocorrências`);
+    if (!numbers.has(front)) problems.push(`Frente ${front}: 0 ocorrências`);
   }
   assert.deepEqual(problems, []);
   assert.match(archive, /^### Registro da frente GUB-003$/m);
