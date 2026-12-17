@@ -57,9 +57,25 @@ export interface AgentRosterRejection {
 }
 
 export function riskRank(level: string): number {
-  const rank = RISK_ORDER.indexOf(level as AuthorizationRiskLevel);
-  if (rank < 0) throw new Error('Nível de risco inválido: ' + level + '.');
+  // typeof exata: sem ecoar o valor forjado (pode ser objeto/array gigante) nem coagi-lo ao nível legítimo.
+  const rank = typeof level === 'string' ? RISK_ORDER.indexOf(level as AuthorizationRiskLevel) : -1;
+  if (rank < 0) throw new Error('Nível de risco inválido.');
   return rank;
+}
+
+function isRecordValue(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function requireActor(actor: { readonly type: 'owner' | 'agent' | 'system'; readonly id: string }): { readonly type: string; readonly id: string } {
+  if (!isRecordValue(actor) || typeof actor.type !== 'string' || typeof actor.id !== 'string') {
+    throw new Error('Ator inválido.');
+  }
+  return actor;
+}
+
+function snapshotOf(state: AgentState): AgentState {
+  return Object.freeze({ profile: Object.freeze({ ...state.profile }), status: state.status });
 }
 
 function str(p: Readonly<Record<string, LedgerPayloadValue>>, key: string): string {
@@ -76,6 +92,7 @@ function num(p: Readonly<Record<string, LedgerPayloadValue>>, key: string): numb
 
 /** Validação de formato; a coerência com a hierarquia é checada contra o quadro. */
 export function validateAgentProfile(profile: AgentProfile): void {
+  if (!isRecordValue(profile)) throw new Error('Perfil de agente inválido.');
   for (const key of ['agent_id', 'sponsor_id', 'workspace_id', 'department_id'] as const) {
     if (typeof profile[key] !== 'string' || !ID.test(profile[key])) throw new Error('Identificador inválido: ' + key + '.');
   }
@@ -86,7 +103,7 @@ export function validateAgentProfile(profile: AgentProfile): void {
   }
   riskRank(profile.max_risk_level);
   if (!Number.isFinite(profile.max_task_cost) || profile.max_task_cost < 0) throw new Error('Teto de custo inválido.');
-  if (!/^[A-Z]{3}$/.test(profile.currency)) throw new Error('Moeda inválida.');
+  if (typeof profile.currency !== 'string' || !/^[A-Z]{3}$/.test(profile.currency)) throw new Error('Moeda inválida.');
   if (!Number.isSafeInteger(profile.max_turns) || profile.max_turns < 1 || profile.max_turns > MAX_AGENT_TURNS) throw new Error('Teto de turnos inválido.');
   if (typeof profile.persona !== 'string' || profile.persona.length > MAX_PERSONA_CHARS) throw new Error('Persona inválida ou longa demais.');
 }
@@ -121,6 +138,7 @@ export class DurableAgentRoster {
   #syncing: Promise<void> | null = null;
 
   private constructor(stateDirectory: string) {
+    if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) throw new Error('Diretório de estado inválido.');
     this.#stateDirectory = stateDirectory;
   }
 
@@ -135,12 +153,14 @@ export class DurableAgentRoster {
   }
 
   public get(agentId: string): AgentState | null {
-    return this.#agents.get(agentId) ?? null;
+    // Snapshot destacado e congelado: mutar o retorno nunca escala teto, patrocinador nem status.
+    const agent = this.#agents.get(agentId);
+    return agent ? snapshotOf(agent) : null;
   }
 
   public active(agentId: string): AgentProfile | null {
     const agent = this.#agents.get(agentId);
-    return agent?.status === 'active' ? agent.profile : null;
+    return agent?.status === 'active' ? Object.freeze({ ...agent.profile }) : null;
   }
 
   /** Se o dono patrocina algum agente ativo no workspace e domínio. */
@@ -151,7 +171,7 @@ export class DurableAgentRoster {
 
   /** Todos os agentes, na ordem de registro. */
   public all(): readonly AgentState[] {
-    return [...this.#agents.values()];
+    return Object.freeze([...this.#agents.values()].map(snapshotOf));
   }
 
   public sync(): Promise<void> {
@@ -162,6 +182,7 @@ export class DurableAgentRoster {
 
   /** Registro pelo dono patrocinador. `actor` é a identidade humana autenticada pela borda. */
   public async register(profile: AgentProfile, actor: { readonly type: 'owner' | 'agent' | 'system'; readonly id: string }): Promise<void> {
+    requireActor(actor);
     await this.sync();
     validateAgentProfile(profile);
     const reason = this.registrationRejection(profile, actor.type, actor.id);
@@ -175,6 +196,7 @@ export class DurableAgentRoster {
 
   /** Aposentar exige o patrocinador e que ninguém ativo responda ao agente. */
   public async retire(agentId: string, actor: { readonly type: 'owner' | 'agent' | 'system'; readonly id: string }): Promise<void> {
+    requireActor(actor);
     await this.sync();
     const reason = this.retirementRejection(agentId, actor.type, actor.id);
     if (reason !== null) throw new Error('Aposentadoria recusada: ' + reason + '.');
@@ -227,6 +249,12 @@ export class DurableAgentRoster {
 
   /** Aplica um registro do ledger na ordem; ignora registros que não são do quadro. */
   public ingest(record: LedgerRecord): void {
+    // Superfície pública (livros conduzidos por quem chama): registro estruturalmente impossível
+    // recusa estável sem avançar o cursor — nunca TypeError cru de leitura de propriedade.
+    if (!isRecordValue(record) || !Number.isSafeInteger(record.sequence) || (record.sequence as number) < 0
+      || !isRecordValue(record.event) || typeof record.event.event_type !== 'string') {
+      throw new Error('Registro de ledger inválido.');
+    }
     if (record.sequence <= this.#lastSequence) return;
     if (record.event.event_type === AGENT_REGISTERED_EVENT || record.event.event_type === AGENT_RETIRED_EVENT) {
       const reason = this.apply(record);
