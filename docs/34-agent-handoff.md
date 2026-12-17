@@ -1483,89 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 104 — C3-7: re-sonda de caos offline e conformidade sobre as superfícies locais das Fatias 1 a 8 do GUB-008 e o registro durável de rotinas (Camada 3 Bloco B) — 2026-12-16
-
-- **Entrega:** PR #162 (squash). Duas suítes novas, sem alteração de `src/`:
-  `test/gub008-local-chaos.test.ts` (16 testes) e `test/routine-registry-chaos.test.ts`
-  (8 testes). Nenhum defeito demonstrável exigiu correção de código de produção.
-- **Régua aplicada (Frentes 72 e 76 a 96):** entrada corrompida, truncada ou hostil e estado
-  persistido devem falhar fechados ou ser rejeitados, sem inventar estado válido. Cobertura:
-  avaliador de egress (mutações sistemáticas nunca lançam; adulteração de campo perigoso é
-  negada; autoridades hostis em CONNECT são negadas), `isPublicAddress` com codificações
-  alternativas/hostis, manifesto de perfil de dono, quota durável do dono (JSON inválido,
-  hash adulterado, ledger truncado ou reescrito e eventos hostis rejeitados por evento sem
-  derrubar o gate), normalização de mounts e auditoria de symlinks de credencial, plano de
-  execução do dono (worktree/firewall/worker hostis) e settings versionados; e o
-  `DurableRoutineRegistry` (replay sadio, ledger truncado, linha JSON inválida, `record_hash`
-  adulterado, evento sem `routine_id`, `routine_id` duplicado, aprovação pelo criador e pausa
-  de rotina não ativa).
-- **Garantia de offline:** tudo roda em diretórios temporários e funções puras; nenhum
-  `.gubern/` real, VPS, rede real, credencial ou hook externo é tocado, e as suítes não
-  importam `node:http`, `fetch` ou `child_process`.
-- **Validações:** foco 24/24 verde em `node --test` sobre o build; `npm run check` com typecheck
-  e fase 1 verdes (1720/1720) e fase 2 em 39/40 — a sonda real `E12` falhou uma vez por
-  indisponibilidade transitória do sandbox sob carga do host e passou 15/15 na reexecução
-  isolada e verde na CI do mesmo commit (Node 22, 24 e 26); `bash
-  ./scripts/validate-blueprint.sh` verde (somente executado — path reivindicado pela Trilha B);
-  `git diff --check` limpo; `package-lock.json` e `.omc/` fora do commit.
-- **Impacto:** somente testes e documentação; nenhum contrato de runtime, autorização,
-  multi-workspace, provider, rede, credencial ou host externo alterado.
-- **Próxima frente exata:** nenhuma na Camada 3 (esgotada). A Trilha A para em checkpoint
-  estável, sem PR aberta, até o operador definir nova fila local ou aprovar uma frente gated
-  específica. Pendência aberta para a Trilha B: aplicar `.Codex/coord/c3-5-cli-wiring.patch`
-  quando `src/cli.ts` for liberado.
-
-## Trilha B — GUB-018 Fatia 5: conversa do CEO e memória no runtime (2026-12-17)
-
-- **Entrega:** branch `feat/human-ceo-conversation`. `src/ceo-conversation.ts` (`CeoConversations`), `gubern ceo`,
-  `external_content` nos perfis runner, preparo comum do runtime com agente e memória,
-  4 testes novos, fixture compartilhada e docs/58 §12.
-- **Decisão:** mensagem do dono = tarefa queued atribuída ao CEO que ele patrocina; resposta = resumo do
-  resultado, gravada uma vez; texto 0600 com digest no ledger; memória só com `external_content: none`;
-  agente, tetos e prompt agora valem em run, retry, auto-retry e supervisor.
-- **Validações:** `npm run check` verde (1705 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** campo opcional novo em runner-profiles (retrocompatível); tarefa comum roda igual a antes.
-- **Próxima frente:** delegação pelo agente em execução (`gubern delegate` via proposta do worker) ou prova real da conversa no firmvs.
-
-## Trilha B — C3-5: `gubern coherence` ligado na CLI (2026-12-17)
-
-- **Entrega:** branch `feat/human-coherence-cli`. Patch da Trilha A (`.Codex/coord/c3-5-cli-wiring.patch`)
-  aplicado sem alteração em `src/cli.ts`; `test/coherence-cli.test.ts` (3 testes: estado ausente sem
-  criar nada, leitura real em texto/json sem gravar, opções inválidas falham fechado com stdout vazio).
-- **Validações:** `npm run check` verde (1732 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** comando novo somente leitura; nenhum estado, evento ou reparo.
-
-## Trilha B — prova real da conversa do CEO no firmvs (2026-12-17)
-
-- **Entrega:** branch `docs/human-ceo-proof`; só documentação (docs/58 §12, parágrafo "Prova real").
-- **Execução aprovada pelo dono:** GUBERN do VPS atualizado para `e0c2f48` com backup; CEO de teste,
-  `ceo ask` e `runtime run` reais com o worker 0.2.0 e o perfil `claude-owner`; sessão `succeeded`,
-  resposta gravada na conversa.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
-- **Próxima frente:** delegação pelo agente em execução (canal de proposta do worker).
-
-## Trilha B — GUB-019: propostas de delegação do agente em execução (2026-12-17)
-
-- **Entrega:** branch `feat/human-delegation-proposals`. `src/delegation-proposals.ts`
-  (`DelegationProposals`, `readProposalFile`), seção de delegação no montador de prompt, leitura das
-  propostas ao fim de toda execução de agente, `gubern delegation list|show|approve|reject`,
-  ADR-0047, docs/58 §13 e 4 testes novos.
-- **Decisão:** proposta por arquivo no worktree; quem delega é o responsável pela tarefa; aplicada na
-  hora com `external_content: none`, senão aguarda o dono patrocinador.
-- **Validações:** `npm run check` verde (1736 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** eventos novos `agent.delegation_proposed`/`agent.delegation_resolved`; tarefas comuns e
-  agentes sem subordinados seguem iguais.
-- **Próxima frente:** prova real no firmvs com um CEO e um gerente, ou execução automática de filhas aprovadas.
-
-## Trilha B — prova real da delegação no firmvs (2026-12-17)
-
-- **Entrega:** branch `docs/human-delegation-proof`; só documentação (docs/58 §13, parágrafo "Prova real").
-- **Execução aprovada pelo dono:** VPS em `e38df13` com backup; CEO propôs delegação ao gerente `cto`,
-  proposta pendente aprovada pelo dono, filha executada pelo `cto` alterando só o README.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
-- **Coordenação:** `src/cli.ts` e `src/cli-governance.ts` liberados para a Trilha A pelo dono.
-- **Próxima frente:** execução automática das filhas aprovadas (exige desenho).
-
 ## Frente 105 — C4-1: conformidade de opções/saída/HELP dos comandos `agent|routine|memory|ceo|delegation` (GUB-017, Camada 4) — 2026-12-17
 
 - **Entrega:** suíte nova `test/governance-cli-conformance.test.ts` (5 testes) sobre os comandos de
@@ -3239,4 +3156,43 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
   implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-02 — `src/workspace-discovery.ts` (Bloco 7A:
+  re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 139-AUTO — C7-02: workspace-discovery fail-closed na superfície direta, sem erro cru nem identidade forjada (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/plan-decompose-workspace-chaos.test.ts`
+  (Frentes 94/96 via CLI: inspect/context nominais, não-UTF-8, ilegível, 10000 candidatos,
+  hardlink, symlink, raiz-arquivo, corrida rename-swap com amarração lstat/handle),
+  `test/cli.test.ts` (inspect nominal). Nenhum teste direto de `discoverWorkspace` existia
+  além do rename-swap — lacuna real, não redundância.
+- **Entrega:** hardening mínimo fail-closed em `src/workspace-discovery.ts` provado por sonda
+  pré-fix: validação prévia da entrada (`validateDiscoveryInput`) — input não-objeto, escalares
+  não-string/vazios, `id` fora do regex do registry (`^[a-z0-9][a-z0-9-]{0,62}$`), enums
+  `kind`/`authorityDomain` fora do conjunto fechado e relógio impossível recusados antes do scan
+  com erro estável PT (nunca `TypeError`/`RangeError` cru, nunca coerção para o manifesto);
+  `context_sources` varrido por índice (não-lista, esparso e elemento não-string recusados —
+  antes o `.map` pulava o buraco e `123.trim` escapava cru), duplicados após normalização
+  recusados e segmento `.` (`./docs/**`) recusado em vez de descobrir zero arquivos sem marcar
+  truncamento; erros do SO na resolução/leitura da raiz embrulhados em PT sem caminho absoluto
+  (`A raiz configurada do workspace não pôde ser resolvida./lida.`), preservando a mensagem
+  própria de raiz-não-diretório; título derivado com bytes de controle (ESC/BEL/DEL de heading
+  hostil) sanitizado antes do manifesto. Suíte nova `test/workspace-discovery-chaos.test.ts`
+  (10 testes, 6 vermelhos pré-fix por reversão do `src/`; controles válidos/sensíveis/limites já
+  verdes, pinados sem alteração): matriz estrutural, identidade forjada com borda exata 63/64,
+  padrões hostis/duplicados, raiz ausente sem vazar caminho, determinismo sob concorrência de
+  scans, sensíveis/symlink/binário/não-UTF-8 sem vazar conteúdo, título sanitizado e tetos de
+  arquivo/total/profundidade como truncamento honesto. Lista vazia de fontes segue inventário
+  vazio honesto (o registry a permite).
+- **Validações:** focados 10/10; vizinhos 133/133 (`workspace-discovery-chaos` +
+  `plan-decompose-workspace-chaos` + `cli.test`); `npm run check` exit 0 (2143 paralelos + 40
+  seriais, 0 falhas); blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas
+  da superfície direta passam a recusar fechadas em vez de coercionar identidade, vazar caminhos
+  absolutos ou deixar passar bytes de controle do workspace para o manifesto impresso pelo
+  `workspace inspect`. Rotação mínima verbatim da Frente 104 ao arquivo pelo teto de 256 KiB do
+  teste do handoff. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh`
+  apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do
+  arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-03 — `src/runtime-backoff-supervisor.ts` (Bloco 7A:
   re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).

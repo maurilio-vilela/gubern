@@ -78,19 +78,76 @@ function isWithinRoot(root: string, candidate: string): boolean {
   );
 }
 
+const WORKSPACE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+function patternError(): never {
+  throw new Error('context_sources contém um padrão inválido; use caminho exato ou padrão terminado em /**.');
+}
+
 function normalizePattern(pattern: string): string {
+  if (typeof pattern !== 'string') patternError();
   const value = pattern.trim().replace(/\/+$/, '');
+  const segments = value.split('/');
   if (
     !value
     || value.startsWith('/')
     || value.includes('\\')
-    || value.split('/').includes('..')
+    || segments.includes('..')
+    || segments.includes('.')
     || value.includes('//')
     || (value.includes('*') && !value.endsWith('/**'))
   ) {
-    throw new Error('context_sources contém um padrão inválido; use caminho exato ou padrão terminado em /**.');
+    patternError();
   }
   return value;
+}
+
+/**
+ * Direct-surface validation (C7-02): forged scalars, sparse/non-string
+ * sources and an impossible clock fail closed with a stable PT error
+ * before any scan — never a raw TypeError/RangeError and never a
+ * coerced identity reaching the manifest.
+ */
+function validateDiscoveryInput(input: WorkspaceDiscoveryInput, now: Date): string[] {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new Error('Entrada de descoberta de workspace inválida.');
+  }
+  const requireText = (value: unknown): string => {
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new Error('Entrada de descoberta de workspace inválida.');
+    }
+    return value;
+  };
+  if (typeof input.id !== 'string' || !WORKSPACE_ID_PATTERN.test(input.id)) {
+    throw new Error('Entrada de descoberta de workspace inválida.');
+  }
+  requireText(input.displayName);
+  requireText(input.policy);
+  requireText(input.defaultBranch);
+  requireText(input.rootPath);
+  if (input.kind !== 'software' && input.kind !== 'business_operations') {
+    throw new Error('Entrada de descoberta de workspace inválida.');
+  }
+  if (input.authorityDomain !== 'product_workspace' && input.authorityDomain !== 'gubern_owner') {
+    throw new Error('Entrada de descoberta de workspace inválida.');
+  }
+  if (!Array.isArray(input.contextSources)) {
+    throw new Error('context_sources precisa ser uma lista de padrões.');
+  }
+  const patterns: string[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < input.contextSources.length; index += 1) {
+    const pattern = normalizePattern(input.contextSources[index] as string);
+    if (seen.has(pattern)) {
+      throw new Error('context_sources contém padrões duplicados.');
+    }
+    seen.add(pattern);
+    patterns.push(pattern);
+  }
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+    throw new Error('Relógio de descoberta inválido.');
+  }
+  return patterns;
 }
 
 function matchesPattern(filePath: string, patterns: readonly string[]): boolean {
@@ -134,7 +191,9 @@ function categoryFor(filePath: string): DiscoveredContextFile['category'] {
 function titleFor(filePath: string, content: string): string | undefined {
   if (!['.md', '.mdx', '.rst'].includes(extname(filePath).toLowerCase())) return undefined;
   const match = content.match(/^\s{0,3}#\s+(.+)$/m);
-  return match?.[1]?.trim().slice(0, 160);
+  // C7-02: control bytes from a hostile heading (ESC/BEL/DEL) must not
+  // ride into the manifest (and out through `workspace inspect`).
+  return match?.[1]?.replace(/[\u0000-\u0008\u000a-\u001f\u007f]/g, '').trim().slice(0, 160);
 }
 
 function technologyHints(rootEntries: readonly Dirent[]): string[] {
@@ -158,12 +217,22 @@ export async function discoverWorkspace(
   input: WorkspaceDiscoveryInput,
   now = new Date(),
 ): Promise<WorkspaceDiscoveryManifest> {
-  const patterns = input.contextSources.map(normalizePattern);
-  const root = await realpath(input.rootPath);
-  const rootInfo = await lstat(root);
+  const patterns = validateDiscoveryInput(input, now);
+  let root: string;
+  let rootInfo: Awaited<ReturnType<typeof lstat>>;
+  try {
+    root = await realpath(input.rootPath);
+    rootInfo = await lstat(root);
+  } catch {
+    throw new Error('A raiz configurada do workspace não pôde ser resolvida.');
+  }
   if (!rootInfo.isDirectory()) throw new Error('A raiz configurada do workspace não é um diretório.');
-
-  const rootEntries = await readdir(root, { withFileTypes: true });
+  let rootEntries: Dirent[];
+  try {
+    rootEntries = await readdir(root, { withFileTypes: true });
+  } catch {
+    throw new Error('A raiz configurada do workspace não pôde ser lida.');
+  }
   const found: DiscoveredContextFile[] = [];
   const inventory = {
     directories_scanned: 0,

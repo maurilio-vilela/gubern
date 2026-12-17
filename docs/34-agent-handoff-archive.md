@@ -8216,3 +8216,86 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Validações:** `npm run check` verde (1701 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** tarefa sem agente roda igual a antes (prompt ausente); nenhum contrato existente mudou.
 - **Próxima frente:** conversa do CEO (GUB-018) e declaração de conteúdo externo no perfil para ligar a memória.
+
+## Frente 104 — C3-7: re-sonda de caos offline e conformidade sobre as superfícies locais das Fatias 1 a 8 do GUB-008 e o registro durável de rotinas (Camada 3 Bloco B) — 2026-12-16
+
+- **Entrega:** PR #162 (squash). Duas suítes novas, sem alteração de `src/`:
+  `test/gub008-local-chaos.test.ts` (16 testes) e `test/routine-registry-chaos.test.ts`
+  (8 testes). Nenhum defeito demonstrável exigiu correção de código de produção.
+- **Régua aplicada (Frentes 72 e 76 a 96):** entrada corrompida, truncada ou hostil e estado
+  persistido devem falhar fechados ou ser rejeitados, sem inventar estado válido. Cobertura:
+  avaliador de egress (mutações sistemáticas nunca lançam; adulteração de campo perigoso é
+  negada; autoridades hostis em CONNECT são negadas), `isPublicAddress` com codificações
+  alternativas/hostis, manifesto de perfil de dono, quota durável do dono (JSON inválido,
+  hash adulterado, ledger truncado ou reescrito e eventos hostis rejeitados por evento sem
+  derrubar o gate), normalização de mounts e auditoria de symlinks de credencial, plano de
+  execução do dono (worktree/firewall/worker hostis) e settings versionados; e o
+  `DurableRoutineRegistry` (replay sadio, ledger truncado, linha JSON inválida, `record_hash`
+  adulterado, evento sem `routine_id`, `routine_id` duplicado, aprovação pelo criador e pausa
+  de rotina não ativa).
+- **Garantia de offline:** tudo roda em diretórios temporários e funções puras; nenhum
+  `.gubern/` real, VPS, rede real, credencial ou hook externo é tocado, e as suítes não
+  importam `node:http`, `fetch` ou `child_process`.
+- **Validações:** foco 24/24 verde em `node --test` sobre o build; `npm run check` com typecheck
+  e fase 1 verdes (1720/1720) e fase 2 em 39/40 — a sonda real `E12` falhou uma vez por
+  indisponibilidade transitória do sandbox sob carga do host e passou 15/15 na reexecução
+  isolada e verde na CI do mesmo commit (Node 22, 24 e 26); `bash
+  ./scripts/validate-blueprint.sh` verde (somente executado — path reivindicado pela Trilha B);
+  `git diff --check` limpo; `package-lock.json` e `.omc/` fora do commit.
+- **Impacto:** somente testes e documentação; nenhum contrato de runtime, autorização,
+  multi-workspace, provider, rede, credencial ou host externo alterado.
+- **Próxima frente exata:** nenhuma na Camada 3 (esgotada). A Trilha A para em checkpoint
+  estável, sem PR aberta, até o operador definir nova fila local ou aprovar uma frente gated
+  específica. Pendência aberta para a Trilha B: aplicar `.Codex/coord/c3-5-cli-wiring.patch`
+  quando `src/cli.ts` for liberado.
+
+## Trilha B — GUB-018 Fatia 5: conversa do CEO e memória no runtime (2026-12-17)
+
+- **Entrega:** branch `feat/human-ceo-conversation`. `src/ceo-conversation.ts` (`CeoConversations`), `gubern ceo`,
+  `external_content` nos perfis runner, preparo comum do runtime com agente e memória,
+  4 testes novos, fixture compartilhada e docs/58 §12.
+- **Decisão:** mensagem do dono = tarefa queued atribuída ao CEO que ele patrocina; resposta = resumo do
+  resultado, gravada uma vez; texto 0600 com digest no ledger; memória só com `external_content: none`;
+  agente, tetos e prompt agora valem em run, retry, auto-retry e supervisor.
+- **Validações:** `npm run check` verde (1705 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** campo opcional novo em runner-profiles (retrocompatível); tarefa comum roda igual a antes.
+- **Próxima frente:** delegação pelo agente em execução (`gubern delegate` via proposta do worker) ou prova real da conversa no firmvs.
+
+## Trilha B — C3-5: `gubern coherence` ligado na CLI (2026-12-17)
+
+- **Entrega:** branch `feat/human-coherence-cli`. Patch da Trilha A (`.Codex/coord/c3-5-cli-wiring.patch`)
+  aplicado sem alteração em `src/cli.ts`; `test/coherence-cli.test.ts` (3 testes: estado ausente sem
+  criar nada, leitura real em texto/json sem gravar, opções inválidas falham fechado com stdout vazio).
+- **Validações:** `npm run check` verde (1732 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** comando novo somente leitura; nenhum estado, evento ou reparo.
+
+## Trilha B — prova real da conversa do CEO no firmvs (2026-12-17)
+
+- **Entrega:** branch `docs/human-ceo-proof`; só documentação (docs/58 §12, parágrafo "Prova real").
+- **Execução aprovada pelo dono:** GUBERN do VPS atualizado para `e0c2f48` com backup; CEO de teste,
+  `ceo ask` e `runtime run` reais com o worker 0.2.0 e o perfil `claude-owner`; sessão `succeeded`,
+  resposta gravada na conversa.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
+- **Próxima frente:** delegação pelo agente em execução (canal de proposta do worker).
+
+## Trilha B — GUB-019: propostas de delegação do agente em execução (2026-12-17)
+
+- **Entrega:** branch `feat/human-delegation-proposals`. `src/delegation-proposals.ts`
+  (`DelegationProposals`, `readProposalFile`), seção de delegação no montador de prompt, leitura das
+  propostas ao fim de toda execução de agente, `gubern delegation list|show|approve|reject`,
+  ADR-0047, docs/58 §13 e 4 testes novos.
+- **Decisão:** proposta por arquivo no worktree; quem delega é o responsável pela tarefa; aplicada na
+  hora com `external_content: none`, senão aguarda o dono patrocinador.
+- **Validações:** `npm run check` verde (1736 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** eventos novos `agent.delegation_proposed`/`agent.delegation_resolved`; tarefas comuns e
+  agentes sem subordinados seguem iguais.
+- **Próxima frente:** prova real no firmvs com um CEO e um gerente, ou execução automática de filhas aprovadas.
+
+## Trilha B — prova real da delegação no firmvs (2026-12-17)
+
+- **Entrega:** branch `docs/human-delegation-proof`; só documentação (docs/58 §13, parágrafo "Prova real").
+- **Execução aprovada pelo dono:** VPS em `e38df13` com backup; CEO propôs delegação ao gerente `cto`,
+  proposta pendente aprovada pelo dono, filha executada pelo `cto` alterando só o README.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde.
+- **Coordenação:** `src/cli.ts` e `src/cli-governance.ts` liberados para a Trilha A pelo dono.
+- **Próxima frente:** execução automática das filhas aprovadas (exige desenho).
