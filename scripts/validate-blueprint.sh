@@ -77,7 +77,7 @@ required = [
     "src/routine-webhook-server.ts", "test/routine-webhook-server.test.ts",
     "src/agent-assignment.ts", "test/agent-assignment.test.ts",
     "src/ceo-conversation.ts", "test/ceo-conversation.test.ts", "test/fixtures/agent-project.ts",
-    "src/delegation-proposals.ts", "test/delegation-proposals.test.ts", "docs/adr/ADR-0047-delegation-proposals.md", "docs/adr/ADR-0048-approved-delegation-auto-execution.md", "docs/adr/ADR-0049-local-record-transaction.md",
+    "src/delegation-proposals.ts", "test/delegation-proposals.test.ts", "docs/adr/ADR-0047-delegation-proposals.md", "docs/adr/ADR-0048-approved-delegation-auto-execution.md", "docs/adr/ADR-0049-local-record-transaction.md", "docs/adr/ADR-0050-vault-master-key-rotation.md",
     "src/durable-owner-quota.ts", "test/durable-owner-quota.test.ts",
     "docs/56-interactive-approval-flow.md", "docs/adr/ADR-0043-interactive-approval-flow.md", "src/approval-flow.ts",
     "test/approval-flow.test.ts",
