@@ -2911,3 +2911,49 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C6-04 — `src/recovery-inspection.ts` (verificar antes
   `test/recovery-locks-chaos.test.ts` e `git grep -l recovery-inspection test/`; cobrir só
   lacunas reais). `docs/34` com ~216 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
+
+## Frente 117-AUTO — C6-04: inspeção de recuperação direta sem erro cru do SO (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/recovery-locks-chaos.test.ts`
+  exercita a inspeção via CLI (`recovery plan`, `alerts`, `doctor`): conteúdo das três espécies
+  de lock (degradação sem campos forjados), dano estrutural com um filho/espécie por vetor,
+  arquivos estranhos ignorados, diretórios de lock ausentes e a re-forja coerente como resíduo
+  documentado; `test/runtime-recovery.test.ts` (N8) importa `inspectRecoveryState` uma vez;
+  `validateRuntimeAttemptChains` já é coberto direto e via reader `alerts` em
+  `test/runtime-session-chaos.test.ts` — cadeia quebrada já fecha a inspeção, não refeito.
+- **Lacuna real provada por sonda (direta, antes do fix):** erros crus do SO atravessavam
+  `inspectRecoveryState` com caminho absoluto em inglês — `ENOENT` cru do `lstat` para
+  diretório de estado ausente (inclusive string vazia), `EACCES` cru do `lstat`/`scandir` para
+  estado e diretórios de lock em `0000`, e `EACCES` cru vindo dos `list*Records` via
+  `Promise.all` (`runtime-sessions` em `0000`). Todos os demais vetores sondados já falhavam
+  fechados ou degradavam corretamente (estado arquivo/symlink/permissões amplas, barra final,
+  pai symlink; matriz symlink/hardlink/permissões/diretório/teto por espécie de lock; fronteira
+  de 16 KiB; nome de arquivo em caixa alta; `pid` inteiro inseguro; `operation: 'recover'`) —
+  pinados sem mudança de comportamento.
+- **Entrega:** correção mínima fail-closed em `src/recovery-inspection.ts` — todo erro do SO
+  (inclusive o propagado pelos leitores de registros na composição) vira `Error` estável em
+  português, sem caminho (`Diretório de estado local não encontrado.` / `inválido ou ilegível`,
+  `Diretório local de locks … ilegível`, `Arquivo de lock inválido…` /
+  `Lock mudou durante a leitura…`, `Estado local não pôde ser inspecionado.`); o único código
+  preservado é o `ENOENT` do diretório de estado, contrato de `loadRecoveryDiagnosis` em
+  `src/cli.ts` (distingue estado ausente de ilegível) — `doctor`/`alerts`/`status` mantêm a
+  semântica idêntica. Suíte nova `test/recovery-inspection.test.ts` (43 testes): superfície do
+  diretório de estado (10), leituras saudáveis `available`/`empty` por espécie sem escrita,
+  variante `recover`, caixa alta, `pid` inseguro, fronteira exata de 16 KiB (16384 degrada,
+  16385 fecha) (5), matriz estrutural por filho — symlink/arquivo/permissões amplas/`0000` —
+  mais o teto de entradas em `runtime-locks` (13), matriz estrutural por espécie —
+  symlink/hardlink/permissões amplas/diretório/teto — com snapshot byte-idêntico (15);
+  pré-fix, exatamente os 7 testes da classe erro cru estavam vermelhos.
+- **Validações:** focados `recovery-inspection` + `recovery-locks-chaos` + `runtime-recovery`
+  114/114; `npm run check` exit 0 (1874 paralelos + 40 seriais, 0 falhas); blueprint verde;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a inspeção segue
+  somente leitura e nunca escreve. A única mudança de comportamento é a forma do erro em
+  caminhos que já falhavam fechados (mensagem estável sem vazar caminho absoluto, em vez de
+  erro cru do SO na superfície direta). Gates humanos preservados `PENDENTE DE APROVAÇÃO
+  HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013, GUB-008 fora
+  do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-05 — `src/runtime-cost-report.ts` (relatórios de
+  execução malformados/adulterados, somas e arredondamento determinísticos; NUNCA inventar
+  preço oficial; verificar antes `git grep -l runtime-cost-report test/`).
+  `docs/34` com ~220 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
