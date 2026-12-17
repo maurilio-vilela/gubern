@@ -213,6 +213,22 @@ function technologyHints(rootEntries: readonly Dirent[]): string[] {
   return hints;
 }
 
+// Leituras posicionadas do início do handle (C7-18): `readFile` avança a
+// posição, então a reconferência por segunda leitura precisa reler do zero.
+async function readHandleFromStart(
+  handle: Awaited<ReturnType<typeof open>>,
+  size: number,
+): Promise<Buffer> {
+  const buffer = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < size) {
+    const { bytesRead } = await handle.read(buffer, offset, size - offset, offset);
+    if (bytesRead === 0) break;
+    offset += bytesRead;
+  }
+  return buffer.subarray(0, offset);
+}
+
 export async function discoverWorkspace(
   input: WorkspaceDiscoveryInput,
   now = new Date(),
@@ -363,7 +379,7 @@ export async function discoverWorkspace(
           if (totalBytes + fileStat.size > MAX_TOTAL_BYTES) inventory.truncated = true;
           continue;
         }
-        const bytes = await handle.readFile();
+        const bytes = await readHandleFromStart(handle, fileStat.size);
         if (bytes.byteLength !== fileStat.size) {
           inventory.skipped_unsupported_files += 1;
           inventory.truncated = true;
@@ -373,6 +389,26 @@ export async function discoverWorkspace(
         if (!afterRead.isFile() || afterRead.dev !== fileStat.dev || afterRead.ino !== fileStat.ino
           || afterRead.nlink !== fileStat.nlink || afterRead.size !== fileStat.size
           || afterRead.mtimeMs !== fileStat.mtimeMs || afterRead.ctimeMs !== fileStat.ctimeMs) {
+          inventory.skipped_unsupported_files += 1;
+          inventory.truncated = true;
+          continue;
+        }
+        // Segunda leitura reconferida (C7-18): um escritor in-place ativo
+        // durante a primeira leitura (truncate→write cabendo entre o stat
+        // prévio e o pós-leitura, ou inclusão de bytes de duas escritas sob
+        // granularidade grossa de timestamp) diverge da releitura e degrada
+        // para unsupported+truncated em vez de inventariar o instante
+        // transitório. Resíduo irredutível, documentado: escritor pausado
+        // entre truncate e write durante ambas as leituras apresenta um
+        // arquivo vazio coerente, indistinguível de um arquivo genuinamente
+        // vazio sem inventário prévio; a recuperação por SHA na leitura de
+        // contexto fecha o consumo desse caso.
+        const reread = await readHandleFromStart(handle, fileStat.size);
+        const afterReread = await handle.stat();
+        if (!reread.equals(bytes) || !afterReread.isFile() || afterReread.dev !== fileStat.dev
+          || afterReread.ino !== fileStat.ino || afterReread.nlink !== fileStat.nlink
+          || afterReread.size !== fileStat.size || afterReread.mtimeMs !== fileStat.mtimeMs
+          || afterReread.ctimeMs !== fileStat.ctimeMs) {
           inventory.skipped_unsupported_files += 1;
           inventory.truncated = true;
           continue;
