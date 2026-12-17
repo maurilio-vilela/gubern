@@ -66,7 +66,7 @@ function onlyOptions(args: GovernanceArgs, allowed: readonly string[], usage: st
 
 function owner(args: GovernanceArgs): string {
   const id = single(args, 'as');
-  if (!id || !ID.test(id)) throw new Error('Informe o dono que executa a ação com --as <owner-id>.');
+  if (typeof id !== 'string' || !id || !ID.test(id)) throw new Error('Informe o dono que executa a ação com --as <owner-id>.');
   return id;
 }
 
@@ -514,13 +514,13 @@ function proposalLine(p: Proposal): string {
 
 function domainValue(args: GovernanceArgs): AuthorityDomain {
   const domain = single(args, 'domain') as AuthorityDomain | undefined;
-  if (!domain || !DOMAINS.includes(domain)) throw new Error('Informe --domain tenant|product_master|gubern_owner.');
+  if (typeof domain !== 'string' || !domain || !DOMAINS.includes(domain)) throw new Error('Informe --domain tenant|product_master|gubern_owner.');
   return domain;
 }
 
 function webhookPort(args: GovernanceArgs): number {
   const rawPort = single(args, 'port') ?? String(DEFAULT_WEBHOOK_PORT);
-  if (!/^\d{1,5}$/.test(rawPort) || Number(rawPort) > 65_535) throw new Error('--port precisa ser um inteiro entre 0 e 65535.');
+  if (typeof rawPort !== 'string' || !/^\d{1,5}$/.test(rawPort) || Number(rawPort) > 65_535) throw new Error('--port precisa ser um inteiro entre 0 e 65535.');
   return Number(rawPort);
 }
 
@@ -533,11 +533,46 @@ function webhookPort(args: GovernanceArgs): number {
  * entidade são conferidos na sonda somente leitura seguinte (`assertGovernanceTargetsExist`, C4-4),
  * também antes da preparação de estado.
  */
+const GOVERNANCE_COMMANDS = ['agent', 'routine', 'memory', 'ceo', 'delegation'] as const;
+
+/**
+ * Forma estrutural da invocação direta (C6-16, GUB-017): quem chama fora do parser da CLI não pode
+ * vazar `TypeError` cru nem coerção (`ID.test`/`RegExp.test` sobre número/objeto com `toString()`)
+ * para dentro das checagens, nem esconder um alvo num buraco de array esparso. O parser real sempre
+ * produz `string[]`/`Map<string, string[]>` densos, então isto é no-op para a CLI.
+ */
+function assertGovernanceArgsShape(
+  args: GovernanceArgs,
+  enabledWorkspaces: ReadonlySet<string>,
+): void {
+  const invalid = (): never => { throw new Error('Invocação de governança inválida: argumentos malformados.'); };
+  if (typeof args !== 'object' || args === null) invalid();
+  if (!(enabledWorkspaces instanceof Set)) invalid();
+  const { positionals, options } = args as GovernanceArgs;
+  if (!Array.isArray(positionals)) invalid();
+  for (let i = 0; i < positionals.length; i += 1) {
+    if (!(i in positionals) || typeof positionals[i] !== 'string') invalid();
+  }
+  if (!(options instanceof Map)) invalid();
+  for (const [key, values] of options) {
+    if (typeof key !== 'string' || !Array.isArray(values)) invalid();
+    for (let i = 0; i < values.length; i += 1) {
+      if (!(i in values) || typeof values[i] !== 'string') invalid();
+    }
+  }
+}
+
 export function assertGovernanceInvocation(
   command: 'agent' | 'routine' | 'memory' | 'ceo' | 'delegation',
   args: GovernanceArgs,
   enabledWorkspaces: ReadonlySet<string>,
 ): void {
+  // Conjunto fechado de comandos (C6-16): valor fora da união — inclusive `vault`, que a CLI
+  // mantém fora desta sonda pelo gate GUB-012 — falha fechado em vez de cair no ramo `ceo`.
+  if (!(GOVERNANCE_COMMANDS as readonly string[]).includes(command as string)) {
+    throw new Error('Uso inválido. Execute gubern --help.');
+  }
+  assertGovernanceArgsShape(args, enabledWorkspaces);
   const ctx = { enabledWorkspaces };
   const [operation, target, ...rest] = args.positionals;
   if (command === 'agent') {
