@@ -94,9 +94,10 @@ function assertLedgerRecordEntries(records: unknown, requireEvent: boolean): ass
 // preservando só o código na propriedade (contrato dos embrulhos dos consumidores, p.ex.
 // routine-registry); erros estáveis existentes do módulo passam intactos.
 function wrapLedgerOsError(error: unknown, message: string): Error {
-  if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string') {
-    const wrapped = new Error(message) as Error & { code?: string };
-    wrapped.code = (error as NodeJS.ErrnoException).code;
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  if (error instanceof Error && typeof code === 'string') {
+    const wrapped = new Error(message) as Error & { code: string };
+    wrapped.code = code;
     return wrapped;
   }
   return error instanceof Error ? error : new Error(message);
