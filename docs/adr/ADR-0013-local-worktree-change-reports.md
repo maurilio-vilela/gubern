@@ -30,8 +30,15 @@ metadata-only existentes.
 ## Consequências
 
 - Um reviewer pode obter um inventário estável de caminhos/tamanhos/hashes sem conteúdo
-  persistido centralmente; a leitura do conteúdo para review é uma etapa separada e ainda
-  não implementada.
+  persistido centralmente. A leitura do conteúdo para review é uma etapa separada e já
+  implementada: `gubern review run <task-id> --reviewer <id> --report <id>` monta o
+  worktree gerenciado somente-leitura em `/workspace` no sandbox (`--ro-bind` em
+  `src/sandbox-runner.ts`, falhando fechado sem sandbox disponível) e o pedido de revisão
+  (`gubern.review.v1`, `src/review-adapter.ts`) referencia caminhos/tamanhos/hashes do
+  relatório, sem copiar conteúdo para o pedido, o registro da review ou o Event Ledger.
+  A identidade autenticada do worker reviewer e o enforcement de findings na integração
+  continuam pendentes (ver [docs/10](../10-implementation-plan.md)); o relatório segue
+  sem equivaler a review, gate ou aprovação.
 - Arquivos ignorados, diretórios vazios e submódulos não expõem conteúdo como artefatos.
 - Worktrees com arquivos sensíveis ou acima dos limites do scanner não geram relatório.
 - Após crash, lock ou report parcial requerem inspeção manual; não há cleanup automático.

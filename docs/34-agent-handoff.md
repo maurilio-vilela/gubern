@@ -1483,72 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 121-AUTO — C6-08: motor/ticker de rotinas idempotentes sob concorrência, relógio voltando e tarefa corrompida (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/routine-engine.test.ts`
-  (disparo único no fuso do tenant, motores concorrentes em processos distintos, crash
-  tarefa→evento por adoção, skip por overlap + timeout, desfechos/pausa/resume, catch-up
-  só-latest e ≤24 h, rotina de agente pendente, eventos forjados rejeitados no replay);
-  `test/routine-ticker.test.ts` (disparo único + contadores metadata-only, tick falho
-  contado sem lançar e recuperação do ledger, status ausente/adulterado = zeros, laço no
-  supervisor); `test/routine-webhook*.test.ts`, `routine-registry-chaos`, `routine-guards`
-  e `routine-schedule` exercitam o caminho por webhook e as guardas puras. A lacuna era a
-  concorrência na MESMA instância, o relógio voltando, as bordas exatas de tolerância e a
-  tarefa aberta ilegível/deletada.
-- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) dois `tick()` concorrentes
-  na mesma instância do motor (ou do ticker) reportavam `fired=1` em TODAS as chamadas —
-  um único evento `routine.fired` no ledger, mas ticker contava o disparo N vezes;
-  (2) `TypeError` cru em `tick(null/string)` e `dueSlot(null)`, `RangeError` cru em
-  `createRoutineTask(nowMs=NaN)` e no ticker com relógio inválido (`at.toISOString()` fora do
-  try — furava o contrato "falha não derruba o supervisor"); (3) tarefa aberta com JSON
-  corrompido ou status desconhecido fazia TODO tick falhar para sempre (`Plano contém JSON
-  inválido.` propagando do reconcile): a rotina travava aberta, slots seguintes nunca eram
-  avaliados. Já corretos e apenas pinados: relógio voltando não redispara slot
-  disparado/pulado; instante exato do slot dispara e 1 ms antes não; slot+5:00 exato da
-  diária dispara via recuperação limitada; slot da frequente (`*/10`) em +5:00–9:59 é
-  perdido pela folga mínima de 30 min da recuperação (nunca rajada) e o seguinte dispara no
-  instante exato; tarefa agendada deletada conta como `failed` imediata; colisão com tarefa
-  alheia válida falha fechada sem sobrescrever e a retomada dispara só a rotina interrompida.
-- **Entrega:** correção mínima fail-closed em `src/routine-engine.ts` — `tick()` valida
-  `Date` real e finito (erro estável `Instante inválido.`, nunca cru) e serializa ticks da
-  mesma instância por cadeia de promessas (o segundo vê o estado do primeiro: sem redisparo
-  nem reconto); `dueSlot`/`createRoutineTask` ganham guardas estruturais com erro estável PT
-  para rotina/cron/fuso/`nowMs`/`runKey`/diretório impossíveis; `readTask` trata a família
-  de mensagens estáveis do produtor (`Plano …`, `Arquivo do plano …`, `Não foi possível ler
-  o plano …`) como tarefa ilegível ⇒ desfecho `failed` registrado (webhook segue com a
-  folga de 10 min antes de falhar), destravando a rotina — problemas de diretório/ambiente
-  continuam lançando. Em `src/routine-ticker.ts` — ticks da mesma instância serializados;
-  relógio impossível rejeita com erro estável ANTES de disparar ou escrever (sem efeitos);
-  contadores relidos frescos do arquivo a cada tick (sem cache obsoleto entre instâncias);
-  falha de escrita do status (ex.: diretório ausente, arquivo ocupado por diretório) não
-  derruba o chamador nem perde o relatório — o disparo já está no ledger e repetir é seguro;
-  `readRoutineTickerStatus` nunca lança (qualquer leitura impossível devolve zeros, como o
-  contrato já dizia para ausente/inválido). Suítes novas `test/routine-engine-chaos.test.ts`
-  (7 testes) e `test/routine-ticker-chaos.test.ts` (6 testes); pré-fix, 8/13 falhavam
-  (sonda + reversão do `src/`), 5 pinando comportamento já correto. Limitação honesta
-  pinada: entre DUAS instâncias concorrentes o ledger dispara exatamente uma vez, mas os
-  contadores de metadado do status podem contar o disparo duas vezes ou perder um tick na
-  corrida (status é observabilidade; a fonte da verdade é o ledger idempotente).
-- **Validações:** focadas novas 13/13 (3 corridas) + vizinhas `routine-engine`/`ticker`/
-  `webhook`/`webhook-server`/`registry-chaos`/`guards`/`schedule`/`runtime-backoff-supervisor`
-  56/56; `npm run check` verde (1916 paralelos + 39/40 seriais com 1 skip honesto de probe);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o motor segue
-  sem executar nada (cria tarefas `queued` pelo caminho normal) e o ticker segue metadata-only.
-  A única mudança de comportamento: ticks concorrentes da mesma instância passam a rodar em
-  sequência (latência de um tick extra em rajadas concorrentes, que hoje só o supervisor
-  sequencial faz), entradas impossíveis falham com erro estável em vez de cru, e tarefa
-  persistida ilegível — que antes travava a rotina para sempre com o tick falhando — passa a
-  contar como execução `failed` auditável (entra na pausa após 3 falhas). Chamadores reais
-  (supervisor via `onTick`, webhook, CLI `routine`) inalterados para entradas válidas; nenhum
-  byte de evento/tarefa muda para caminhos válidos. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault
-  do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-09 — `src/routine-guards.ts` (matriz de combinações
-  de guardas, bordas de janela/limite, fail-closed; verificar antes `git grep -l` do módulo em
-  `test/` — `test/routine-guards.test.ts` já existe). `docs/34` com ~240 KB < 300 KB: a
-  rotação C6-25 não dispara nesta passagem.
-
 ## Frente 122-AUTO — C6-09: guardas de rotina com matriz fail-closed, bordas exatas e intervalo mínimo de agente varrido no ciclo de calendário (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/routine-guards.test.ts`
@@ -3109,3 +3043,10 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `docs/adr/ADR-0013-local-worktree-change-reports.md` (~linha 34, "não
   implementada"): conferir o que falta; implementar se for local e sem
   gate, senão registrar (Bloco 7B).
+## Frente 158-AUTO — C7-21: ADR-0013 sincronizado — a leitura de conteúdo para review já existe como etapa separada (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Resíduo conferido (`docs/adr/ADR-0013-local-worktree-change-reports.md:32-34`):** o bullet de Consequências dizia que "a leitura do conteúdo para review é uma etapa separada e ainda não implementada" — falso hoje. Evidência: `gubern review run` (src/cli.ts) monta o worktree gerenciado somente-leitura em `/workspace` (`workspace_access: 'read-only'`; `--ro-bind` em `src/sandbox-runner.ts`, pinado em `test/sandbox-runner.test.ts` "reviewer sandbox mounts the task worktree read-only"), falha fechado sem sandbox disponível (probe) e o pedido `gubern.review.v1` (`src/review-adapter.ts`) referencia caminhos/tamanhos/hashes sem copiar conteúdo; `docs/10` marca [x] o protocolo de revisão de conteúdo. A decisão do ADR (relatório metadata-only, sem conteúdo persistido centralmente) não muda.
+- **Entrega (somente `docs/adr/ADR-0013-local-worktree-change-reports.md`):** bullet substituído pela descrição fiel da etapa separada já implementada, com o limite honesto preservado: identidade autenticada do worker reviewer e enforcement de findings na integração continuam pendentes (docs/10, sem alegar além do provado). Nenhum `src/` ou teste tocado.
+- **Validações:** focados 20/20 (`agent-handoff-rotation` + `sandbox-runner` via `dist/test`); `npm run check` exit 0 (2282 paralelos + 40 seriais, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 121-AUTO ao archive (teto de 256 KiB; docs/34 em ~255 KB após a entrada).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; só documentação de um comportamento já existente e provado por suíte. Nenhum `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-22 — `docs/40-runtime-automatic-retry.md` §4.6 ("operação proposta, não implementada"): conferir se é local (GUB-005 local) ou distribuída (gated); só implementar se local e sem gate, senão registrar (Bloco 7B).
