@@ -8424,3 +8424,54 @@ exatamente uma vez entre o handoff e este arquivo.
   inexistente é conferido depois de `ensureStateInsideProject` (GUB-017); `vault` fora (gate
   GUB-012). A C4-2 segue em paralelo na sessão interativa e não deve ser tocada por esta fila.
 
+## Frente 107-AUTO — C4-4: escritores de governança sem estado prematuro sob arquivo/entidade inexistente (GUB-017, Camada 4) — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, após a C4-3 (Frente 106-AUTO, PR #171).
+  A C4-2 permanece com a sessão interativa da Trilha A (PR #170 aberta à data deste registro);
+  nenhum arquivo dela foi tocado (`test/agent-state-chaos.test.ts`, `src/ceo-conversation.ts`,
+  `src/agent-memory.ts` — só importados) e a "Próxima workstream exata" da C4-2 não foi reescrita:
+  este registro é append-only. `claim-human` (Trilha B) estava `idle` com `claimed_paths: []`, e
+  `src/cli.ts`/`src/cli-governance.ts` constam liberados para a Trilha A no inbox da Trilha B.
+- **Entrega:** sonda somente leitura `assertGovernanceTargetsExist` em `src/cli-governance.ts`,
+  chamada por `governanceCommand` em `src/cli.ts` após `assertGovernanceInvocation` e antes de
+  `ensureStateInsideProject`/`assertStateInsideProjectReadOnly` (`vault` fora, gate GUB-012).
+  Arquivo: `assertProjectFile` extraído de `readProjectFile` preservando cada mensagem; a sonda
+  confere existência/localização/tipo sem ler o conteúdo. Entidade: só o caso inexistente é
+  lançado na sonda, com a mensagem idêntica à do handler — `agent retire` (`roster.get`),
+  `agent assign` (formato, agente ativo, patrocinador e plano via `getTaskPlan`, na mesma ordem
+  do handler), `routine approve|pause|resume` (`registry.get`), `delegation approve|reject`
+  (formato + `proposals.get`), `memory remove` (presença derivada dos eventos
+  `memory.written`/`memory.deleted` do ledger, por não haver getter público de nota) e `ceo ask`
+  (arquivo; conversa via eventos `ceo.asked`, ou CEO resolvido pelo roster: nenhum/mais de um
+  ativo do dono no workspace). Qualquer outra recusa segue nos handlers, inalcançável sem estado
+  já existente; leitores, `routine tick` e `routine serve` não sondam. Nenhuma biblioteca em
+  `src/` foi alterada e nenhuma mensagem mudou; a precedência nova é apenas entre recusas
+  simultâneas (inexistência vence), como na C4-1 para opções. HELP ganha exemplos executáveis de
+  `agent register`, `memory write` e `ceo ask` no bloco `Example:`.
+- **Testes:** `test/governance-cli-conformance.test.ts` ganha duas suítes — vetores frescos
+  (arquivo ausente/fora do projeto nos quatro escritores com `--file` e entidade inexistente nos
+  alvos, sempre com árvore idêntica) e semeados (os mesmos vetores com estado criado, mais o
+  caminho saudável) — e asserções dos exemplos novos no HELP. Antes da correção, o vetor fresco
+  e o HELP falhavam; o semeado já passava (`ensureStateInsideProject` é no-op com estado
+  existente) e segue pinado. `test/help-exit-conformance.test.ts` semeia
+  `agent-definition.yaml`/`note.md`/`message.md` e substitui `<owner-id>`, para executar os
+  exemplos novos do bloco `Example:` na fixture íntegra.
+- **Resíduo honesto:** recusas de conteúdo ou de segunda ordem seguem nos handlers depois da
+  preparação de estado — YAML malformado, campo desconhecido ou workspace desabilitado dentro
+  do arquivo de definição, id duplicado, patrocínio de `memory write` (autorização, não
+  existência), conversa de outro dono/workspace ou CEO aposentado em `ceo ask`, proposta já
+  decidida ou não patrocinada, rotina em estado errado e tetos/atribuição prévia em
+  `agent assign`. Em projeto fresco, esses vetores ainda podem criar `.gubern/` antes de
+  recusar (sem evento, plano ou nota).
+- **Impacto de autorização/multi-workspace:** nenhum poder novo, grant ou efeito; somente a
+  ordenação de uma sonda somente leitura (as bibliotecas abrem o ledger sem criá-lo) antes da
+  preparação de estado, fail-closed. Partições e patrocínio seguem conferidos nas bibliotecas.
+- **Validações:** suítes focadas verdes (conformidade 7/7, help-exit 11/11 e vizinhas de
+  governança; uma falha do flake conhecido "status rico" sob carga paralela, verde isolada 6/6
+  e no gate completo); `npm run check` verde (typecheck limpo; 1759 testes na fase paralela +
+  40 na fase serial, 0 falhas, exit 0); `bash ./scripts/validate-blueprint.sh` verde;
+  `git diff --check` limpo.
+- **Próxima frente exata desta fila:** C4-5 — diagnóstico de coerência cobrindo agentes, rotinas,
+  memória e delegação (GUB-017, somente leitura em `src/coherence-diagnostic.ts`). A C4-2 segue
+  em paralelo na sessão interativa e não deve ser tocada por esta fila.
+
