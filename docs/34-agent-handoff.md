@@ -2783,3 +2783,38 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** nenhuma — C5-0..C5-4 concluídas. Fila da Camada 5 esgotada;
   parada em checkpoint estável até nova definição do operador (frente gated específica aprovada ou
   nova fatia local definida). Não há PR aberta desta sessão após o merge desta frente.
+
+## Frente 114-AUTO — C6-01: testes diretos de local-records/durable-fs e recusa fail-closed de travessia e regex com estado (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Entrega:** suíte direta nova `test/local-records.test.ts` (8 testes) para `readPrivateJsonRecords`
+  (antes só exercitado indiretamente por suítes de consumidores) e ampliação de
+  `test/durable-fs.test.ts` (+2 testes: rejeição de symlink/ausente/vazio e sequência temp+rename+sync
+  sem resíduo). Correção mínima fail-closed em `src/local-records.ts`, provada pela sonda antes do fix:
+  1) `childDirectory` com separador/`..`/absoluto (ex.: `'../outside'`) lia registros FORA do estado
+  local — o `join` normaliza e o check de caminho canônico passava; agora qualquer nome que não seja
+  um segmento único é recusado antes do `realpath` (todos os chamadores atuais passam nomes simples
+  conferidos: bridge rotas/reservas, reports, gate-checks, reviews, runtime-sessions, runs);
+  2) padrão de id com flag `g`/`y` carregava `lastIndex` e descartava registros válidos em silêncio —
+  o teste roda sempre a partir de `lastIndex = 0`.
+- **Cobertura pinada:** registros válidos e diretório filho ausente (`[]`); travessia
+  (`../outside`, `a/../recs`, `..`, `.`, vazio, absoluto, barra final, backslash) recusada; regex `/g`
+  sem descarte; permissões amplas de diretório/arquivo, arquivo symlink, hardlink (`nlink != 1`),
+  subdiretório `.json` e diretório filho symlink recusados; JSON truncado/vazio/NUL/inválido com
+  mensagem estável; fronteira exata de tamanho (`maxBytes` passa, `maxBytes+1` recusa); nomes
+  não-JSON/não-correspondentes ignorados com irmão válido, irmão correspondente corrompido falha;
+  limite agregado de 16 MiB; `syncDirectory` rejeita symlink para diretório, caminho ausente, vazio e
+  arquivo (escrita atômica temp+rename+fsync dos escritores segue coberta pelas suítes de caos
+  indiretas, sem vetor novo demonstrado).
+- **Validações:** focadas 11/11 (pré-fix a sonda provou a travessia lendo `{"x":9}` fora do estado e o
+  descarte pela regex `/g`; pós-fix ambas recusadas/corretas); vizinhos consumidores verdes
+  (runner-runs-chaos, context-bridge-chaos, route-budget-chaos, gate-review-chaos,
+  execution-report-chaos, runtime-session-chaos — 269/269); `npm run check` verde;
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o leitor de registros
+  locais deixa de aceitar caminho filho fora do estado e deixa de descartar registros por estado da
+  regex do chamador — fail-closed, sem mudança para os chamadores atuais. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-02 — `src/audit-gaps.ts`: diagnóstico sobre ledger
+  corrompido/forjado/truncado nunca escreve, nunca lança erro cru, achados estáveis
+  (verificar antes `git grep -l audit-gaps test/` e as suítes de Event Ledger/auditoria).

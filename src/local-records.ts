@@ -12,6 +12,13 @@ export async function readPrivateJsonRecords(
   idPattern: RegExp,
   maxBytes: number,
 ): Promise<readonly { readonly id: string; readonly value: unknown }[]> {
+  // The child must be a single directory name: `join` normalizes separators,
+  // so '../outside' or 'a/../b' would otherwise escape (or silently retarget)
+  // the fixed child of local state instead of failing closed.
+  if (!childDirectory || childDirectory === '.' || childDirectory === '..'
+    || childDirectory.includes('/') || childDirectory.includes('\\') || childDirectory.includes('\0')) {
+    throw new Error('Diretório de registros locais inválido: ' + childDirectory + '.');
+  }
   const root = await realpath(stateDirectory);
   const directory = join(root, childDirectory);
   let directoryInfo;
@@ -32,6 +39,9 @@ export async function readPrivateJsonRecords(
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
     const id = name.slice(0, -5);
+    // A caller-supplied /g or /y pattern carries lastIndex between calls and
+    // would silently drop every other matching record; always test from 0.
+    idPattern.lastIndex = 0;
     if (!idPattern.test(id)) continue;
     const path = join(canonical, name);
     const before = await lstat(path);
