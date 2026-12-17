@@ -123,7 +123,7 @@ Estado por trilha em 2026-12-16 (detalhes nos registros citados):
   C3-6 (rotação deste handoff) foi entregue na Frente 103 e C3-7 (re-sonda de caos offline)
   na Frente 104. **A Camada 3 está esgotada**; a Trilha A para em checkpoint estável até o
   operador definir nova fila ou aprovar uma frente gated específica. A **Camada 4** foi aprovada
-  pelo operador em 2026-12-17 (C4-1 entregue na Frente 105; C4-2 e C4-3 aprovadas e sequenciadas,
+  pelo operador em 2026-12-17 (C4-1 entregue na Frente 105 e C4-2 na Frente 106; C4-3 aprovada e sequenciada,
   uma frente por sessão).
 - **Trilha B (sessão supervisionada, com aprovações do dono):** os registros desde 2026-12-15
   estão no final deste arquivo — GUB-013 Fatia 1; GUB-012 (grants duráveis, aprovação
@@ -155,20 +155,20 @@ Trilha B com aprovação do dono não autorizam a Trilha A nem ampliam o arranjo
 | Promoção do v2 | Promover o protocolo de sessão v2 a padrão | PENDENTE DE APROVAÇÃO HUMANA | Seção "Próxima workstream exata" e registros das frentes |
 | Migrações destrutivas, efeitos externos e mudanças de acesso | Deploy, migração destrutiva, ação financeira, mudança de acesso e escrita em host produtivo ou em `/usr` local | PENDENTE DE APROVAÇÃO HUMANA | `AGENTS.md` e seção "Entrega e retomada" |
 ### Próxima workstream exata
-**Estado corrente (Frente 105 — C4-1, 2026-12-17).** A Camada 3 está esgotada (Bloco A: C3-1
+**Estado corrente (Frente 106 — C4-2, 2026-12-17).** A Camada 3 está esgotada (Bloco A: C3-1
 PR #138, C3-2 PR #140, C3-3 PR #141, C3-4 PR #143, C3-5 PR #159; Bloco B: C3-6 Frente 103, C3-7
 Frente 104). A pendência de integração da Trilha A (`.Codex/coord/c3-5-cli-wiring.patch`, comando
 `gubern coherence`) foi aplicada e mergeada pela Trilha B (PR #165, 2026-12-17); não resta
 pendência entre as trilhas. O operador aprovou a **Camada 4** em 2026-12-17, uma frente por
-sessão: C4-1 (Frente 105, conformidade dos comandos de governança), C4-2 (caos offline do estado
-persistido de conversas/memória de agentes) e C4-3 (caos offline do cofre e do endpoint de
-webhook, sob o gate GUB-012, somente testes sobre o código local já mergeado).
+sessão: C4-1 (Frente 105, conformidade dos comandos de governança) e C4-2 (Frente 106, caos offline
+do estado persistido de conversas/memória de agentes) entregues; C4-3 (caos offline do cofre e
+do endpoint de webhook, sob o gate GUB-012, somente testes sobre o código local já mergeado) é a próxima frente sequenciada.
 
-**Próxima frente exata — Frente 106/C4-2:** suíte nova `test/agent-state-chaos.test.ts` (somente
-testes, sem rede/provider) sobre o estado persistido de `CeoConversations` e `AgentMemory` —
-adulteração/ausência de arquivo 0600, replay e forja de ledger em diretórios temporários; se um
+**Próxima frente exata — Frente 107/C4-3:** caos offline do cofre (`gubern vault`, ADR-0046) e do
+endpoint de webhook já mergeados — suítes novas somente-testes, sem rede/provider, sem chamadas
+nem efeitos reais, sob o gate GUB-012 (PENDENTE DE APROVAÇÃO HUMANA para efeitos reais); se um
 vetor demonstrar fail-open exigindo correção em `src/`, parar e reportar antes de expandir o
-escopo. Antes de editar, reler `.Codex/coord/claim-human.md`; o `vault` segue fora até a C4-3.
+escopo. Antes de editar, reler `.Codex/coord/claim-human.md`.
 
 **Texto preservado desde a Frente 97 (gates e proposta do GUB-013; nenhuma aprovação
 registrada):**
@@ -2376,7 +2376,37 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   de validação local antes da preparação de estado. Partições e patrocínio seguem conferidos nas
   bibliotecas como antes.
 - **Próxima frente exata:** Frente 106/C4-2 (ver "Próxima workstream exata").
+## Frente 106 — C4-2: caos offline do estado persistido de `CeoConversations`/`AgentMemory` (Camada 4) — 2026-12-17
 
+- **Entrega:** suíte nova `test/agent-state-chaos.test.ts` (27 testes, somente testes, sem
+  rede/provider) em diretórios temporários: baselines saudáveis (thread/notas legíveis, arquivos
+  de texto em 0600, ledger sem conteúdo de mensagem/nota/resposta); ausência, corrupção JSON,
+  oversize (64 KiB/16 KiB) e afrouxamento de permissão (0644/0640) dos arquivos de ask/reply/nota
+  marcados `tampered` sem devolver o texto; symlink para cópia externa idêntica recusado; texto
+  adulterado e forja com digest reprocessado localmente recusados pela âncora do ledger; matrizes
+  de replay forjado — `ceo.asked` (`not_owner`, `malformed`, `out_of_order`, `duplicate_task`,
+  `conversation_mismatch`), `ceo.replied` (`not_system`, `unknown_turn`, `duplicate_reply`),
+  `memory.written` (`outside_own_partition`, `owner_writes_shared_only`, `not_sponsor`,
+  `unknown_agent`, `malformed`) e `memory.deleted` (`unknown_note`, `outside_own_partition`) —
+  todos rejeitados sem mutar o estado válido; escrita autorizada com digest divergente e arquivo
+  plantado omitida como `tampered`; ledger truncado diverge numa instância já sincronizada e
+  `record_hash` adulterado falha a abertura.
+- **Correção em `src/`:** nenhuma. Nenhum vetor demonstrou fail-open; a suíte prova ainda que uma
+  nota com cara de credencial, forjada de forma coerente (digest válido no ledger e no arquivo),
+  é recusada pelo portão de carga `assertNoteAllowed` em `AgentMemory.loadNote`.
+- **Resíduo honesto:** arquivo coerentemente re-forjado com forma e digest válidos no ledger
+  segue indistinguível sem âncora externa (resíduo herdado das suítes irmãs de caos);
+  `readText`/`loadNote` não verificam `nlink` nem o modo de diretórios pais — qualquer desvio aí,
+  porém, continua barrado pelo digest do ledger ou omitido como `tampered`, sem devolver conteúdo
+  adulterado. A corrida entre `lstat` e leitura sem lock permanece como nas suítes irmãs.
+- **Validações:** suíte nova verde em duas execuções direcionadas (27/27) e dentro do gate
+  completo; `npm run check` verde (typecheck, build e suíte `node:test`, 0 falhas; fase serial
+  40/40), `bash ./scripts/validate-blueprint.sh` verde, `git diff --check` limpo.
+- **Impacto de autorização/multi-workspace:** nenhum. Mudança somente em testes; patrocínio,
+  partições de memória e pertencimento a workspace seguem conferidos nas bibliotecas como antes,
+  sem alteração de fronteira entre tenants/workspaces. `vault` segue fora até a C4-3, sob o gate
+  GUB-012.
+- **Próxima frente exata:** Frente 107/C4-3 (ver "Próxima workstream exata").
 ## Frente 106-AUTO — C4-3: caos offline do cofre cifrado e do endpoint de webhook (GUB-012, Camada 4) — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, um dia de sprint após a C4-1 (Frente 105).
@@ -2540,3 +2570,33 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   (C4-3 ✓ PR #171, C4-4 ✓ PR #172, C4-5 ✓ esta frente); a C4-2 segue na sessão interativa da
   Trilha A (PR #170). Parada em checkpoint estável até nova definição do operador ou aprovação
   humana de frente gated específica.
+
+## Frente 109-AUTO — C5-0: integração da PR #170 (C4-2, Frente 106) sobre a main pós-C4-5 — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
+  operador em 2026-12-17 (~12:10). `claim-sprint` e `claim-human` conferidos em `idle` (sem
+  `claimed_paths`) e nenhum worktree da C4-2 existia, conforme a condição da C5-0. Worktree
+  exclusivo `.Codex/worktrees/c5-0-c4-2` na branch `feat/c4-2-agent-state-chaos`.
+- **Entrega:** rebase do único commit da PR #170 (`1e68340`, base `d1a0420`/PR #169) sobre
+  `origin/main` em `0b9796f` (PR #173). O conflito único em `docs/34-agent-handoff.md` foi
+  resolvido preservando todos os registros: a Frente 106 (C4-2) antecede 106-AUTO, 107-AUTO e
+  108-AUTO, todos intactos, com as edições de topo da C4-2 auto-mergeadas. `test/agent-state-chaos.test.ts`
+  ficou byte-idêntico ao head `1e68340` (diff vazio); nenhum `src/` foi alterado.
+- **Correção colateral mínima:** ao integrar 106 e 106-AUTO no mesmo arquivo, o gate completo
+  acusou `Frente 106: 2 ocorrências` em `test/agent-handoff-rotation.test.ts`, que contava só o
+  número. A contagem passou ao rótulo completo (`\d+(?:-AUTO)?`): duplicidade continua falha por
+  rótulo e a cobertura numérica 2..maior frente segue exigida; nenhum registro foi removido ou
+  renomeado para acomodar a contagem.
+- **Validações:** suíte da C4-2 verde 27/27 isolada e 30/30 somada à rotação (3/3);
+  `npm run check` final verde (typecheck limpo; 1794 testes na fase paralela + 40 na serial,
+  0 falhas) — corridas intermediárias honestas: a 1ª falhou só no S12 de probe sob carga
+  (`runtime-backoff-supervisor`, isolado 14/14 e verde na 2ª corrida) e a 2ª falhou só na
+  rotação descrita acima; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de autorização/multi-workspace:** nenhum poder novo, grant ou efeito; entrega
+  somente-testes + documentação sobre código já mergeado, sem rede/provider. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração
+  CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C5-1 — flake "status rico" (GUB-017):
+  `test/cli-ergonomics-observability.test.ts` (~linha 261) falha sob carga paralela e passa
+  isolado; reproduzir sob concorrência, achar a causa raiz e corrigir de forma determinística
+  sem remover o teste, sem `skip`, sem só aumentar timeout e sem afrouxar asserções.
