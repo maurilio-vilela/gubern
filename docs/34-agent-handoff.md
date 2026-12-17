@@ -1483,73 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 125-AUTO — C6-12: registry de skills com superfície direta fail-closed, sem TypeError cru, coerção silenciosa nem aliasing (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/skill-registry.test.ts`
-  (nominal direta: pin/licença/estado, filtro puro, estado ausente → `[]`, arquivo
-  0600), `test/catalogs-chaos.test.ts` (Frente 91/86: vetores de conteúdo e de grafo do
-  `skills.yaml` via CLI — truncado, vazio, chaves extras/duplicadas, duplicada no
-  workspace, enums forjados, credencial na source, dependência ausente/circular/si
-  mesma/cruzada entre workspaces, conflito∩dependência, permissões/tamanho/symlink da
-  família) e `test/skill-tree-chaos.test.ts` (`skill verify` sobre a árvore instalada).
-  A lacuna era a superfície direta das três funções exportadas com objetos forjados em
-  memória, arrays esparsos, listas compartilhadas por referência e condições de arquivo
-  do loader chamando a função (não a CLI).
-- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `skills` esparso
-  estourava `TypeError` cru ao ler `.dependencies` de buraco (`map` pula buracos);
-  (2) lista de ids esparsa passava em `isIdList` (`every` pula buracos e o `Set`
-  contava o buraco como `undefined` distinto) — runtimes esparso era aceito e
-  serializava `null`, dependência-buraco só morria como "ausente: undefined";
-  (3) `risk`/`status` eram conferidos via `String(...)`: `['low']` e `new String('low')`
-  passavam e voltavam não-string no registro (mentira de tipo); (4) o parser devolvia
-  as listas do chamador por referência — mutar o array de entrada depois do parse
-  alterava a entrada já validada; (5) `filterSkillEntries` estourava `TypeError` cru
-  para filtro/`skills`/entrada `null` e aceitava silenciosamente `workspace_id`
-  não-string (`123`, `['firmvs']`, objeto com `toString()`) via coerção do regex,
-  devolvendo `[]` em vez de falhar fechado; (6) `loadSkillRegistry` vazava `TypeError`
-  cru para diretório não-string e erro cru do SO com caminho absoluto (`EACCES ...
-  open/lstat '/tmp/...'`) para arquivo `0200` (passa no `lstat`, falha no `open`) e
-  para diretório de estado sem permissão. Já corretos e apenas pinados: duplicada no
-  mesmo workspace, dependência ausente/circular/do próprio workspace, sha256 em
-  maiúsculas normalizando, fronteiras de 512 skills/cadeia de 512 e de 256 KiB exatos
-  (262144 carrega, 262145 recusa), filtro de 63 caracteres aceito/64 recusado.
-- **Entrega:** correção mínima fail-closed em `src/skill-registry.ts` — laços por
-  índice em `skills` e nas listas de ids (buraco vira erro estável, nunca leitura
-  crua nem aceitação silenciosa); `risk`/`status` exigem string exata sem coerção
-  (o desfecho `approved`/`pinned` compara o valor já conferido como string);
-  `runtimes`/`dependencies`/`conflicts` são copiados para o registro (mutar a entrada
-  não altera o validado); `filterSkillEntries` valida coleção e filtro como objetos
-  e `workspace_id` como string antes do padrão, varre por índice recusando entrada
-  não-objeto/esparsa com o erro estável `Skills inválidas para skill list.`;
-  `loadSkillRegistry` rejeita diretório não-string/vazio e embrulha
-  `realpath`/`lstat`/`open`/`readFile` em erro estável PT sem caminho absoluto,
-  preservando apenas o código `ENOENT` (diretório ausente → `[]`, contrato de load
-  somente leitura, e arquivo ausente → mensagem existente). Suíte nova
-  `test/skill-registry-chaos.test.ts` (9 testes; pré-fix, 7/9 falhavam — sonda +
-  suíte vermelha antes do `src/` — e 2 pinavam fronteiras já corretas). Nenhum byte
-  muda para registries válidos: chamadores reais (CLI `skill list|validate|verify`)
-  passam pelo mesmo loader/parser como antes.
-- **Validações:** focadas nova + `skill-registry` + `catalogs-chaos` +
-  `skill-tree-chaos`: 132/132; `npm run check` exit 0 (paralelas + seriais 40/40,
-  0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o
-  registry segue somente leitura no carregamento e projeção pura no filtro (sem
-  escrita, transição ou despacho), e as mudanças fecham quatro vias que só existiam
-  para quem chama as funções diretamente com objetos forjados (coerção de
-  risk/status/workspace, esparsos aceitos como dados, aliasing pós-validação e erro
-  cru do SO com caminho absoluto). Sem mudança de formato de arquivo, de wire ou de
-  semântica para registries válidos; rotação mínima antecipada nesta passagem: os
-  registros das Frentes 88–89 migraram verbatim para
-  `docs/34-agent-handoff-archive.md` (o arquivo estava a 155 bytes do teto de
-  256 KiB do teste de handoff enxuto e a entrada desta frente o estouraria) — a
-  rotação integral da C6-25 (>300 KB, últimas ~15 frentes) segue na fila. Gates
-  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
-  (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013, GUB-008 fora
-  do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-13 — `src/review-registry.ts` +
-  `src/integration-evaluation.ts` (verificar as suítes de caos de gates/revisões
-  antes; cobrir só lacunas reais).
-
 ## Frente 126-AUTO — C6-13: registries de revisão e avaliação de integração fail-closed (sem fail-open por status forjado)
 
 - **Cobertura prévia conferida antes de escrever:** `test/review-registry.test.ts`
@@ -3117,3 +3050,56 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C7-29 — cobertura: rodar a suíte com
   `node --test --experimental-test-coverage` (sem dependência nova) e registrar
   no handoff os 15 arquivos de `src/` com menor cobertura de linhas (Bloco 7D).
+
+## Frente 166-AUTO — C7-29: inventário de cobertura por arquivo de `src/` (Bloco 7D) — 2026-12-17
+
+- **Método:** `npm run build` + `node --experimental-test-coverage --test`,
+  replicando as duas fases de `scripts/run-tests.mjs` (140 arquivos em paralelo;
+  os 3 de sandbox real em série com `--test-concurrency=1`), sem dependência
+  nova. A rodada de cobertura executou a suíte completa verde (2284 + 40
+  testes, 0 falhas). O relatório do Node mede o JS compilado em `dist/`; abaixo,
+  cada percentual de linhas é o do `.js` homônimo em `dist/src/` apresentado
+  pelo nome do `.ts` em `src/`. A combinação entre as fases é a união das
+  linhas executadas (interseção dos conjuntos de linhas não cobertas reportados
+  por fase; denominador estimado a partir da fase com mais linhas não cobertas —
+  erro de ±1 linha por arredondamento do relatório). Nenhum arquivo de `src/`
+  ficou ausente das duas fases; o agregado `all files` da fase 1 (só arquivos
+  de `src/`), 94,56% de linhas.
+- **15 arquivos de `src/` com menor cobertura de linhas (união das fases):**
+
+  1. `src/worktree-manager.ts` — 87,75%
+  2. `src/execution-report.ts` — 91,10%
+  3. `src/runtime-session.ts` — 91,23%
+  4. `src/cli.ts` — 91,39%
+  5. `src/runtime-adapter.ts` — 92,81%
+  6. `src/recovery-inspection.ts` — 92,83%
+  7. `src/workspace-discovery.ts` — 93,16%
+  8. `src/gate-registry.ts` — 93,29%
+  9. `src/context-bridge-work-request.ts` — 93,55%
+  10. `src/durable-connector-grants.ts` — 93,98%
+  11. `src/sandbox-runner.ts` — 94,26%
+  12. `src/event-ledger.ts` — 95,04%
+  13. `src/route-budget-reservation.ts` — 95,06%
+  14. `src/task-scheduler.ts` — 95,12%
+  15. `src/skill-integrity.ts` — 95,49%
+
+- **Leitura honesta:** não há arquivo de `src/` com cobertura baixa — o menor
+  está em 87,75% e o agregado em 94,56% de linhas. Esta lista é evidência de
+  ordenação para o inventário C7-INV (menores primeiro), não alegação de lacuna
+  de comportamento em nenhum arquivo. Três dos 15 estão sob gate e qualquer
+  cobertura adicional deles segue a régua própria (somente testes/desenho):
+  `src/cli.ts`, `src/runtime-adapter.ts` (GUB-008) e
+  `src/durable-connector-grants.ts` (GUB-012/GUB-013). Nenhum `src/` ou teste
+  foi tocado nesta frente.
+- **Validações:** rodada com cobertura verde (2284 + 40, 0 falhas);
+  `npm run check` final exit 0 (2284 paralelos + 40 seriais, 0 falhas);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
+  medição e registro. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013
+  CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação
+  dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** C7-30 — conformidade de toda a
+  documentação de comandos: cada comando citado em `README.md`,
+  `CONTRIBUTING.md` e `docs/13-cli-bootstrap.md` existe no HELP e roda como
+  descrito num projeto temporário (Bloco 7D).

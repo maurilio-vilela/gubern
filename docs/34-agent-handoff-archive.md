@@ -9351,3 +9351,70 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C6-12 — `src/skill-registry.ts` (manifestos
   adulterados/duplicados/ausentes; verificar a Frente 91 e `git grep -l` do módulo em
   `test/` antes).
+
+## Frente 125-AUTO — C6-12: registry de skills com superfície direta fail-closed, sem TypeError cru, coerção silenciosa nem aliasing (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/skill-registry.test.ts`
+  (nominal direta: pin/licença/estado, filtro puro, estado ausente → `[]`, arquivo
+  0600), `test/catalogs-chaos.test.ts` (Frente 91/86: vetores de conteúdo e de grafo do
+  `skills.yaml` via CLI — truncado, vazio, chaves extras/duplicadas, duplicada no
+  workspace, enums forjados, credencial na source, dependência ausente/circular/si
+  mesma/cruzada entre workspaces, conflito∩dependência, permissões/tamanho/symlink da
+  família) e `test/skill-tree-chaos.test.ts` (`skill verify` sobre a árvore instalada).
+  A lacuna era a superfície direta das três funções exportadas com objetos forjados em
+  memória, arrays esparsos, listas compartilhadas por referência e condições de arquivo
+  do loader chamando a função (não a CLI).
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `skills` esparso
+  estourava `TypeError` cru ao ler `.dependencies` de buraco (`map` pula buracos);
+  (2) lista de ids esparsa passava em `isIdList` (`every` pula buracos e o `Set`
+  contava o buraco como `undefined` distinto) — runtimes esparso era aceito e
+  serializava `null`, dependência-buraco só morria como "ausente: undefined";
+  (3) `risk`/`status` eram conferidos via `String(...)`: `['low']` e `new String('low')`
+  passavam e voltavam não-string no registro (mentira de tipo); (4) o parser devolvia
+  as listas do chamador por referência — mutar o array de entrada depois do parse
+  alterava a entrada já validada; (5) `filterSkillEntries` estourava `TypeError` cru
+  para filtro/`skills`/entrada `null` e aceitava silenciosamente `workspace_id`
+  não-string (`123`, `['firmvs']`, objeto com `toString()`) via coerção do regex,
+  devolvendo `[]` em vez de falhar fechado; (6) `loadSkillRegistry` vazava `TypeError`
+  cru para diretório não-string e erro cru do SO com caminho absoluto (`EACCES ...
+  open/lstat '/tmp/...'`) para arquivo `0200` (passa no `lstat`, falha no `open`) e
+  para diretório de estado sem permissão. Já corretos e apenas pinados: duplicada no
+  mesmo workspace, dependência ausente/circular/do próprio workspace, sha256 em
+  maiúsculas normalizando, fronteiras de 512 skills/cadeia de 512 e de 256 KiB exatos
+  (262144 carrega, 262145 recusa), filtro de 63 caracteres aceito/64 recusado.
+- **Entrega:** correção mínima fail-closed em `src/skill-registry.ts` — laços por
+  índice em `skills` e nas listas de ids (buraco vira erro estável, nunca leitura
+  crua nem aceitação silenciosa); `risk`/`status` exigem string exata sem coerção
+  (o desfecho `approved`/`pinned` compara o valor já conferido como string);
+  `runtimes`/`dependencies`/`conflicts` são copiados para o registro (mutar a entrada
+  não altera o validado); `filterSkillEntries` valida coleção e filtro como objetos
+  e `workspace_id` como string antes do padrão, varre por índice recusando entrada
+  não-objeto/esparsa com o erro estável `Skills inválidas para skill list.`;
+  `loadSkillRegistry` rejeita diretório não-string/vazio e embrulha
+  `realpath`/`lstat`/`open`/`readFile` em erro estável PT sem caminho absoluto,
+  preservando apenas o código `ENOENT` (diretório ausente → `[]`, contrato de load
+  somente leitura, e arquivo ausente → mensagem existente). Suíte nova
+  `test/skill-registry-chaos.test.ts` (9 testes; pré-fix, 7/9 falhavam — sonda +
+  suíte vermelha antes do `src/` — e 2 pinavam fronteiras já corretas). Nenhum byte
+  muda para registries válidos: chamadores reais (CLI `skill list|validate|verify`)
+  passam pelo mesmo loader/parser como antes.
+- **Validações:** focadas nova + `skill-registry` + `catalogs-chaos` +
+  `skill-tree-chaos`: 132/132; `npm run check` exit 0 (paralelas + seriais 40/40,
+  0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o
+  registry segue somente leitura no carregamento e projeção pura no filtro (sem
+  escrita, transição ou despacho), e as mudanças fecham quatro vias que só existiam
+  para quem chama as funções diretamente com objetos forjados (coerção de
+  risk/status/workspace, esparsos aceitos como dados, aliasing pós-validação e erro
+  cru do SO com caminho absoluto). Sem mudança de formato de arquivo, de wire ou de
+  semântica para registries válidos; rotação mínima antecipada nesta passagem: os
+  registros das Frentes 88–89 migraram verbatim para
+  `docs/34-agent-handoff-archive.md` (o arquivo estava a 155 bytes do teto de
+  256 KiB do teste de handoff enxuto e a entrada desta frente o estouraria) — a
+  rotação integral da C6-25 (>300 KB, últimas ~15 frentes) segue na fila. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013, GUB-008 fora
+  do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-13 — `src/review-registry.ts` +
+  `src/integration-evaluation.ts` (verificar as suítes de caos de gates/revisões
+  antes; cobrir só lacunas reais).
