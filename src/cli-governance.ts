@@ -92,7 +92,7 @@ async function readDefinitionFile(ctx: GovernanceContext, path: string | undefin
   return value as Record<string, unknown>;
 }
 
-function assertWorkspace(ctx: GovernanceContext, workspaceId: unknown): void {
+function assertWorkspace(ctx: Pick<GovernanceContext, 'enabledWorkspaces'>, workspaceId: unknown): void {
   if (typeof workspaceId !== 'string' || !ctx.enabledWorkspaces.has(workspaceId)) {
     throw new Error('Workspace inexistente ou desabilitado no registro do projeto: ' + String(workspaceId) + '.');
   }
@@ -236,9 +236,10 @@ export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContex
   }
   if (operation === 'tick' && target === undefined) {
     onlyOptions(args, ['config', 'output'], 'routine tick');
+    const outputJson = jsonOutput(args);
     const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
     const report = await new RoutineEngine(registry).tick(now());
-    if (jsonOutput(args)) { ctx.stdout(JSON.stringify(report, null, 2) + '\n'); return; }
+    if (outputJson) { ctx.stdout(JSON.stringify(report, null, 2) + '\n'); return; }
     ctx.stdout('Tick: ' + report.fired.length + ' disparo(s), ' + report.skipped.length + ' pulado(s), '
       + report.finished.length + ' desfecho(s) registrado(s), ' + report.paused.length + ' rotina(s) pausada(s).\n');
     for (const f of report.fired) ctx.stdout('  disparada ' + f.routine_id + ' → ' + f.task_id + ' (agendada ' + f.scheduled_at + ', queued)\n');
@@ -247,8 +248,7 @@ export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContex
   }
   if (operation === 'serve' && target === undefined) {
     onlyOptions(args, ['config', 'port'], 'routine serve');
-    const rawPort = single(args, 'port') ?? String(DEFAULT_WEBHOOK_PORT);
-    if (!/^\d{1,5}$/.test(rawPort) || Number(rawPort) > 65_535) throw new Error('--port precisa ser um inteiro entre 0 e 65535.');
+    const rawPort = String(webhookPort(args));
     const vault = await FileSecretVault.open(ctx.stateDirectory, { keyPath: ctx.vaultKeyPath ?? '', projectRoot: ctx.projectRoot });
     const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
     const server = createRoutineWebhookServer({
@@ -293,8 +293,7 @@ export async function memoryCommand(args: GovernanceArgs, ctx: GovernanceContext
   if (operation === 'write' && target === undefined) {
     onlyOptions(args, ['config', 'domain', 'workspace', 'kind', 'title', 'file', 'as'], 'memory write');
     const actor = owner(args);
-    const domain = single(args, 'domain') as AuthorityDomain | undefined;
-    if (!domain || !DOMAINS.includes(domain)) throw new Error('Informe --domain tenant|product_master|gubern_owner.');
+    const domain = domainValue(args);
     const workspace = single(args, 'workspace');
     assertWorkspace(ctx, workspace);
     const text = (await readProjectFile(ctx, single(args, 'file'))).replace(/\s+$/, '');
@@ -501,4 +500,161 @@ function proposalLine(p: Proposal): string {
     + p.max_estimated_cost + '  mãe ' + p.parent_task_id
     + (p.child_task_id ? '  filha ' + p.child_task_id : '') + (p.reason ? '  motivo ' + p.reason : '')
     + (p.status === 'pending' ? (p.mode === 'approval' ? '  (aguarda o dono)' : '  (aplicação automática pendente)') : '');
+}
+
+function domainValue(args: GovernanceArgs): AuthorityDomain {
+  const domain = single(args, 'domain') as AuthorityDomain | undefined;
+  if (!domain || !DOMAINS.includes(domain)) throw new Error('Informe --domain tenant|product_master|gubern_owner.');
+  return domain;
+}
+
+function webhookPort(args: GovernanceArgs): number {
+  const rawPort = single(args, 'port') ?? String(DEFAULT_WEBHOOK_PORT);
+  if (!/^\d{1,5}$/.test(rawPort) || Number(rawPort) > 65_535) throw new Error('--port precisa ser um inteiro entre 0 e 65535.');
+  return Number(rawPort);
+}
+
+/**
+ * Validação sintática prévia dos comandos de governança (C4-1, GUB-017): espelha as checagens sem
+ * E/S de estado que cada handler já faz primeiro (`onlyOptions`, `--as`, `--output`, enums/formatos e
+ * pertencimento ao registro de workspaces), para que uma invocação inválida falhe fechada antes de
+ * `ensureStateInsideProject` criar `.gubern/` (Frentes 90–96: nenhum escritor cria estado sob opção
+ * inválida/entidade ausente). Os handlers repetem as mesmas checagens por construção; arquivo e
+ * entidade só são conferidos nos handlers, depois da preparação de estado.
+ */
+export function assertGovernanceInvocation(
+  command: 'agent' | 'routine' | 'memory' | 'ceo' | 'delegation',
+  args: GovernanceArgs,
+  enabledWorkspaces: ReadonlySet<string>,
+): void {
+  const ctx = { enabledWorkspaces };
+  const [operation, target, ...rest] = args.positionals;
+  if (command === 'agent') {
+    if (operation === 'assign' && args.positionals.length === 3) {
+      onlyOptions(args, ['config', 'as'], 'agent assign');
+      owner(args);
+      return;
+    }
+    if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+    if (operation === 'list' && target === undefined) {
+      onlyOptions(args, ['config', 'output'], 'agent list');
+      jsonOutput(args);
+      return;
+    }
+    if (operation === 'register' && target === undefined) {
+      onlyOptions(args, ['config', 'file', 'as'], 'agent register');
+      owner(args);
+      single(args, 'file');
+      return;
+    }
+    if (operation === 'retire' && target !== undefined) {
+      onlyOptions(args, ['config', 'as'], 'agent retire');
+      owner(args);
+      return;
+    }
+    if (operation === 'assign' && target !== undefined) {
+      throw new Error('Uso inválido: gubern agent assign <task-id> <agent-id> --as <dono>.');
+    }
+    throw new Error('Uso inválido. Execute gubern agent list|register --file <f> --as <dono>|retire <id> --as <dono>|assign <task-id> <agent-id> --as <dono>.');
+  }
+  if (command === 'routine') {
+    if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+    if (operation === 'list' && target === undefined) {
+      onlyOptions(args, ['config', 'output'], 'routine list');
+      jsonOutput(args);
+      return;
+    }
+    if (operation === 'create' && target === undefined) {
+      onlyOptions(args, ['config', 'file', 'as'], 'routine create');
+      owner(args);
+      single(args, 'file');
+      return;
+    }
+    if (['approve', 'pause', 'resume'].includes(operation ?? '') && target !== undefined) {
+      onlyOptions(args, ['config', 'as'], 'routine ' + operation);
+      owner(args);
+      return;
+    }
+    if (operation === 'tick' && target === undefined) {
+      onlyOptions(args, ['config', 'output'], 'routine tick');
+      jsonOutput(args);
+      return;
+    }
+    if (operation === 'serve' && target === undefined) {
+      onlyOptions(args, ['config', 'port'], 'routine serve');
+      webhookPort(args);
+      return;
+    }
+    throw new Error('Uso inválido. Execute gubern routine list|create --file <f> --as <dono>|approve|pause|resume <id> --as <dono>|tick|serve [--port <n>].');
+  }
+  if (command === 'memory') {
+    if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+    if (operation === 'write' && target === undefined) {
+      onlyOptions(args, ['config', 'domain', 'workspace', 'kind', 'title', 'file', 'as'], 'memory write');
+      owner(args);
+      domainValue(args);
+      assertWorkspace(ctx, single(args, 'workspace'));
+      single(args, 'kind');
+      single(args, 'title');
+      single(args, 'file');
+      return;
+    }
+    if (operation === 'show' && target === undefined) {
+      onlyOptions(args, ['config', 'agent', 'as', 'output'], 'memory show');
+      owner(args);
+      const agentId = single(args, 'agent');
+      if (!agentId || !ID.test(agentId)) throw new Error('Informe o agente com --agent <agent-id>.');
+      jsonOutput(args);
+      return;
+    }
+    if (operation === 'remove' && target !== undefined) {
+      onlyOptions(args, ['config', 'as'], 'memory remove');
+      owner(args);
+      return;
+    }
+    throw new Error('Uso inválido. Execute gubern memory write --domain <d> --workspace <ws> --kind <k> --title <t> --file <f> --as <dono>|show --agent <id> --as <dono>|remove <note-id> --as <dono>.');
+  }
+  if (command === 'delegation') {
+    if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+    if (operation === 'list' && target === undefined) {
+      onlyOptions(args, ['config', 'as', 'output'], 'delegation list');
+      owner(args);
+      jsonOutput(args);
+      return;
+    }
+    if (operation === 'show' && target !== undefined) {
+      onlyOptions(args, ['config', 'as', 'output'], 'delegation show');
+      owner(args);
+      jsonOutput(args);
+      return;
+    }
+    if ((operation === 'approve' || operation === 'reject') && target !== undefined) {
+      onlyOptions(args, ['config', 'as'], 'delegation ' + operation);
+      owner(args);
+      return;
+    }
+    throw new Error('Uso inválido. Execute gubern delegation list --as <dono>|show <proposta> --as <dono>|approve <proposta> --as <dono>|reject <proposta> --as <dono>.');
+  }
+  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
+  if (operation === 'ask' && target === undefined) {
+    onlyOptions(args, ['config', 'workspace', 'file', 'conversation', 'as'], 'ceo ask');
+    owner(args);
+    assertWorkspace(ctx, single(args, 'workspace'));
+    single(args, 'file');
+    single(args, 'conversation');
+    return;
+  }
+  if (operation === 'list' && target === undefined) {
+    onlyOptions(args, ['config', 'as', 'output'], 'ceo list');
+    owner(args);
+    jsonOutput(args);
+    return;
+  }
+  if (operation === 'thread' && target !== undefined) {
+    onlyOptions(args, ['config', 'as', 'output'], 'ceo thread');
+    owner(args);
+    jsonOutput(args);
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern ceo ask --workspace <ws> --file <mensagem> [--conversation <id>] --as <dono>|list --as <dono>|thread <conversa> --as <dono>.');
 }
