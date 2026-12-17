@@ -1483,272 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 101 — C3-4: TTL e expiração determinística de work requests no Context Bridge (GUB-015, Camada 3 Bloco A) — 2026-12-16
-
-- **Entrega:** `gubern bridge request <producer> --workspace <consumer> --title <texto>
-  [--ttl-seconds <s>] [--output json]` em `src/context-bridge-work-request.ts` e
-  `src/cli.ts`, com contrato em `docs/33` (seção própria da Frente 101 e emendas às seções
-  de create/requests/review/plan/limites), cláusulas GUB-015 em `docs/11`/`docs/25` e usage
-  em `README.md`, schema aditivo em `contracts/context-bridge-work-request.schema.json` e
-  suítes novas `test/bridge-work-request-ttl.test.ts` (9 testes) e
-  `test/bridge-work-request-ttl-chaos.test.ts` (7 testes). Nenhum teste removido ou
-  afrouxado — só expectativas do contrato antigo atualizadas (mensagem de opções do
-  `bridge request` em `test/cli.test.ts`/`test/writer-option-conformance.test.ts` e JSON
-  aditivo de `bridge requests`); `scripts/validate-blueprint.sh` apenas executado, nunca
-  editado.
-- **Semântica:** `--ttl-seconds` aceita somente inteiro de 1 a 31536000 (validado na CLI
-  antes de carregar o projeto/criar estado, com a mesma regularidade textual da Frente 99,
-  e no construtor puro). O registro persiste aditivamente `ttl_seconds` + `expires_at`
-  canônico (`created_at + ttl`, igualdade exata exigida na releitura), juntos ou ausentes;
-  registros legados sem os campos seguem validando e replaying byte-idênticos (o exemplo
-  versionado não muda) e `request_id`/fingerprint v1 permanecem somente sobre
-  par/título/status (a divergência de TTL no replay é verificada explicitamente: mesmo TTL
-  devolve o `expires_at` original, TTL diferente ou presente/ausente falha fechado).
-  Classificação pura e inclusiva na fronteira (`contextBridgeWorkRequestExpiredAt`:
-  expirada quando `expires_at <=` instante avaliado); a passagem da janela nunca escreve
-  baixa, evento ou transição. O evento `contextbridge.work_request.created` registra
-  `ttl_seconds`/`expires_at` somente quando informados.
-- **Fail-closed nos escritores positivos, leitura intacta:** aceite (`accepted`) novo no
-  instante ou após `expires_at` é recusado na revisão orquestrada e na loja de decisões
-  (quando o pedido persistido do par exato é encontrado pelo fingerprint recalculado);
-  `rejected` continua registrável após a janela e replay de decisão já persistida devolve
-  o original mesmo após a janela. A primeira conversão em plano de pedido expirado falha
-  fechado antes de qualquer escrita ou criação de estado (`selectAccepted...` aceita o
-  instante avaliado opcional, a CLI o impõe após o replay e a loja do vínculo reafirma com
-  o `created_at` do link); replay de vínculo já persistido devolve `plan_replayed` sem
-  reavaliar a janela. Comentários não são bloqueados (comentar não aceita nem converte).
-  `bridge requests` permanece somente leitura (zero criação de `.gubern/`, zero escrita,
-  zero evento), expõe `evaluated_at` e `expired` por registro, e expirados seguem
-  auditáveis em `bridge requests`/`request-decision`/`request-plan-link`/`brief`.
-  Campos de TTL adulterados (só um dos campos, faixa/fração/tipo, `expires_at` divergente,
-  forma não canônica) fecham todas as listagens, sem afrouxar invariantes anteriores.
-- **Validações:** suítes novas verdes (16/16 após correção de duas asserções dos próprios
-  testes subagente — ordenação de chaves e igualdade de arrays — sem divergência de `src/`);
-  irmãs verdes (`context-bridge-work-request` + `context-bridge-chaos` + `cli` +
-  `writer-option-conformance` no conjunto focado de 179/179); `npm run check` verde
-  (1574 + 40 testes, 0 falhas, 0 skips na corrida final — a primeira corrida expôs apenas a
-  expectativa antiga da mensagem de opções em `writer-option-conformance`, corrigida);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Segurança, autorização e multi-workspace:** nenhum impacto novo — TTL é metadado local
-  ao diretório de estado de cada workspace, sem rede, sem credencial, sem preço oficial,
-  sem seleção de provider/modelo e sem dispatch; expiração nunca autoriza nem executa nada,
-  apenas recusa aceite/conversão novos e classifica em leitura. Isolamento entre pares é
-  pinado em suíte (par invertido não herda expiração nem vínculo). Gates humanos preservados
-  como PENDENTE DE APROVAÇÃO HUMANA (GUB-012, GUB-008 fora do arranjo provado do perfil
-  Claude Code por assinatura, GUB-016, integração CLI/vault do GUB-013, promoção do v2);
-  nenhum deles aprovado, executado ou removido por esta frente.
-- **Resíduo honesto:** a relação exata `expires_at = created_at + ttl_seconds` é exigida na
-  releitura, mas o fingerprint é público e sem chave (como o v1 sempre foi): quem edita o
-  estado local pode recomputar campos coerentes — a proteção é contra corrupção/divergência
-  acidental, não contra editor deliberado do próprio estado, mesmo modelo das Frentes
-  57/59/61/99. As lojas standalone de decisão/vínculo impõem a expiração quando o pedido
-  persistido correspondente é encontrado; o caminho orquestrado/CLI sempre resolve o alvo
-  antes. Sem avaliações retroativas: o instante avaliado é sempre o da invocação.
-- **Próxima frente exata:** Frente 102 — C3-5 (`GUB-004`/`GUB-015`/`GUB-017` local:
-  diagnóstico somente leitura de coerência cruzada planos ↔ vínculos do Context Bridge ↔
-  reservas de orçamento ↔ Event Ledger — avaliador e comando/seção somente leitura com
-  `--output json`, `read_only: true`, zero criação de `.gubern/` e zero escrita, detectando
-  referências órfãs e vínculos divergentes sem auto-reparo), conforme a fila da Camada 3
-  definida pelo operador. O Bloco B (C3-6/C3-7) segue condicional à Trilha B em `idle` sem
-  reivindicar `scripts/validate-blueprint.sh` nem a Fatia 8 do GUB-008, e os pedidos da
-  Trilha B (`gubern grant …` e opção em `runtime run|retry`) permanecem registrados para
-  depois do Bloco A.
-
-## Trilha B — GUB-016 Fatia 2a: núcleo de lease e stream do Control Plane (2026-12-16)
-
-- **Entrega:** branch `feat/human-gub016-core`, worktree `.Codex/worktrees/human-gub016-core`.
-  `src/control-plane-leases.ts`, `src/control-plane-events.ts`, `src/control-plane-frames.ts`,
-  três suítes `test/control-plane-*.test.ts` (22 testes), ADR-0042 e `docs/55` §10 (Fatia 2 dividida
-  em 2a entregue e 2b pendente).
-- **Decisão e segurança:** fence só cresce e é persistido (fsync + rename + fsync do diretório)
-  antes do retorno; renovação só antes do prazo, expiração só após `prazo + carência`; um TTL extra
-  por boot, idempotente. Journal por sessão grava cada `seq` uma vez, recusa conteúdo divergente
-  sem sobrescrever e valida o arquivo inteiro a cada leitura. Retomada com outro `epoch` ou fora do
-  anel recebe `resync`; estouro de fila do assinante entrega um único `resync`. Corpos do worker
-  com tamanho conferido antes do parse e conjunto fechado de chaves. Padrões do dossiê
-  `refs/abacusai-bot-gubern-dossier.md` (itens 1.4-1.6) reimplementados em clean-room.
-- **Validações:** `npm run check` verde (1579 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh`
-  verde, cobertura de A4-A8 do docs/55 §12 com relógio injetado.
-- **Impacto multi-workspace/autorização:** nenhum estado real de `.gubern/`, porta, segredo ou
-  host tocado; `src/cli.ts`/`test/cli.test.ts` intactos. Um único processo de CP por estado (lock
-  de processo fica para a Fatia 3).
-- **Próximas frentes (ordem acordada com o operador):** regressão de caminhos de credencial no
-  sandbox (#9 do dossiê); GUB-012/013 aprovação interativa vinculada; quota durável e classificador
-  de falhas (GUB-008/014); GUB-018/022. Recomendação à Trilha A: `check-lost-work` (reuso MIT).
-
-## Trilha B — regressão de caminhos de credencial no runtime do dono (2026-12-16)
-
-- **Entrega:** branch `feat/human-credential-paths`. `src/credential-paths.ts` (lista de caminhos de
-  credencial adaptada do abacusai-bot, MIT, aviso em `THIRD_PARTY_NOTICES.md`), auditoria do `HOME`
-  dedicado no `OwnerRuntimeExecutionHost` antes de reservar quota e verificação de que os argumentos do
-  `bwrap` nunca montam caminho de credencial, ancestral dele ou outro `HOME`. `docs/51` atualizado.
-- **Segurança:** `.ssh`, `.gnupg`, `.aws`, tokens de CLI, `.env`, perfis de navegador e keyrings no
-  `HOME` dedicado (inclusive link simbólico) recusam a execução; erro ao auditar também recusa. Só o
-  login do próprio runtime (`~/.claude/`) é esperado. Sandbox padrão comprovadamente sem `HOME` montado.
-- **Validações:** `npm run check` verde (1602 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** nenhum estado real, host ou credencial tocado; `src/cli.ts` e `src/sandbox-runner.ts` intactos.
-  No `firmvs`, o `HOME` do usuário dedicado precisa estar limpo para a próxima execução de dono (antes de
-  ligar, conferir com o dono; nada foi verificado ou alterado no VPS).
-- **Próxima frente:** GUB-012/013 aprovação interativa vinculada (P2 do dossiê).
-
-## Trilha B — GUB-012/GUB-013 Fatia 3: aprovação interativa vinculada (2026-12-16)
-
-- **Entrega:** branch `feat/human-approval-flow`. `src/approval-flow.ts` (`DurableApprovalFlow`),
-  `authorizationBindingHash` exportado do gateway, `test/approval-flow.test.ts` (7 testes),
-  `docs/56-interactive-approval-flow.md` e ADR-0043.
-- **Segurança:** eventos `approval.requested/decided/consumed/expired` no Event Ledger; pedido guarda só o
-  hash de vínculo (pedido + política + grant + payload), linhagem e metadados; decisão exige a mesma
-  linhagem e o mesmo vínculo, decisor diferente do agente e, em L4, assinatura Ed25519 do registro de
-  aprovadores (reverificada no replay — decisão forjada é rejeitada); consumo de uso único por
-  `action_hash` exato (idempotência do ledger, atômico entre processos); validade 30 s–15 min, sem
-  "permitir sempre". Limite: decisão L3 forjada por quem já escreve no ledger não é detectável.
-- **Validações:** `npm run check` verde (1609 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** nenhum estado real, rede ou CLI; `src/cli.ts` intacto. Pedido à Trilha A quando livre:
-  comandos `gubern approval list/decide` sobre `DurableApprovalFlow`.
-- **Próxima frente:** GUB-008/GUB-014 quota durável entre processos e classificador de falhas de provedor.
-
-## Trilha B — quota do perfil de dono durável entre processos (2026-12-16)
-
-- **Entrega:** branch `feat/human-durable-quota`. `src/durable-owner-quota.ts` (`DurableOwnerQuotaGate`),
-  `OwnerQuotaGate.isRunning`, `OwnerQuotaController` no `OwnerRuntimeExecutionHost`,
-  `test/durable-owner-quota.test.ts` (6 testes) e `docs/51` §17.
-- **Decisão:** eventos `owner.quota.*` no Event Ledger com o instante do relógio da quota; o estado é
-  reconstruído reaplicando-os no `OwnerQuotaGate` (regras num só lugar). Inícios concorrentes são
-  ordenados pelo lock do ledger; quem perde recebe a negação. Execução órfã liberada por
-  `recoverStale` (registrada); fim tardio recusado. Nunca troca de perfil, conta ou credencial.
-- **Não feito (deliberado):** classificador do sinal de quota esgotada do CLI — o formato nunca foi
-  observado numa execução real e não é presumido; fica pendente em docs/51 §15 até haver amostra.
-- **Validações:** `npm run check` verde (1615 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** nenhum estado real, VPS ou CLI tocado; `src/cli.ts` intacto. Ligar `recoverStale` ao
-  supervisor e usar o gate durável no `runtime run` dependem da CLI (Trilha A).
-- **Próxima frente:** GUB-018/GUB-022 Fatia 1 (P3 do dossiê) — desenho e núcleo de rotinas e agentes
-  persistentes governados.
-
-## Trilha B — GUB-018/GUB-022 Fatia 1: rotinas governadas (2026-12-16)
-
-- **Entrega:** branch `feat/human-routines-core`. `src/routine-schedule.ts` (cron estrito de 5 campos
-  no fuso IANA, horário de verão explícito), `src/routine-guards.ts` (chave idempotente de disparo,
-  pausa após 3 falhas, sobreposição, recuperação limitada, intervalo mínimo para rotina de agente,
-  horário silencioso), 12 testes, docs/57 e ADR-0044.
-- **Decisão:** rotina é fábrica de tarefas comuns do scheduler; autonomia fixada na criação e
-  desassistida (L3/L4 viram pedido de aprovação); rotina criada por agente nasce pausada.
-- **Validações:** `npm run check` verde (1627 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** só biblioteca pura e documentação; nenhum efeito em produção, `src/cli.ts` intacto.
-- **Próxima frente:** registro durável de rotinas e motor de disparo (docs/57 §8 item 1).
-
-## Trilha B — GUB-022 Fatia 2: registro durável de rotinas e motor de disparo (2026-12-16)
-
-- **Entrega:** branch `feat/human-routine-engine`. `src/routine-registry.ts` (`DurableRoutineRegistry`,
-  eventos `routine.*` com replay validado), `src/routine-engine.ts` (`RoutineEngine.tick`), 8 testes e
-  docs/57 §9.
-- **Decisão:** Task ID derivado da run key, tarefa gravada antes do evento e adotada no próximo tick
-  após queda; sem retroativo depois de criação, aprovação ou retomada; motor só cria tarefas `queued`.
-- **Validações:** `npm run check` verde (1635 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** biblioteca sem laço ativo; `src/cli.ts` e `src/task-scheduler.ts` intactos.
-- **Pendente (Trilha A):** laço de tick no supervisor e CLI `gubern routine ...`.
-- **Próxima frente:** gatilho por webhook assinado (docs/57 §8 item 2).
-
-## Trilha B — GUB-022 Fatia 3: gatilho de rotina por webhook assinado (2026-12-16)
-
-- **Entrega:** branch `feat/human-routine-webhook`. `src/routine-webhook.ts` (`handleRoutineWebhook`,
-  `signRoutineWebhook`, `webhookHttpStatus`), agenda opcional e `webhook_secret_ref` no registro,
-  evento `routine.triggered`, 8 testes e docs/57 §10.
-- **Decisão:** HMAC-SHA256 com `routine_id` na mensagem, janela de ±5 min, nonce de uso único,
-  segredo só via cofre; evento antes da tarefa para o ledger decidir disputas; corpo nunca gravado nem
-  repassado à tarefa. Chaves do ledger evitam `secret`/`body` (`webhook_ref`, `delivery_digest`).
-- **Validações:** `npm run check` verde (1643 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** sem endpoint HTTP ainda (Trilha A); cofre padrão `UnavailableSecretVault` recusa tudo.
-- **Próxima frente:** agentes persistentes CEO/gestor sobre as rotinas (GUB-018/019, docs/57 §8 item 4).
-
-## Trilha B — GUB-018/GUB-019 Fatia 1: agentes persistentes e delegação (2026-12-16)
-
-- **Entrega:** branch `feat/human-agent-delegation`. `src/agent-roster.ts` (`DurableAgentRoster`),
-  `src/agent-delegation.ts` (`DelegationBook`), 8 testes, docs/58 e ADR-0045.
-- **Decisão:** só o patrocinador humano registra/aposenta agentes (cadastro imutável, ids não voltam);
-  delegação só para subordinado direto, nunca amplia risco nem orçamento, herda restrições; evento
-  antes da tarefa para o ledger decidir disputas de orçamento.
-- **Validações:** `npm run check` verde (1651 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** biblioteca; sem CLI nem execução de agente ainda; `src/cli.ts` intacto.
-- **Próxima frente:** montador único de prompt por tipo de execução (docs/58 §6 item 1).
-
-## Trilha B — GUB-018/GUB-019 Fatia 2: montador único de prompt (2026-12-16)
-
-- **Entrega:** branch `feat/human-execution-prompt`. `src/execution-prompt.ts` (`buildExecutionPrompt`,
-  `ownerInstructionsAllowed`), `RuntimeStartOptions.prompt` no adapter (só v2, validado),
-  `gubern-claude-worker` 0.2.0 com `task.prompt` opcional, testes (paridade byte a byte com o worker
-  real), docs/58 §7 e docs/51 §18.
-- **Decisão:** persona rotulada como só tom; instruções do dono só em execução supervisionada sem
-  conteúdo externo; campo opcional e retrocompatível — nenhum chamador envia o prompt ainda.
-- **Validações:** `npm run check` verde (1658 testes, 0 falhas; 1 flaky da CLI reportado à Trilha A),
-  `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** VPS `firmvs` intocado (worker 0.1.0 lá); atualizar o worker exige aprovação explícita.
-- **Próxima frente:** memória particionada por workspace e departamento (docs/58 §6 item 2).
-
-## Trilha B — GUB-018/GUB-019 Fatia 3: memória particionada de agentes (2026-12-16)
-
-- **Entrega:** branch `feat/human-agent-memory`. `src/agent-memory.ts` (`AgentMemory`),
-  `DurableAgentRoster.sponsors`, 7 testes e docs/58 §8.
-- **Decisão:** partição (domínio, workspace, departamento); agente grava só a própria, lê a própria +
-  `shared`; `shared` só pelo dono patrocinador; conteúdo em arquivos 0600 com digest no ledger;
-  portão de segredo; desassistida com conteúdo externo não grava; replay contra o quadro da época.
-- **Validações:** `npm run check` verde (1665 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** biblioteca; sem CLI nem injeção no prompt ainda; `src/cli.ts` intacto.
-- **Próxima frente:** agente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
-
-## Trilha B — CLI de governança `gubern routine` e `gubern agent` (2026-12-16)
-
-- **Entrega:** branch `feat/human-cli-governance`. `src/cli-governance.ts`, despacho e HELP em `src/cli.ts`,
-  `DurableAgentRoster.all`, 5 testes ponta a ponta e docs/57 §11, docs/58 §9.
-- **Decisão:** lógica fora do `cli.ts` (só despacho); `--as <dono>` grava ator `owner`; definição por
-  arquivo dentro do projeto, sem link simbólico, campos desconhecidos recusados; `list` somente leitura;
-  `routine tick` é o mesmo caminho do laço do supervisor. Feito com a Trilha A parada, com aval do dono.
-- **Validações:** `npm run check` verde (1670 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** novos comandos locais; nenhum comando existente mudou; tarefas de rotina ficam `queued`.
-- **Próxima frente:** agente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
-
-## Trilha B — GUB-022 Fatia 5: laço de disparo das rotinas no supervisor (2026-12-16)
-
-- **Entrega:** branch `feat/human-routine-ticker`. `src/routine-ticker.ts` (`RoutineTicker`), `onTick` no `runtime supervisor run`,
-  status em `routine list`, 4 testes novos, docs/57 §12 e docs/41 §13.
-- **Decisão:** reaproveita o gancho `onTick` do supervisor de backoff (processo único, lock, intervalo,
-  parada graciosa); backoff intocado; só cria tarefas `queued`; falha contada no status sem derrubar o laço.
-- **Validações:** `npm run check` verde (1674 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** `runtime supervisor start` passa a disparar rotinas aprovadas; nenhum comando existente mudou de contrato.
-- **Próxima frente:** `gubern memory` (docs/58 §8) e depois o endpoint HTTP do webhook.
-
-## Trilha B — GUB-019: CLI `gubern memory` (2026-12-16)
-
-- **Entrega:** branch `feat/human-cli-memory`. `memoryCommand` em `src/cli-governance.ts`, despacho e HELP em `src/cli.ts`,
-  2 testes de ponta a ponta e docs/58 §10.
-- **Decisão:** dono grava/remove só na `shared` onde patrocina; `show` só para o patrocinador do agente;
-  texto por arquivo (fora do histórico do shell); regras e portão de segredo seguem na biblioteca.
-- **Validações:** `npm run check` verde (1676 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** novos comandos locais e opções `--domain`, `--kind`, `--agent`; nenhum contrato existente mudou.
-- **Próxima frente:** endpoint HTTP do webhook de rotinas (docs/57 §10).
-
-## Trilha B — ADR-0046: cofre cifrado em arquivo e `gubern vault` (2026-12-17)
-
-- **Entrega:** branch `feat/human-file-vault`. `src/file-secret-vault.ts` (`FileSecretVault`,
-  `createVaultKey`), `vaultCommand` em `src/cli-governance.ts`, ADR-0046, 4 testes novos.
-- **Decisão:** AES-256-GCM com AAD (ref, workspace, domínio); chave mestra 0600 fora do projeto em
-  `GUBERN_VAULT_KEY_FILE`; sem sobrescrita; valor só por `generate`, mostrado uma vez; ledger só metadados.
-- **Operação:** worker `gubern-claude-worker` 0.2.0 instalado no firmvs com aprovação do dono (backup
-  do 0.1.0 ao lado; hash conferido; `--version` ok). docs/51 atualizado.
-- **Validações:** `npm run check` verde (1680 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** novo comando local e novo arquivo de estado `vault/secrets.json`; nenhum contrato existente mudou.
-- **Próxima frente:** `gubern routine serve` (endpoint do webhook em loopback) usando este cofre.
-
-## Trilha B — GUB-022 Fatia 6: endpoint do webhook `gubern routine serve` (2026-12-17)
-
-- **Entrega:** branch `feat/human-routine-serve`. `src/routine-webhook-server.ts`, comando
-  `routine serve` em `src/cli-governance.ts`, opção `--port`, 3 testes novos e docs/57 §13.
-- **Decisão:** só 127.0.0.1 (internet só por proxy reverso com TLS, decisão do dono); corpo de até
-  256 KiB contado na leitura; timeouts contra conexão lenta; uma entrega por vez; resposta pública sem
-  motivo; segredo resolvido no `FileSecretVault`.
-- **Validações:** `npm run check` verde (NNNN testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
-- **Impacto:** novo comando de longa duração; nenhum contrato existente mudou. Nada foi exposto à rede.
-- **Próxima frente:** agente persistente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
-
 ## Frente 102 — C3-5: diagnóstico somente leitura de coerência cruzada (planos ↔ Context Bridge ↔ reservas de orçamento ↔ Event Ledger) (Camada 3 Bloco A) — 2026-12-17
 
 - **Entrega:** PR #159 mergeada na `main` em `a1ba2cb` (squash; CI validate 22/24/26 + GitGuardian
@@ -3353,3 +3087,67 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `src/durable-connector-grants.ts` + `src/approver-signature.ts` (GUB-012/013, Bloco B: SOMENTE
   TESTES; replay, forja, expiração, ledger adulterado, assinatura Ed25519 inválida; fail-open
   demonstrado registra `[ABERTA]` e não se corrige em `src/`).
+
+## Frente 133-AUTO — C6-20: grants de conector e assinatura Ed25519 além da nominal, somente testes (GUB-012/013, Camada 6 Bloco B) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/connector-grants.test.ts` (emissão
+  vinculada ao hash, segredo em claro, janelas, idempotência, revogação, expiração, gateway,
+  auditoria), `test/durable-connector-grants.test.ts` (persistência, replay sem assinatura,
+  ledger reescrito/corrompido, chave revogada) e `test/approver-signature.test.ts` (troca de
+  campo quebra a assinatura, registro básico) — nada refeito. Sonda pré-suíte sobre a superfície
+  direta dos três módulos antes de pinar qualquer vetor.
+- **Entrega (somente testes, nenhum `src/` tocado):** suíte nova
+  `test/connector-grant-chaos.test.ts` (14 testes) pinando o que já nega fail-closed: bordas
+  temporais exatas (TTL de 30 dias concede/no +1 ms nega, `expires_at` == agora nega,
+  `not_before` == agora ativa, futuro fica `pending`, aprovação expirando == agora →
+  `approval_expired`, janela de 60 min exata passa e +1 ms vira `approval_invalid`, hash de
+  aprovação em maiúsculas nega); campos malformados com razões estáveis sem armazenar (issuer
+  512 concede/513 nega, 65 escopos, escopo maiúsculo, domínio numérico, mês inexistente,
+  segredo em `resource`, credenciais em URL no `issuer`); reemissão de grant revogado/expirado
+  devolve o registro existente sem ressuscitar e com hash diverso conflita mesmo revogado;
+  memória terminal da revogação (segunda revogação preserva o primeiro motivo/autor, motivo em
+  caixa alta negado), guardas de `revokeConnection`/`onInvalidate`/`gatewayGrants` com Error PT;
+  `sweepExpired` dispara uma única vez na expiração exata e nunca para revogado; `checkIssue`
+  não armazena mas audita; teto de 4096 grants (`capacity_exceeded`); assinatura cruzada entre
+  chaves, replay para outra aprovação, chave extra dentro da aprovação e `approved_by` numérico
+  negam; registro com 64 aprovadores concede/65 nega, esparso e chave pública com espaço negam,
+  dois pares de chave do mesmo aprovador são aceitos; replay durável rejeita emissão com issuer
+  adulterado (`issuance_hash_mismatch`, original intacto), revogação de grant inexistente
+  (`grant_not_found`), revogação com hash errado e com motivo em caixa alta (`malformed`),
+  aceita reemissão duplicada idêntica sem nova rejeição, rejeita replay com aprovação expirada
+  na gravação (`approval_window`) deixando o gateway sem grant e negando a autorização;
+  entradas malformadas de `issue`/`revoke` duráveis não escrevem no ledger, segunda revogação
+  durável é `already_revoked` sem novo evento e `sync()` concorrente aplica uma única vez com
+  uma única invalidação.
+- **Achados `[ABERTA]` (Bloco B — NÃO corrigidos em `src/`, registrados em
+  `.Codex/coord/inbox-human.md` para decisão humana):** (1) escopos esparsos e `domain` objeto
+  com `toString()` fazem `issue()` escapar com Error PT "Payload contém valor não
+  serializável." sem devolver resultado deny nem registrar auditoria (nada é armazenado);
+  (2) timestamp com mês inexistente escapa como `RangeError` cru de `grantIssuanceHash` direto
+  e de `parseApproverRegistry` (`revoked_at`) — via `issue()` nega como `invalid_issuance`;
+  (3) `verifyGrantApprovalSignature` com registro `null` escapa `TypeError` cru, e com `at`
+  inválido ou `revoked_at` forjado não-canônico ignora a revogação da chave (só alcançável com
+  registro/relógio forjados pela superfície direta; o registro via parser é conferido);
+  (4) `signGrantApproval` coage `keyId` não-string (`123`/`null` casam o regex via `String()`),
+  chave `null` escapa `TypeError` cru e assinatura base64 sem padding verifica (mesmos bytes).
+  Observação de fronteira pinada sem decisão: `restoreIssued` limpa os campos de revogação e
+  não revalida hash/assinatura — é API de chamador confiável e a camada durável verifica antes.
+- **Validações:** focadas nova + vizinhas 46/46; `npm run check` com 2029 paralelos verdes e
+  seriais 38/40 (B11 de probe `bwrap`/`prlimit` falhou sob carga na corrida completa e passou
+  isolado na rerun 1/1 — flake de probe já documentado); blueprint verde; `git diff --check`
+  limpo. (A rotação mínima abaixo foi feita depois da corrida completa; a suíte focada do
+  handoff é reexecutada no fechamento.)
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes
+  sobre o código já mergeado, sem rede, provider ou credencial real e nenhum byte de `src/`
+  alterado. Os achados `[ABERTA]` são robustez da superfície direta (entradas que só existem sem
+  passar pelo parser/ledger), sem concessão de capacidade nova provada. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação do ADR-0048).
+- **Rotação do handoff:** registro desta frente excederia o teto de 256 KiB do teste de
+  rotação; a Frente 101 foi movida verbatim para `docs/34-agent-handoff-archive.md` (bytes
+  totais conservados; a rotação integral da C6-25 segue na fila quando o arquivo passar de
+  300 KB).
+- **Próxima frente exata desta fila:** C6-21 — `src/approval-flow.ts` (GUB-012/013 Fatia 3,
+  Bloco B: SOMENTE TESTES; estado persistido da aprovação interativa adulterado/duplicado/fora
+  de ordem; fail-open demonstrado registra `[ABERTA]` e não se corrige em `src/`).
