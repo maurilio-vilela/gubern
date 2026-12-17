@@ -1483,59 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 122-AUTO — C6-09: guardas de rotina com matriz fail-closed, bordas exatas e intervalo mínimo de agente varrido no ciclo de calendário (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/routine-guards.test.ts`
-  (run key estável, 3 falhas pausam/sucesso zera/neutros/retomada, overlap e timeout, catch-up
-  só-último ≤24 h com folga do próximo, intervalo mínimo de agente, quiet hours com meia-noite);
-  `test/routine-engine*.test.ts`, `routine-ticker*.test.ts`, `routine-registry-chaos` e
-  `routine-schedule` exercitam as guardas via motor/registro. A lacuna era a superfície direta das
-  guardas puras com entradas impossíveis/forjadas e as bordas exatas (24 h, 30 min, timeout ±1 ms).
-- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `routineRunKey` coagia id não-string
-  pelo regex (`null`/`123`/objeto com `toString` geravam chave válida) e aceitava instante negativo;
-  (2) `shouldPauseAfterFailures` lançava `TypeError` cru (coleção/entrada nula) ou ignorava em silêncio
-  desfecho desconhecido (`FAILED`, `error`), tempos `NaN`/string e retomada inválida — uma pausa podia
-  ser suprimida por registro adulterado; empate no mesmo instante dependia da ordem de entrada;
-  (3) `overlapDecision(null, NaN)` respondia `start` e `catchUpRun` com `nextMs=NaN` liberava a
-  recuperação ignorando a folga de 30 min (comprimento de guarda suprimido por `NaN`);
-  (4) slot exatamente 24 h estava fora da recuperação (`runsBetween` é `(from,to]`), contra o
-  "no máximo 24 h" do docs/57 §5; (5) `agentRoutineAllowed` avaliava só 7 dias: rajada mensal
-  (dia 1), anual (1º de janeiro) e só-29-fev escapavam como `true` — e estender a janela exige saltar o
-  horizonte de 366 dias do `nextRun`, senão o 29 fev continua invisível; (6) `isQuietAt` lançava
-  `RangeError` cru de `Intl` (instante inválido/fuso) e `TypeError` cru (janela `undefined`), e coagia
-  `start` não-string via regex. Já corretos e apenas pinados: relógio voltando nunca inicia por cima
-  no overlap; exatamente 30 min de folga recupera e 29:59 não; início da janela quieta é inclusivo e
-  o fim exclusivo; janela nula/igual segue desabilitada sem consultar fuso/relógio.
-- **Entrega:** correção mínima fail-closed em `src/routine-guards.ts` — validações estruturais prévias
-  com erro estável em português (nunca `TypeError`/`RangeError` cru): instantes `safe integer ≥ 0`,
-  agenda com os cinco `Set`s numéricos e restritivos booleanos, desfecho em conjunto fechado, id de
-  rotina `string` antes do regex; pausa com desempate canônico por desfecho no mesmo instante
-  (determinística sob permutação, entrada não mutada); catch-up inclui o slot exatamente no limite de
-  24 h sem reabrir o último disparo; `agentRoutineAllowed` varre um ciclo de calendário de 1465 dias
-  saltando o horizonte de 366 dias do `nextRun` entre chamadas, com encerramento antecipado após 1000
-  disparos limpos consecutivos (padrão denso sustentado) para não penalizar horários frequentes
-  permitidos — padrões esparsos são varridos por inteiro; quiet hours valida janela/fuso/instante com
-  os erros estáveis do `routine-schedule` e não ecoa mais o valor inválido na mensagem. Suíte nova
-  `test/routine-guards-chaos.test.ts` (10 testes); pré-fix, 9/10 falhavam (sonda + suíte vermelha
-  antes do `src/`), 1 pinando bordas já corretas. `docs/57` §5 atualizado para a nova régua de varredura.
-- **Validações:** focadas `routine-guards` (nova+existente) 16/16 e vizinhas
-  `routine-engine`/`-chaos`/`ticker`/`registry-chaos`/`schedule` 49/49 no conjunto rodado;
-  `npm run check` verde (1926 paralelos + 40 seriais, 0 falhas); `bash
-  ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; as guardas seguem puras e o
-  motor/registro não mudam para entradas válidas (todos os chamadores passam instantes inteiros de
-  `getTime()` e agendas de `parseCron`). Mudanças de comportamento apenas para entradas impossíveis:
-  erro estável em vez de cru/coerção/supressão silenciosa, slot exatamente 24 h recuperável (régua já
-  documentada) e rotina de agente com rajada só em datas específicas — antes aceita — agora bloqueada
-  na criação; custo é a varredura de calendário na criação de rotina de agente (padrões densos encerram
-  cedo). Limitação honesta da varredura: encerra no primeiro dos limites (1465 dias ou 1000 disparos
-  limpos); um padrão denso sustentado não é varrido até o fim do ciclo. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-10 — `src/context-bridge-access.ts` (matriz fail-closed de
-  acesso entre workspaces/produtor/consumidor; verificar antes `git grep -l` do módulo em `test/`).
-  `docs/34` com ~248 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
-
 ## Frente 123-AUTO — C6-10: acesso ao Context Bridge fail-closed com erro estável PT, sem coerção de status e sem auto-grant/permissão forjada (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/context-bridge.test.ts` (cada
@@ -3050,3 +2997,42 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** focados 20/20 (`agent-handoff-rotation` + `sandbox-runner` via `dist/test`); `npm run check` exit 0 (2282 paralelos + 40 seriais, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 121-AUTO ao archive (teto de 256 KiB; docs/34 em ~255 KB após a entrada).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum; só documentação de um comportamento já existente e provado por suíte. Nenhum `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-22 — `docs/40-runtime-automatic-retry.md` §4.6 ("operação proposta, não implementada"): conferir se é local (GUB-005 local) ou distribuída (gated); só implementar se local e sem gate, senão registrar (Bloco 7B).
+## Frente 159-AUTO — C7-22: docs/40 §4.6 sincronizada — a operação de retry automático local já existe (Frente 11/13); só o P8 em perfil real segue gated (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Resíduo conferido (`docs/40-runtime-automatic-retry.md` §4.6):** a seção
+  dizia "Operação proposta (não implementada nesta frente)" e "`gubern runtime
+  auto-retry` — **não existe no código atual**". Verdade apenas como foto da
+  Frente 10/13 (desenho): a operação foi implementada na Frente 11/13 somente
+  sobre o worker fake contratual local (registro na própria seção 12 do
+  documento; `src/runtime-adapter.ts` núcleo `autoRetry`/`createRetryAttempt`,
+  `src/cli.ts` despacho, política `automatic_retry` em `src/sandbox-runner.ts`,
+  suíte `test/runtime-automatic-retry.test.ts`) e o supervisor da Frente 14/14
+  delega ao mesmo núcleo (seção 13). Classificação do resíduo: a parte local
+  (GUB-005 local) já está implementada e provada sobre o fake — nada faltava
+  codar; a parte distribuída/real (habilitar `automatic_retry` em perfil real
+  fora do arranjo provado, Portão P8) permanece gated e **não** foi tocada.
+- **Entrega (somente `docs/40-runtime-automatic-retry.md`):** título e
+  parágrafo de abertura da §4.6 reescritos descrevendo o comando real
+  (`--config`/`--profile`, confirmações manuais rejeitadas, supervisor
+  delegando), com os limites honestos no mesmo parágrafo (P8 fora do arranjo
+  provado `PENDENTE DE APROVAÇÃO HUMANA`, GUB-005 parcial); referências
+  presentes no §4.3 (nome `automatic_retry` já fixado) e no §4.8 (trio de
+  origem já implementado) e as menções "operação proposta" ajustadas. As
+  seções históricas (Frentes 10/13 e 11/13, §§9/11/12) ficam intactas. Nenhum
+  `src/` ou teste tocado; nenhuma alegação além do provado sobre o fake.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check`
+  exit 0 na reexecução (2282 paralelos + 39 seriais, 1 skip honesto; a 1ª
+  corrida falhou só no S12 de probe sob carga, verde isolado 14/14);
+  `git diff --check` limpo.
+  Rotação mínima verbatim da Frente 122-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; só
+  documentação de comportamento já existente e provado por suíte. Nenhum
+  `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas
+  executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8
+  fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do
+  ADR-0048).
+- **Próxima frente exata desta fila:** C7-23 — desenho (só documentação, ADR
+  com status **Proposto**, implementação `PENDENTE DE APROVAÇÃO HUMANA`, zero
+  código) da transação/consistência entre registros locais (`docs/20`
+  ~linha 318: "ainda não existe transação ACID entre eles") (Bloco 7C).
