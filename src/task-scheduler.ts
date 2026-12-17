@@ -76,18 +76,40 @@ function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
+// Erros crus do SO (com código, ex.: ENOTDIR/EACCES com caminho absoluto) viram
+// erro estável PT sem caminho; erros estáveis deste módulo passam intactos.
+function wrapOsError(error: unknown, message: string): never {
+  if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string') {
+    throw new Error(message);
+  }
+  throw error;
+}
+
+function listHasHole(value: readonly unknown[]): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return true;
+  }
+  return false;
+}
+
 function validateTaskId(taskId: string): void {
-  if (!TASK_ID_PATTERN.test(taskId)) throw new Error('Task ID inválido.');
+  if (typeof taskId !== 'string' || !TASK_ID_PATTERN.test(taskId)) throw new Error('Task ID inválido.');
 }
 
 async function getPlansDirectory(stateDirectory: string, create = false): Promise<string> {
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) {
+    throw new Error('Diretório de estado inválido.');
+  }
   const directory = join(stateDirectory, 'plans');
-  if (create) await mkdir(directory, { recursive: true, mode: 0o700 });
+  if (create) {
+    try { await mkdir(directory, { recursive: true, mode: 0o700 }); }
+    catch (error) { wrapOsError(error, 'Não foi possível preparar o diretório de planos.'); }
+  }
   let info;
   try { info = await lstat(directory); }
   catch (error) {
     if (isMissing(error) && !create) return directory;
-    throw error;
+    wrapOsError(error, 'Não foi possível acessar o diretório de planos.');
   }
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
     throw new Error('Diretório de planos inválido ou com permissões amplas.');
@@ -148,15 +170,16 @@ export function validateTaskEnvelope(value: unknown, expectedId?: string): TaskP
     throw new Error('Plano inválido: nível de risco deve ser um entre L0, L1, L2, L3 e L4.');
   }
   if (!Array.isArray(value.acceptance_criteria) || value.acceptance_criteria.length === 0
+    || listHasHole(value.acceptance_criteria)
     || value.acceptance_criteria.some((item) => typeof item !== 'string' || !item.trim())) {
     throw new Error('Plano inválido: critérios de aceite devem ser uma lista não vazia de textos.');
   }
   for (const field of ['context_refs', 'constraints'] as const) {
-    if (!Array.isArray(value[field]) || value[field].some((item) => typeof item !== 'string')) {
+    if (!Array.isArray(value[field]) || listHasHole(value[field]) || value[field].some((item) => typeof item !== 'string')) {
       throw new Error('Plano inválido: ' + field + ' deve ser uma lista de textos.');
     }
   }
-  if (!Array.isArray(value.dependencies)
+  if (!Array.isArray(value.dependencies) || listHasHole(value.dependencies)
     || value.dependencies.some((dependency) => typeof dependency !== 'string' || !TASK_ID_PATTERN.test(dependency))
     || new Set(value.dependencies).size !== value.dependencies.length
     || value.dependencies.includes(value.task_id)) {
@@ -208,7 +231,7 @@ async function readPlanFile(directory: string, taskId: string): Promise<TaskPlan
   try { info = await lstat(path); }
   catch (error) {
     if (isMissing(error)) throw new Error('Plano não encontrado: ' + taskId + '.');
-    throw error;
+    wrapOsError(error, 'Não foi possível ler o plano selecionado.');
   }
   if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_PLAN_BYTES || (info.mode & 0o077) !== 0) {
     throw new Error('Arquivo do plano inválido ou com permissões amplas.');
@@ -254,7 +277,7 @@ export async function listTaskPlans(stateDirectory: string): Promise<readonly Ta
   try { names = await readdir(directory); }
   catch (error) {
     if (isMissing(error)) return [];
-    throw error;
+    wrapOsError(error, 'Não foi possível listar os planos.');
   }
   const plans: TaskPlan[] = [];
   for (const name of names.filter((entry) => entry.startsWith('task_') && entry.endsWith('.json')).sort()) {
@@ -284,11 +307,16 @@ export function filterTaskPlans(
   plans: readonly TaskPlan[],
   filter: TaskPlanListFilter = {},
 ): readonly TaskPlan[] {
-  if (filter.status !== undefined && !STATUSES.has(filter.status)) {
+  if (!Array.isArray(plans)) throw new Error('Lista de planos inválida para plan list.');
+  if (!isRecord(filter)) throw new Error('Filtro inválido para plan list.');
+  if (filter.status !== undefined && (typeof filter.status !== 'string' || !STATUSES.has(filter.status as TaskStatus))) {
     throw new Error('Filtro de status inválido para plan list: ' + String(filter.status) + '.');
   }
-  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+  if (filter.workspace_id !== undefined && (typeof filter.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(filter.workspace_id))) {
     throw new Error('Filtro de workspace inválido para plan list.');
+  }
+  for (let index = 0; index < plans.length; index += 1) {
+    if (!isRecord(plans[index])) throw new Error('Lista de planos inválida para plan list.');
   }
   return plans.filter((plan) => (filter.status === undefined || plan.status === filter.status)
     && (filter.workspace_id === undefined || plan.workspace_id === filter.workspace_id));
@@ -299,7 +327,8 @@ export async function validateNewDependencies(
   workspaceId: string,
   dependencies: readonly string[],
 ): Promise<void> {
-  if (!WORKSPACE_ID_PATTERN.test(workspaceId)) throw new Error('Workspace inválido para dependências.');
+  if (typeof workspaceId !== 'string' || !WORKSPACE_ID_PATTERN.test(workspaceId)) throw new Error('Workspace inválido para dependências.');
+  if (!Array.isArray(dependencies)) throw new Error('Dependências devem ser uma lista de Task IDs.');
   if (new Set(dependencies).size !== dependencies.length) throw new Error('Dependências duplicadas não são permitidas.');
   if (dependencies.length > 100) throw new Error('Uma tarefa pode ter no máximo 100 dependências.');
   const plans = await listTaskPlans(stateDirectory);
@@ -330,7 +359,7 @@ async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<vo
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
+    wrapOsError(error, 'Não foi possível gravar o plano.');
   }
 }
 
@@ -339,19 +368,37 @@ async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<vo
 // the same gate as transitions, and an already-existing target file is never
 // overwritten. Each plan is still written atomically on its own; there is no
 // multi-plan transaction.
+const planSaveChains = new Map<string, Promise<void>>();
+
 export async function saveNewTaskPlan(stateDirectory: string, plan: TaskPlan): Promise<void> {
-  validateTaskEnvelope(plan, plan.task_id);
-  const directory = await getPlansDirectory(stateDirectory, true);
+  const validated = validateTaskEnvelope(plan);
+  const key = String(stateDirectory) + '\0plans\0' + validated.task_id;
+  const previous = planSaveChains.get(key) ?? Promise.resolve();
+  const run = previous.then(() => saveNewTaskPlanLocked(stateDirectory, validated));
+  const tracked = run.then(() => undefined, () => undefined);
+  planSaveChains.set(key, tracked);
+  void tracked.then(() => {
+    if (planSaveChains.get(key) === tracked) planSaveChains.delete(key);
+  });
+  return run;
+}
+
+async function saveNewTaskPlanLockedDirectory(directory: string, plan: TaskPlan): Promise<void> {
   const target = join(directory, plan.task_id + '.json');
   let exists = false;
   try {
     await lstat(target);
     exists = true;
   } catch (error) {
-    if (!isMissing(error)) throw error;
+    if (!isMissing(error)) wrapOsError(error, 'Não foi possível verificar o plano.');
   }
   if (exists) throw new Error('Plano já existe e não será sobrescrito: ' + plan.task_id + '.');
   await savePlanAtomically(directory, plan);
+}
+
+async function saveNewTaskPlanLocked(stateDirectory: string, plan: TaskPlan): Promise<void> {
+  const directory = await getPlansDirectory(stateDirectory, true);
+  await saveNewTaskPlanLockedDirectory(directory, plan);
 }
 
 // Revisão validada de plano `draft` (Frente 58, GUB-004): somente campos
@@ -531,7 +578,7 @@ export async function reviseDraftTaskPlan(
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error('Esta tarefa está sendo atualizada por outro processo; tente novamente.');
     }
-    throw error;
+    wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
   }
   try {
     const previous = await readPlanFile(directory, taskId);
@@ -570,6 +617,9 @@ export async function transitionTask(
   nextStatus: 'ready' | 'queued' | 'cancelled',
 ): Promise<TransitionResult> {
   validateTaskId(taskId);
+  if (nextStatus !== 'ready' && nextStatus !== 'queued' && nextStatus !== 'cancelled') {
+    throw new Error('Status de destino inválido para transição de tarefa.');
+  }
   const directory = await getPlansDirectory(stateDirectory);
   const lockPath = join(directory, '.' + taskId + '.lock');
   let lock: Awaited<ReturnType<typeof open>> | undefined;
@@ -579,7 +629,7 @@ export async function transitionTask(
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error('Esta tarefa está sendo atualizada por outro processo; tente novamente.');
     }
-    throw error;
+    wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
   }
 
   try {
@@ -643,15 +693,23 @@ export interface TaskPlanDagProjection {
 // escreve estado. Falha fechada em duplicidade, referência ausente,
 // dependência entre workspaces, autorreferência ou ciclo.
 export function buildTaskPlanDag(plans: readonly TaskPlan[]): TaskPlanDagProjection {
+  if (!Array.isArray(plans)) throw new Error('DAG de tarefas inválido: a lista de planos deve ser uma lista.');
   const byId = new Map<string, TaskPlan>();
   for (const plan of plans) {
+    if (typeof plan !== 'object' || plan === null || Array.isArray(plan)) throw new Error('DAG de tarefas inválido: plano deve ser um objeto.');
     validateTaskId(plan.task_id);
+    if (typeof plan.workspace_id !== 'string' || typeof plan.created_at !== 'string') {
+      throw new Error('DAG de tarefas inválido: workspace_id e created_at devem ser textos.');
+    }
     if (byId.has(plan.task_id)) {
       throw new Error('DAG de tarefas inválido: tarefa duplicada ' + plan.task_id + '.');
     }
     byId.set(plan.task_id, plan);
   }
   for (const plan of plans) {
+    if (!Array.isArray(plan.dependencies)) {
+      throw new Error('DAG de tarefas inválido: dependências devem ser uma lista na tarefa ' + plan.task_id + '.');
+    }
     if (new Set(plan.dependencies).size !== plan.dependencies.length) {
       throw new Error('DAG de tarefas inválido: dependências duplicadas na tarefa ' + plan.task_id + '.');
     }
@@ -674,13 +732,13 @@ export function buildTaskPlanDag(plans: readonly TaskPlan[]): TaskPlanDagProject
     const remaining: TaskPlan[] = [];
     let progressed = false;
     for (const plan of pending) {
-      if (!plan.dependencies.every((dependencyId) => levelById.has(dependencyId))) {
+      if (!plan.dependencies.every((dependencyId: string) => levelById.has(dependencyId))) {
         remaining.push(plan);
         continue;
       }
       const level = plan.dependencies.length === 0
         ? 0
-        : 1 + Math.max(...plan.dependencies.map((dependencyId) => levelById.get(dependencyId)!));
+        : 1 + Math.max(...plan.dependencies.map((dependencyId: string) => levelById.get(dependencyId)!));
       levelById.set(plan.task_id, level);
       progressed = true;
     }
@@ -697,7 +755,7 @@ export function buildTaskPlanDag(plans: readonly TaskPlan[]): TaskPlanDagProject
     status: plan.status,
     risk_level: plan.risk_level,
     dependencies: [...plan.dependencies],
-    blocked_by: plan.dependencies.filter((dependencyId) => byId.get(dependencyId)?.status !== 'completed'),
+    blocked_by: plan.dependencies.filter((dependencyId: string) => byId.get(dependencyId)?.status !== 'completed'),
     level: levelById.get(plan.task_id)!,
   })).sort((left, right) => left.level - right.level
     || byId.get(left.task_id)!.created_at.localeCompare(byId.get(right.task_id)!.created_at)
@@ -818,6 +876,9 @@ export function buildTaskPlanRisk(
   const deadline = plan.deadline ?? null;
   const referenceAt = reference.toISOString();
   if (deadline !== null) {
+    if (typeof deadline !== 'string') {
+      throw new Error('Plano inválido: deadline deve ser um timestamp válido ou null.');
+    }
     const deadlineMs = Date.parse(deadline);
     if (!Number.isFinite(deadlineMs)) {
       throw new Error('Plano inválido: deadline deve ser um timestamp válido ou null.');
@@ -858,7 +919,7 @@ export async function getSchedulerQueue(stateDirectory: string): Promise<readonl
   const plans = await listTaskPlans(stateDirectory);
   const byId = new Map(plans.map((plan) => [plan.task_id, plan]));
   return plans.filter((plan) => plan.status === 'queued').map((plan) => {
-    const blockedBy = plan.dependencies.filter((dependencyId) => byId.get(dependencyId)?.status !== 'completed');
+    const blockedBy = plan.dependencies.filter((dependencyId: string) => byId.get(dependencyId)?.status !== 'completed');
     return {
       task_id: plan.task_id,
       workspace_id: plan.workspace_id,
@@ -882,8 +943,13 @@ export function filterSchedulerQueue(
   queue: readonly ScheduledTask[],
   filter: SchedulerQueueFilter = {},
 ): readonly ScheduledTask[] {
-  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+  if (!Array.isArray(queue)) throw new Error('Fila do scheduler inválida para task scheduler.');
+  if (!isRecord(filter)) throw new Error('Filtro inválido para task scheduler.');
+  if (filter.workspace_id !== undefined && (typeof filter.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(filter.workspace_id))) {
     throw new Error('Filtro de workspace inválido para task scheduler.');
+  }
+  for (let index = 0; index < queue.length; index += 1) {
+    if (!isRecord(queue[index])) throw new Error('Fila do scheduler inválida para task scheduler.');
   }
   return queue.filter((item) => filter.workspace_id === undefined || item.workspace_id === filter.workspace_id);
 }

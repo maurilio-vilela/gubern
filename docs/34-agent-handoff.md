@@ -1483,36 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 109-AUTO — C5-0: integração da PR #170 (C4-2, Frente 106) sobre a main pós-C4-5 — 2026-12-17
-
-- **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
-  operador em 2026-12-17 (~12:10). `claim-sprint` e `claim-human` conferidos em `idle` (sem
-  `claimed_paths`) e nenhum worktree da C4-2 existia, conforme a condição da C5-0. Worktree
-  exclusivo `.Codex/worktrees/c5-0-c4-2` na branch `feat/c4-2-agent-state-chaos`.
-- **Entrega:** rebase do único commit da PR #170 (`1e68340`, base `d1a0420`/PR #169) sobre
-  `origin/main` em `0b9796f` (PR #173). O conflito único em `docs/34-agent-handoff.md` foi
-  resolvido preservando todos os registros: a Frente 106 (C4-2) antecede 106-AUTO, 107-AUTO e
-  108-AUTO, todos intactos, com as edições de topo da C4-2 auto-mergeadas. `test/agent-state-chaos.test.ts`
-  ficou byte-idêntico ao head `1e68340` (diff vazio); nenhum `src/` foi alterado.
-- **Correção colateral mínima:** ao integrar 106 e 106-AUTO no mesmo arquivo, o gate completo
-  acusou `Frente 106: 2 ocorrências` em `test/agent-handoff-rotation.test.ts`, que contava só o
-  número. A contagem passou ao rótulo completo (`\d+(?:-AUTO)?`): duplicidade continua falha por
-  rótulo e a cobertura numérica 2..maior frente segue exigida; nenhum registro foi removido ou
-  renomeado para acomodar a contagem.
-- **Validações:** suíte da C4-2 verde 27/27 isolada e 30/30 somada à rotação (3/3);
-  `npm run check` final verde (typecheck limpo; 1794 testes na fase paralela + 40 na serial,
-  0 falhas) — corridas intermediárias honestas: a 1ª falhou só no S12 de probe sob carga
-  (`runtime-backoff-supervisor`, isolado 14/14 e verde na 2ª corrida) e a 2ª falhou só na
-  rotação descrita acima; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de autorização/multi-workspace:** nenhum poder novo, grant ou efeito; entrega
-  somente-testes + documentação sobre código já mergeado, sem rede/provider. Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração
-  CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C5-1 — flake "status rico" (GUB-017):
-  `test/cli-ergonomics-observability.test.ts` (~linha 261) falha sob carga paralela e passa
-  isolado; reproduzir sob concorrência, achar a causa raiz e corrigir de forma determinística
-  sem remover o teste, sem `skip`, sem só aumentar timeout e sem afrouxar asserções.
-
 ## Frente 110-AUTO — C5-1: flake "status rico" eliminado na causa (GUB-017) — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
@@ -3223,3 +3193,45 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-09 — `src/task-scheduler.ts` (Bloco 7A: re-sonda de
   entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+## Frente 146-AUTO — C7-09: task-scheduler fail-closed na superfície direta, sem esparso silencioso, sem coerção de identidade/status e sem sobrescrita concorrente (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/task-envelope.test.ts` (envelope nominal,
+  DAG/risco nominais, filtros nominais), `test/task-plan-chaos.test.ts` (persistido via CLI) e as
+  suítes consumidoras (delegação, coerência, rotinas) — todas com entradas bem-tipadas. Lacuna
+  real provada por sonda pré-fix na superfície direta: listas esparsas aceitas no envelope
+  (buraco em `acceptance_criteria`/`context_refs`/`constraints`/`dependencies` passava pelo
+  `.some` e serializava `null`); `transitionTask` com `nextStatus` em array persistia
+  `status:["ready"]`; `saveNewTaskPlan` concorrente do mesmo id cumpria duas vezes e a segunda
+  sobrescrevia a primeira; `filterTaskPlans`/`filterSchedulerQueue` coercionavam `workspace_id`
+  em array para `[]` silencioso; DAG/risco/filtros vazavam `TypeError` cru para coleções,
+  entradas ou campos impossíveis (`null`, `created_at` numérico, `task_id` em array projetado
+  no DAG); estado em arquivo vazava `ENOTDIR` cru com caminho absoluto.
+- **Entrega:** hardening mínimo fail-closed em `src/task-scheduler.ts` (`typeof` string exata em
+  `validateTaskId` e nos ids de dependências — sem aliasing por coerção; `listHasHole` recusa
+  esparsos no envelope em vez de descartar buracos; guarda de `nextStatus` ∈
+  {ready, queued, cancelled} antes de lock/IO em `transitionTask`; guardas estruturais com erro
+  estável PT em `filterTaskPlans`/`filterSchedulerQueue`/`validateNewDependencies`/
+  `buildTaskPlanDag`/`buildTaskPlanRisk` — coleções, entradas, `workspace_id`, `created_at`,
+  `dependencies` e `deadline` conferidos antes de uso, mensagens existentes preservadas;
+  `saveNewTaskPlan` valida sem ler `plan.task_id` antes do parser e serializa por
+  diretório+id (mesma cadeia de `review-adapter`) — concorrentes do mesmo id: exatamente um
+  vence, o outro recebe "já existe"; erros do SO embrulhados em PT sem caminho absoluto nem
+  código cru, preservando `ENOENT` do diretório de estado e os erros estáveis do módulo).
+  Suíte nova `test/task-scheduler-direct-chaos.test.ts` (9 testes, 9 vermelhos pré-fix com o
+  `src/` revertido). Resíduo honesto: a corrida entre **processos** distintos no
+  `saveNewTaskPlan` ainda pode sobrescrever via `rename` — a serialização é por instância,
+  como nas cadeias das Frentes C7-06/C7-07; lock cross-process só existe em
+  transição/revisão, e a recuperação de lock órfão é a C7-16 da fila.
+- **Validações:** focados 25/25 (nova 9 + `task-envelope` 16); vizinhos 117/117
+  (`task-plan-chaos`, `recovery-locks-chaos`, `coherence-diagnostic`, `routine-engine`);
+  `npm run check` exit 0; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim
+  da Frente 109-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidades e
+  status forjados por coerção não executam mais transição nem aliasam planos, o envelope
+  direto não aceita mais buracos que virariam `null` persistido, e a criação concorrente não
+  sobrescreve mais um plano já gravado. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-10 — `src/model-routing.ts` + `src/route-resolution.ts`
+  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).

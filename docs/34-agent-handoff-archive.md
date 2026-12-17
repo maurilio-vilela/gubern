@@ -8527,3 +8527,32 @@ exatamente uma vez entre o handoff e este arquivo.
   Trilha A (PR #170). Parada em checkpoint estável até nova definição do operador ou aprovação
   humana de frente gated específica.
 
+## Frente 109-AUTO — C5-0: integração da PR #170 (C4-2, Frente 106) sobre a main pós-C4-5 — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
+  operador em 2026-12-17 (~12:10). `claim-sprint` e `claim-human` conferidos em `idle` (sem
+  `claimed_paths`) e nenhum worktree da C4-2 existia, conforme a condição da C5-0. Worktree
+  exclusivo `.Codex/worktrees/c5-0-c4-2` na branch `feat/c4-2-agent-state-chaos`.
+- **Entrega:** rebase do único commit da PR #170 (`1e68340`, base `d1a0420`/PR #169) sobre
+  `origin/main` em `0b9796f` (PR #173). O conflito único em `docs/34-agent-handoff.md` foi
+  resolvido preservando todos os registros: a Frente 106 (C4-2) antecede 106-AUTO, 107-AUTO e
+  108-AUTO, todos intactos, com as edições de topo da C4-2 auto-mergeadas. `test/agent-state-chaos.test.ts`
+  ficou byte-idêntico ao head `1e68340` (diff vazio); nenhum `src/` foi alterado.
+- **Correção colateral mínima:** ao integrar 106 e 106-AUTO no mesmo arquivo, o gate completo
+  acusou `Frente 106: 2 ocorrências` em `test/agent-handoff-rotation.test.ts`, que contava só o
+  número. A contagem passou ao rótulo completo (`\d+(?:-AUTO)?`): duplicidade continua falha por
+  rótulo e a cobertura numérica 2..maior frente segue exigida; nenhum registro foi removido ou
+  renomeado para acomodar a contagem.
+- **Validações:** suíte da C4-2 verde 27/27 isolada e 30/30 somada à rotação (3/3);
+  `npm run check` final verde (typecheck limpo; 1794 testes na fase paralela + 40 na serial,
+  0 falhas) — corridas intermediárias honestas: a 1ª falhou só no S12 de probe sob carga
+  (`runtime-backoff-supervisor`, isolado 14/14 e verde na 2ª corrida) e a 2ª falhou só na
+  rotação descrita acima; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de autorização/multi-workspace:** nenhum poder novo, grant ou efeito; entrega
+  somente-testes + documentação sobre código já mergeado, sem rede/provider. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração
+  CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C5-1 — flake "status rico" (GUB-017):
+  `test/cli-ergonomics-observability.test.ts` (~linha 261) falha sob carga paralela e passa
+  isolado; reproduzir sob concorrência, achar a causa raiz e corrigir de forma determinística
+  sem remover o teste, sem `skip`, sem só aumentar timeout e sem afrouxar asserções.
