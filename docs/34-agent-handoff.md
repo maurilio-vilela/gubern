@@ -3196,3 +3196,42 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-03 — `src/runtime-backoff-supervisor.ts` (Bloco 7A:
   re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 140-AUTO — C7-03: runtime-backoff-supervisor fail-closed na superfície direta, sem erro cru nem disparo duplicado (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/runtime-backoff-supervisor.test.ts`
+  (S1–S12 nominais + CLI sob sandbox real), `test/supervisor-state-chaos.test.ts` (leitura
+  persistida adulterada) e `test/routine-ticker.test.ts`. Lacuna real: superfície direta —
+  construtor/relógio/deps forjados, coleções impossíveis, resultado forjado do delegado,
+  concorrência de ticks na mesma instância e diretórios impossíveis nas funções de ciclo
+  de vida.
+- **Entrega:** hardening mínimo fail-closed em `src/runtime-backoff-supervisor.ts` provado por
+  sonda pré-fix (suíte nova vermelha antes do patch): `validateSupervisorDeps` no construtor
+  (deps não-objeto, `stateDirectory` não-string/vazio, delegado/opcionais não-função e `signal`
+  nulo/não semelhante a AbortSignal recusados com `Dependências do supervisor são inválidas.`,
+  nunca `TypeError` cru); relógio impossível (NaN/negativo/fracionário/não-número/Infinity)
+  recusado antes de delegar com `Relógio do supervisor é inválido.`; `shouldStop` que lança
+  conta como parada pedida e valor não-booleano estrito não para; coleções de registros/perfis
+  não-lista/esparsas/com entrada não-objeto falham fechadas globalmente sem delegar; resultado
+  forjado do delegado (desfecho fora do conjunto fechado `attempt`/`not-due`/`exhausted`,
+  handle ausente, `session_id` não-string/vazio ou `replayed` não-booleano) vira
+  `failed-closed` sem poluir as contagens, com os legítimos preservados; ticks concorrentes
+  serializados por instância (a ponta é delegada uma única vez e o segundo tick re-enumera);
+  `getSnapshot` forjado recusado com `Snapshot do supervisor é inválido.`; `writeSupervisorStatus`
+  valida o status persistido antes de escrever; funções de ciclo de vida com diretório impossível
+  não vazam caminho absoluto (`acquire`/`request`/`wait`/`read`), `waitForSupervisorStop` com
+  espera impossível é recusada e estado inexistente conta como parado; `run` com intervalo
+  impossível é recusado antes do primeiro tick; log indisponível no caminho global devolve o
+  resumo `failed_closed_global` sem lançar erro cru. Suíte nova
+  `test/runtime-backoff-supervisor-chaos.test.ts` (12 testes).
+- **Validações:** focados chaos 12/12 + `supervisor-state-chaos`/`routine-ticker` (84 no total
+  com a nova); suíte principal S1–S12 14/14 serial; `npm run check` exit 0 (2155 paralelos +
+  40 seriais, 0 falhas); blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas
+  da superfície direta passam a recusar fechadas em vez de coercionar identidade, vazar erros
+  crus do SO/caminhos ou redisparar a mesma ponta sob concorrência. Nenhum claimed_path da
+  Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-04 — `src/gate-registry.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
