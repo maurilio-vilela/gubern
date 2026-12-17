@@ -118,6 +118,88 @@ function zeroOutcomes(): Record<SupervisorOutcome, number> {
   return { created: 0, replay: 0, 'not-due': 0, exhausted: 0, 'failed-closed': 0 };
 }
 
+const SUPERVISOR_DEPS_MESSAGE = 'Dependências do supervisor são inválidas.';
+const SUPERVISOR_CLOCK_MESSAGE = 'Relógio do supervisor é inválido.';
+const SUPERVISOR_STATE_DIR_MESSAGE = 'Diretório de estado do supervisor é inválido.';
+const SUPERVISOR_STATE_DIR_UNRESOLVED_MESSAGE = 'Diretório de estado do supervisor não pôde ser resolvido.';
+
+/** Diretório de estado exige string não vazia exata (sem coerção) — erro estável PT, nunca TypeError cru (C7-03). */
+function assertSupervisorStateDirectory(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(SUPERVISOR_STATE_DIR_MESSAGE);
+  }
+  return value;
+}
+
+function isValidClockMs(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Dependências estruturalmente impossíveis recusadas no construtor, antes de qualquer efeito (C7-03). */
+function validateSupervisorDeps(deps: unknown): RuntimeBackoffSupervisorDeps {
+  if (!isRecord(deps)
+    || typeof deps.stateDirectory !== 'string' || deps.stateDirectory.length === 0
+    || typeof deps.delegate !== 'function'
+    || (deps.now !== undefined && typeof deps.now !== 'function')
+    || (deps.listRecords !== undefined && typeof deps.listRecords !== 'function')
+    || (deps.loadProfiles !== undefined && typeof deps.loadProfiles !== 'function')
+    || (deps.verifyLedger !== undefined && typeof deps.verifyLedger !== 'function')
+    || (deps.shouldStop !== undefined && typeof deps.shouldStop !== 'function')
+    || (deps.sleep !== undefined && typeof deps.sleep !== 'function')
+    || (deps.onTick !== undefined && typeof deps.onTick !== 'function')
+    || (deps.signal !== undefined && (!isRecord(deps.signal)
+      || typeof deps.signal.addEventListener !== 'function'
+      || typeof deps.signal.aborted !== 'boolean'))) {
+    throw new Error(SUPERVISOR_DEPS_MESSAGE);
+  }
+  return deps as unknown as RuntimeBackoffSupervisorDeps;
+}
+
+/** Coleção densa de objetos exigida na enumeração global; qualquer buraco/não-objeto falha fechado (C7-03). */
+function assertDenseRecordCollection(value: unknown): readonly Record<string, unknown>[] {
+  if (!Array.isArray(value)) {
+    throw new Error('Coleção do supervisor é inválida.');
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index) || !isRecord(value[index])) {
+      throw new Error('Coleção do supervisor é inválida.');
+    }
+  }
+  return value as readonly Record<string, unknown>[];
+}
+
+/**
+ * Resultado do delegado conferido antes de contar/logar: conjunto fechado de
+ * desfechos do núcleo de retry e, para `attempt`, handle com session_id
+ * string não vazia e `replayed` booleano exato. Forjado vira `failed-closed`.
+ */
+function validateDelegateResult(result: unknown): RuntimeAutoRetryResult | null {
+  if (!isRecord(result)) return null;
+  if (result.outcome === 'attempt') {
+    const handle = result.handle;
+    if (!isRecord(handle) || typeof handle.session_id !== 'string' || handle.session_id.length === 0
+      || typeof handle.replayed !== 'boolean') {
+      return null;
+    }
+    return result as unknown as RuntimeAutoRetryResult;
+  }
+  if (result.outcome === 'not-due' || result.outcome === 'exhausted') {
+    return isRecord(result.previous) ? result as unknown as RuntimeAutoRetryResult : null;
+  }
+  return null;
+}
+
+/** Overrides de snapshot: mesma consistência do status persistido, sem coerção (C7-03). */
+function validateSnapshotOverrides(value: unknown): { readonly running: boolean; readonly pid: number | null; readonly started_at: string | null } {
+  if (!isRecord(value) || typeof value.running !== 'boolean'
+    || (value.pid !== null && (!Number.isSafeInteger(value.pid) || (value.pid as number) < 1))
+    || (value.running && value.pid === null) || (!value.running && value.pid !== null)
+    || (value.started_at !== null && !isCanonicalTimestamp(value.started_at))) {
+    throw new Error('Snapshot do supervisor é inválido.');
+  }
+  return value as { readonly running: boolean; readonly pid: number | null; readonly started_at: string | null };
+}
+
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -231,8 +313,10 @@ export class RuntimeBackoffSupervisor {
   private lastTickAt: string | null = null;
   private readonly outcomes = zeroOutcomes();
   private rootPromise?: Promise<string>;
+  private tickChain: Promise<void> = Promise.resolve();
 
   constructor(deps: RuntimeBackoffSupervisorDeps) {
+    validateSupervisorDeps(deps);
     this.stateDirectory = deps.stateDirectory;
     this.delegate = deps.delegate;
     this.now = deps.now ?? Date.now;
@@ -248,12 +332,28 @@ export class RuntimeBackoffSupervisor {
   }
 
   private async stateRoot(): Promise<string> {
-    this.rootPromise ??= realpath(this.stateDirectory);
+    this.rootPromise ??= realpath(this.stateDirectory).catch(() => {
+      throw new Error(SUPERVISOR_STATE_DIR_UNRESOLVED_MESSAGE);
+    });
     return this.rootPromise;
   }
 
+  private nowMsChecked(): number {
+    const value = this.now();
+    if (!isValidClockMs(value)) {
+      throw new Error(SUPERVISOR_CLOCK_MESSAGE);
+    }
+    return value;
+  }
+
   private isStopRequested(): boolean {
-    return this.stopRequested || this.shouldStop() || (this.signal?.aborted ?? false);
+    if (this.stopRequested || this.signal?.aborted === true) return true;
+    try {
+      return this.shouldStop() === true;
+    } catch {
+      // Predicado de parada quebrado é parada pedida (fail-closed), nunca erro cru.
+      return true;
+    }
   }
 
   /** Marca parada graciosa; o tick em curso termina e o loop sai entre ticks/criações. */
@@ -264,10 +364,11 @@ export class RuntimeBackoffSupervisor {
 
   /** Snapshot metadata-only do próprio supervisor (nunca de workers/sessões/efeitos). */
   getSnapshot(overrides: { readonly running: boolean; readonly pid: number | null; readonly started_at: string | null }): RuntimeBackoffSupervisorStatus {
+    const valid = validateSnapshotOverrides(overrides);
     return {
-      running: overrides.running,
-      pid: overrides.pid,
-      started_at: overrides.started_at,
+      running: valid.running,
+      pid: valid.pid,
+      started_at: valid.started_at,
       last_tick_at: this.lastTickAt,
       tick_count: this.tickCount,
       outcomes: { ...this.outcomes },
@@ -284,7 +385,11 @@ export class RuntimeBackoffSupervisor {
         await syncDirectory(root);
       }
     } catch { /* log ainda não existe ou não pôde ser inspecionado; a escrita abaixo decide */ }
-    await appendFile(logPath, JSON.stringify(entry) + '\n', { encoding: 'utf8', mode: 0o600 });
+    try {
+      await appendFile(logPath, JSON.stringify(entry) + '\n', { encoding: 'utf8', mode: 0o600 });
+    } catch {
+      throw new Error('Log do supervisor não pôde ser gravado.');
+    }
   }
 
   private countOutcome(outcome: SupervisorOutcome): void {
@@ -316,7 +421,16 @@ export class RuntimeBackoffSupervisor {
    * delegação síncrona em sequência. Nunca appenda ao Event Ledger.
    */
   async tickOnce(): Promise<SupervisorTickSummary> {
-    const tickAt = new Date(this.now()).toISOString();
+    // Ticks concorrentes na mesma instância são serializados: o segundo só
+    // enumera depois que o primeiro termina, sem redisparar a mesma ponta
+    // nem recontar desfechos (C7-03).
+    const run = this.tickChain.then(() => this.tickOnceInner());
+    this.tickChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async tickOnceInner(): Promise<SupervisorTickSummary> {
+    const tickAt = new Date(this.nowMsChecked()).toISOString();
     if (this.isStopRequested()) {
       return { tick_at: tickAt, entries: [], stopped: true, failed_closed_global: false };
     }
@@ -330,11 +444,18 @@ export class RuntimeBackoffSupervisor {
     let profiles: readonly RunnerProfile[];
     try {
       records = await this.listRecords();
+      assertDenseRecordCollection(records);
       await this.verifyLedger();
       profiles = await this.loadProfiles();
+      assertDenseRecordCollection(profiles);
     } catch {
-      const entry = await this.logOutcome(tickAt, null, null, 'failed-closed');
-      return { tick_at: tickAt, entries: [entry], stopped: false, failed_closed_global: true };
+      try {
+        const entry = await this.logOutcome(tickAt, null, null, 'failed-closed');
+        return { tick_at: tickAt, entries: [entry], stopped: false, failed_closed_global: true };
+      } catch {
+        // Log indisponível no caminho global: resumo fechado sem erro cru (C7-03).
+        return { tick_at: tickAt, entries: [], stopped: false, failed_closed_global: true };
+      }
     }
 
     // (b) Agrupa registros duráveis por dispatch e resolve a cadeia por dispatch (falha isolada não bloqueia os demais).
@@ -398,7 +519,7 @@ export class RuntimeBackoffSupervisor {
       || left.tip.session_id.localeCompare(right.tip.session_id));
 
     // (f)/(h) Processa em sequência; parada graciosa é observada antes de cada candidata (inclusive antes de delegar).
-    const nowMs = this.now();
+    const nowMs = this.nowMsChecked();
     let stopped = false;
     for (const candidate of candidates) {
       if (this.isStopRequested()) { stopped = true; break; }
@@ -412,8 +533,10 @@ export class RuntimeBackoffSupervisor {
         continue;
       }
       try {
-        const result = await this.delegate(tip);
-        if (result.outcome === 'attempt') {
+        const result = validateDelegateResult(await this.delegate(tip));
+        if (result === null) {
+          entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id, 'failed-closed'));
+        } else if (result.outcome === 'attempt') {
           entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id,
             result.handle.replayed ? 'replay' : 'created',
             {
@@ -433,6 +556,9 @@ export class RuntimeBackoffSupervisor {
 
   /** Loop de ticks; o intervalo é parâmetro do observador, nunca do contrato de backoff. */
   async run(intervalMs: number = SUPERVISOR_TICK_INTERVAL_MS): Promise<void> {
+    if (!Number.isSafeInteger(intervalMs) || intervalMs < 0) {
+      throw new Error('Intervalo do supervisor é inválido.');
+    }
     for (;;) {
       const summary = await this.tickOnce();
       await this.onTick?.(summary);
@@ -466,17 +592,25 @@ export async function acquireSupervisorLifeLock(
   stateDirectory: string,
   pid: number = process.pid,
 ): Promise<() => Promise<void>> {
+  assertSupervisorStateDirectory(stateDirectory);
   if (!Number.isSafeInteger(pid) || pid < 1) {
     throw new Error('PID inválido para o lock de vida do supervisor.');
   }
-  const stateRoot = await realpath(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch {
+    throw new Error(SUPERVISOR_STATE_DIR_UNRESOLVED_MESSAGE);
+  }
   const lockPath = join(stateRoot, SUPERVISOR_LOCK_FILE);
   for (let attempt = 1; attempt <= SUPERVISOR_STALE_LOCK_ATTEMPTS; attempt += 1) {
     let handle: Awaited<ReturnType<typeof open>>;
     try {
       handle = await open(lockPath, 'wx', 0o600);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw new Error('Lock de vida do supervisor não pôde ser adquirido.');
+      }
       let owner: SupervisorLifeLock;
       try {
         owner = await readSupervisorLifeLock(stateRoot);
@@ -495,10 +629,10 @@ export async function acquireSupervisorLifeLock(
     try {
       await handle.writeFile(JSON.stringify(lock) + '\n', 'utf8');
       await handle.sync();
-    } catch (error) {
+    } catch {
       await handle.close().catch(() => undefined);
       await rm(lockPath, { force: true }).catch(() => undefined);
-      throw error;
+      throw new Error('Lock de vida do supervisor não pôde ser gravado.');
     }
     await handle.close();
     await syncDirectory(stateRoot);
@@ -524,13 +658,20 @@ export async function writeSupervisorStatus(
   stateDirectory: string,
   status: RuntimeBackoffSupervisorStatus,
 ): Promise<void> {
-  const stateRoot = await realpath(stateDirectory);
+  assertSupervisorStateDirectory(stateDirectory);
+  const parsedStatus = parseSupervisorStatus(status);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch {
+    throw new Error(SUPERVISOR_STATE_DIR_UNRESOLVED_MESSAGE);
+  }
   const target = join(stateRoot, SUPERVISOR_STATUS_FILE);
   const temporary = join(stateRoot, '.' + SUPERVISOR_STATUS_FILE + '.' + randomUUID() + '.tmp');
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(temporary, 'wx', 0o600);
-    await handle.writeFile(JSON.stringify(status, null, 2) + '\n', 'utf8');
+    await handle.writeFile(JSON.stringify(parsedStatus, null, 2) + '\n', 'utf8');
     await handle.sync();
     await handle.close();
     handle = undefined;
@@ -549,6 +690,9 @@ export async function writeSupervisorStatus(
  * (com o pid do lock vivo, se houver).
  */
 export async function readSupervisorStatus(stateDirectory: string): Promise<RuntimeBackoffSupervisorStatus> {
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) {
+    return { running: false, pid: null, started_at: null, last_tick_at: null, tick_count: 0, outcomes: zeroOutcomes() };
+  }
   let stateRoot: string;
   try {
     stateRoot = await realpath(stateDirectory);
@@ -615,7 +759,13 @@ export async function readSupervisorStatus(stateDirectory: string): Promise<Runt
  * lock de vida — nunca workers, nunca o processo que pede a parada.
  */
 export async function requestSupervisorStop(stateDirectory: string): Promise<number> {
-  const stateRoot = await realpath(stateDirectory);
+  assertSupervisorStateDirectory(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch {
+    throw new Error('Nenhum supervisor em execução para este estado (lock de vida ausente ou inválido).');
+  }
   let lock: SupervisorLifeLock;
   try {
     lock = await readSupervisorLifeLock(stateRoot);
@@ -634,9 +784,19 @@ export async function requestSupervisorStop(stateDirectory: string): Promise<num
 
 /** Aguarda o supervisor terminar (lock ausente ou pid do lock morto); false em timeout. */
 export async function waitForSupervisorStop(stateDirectory: string, timeoutMs: number = 10_000): Promise<boolean> {
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0
+    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
+    throw new Error('Espera do supervisor é inválida.');
+  }
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const stateRoot = await realpath(stateDirectory);
+    let stateRoot: string;
+    try {
+      stateRoot = await realpath(stateDirectory);
+    } catch {
+      // Estado inexistente não tem supervisor em execução.
+      return true;
+    }
     let stopped: boolean;
     try {
       const lock = await readSupervisorLifeLock(stateRoot);
