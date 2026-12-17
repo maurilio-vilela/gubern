@@ -35,6 +35,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function listHasHole(value: readonly unknown[]): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return true;
+  }
+  return false;
+}
+
+function wrapOsError(error: unknown, message: string): Error {
+  if (error instanceof Error && !(error as NodeJS.ErrnoException).code) return error;
+  const stable = new Error(message);
+  if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+    (stable as NodeJS.ErrnoException).code = 'ENOENT';
+  }
+  return stable;
+}
+
 function safeReference(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 256
     && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value)
@@ -63,6 +79,7 @@ export function parseModelRoutingConfig(value: unknown): readonly LogicalModelRo
     }
     if (valueForProfile.capability !== PROFILE_CAPABILITIES[profile]
       || !Array.isArray(valueForProfile.candidates) || valueForProfile.candidates.length > 16
+      || listHasHole(valueForProfile.candidates)
       || valueForProfile.candidates.some((candidate) => !safeReference(candidate))
       || new Set(valueForProfile.candidates).size !== valueForProfile.candidates.length
       || (valueForProfile.require_independent_review !== undefined && typeof valueForProfile.require_independent_review !== 'boolean')
@@ -72,12 +89,13 @@ export function parseModelRoutingConfig(value: unknown): readonly LogicalModelRo
     return {
       profile,
       capability: valueForProfile.capability as string,
-      candidates: valueForProfile.candidates as string[],
+      candidates: [...(valueForProfile.candidates as string[])],
       ...(valueForProfile.require_independent_review === undefined ? {} : { require_independent_review: valueForProfile.require_independent_review }),
       ...(valueForProfile.require_different_runtime_or_model === undefined ? {} : { require_different_runtime_or_model: valueForProfile.require_different_runtime_or_model }),
     };
   });
   if (value.routing_rules.length !== REQUIRED_RULES.length
+    || listHasHole(value.routing_rules)
     || value.routing_rules.some((rule) => typeof rule !== 'string' || !REQUIRED_RULES.includes(rule as typeof REQUIRED_RULES[number]))
     || new Set(value.routing_rules).size !== REQUIRED_RULES.length) {
     throw new Error('routing_rules deve conter todas as regras obrigatórias, sem duplicatas ou campos extras.');
@@ -86,34 +104,41 @@ export function parseModelRoutingConfig(value: unknown): readonly LogicalModelRo
 }
 
 export async function loadModelRoutingConfig(projectRoot: string): Promise<readonly LogicalModelRoute[]> {
-  const root = await realpath(projectRoot);
-  const configDirectory = join(root, 'config');
-  const directoryInfo = await lstat(configDirectory);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || await realpath(configDirectory) !== configDirectory) {
-    throw new Error('Diretório config precisa ser local e não pode ser symlink.');
+  if (typeof projectRoot !== 'string' || projectRoot.length === 0) {
+    throw new Error('Raiz do projeto inválida para model routing.');
   }
-  const path = join(configDirectory, 'model-routing.yaml');
-  const before = await lstat(path);
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > MAX_CONFIG_BYTES) {
-    throw new Error('config/model-routing.yaml deve ser arquivo regular com até 128 KiB.');
-  }
-  const canonical = await realpath(path);
-  const rel = relative(configDirectory, canonical);
-  if (rel === '..' || rel.startsWith('..' + sep) || rel !== 'model-routing.yaml') {
-    throw new Error('Configuração de model routing resolve para fora do diretório config.');
-  }
-  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
-  let content: string;
   try {
-    const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino
-      || opened.nlink !== 1 || opened.size > MAX_CONFIG_BYTES) {
-      throw new Error('Configuração de model routing mudou durante a leitura.');
+    const root = await realpath(projectRoot);
+    const configDirectory = join(root, 'config');
+    const directoryInfo = await lstat(configDirectory);
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || await realpath(configDirectory) !== configDirectory) {
+      throw new Error('Diretório config precisa ser local e não pode ser symlink.');
     }
-    content = await handle.readFile('utf8');
-  } finally { await handle.close(); }
-  let parsed: unknown;
-  try { parsed = parse(content, { uniqueKeys: true }); }
-  catch { throw new Error('YAML inválido em config/model-routing.yaml.'); }
-  return parseModelRoutingConfig(parsed);
+    const path = join(configDirectory, 'model-routing.yaml');
+    const before = await lstat(path);
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > MAX_CONFIG_BYTES) {
+      throw new Error('config/model-routing.yaml deve ser arquivo regular com até 128 KiB.');
+    }
+    const canonical = await realpath(path);
+    const rel = relative(configDirectory, canonical);
+    if (rel === '..' || rel.startsWith('..' + sep) || rel !== 'model-routing.yaml') {
+      throw new Error('Configuração de model routing resolve para fora do diretório config.');
+    }
+    const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    let content: string;
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino
+        || opened.nlink !== 1 || opened.size > MAX_CONFIG_BYTES) {
+        throw new Error('Configuração de model routing mudou durante a leitura.');
+      }
+      content = await handle.readFile('utf8');
+    } finally { await handle.close(); }
+    let parsed: unknown;
+    try { parsed = parse(content, { uniqueKeys: true }); }
+    catch { throw new Error('YAML inválido em config/model-routing.yaml.'); }
+    return parseModelRoutingConfig(parsed);
+  } catch (error) {
+    throw wrapOsError(error, 'Configuração de model routing não pôde ser lida.');
+  }
 }

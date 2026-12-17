@@ -48,6 +48,13 @@ export interface RouteResolutionInput {
   readonly task?: TaskPlan | null;
 }
 
+const PROFILE_CAPABILITIES: Readonly<Record<string, string>> = {
+  'architecture-planning': 'high_reasoning',
+  'complex-engineering': 'coding_and_tool_use',
+  'routine-engineering': 'coding_and_tool_use',
+  'tests-and-documentation': 'coding_and_validation',
+  'independent-review': 'code_review_and_security_analysis',
+};
 const RISK_LEVELS = new Set<string>(TASK_ENVELOPE_RISK_LEVELS);
 const HIGH_RISK_LEVELS = new Set(['L3', 'L4']);
 const ABSENT_BUDGET: RouteResolutionBudget = {
@@ -86,39 +93,104 @@ function validBudgetValues(budget: unknown): {
   };
 }
 
+function listHasHole(value: readonly unknown[]): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return true;
+  }
+  return false;
+}
+
+// Same candidate-reference rule as the catalog loader (model-routing.ts):
+// a direct caller must not resolve over a reference the catalog would
+// refuse (secret-shaped, URL-userinfo, control bytes, oversized).
+function validCandidateRef(candidate: unknown): boolean {
+  return typeof candidate === 'string' && candidate.length > 0 && candidate.length <= 256
+    && candidate.trim() === candidate && !/[\u0000-\u001f\u007f]/.test(candidate)
+    && !/(?:Bearer\s+|(?:api[_-]?key|token|secret|password)\s*[:=]|[^/\s@]+:[^/\s@]+@)/i.test(candidate);
+}
+
 function validCandidateSet(candidates: unknown): readonly string[] | null {
   if (!Array.isArray(candidates) || candidates.length > 16) return null;
-  if (candidates.some((candidate) => typeof candidate !== 'string' || candidate.length === 0 || candidate.trim() !== candidate)) return null;
+  if (listHasHole(candidates)) return null;
+  if (candidates.some((candidate) => !validCandidateRef(candidate))) return null;
   if (new Set(candidates).size !== candidates.length) return null;
   return candidates as readonly string[];
 }
 
 export function resolveLogicalRoute(input: RouteResolutionInput): RouteResolution {
-  const { route } = input;
-  const task = input.task ?? null;
   const reasons: string[] = [];
   const add = (code: string): void => { if (!reasons.includes(code)) reasons.push(code); };
+
+  // Structurally impossible input/route never escapes a raw TypeError: it
+  // resolves to a blocked, unverified, dispatch-less result instead.
+  if (!isRecord(input) || !isRecord((input as { route?: unknown }).route)) {
+    return {
+      logical_profile: '',
+      capability: '',
+      status: 'blocked',
+      reasons: ['invalid_route_input'],
+      candidate_count: 0,
+      selected_candidate_ref: null,
+      fallback_candidate_refs: [],
+      capability_support: 'unverified',
+      provider_enabled: 'unverified',
+      quota_state: 'unverified',
+      task_id: null,
+      workspace_id: null,
+      risk_level: null,
+      budget: ABSENT_BUDGET,
+      require_independent_review: false,
+      require_different_runtime_or_model: false,
+      dispatch_authorized: false,
+      reservation_persisted: false,
+    };
+  }
+  const route = input.route as unknown as Record<string, unknown>;
+  const hasTask = input.task !== undefined && input.task !== null;
+  const task: Record<string, unknown> | null = isRecord(input.task) ? input.task : null;
 
   // Defensive revalidation: the catalog loader and the envelope validator
   // already fail closed on the CLI path; the pure evaluator refuses to
   // resolve anything it cannot validate on its own terms.
+  const logicalProfile = typeof route.profile === 'string' ? route.profile : '';
+  const capability = typeof route.capability === 'string' ? route.capability : '';
+  if (typeof route.profile !== 'string' || !Object.hasOwn(PROFILE_CAPABILITIES, route.profile)) {
+    add('invalid_route_profile');
+  } else if (route.capability !== PROFILE_CAPABILITIES[route.profile]) {
+    add('invalid_route_capability');
+  }
+
   const candidates = validCandidateSet(route.candidates);
   if (candidates === null) add('invalid_candidate_set');
 
   let budget: RouteResolutionBudget = ABSENT_BUDGET;
   let riskLevel: string | null = null;
-  if (task !== null) {
-    if (typeof task.risk_level !== 'string' || !RISK_LEVELS.has(task.risk_level)) {
+  let taskId: string | null = null;
+  let workspaceId: string | null = null;
+  if (hasTask) {
+    if (task === null || typeof task.risk_level !== 'string' || !RISK_LEVELS.has(task.risk_level)) {
       add('invalid_task_risk_level');
     } else {
       riskLevel = task.risk_level;
     }
-    const values = validBudgetValues(task.budget);
+    const values = validBudgetValues(task?.budget);
     if (values === null) {
       add('invalid_task_budget');
     } else {
       budget = { source: 'task_envelope', ...values, cost_verification: 'unverified', reservation: 'none' };
     }
+    if (task !== null && typeof task.task_id === 'string' && typeof task.workspace_id === 'string') {
+      taskId = task.task_id;
+      workspaceId = task.workspace_id;
+    } else {
+      // Identity is echoed atomically: a forged half never leaks the other.
+      add('invalid_task_identity');
+    }
+  }
+
+  if ((route.require_independent_review !== undefined && typeof route.require_independent_review !== 'boolean')
+    || (route.require_different_runtime_or_model !== undefined && typeof route.require_different_runtime_or_model !== 'boolean')) {
+    add('invalid_route_policy');
   }
 
   // Catalog rule fail_closed_when_provider_policy_or_quota_state_is_unknown_
@@ -135,8 +207,8 @@ export function resolveLogicalRoute(input: RouteResolutionInput): RouteResolutio
     : candidates === null || candidates.length === 0 ? 'unresolved' : 'resolved_unverified';
 
   return {
-    logical_profile: route.profile,
-    capability: route.capability,
+    logical_profile: logicalProfile,
+    capability,
     status,
     reasons,
     candidate_count: candidates?.length ?? 0,
@@ -145,12 +217,12 @@ export function resolveLogicalRoute(input: RouteResolutionInput): RouteResolutio
     capability_support: 'unverified',
     provider_enabled: 'unverified',
     quota_state: 'unverified',
-    task_id: task?.task_id ?? null,
-    workspace_id: task?.workspace_id ?? null,
+    task_id: taskId,
+    workspace_id: workspaceId,
     risk_level: riskLevel,
     budget,
-    require_independent_review: route.require_independent_review ?? false,
-    require_different_runtime_or_model: route.require_different_runtime_or_model ?? false,
+    require_independent_review: route.require_independent_review === true,
+    require_different_runtime_or_model: route.require_different_runtime_or_model === true,
     dispatch_authorized: false,
     reservation_persisted: false,
   };
