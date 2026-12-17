@@ -55,6 +55,8 @@ gubern doctor [--output json]
 gubern status --stale-after <seconds> [--output json]
 gubern workspace list [--output json]
 gubern workspace validate <workspace-id> [--output json]
+gubern workspace inspect <workspace-id>
+gubern workspace context <workspace-id> --file <path>
 gubern ledger list --limit 20 [--workspace <id>] [--event-type <type>] [--output json]
 gubern ledger summary [--workspace <id>] [--output json]
 gubern ledger freshness --stale-after <seconds> [--output json]
@@ -77,6 +79,7 @@ gubern task show <task-id>
 gubern task ready <task-id>
 gubern task queue <task-id>
 gubern task scheduler [--workspace <id>] [--output json]
+gubern task cancel <task-id>
 gubern runner doctor [--output json]
 gubern runner profiles [--output json]
 gubern runner runs [--workspace firmvs] [--output json]
@@ -124,6 +127,9 @@ gubern route validate [--output json]
 gubern route resolve routine-engineering [--task <task-id>] [--output json]
 gubern route reserve routine-engineering --task <task-id> [--output json]
 gubern route release routine-engineering --task <task-id> [--output json]
+gubern route consume <profile> --task <task-id> --amount <n> --currency <ISO>
+gubern route refund <profile> --task <task-id> --amount <n> --currency <ISO>
+gubern route budget <profile> --task <task-id> [--output json]
 gubern bridge capabilities <producer> --workspace <consumer>
 gubern bridge metrics <producer> --workspace <consumer>
 gubern bridge brief <producer> --workspace <consumer> [--output json]
@@ -139,10 +145,14 @@ gubern runtime run <task-id> --profile <id>
 gubern runtime status <session-id>
 gubern runtime recover <session-id> --confirm-process-stopped yes
 gubern runtime retry <session-id> --profile <id> --confirm-process-stopped yes --confirm-unknown-effects yes
+gubern runtime auto-retry <session-id> --profile <id>
+gubern runtime supervisor start
+gubern runtime supervisor stop
 gubern runtime list [--workspace firmvs] [--output json]
 gubern runtime cost [--workspace firmvs] [--output json]
 gubern runtime supervisor status [--output json]
 gubern recovery plan [--output json]
+gubern integration evaluate <task-id>
 gubern report show <report-id>
 gubern review show <review-id>
 gubern run <plan-or-task>
