@@ -2488,3 +2488,55 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C4-5 — diagnóstico de coerência cobrindo agentes, rotinas,
   memória e delegação (GUB-017, somente leitura em `src/coherence-diagnostic.ts`). A C4-2 segue
   em paralelo na sessão interativa e não deve ser tocada por esta fila.
+
+## Frente 108-AUTO — C4-5: diagnóstico de coerência cobrindo agentes, rotinas, memória e delegação (GUB-017, Camada 4) — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, após a C4-4 (Frente 107-AUTO, PR #172).
+  A C4-2 permanece com a sessão interativa da Trilha A (PR #170 aberta à data deste registro):
+  `test/agent-state-chaos.test.ts`, `src/ceo-conversation.ts` e `src/agent-memory.ts` não foram
+  tocados (só importados), e a "Próxima workstream exata" da C4-2 não foi reescrita — este registro
+  é append-only no fim do arquivo. `claim-human` conferido em `idle` antes de editar, push e merge.
+- **Entrega:** `evaluateCrossCoherence` (`src/coherence-diagnostic.ts`) ganha a seção
+  `agent_surface` e 19 códigos estáveis novos, derivados somente dos eventos já verificados do
+  ledger e dos planos já carregados (replay leve do quadro: primeiro `agent.registered` vale,
+  `agent.retired` posterior marca), sem abrir nenhuma superfície nova e sem copiar
+  objetivo/persona/título/texto para a saída: atribuição de tarefa a agente
+  inexistente/aposentado/sem plano/workspace divergente (`agent.task_assigned`); delegação
+  executada e proposta de delegação de/para agente inexistente ou de outro workspace, com
+  tarefa mãe/filha sem plano (`agent.delegated`, `agent.delegation_proposed`); rotina criada por
+  agente inexistente/aposentado/de outro workspace e rotina cujo workspace não consta no registry
+  (`routine.created` × `knownWorkspaceIds` opcional); escrita de memória do ator agente
+  inexistente ou de outro workspace (`memory.written` — escrita histórica de agente depois
+  aposentado é legítima e não é achado); conversa do CEO com agente inexistente ou de outro
+  workspace (`ceo.asked`, deduplicada por conversa/agente). Achados novos carregam `agent_id` e,
+  conforme a superfície, `routine_id`, `proposal_id`, `note_id` ou `conversation_id`; o filtro de
+  workspace segue posterior à validação e os totais conferidos permanecem globais. Saída JSON
+  estável com `read_only: true` e `auto_repaired: false` preservados.
+- **CLI:** `gubern coherence` carrega os ids do registry quando o arquivo existe (ausência só
+  desliga a checagem rotina→workspace; com `--workspace`, a recusa a workspace fora do registry
+  segue intacta e registry corrompido continua fail-closed), inclui as contagens da superfície de
+  agentes na saída em texto e atualiza a linha do HELP. Nenhum estado é criado ou escrito: o
+  diagnóstico continua abrindo somente os carregadores somente leitura já existentes.
+- **Testes:** `test/coherence-diagnostic.test.ts` ganha 6 testes (superfície coerente sem achados
+  com contagens exatas; vetores de atribuição; vetores de delegação/proposta; vetores de rotina
+  inclusive registry desligado sem `knownWorkspaceIds`; memória/conversa CEO com deduplicação e
+  histórico aposentado legítimo; filtro de workspace + não vazamento de texto);
+  `test/coherence-cli.test.ts` ganha asserção de `agent_surface` no JSON; suíte nova
+  `test/coherence-agents-chaos.test.ts` (2) exercita a CLI de ponta a ponta com eventos válidos
+  na cadeia apontando para agentes/tarefas/workspaces inexistentes, provando códigos estáveis,
+  ausência de vazamento de persona/objetivo/título/digest, filtro por workspace e snapshot do
+  estado inalterado.
+- **Validações:** suítes focadas verdes (coerência diagnóstico+CLI+caos 21/21;
+  help-exit-conformance verde); `npm run check` verde (typecheck limpo; 1767 testes na fase
+  paralela + 40 na fase serial, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho de escrita, nenhuma
+  concessão e nenhuma mudança de autorização; o diagnóstico apenas lê artefatos locais já
+  validados e nunca copia conteúdo. Divergência de workspace entre superfícies vira achado
+  nomeado em vez de acesso cruzado silencioso. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
+  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** nenhuma frente restante na fila da Camada 4 desta sessão
+  (C4-3 ✓ PR #171, C4-4 ✓ PR #172, C4-5 ✓ esta frente); a C4-2 segue na sessão interativa da
+  Trilha A (PR #170). Parada em checkpoint estável até nova definição do operador ou aprovação
+  humana de frente gated específica.

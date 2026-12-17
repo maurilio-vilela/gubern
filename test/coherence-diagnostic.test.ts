@@ -482,3 +482,239 @@ test('deterministic ordering independent of input order and no content leak into
   assert.equal(serialized.includes('SECRET-TITLE'), false);
   assert.deepEqual(codes(baseInput()), []);
 });
+
+// --- C4-5 (GUB-017): superfície de agentes, rotinas, memória e delegação.
+// O quadro de agentes é reconstituído dos eventos já verificados do ledger
+// (`agent.registered`/`agent.retired`); atribuições, delegações executadas e
+// propostas, rotinas criadas por agente, escritas de memória de ator agente
+// e conversas do CEO são conferidos contra quadro, planos e registry.
+
+const TASK3 = 'task_33333333-3333-4333-8333-333333333333';
+const OWNER_ACTOR = { type: 'owner', id: 'owner-1' } as const;
+
+function registered(sequence: number, agentId: string, workspace: string, payloadOverrides: Record<string, unknown> = {}): LedgerRecord {
+  return record(sequence, {
+    event_type: 'agent.registered', workspace_id: workspace, actor: OWNER_ACTOR,
+    payload: { agent_id: agentId, workspace_id: workspace, domain: 'tenant', sponsor_id: 'owner-1', ...payloadOverrides },
+  });
+}
+
+function retired(sequence: number, agentId: string, workspace: string): LedgerRecord {
+  return record(sequence, {
+    event_type: 'agent.retired', workspace_id: workspace, actor: OWNER_ACTOR, payload: { agent_id: agentId },
+  });
+}
+
+function assigned(sequence: number, taskId: string, agentId: string, workspace: string, payloadOverrides: Record<string, unknown> = {}): LedgerRecord {
+  return record(sequence, {
+    event_type: 'agent.task_assigned', workspace_id: workspace, actor: OWNER_ACTOR,
+    payload: { task_id: taskId, agent_id: agentId, workspace, ...payloadOverrides },
+  });
+}
+
+function delegated(sequence: number, fields: { from: string; to: string; parent: string; child: string; workspace: string }): LedgerRecord {
+  return record(sequence, {
+    event_type: 'agent.delegated', workspace_id: fields.workspace,
+    actor: { type: 'agent', id: fields.from },
+    payload: {
+      parent_task_id: fields.parent, child_task_id: fields.child, from_agent: fields.from,
+      to_agent: fields.to, workspace: fields.workspace,
+    },
+  });
+}
+
+function proposed(sequence: number, fields: { from: string; to: string; parent: string; workspace: string; proposal?: string }): LedgerRecord {
+  return record(sequence, {
+    event_type: 'agent.delegation_proposed', workspace_id: fields.workspace,
+    actor: { type: 'agent', id: fields.from },
+    payload: {
+      proposal: fields.proposal ?? 'prop-0000000000000001', parent_task_id: fields.parent,
+      from_agent: fields.from, to_agent: fields.to,
+    },
+  });
+}
+
+function routineCreated(sequence: number, fields: { id: string; workspace: string; byType: 'owner' | 'agent'; by: string; payloadOverrides?: Record<string, unknown> }): LedgerRecord {
+  return record(sequence, {
+    event_type: 'routine.created', workspace_id: fields.workspace,
+    actor: { type: fields.byType, id: fields.by },
+    payload: {
+      routine_id: fields.id, workspace_id: fields.workspace,
+      created_by_type: fields.byType, created_by: fields.by, ...fields.payloadOverrides,
+    },
+  });
+}
+
+function memoryWritten(sequence: number, fields: { note: string; workspace: string; actorType: 'agent' | 'owner'; actorId: string }): LedgerRecord {
+  return record(sequence, {
+    event_type: 'memory.written', workspace_id: fields.workspace,
+    actor: { type: fields.actorType, id: fields.actorId },
+    payload: { note_id: fields.note, workspace: fields.workspace },
+  });
+}
+
+function ceoAsked(sequence: number, fields: { conversation: string; agent: string; workspace: string; task: string }): LedgerRecord {
+  return record(sequence, {
+    event_type: 'ceo.asked', workspace_id: fields.workspace, actor: OWNER_ACTOR,
+    payload: { conversation: fields.conversation, agent_id: fields.agent, task_id: fields.task },
+  });
+}
+
+function agentInput(extraRecords: LedgerRecord[], overrides: Partial<CoherenceInput> = {}): CoherenceInput {
+  return baseInput({
+    plans: [plan(), plan({ task_id: TASK2 })],
+    records: [...baseInput().records, ...extraRecords],
+    knownWorkspaceIds: [PRODUCER, CONSUMER],
+    ...overrides,
+  });
+}
+
+test('C4-5: coherent agent surface (assignment, delegation, proposal, routine, memory, CEO) has no findings', () => {
+  const report = evaluateCrossCoherence(agentInput([
+    registered(100, 'ceo-a', PRODUCER),
+    registered(101, 'spec-a', PRODUCER),
+    assigned(102, TASK, 'ceo-a', PRODUCER),
+    delegated(103, { from: 'ceo-a', to: 'spec-a', parent: TASK, child: TASK2, workspace: PRODUCER }),
+    proposed(104, { from: 'ceo-a', to: 'spec-a', parent: TASK, workspace: PRODUCER }),
+    routineCreated(105, { id: 'rt-1', workspace: PRODUCER, byType: 'agent', by: 'ceo-a' }),
+    routineCreated(106, { id: 'rt-2', workspace: CONSUMER, byType: 'owner', by: 'owner-1' }),
+    memoryWritten(107, { note: 'note-1', workspace: PRODUCER, actorType: 'agent', actorId: 'ceo-a' }),
+    memoryWritten(108, { note: 'note-2', workspace: CONSUMER, actorType: 'owner', actorId: 'owner-1' }),
+    ceoAsked(109, { conversation: 'conv-1', agent: 'ceo-a', workspace: PRODUCER, task: TASK }),
+    ceoAsked(110, { conversation: 'conv-1', agent: 'ceo-a', workspace: PRODUCER, task: TASK }),
+  ]));
+  assert.equal(report.total_findings, 0, JSON.stringify(report.findings));
+  assert.deepEqual(report.agent_surface, {
+    agents_checked: 2,
+    assignments_checked: 1,
+    delegations_checked: 1,
+    delegation_proposals_checked: 1,
+    routines_checked: 2,
+    memory_writes_checked: 2,
+    ceo_conversations_checked: 1,
+  });
+  assert.equal(report.read_only, true);
+});
+
+test('C4-5: task assignment to missing/retired/cross-workspace agent or missing plan is flagged', () => {
+  const missingAgent = evaluateCrossCoherence(agentInput([assigned(100, TASK, 'ghost', PRODUCER)]));
+  assert.ok(missingAgent.findings.some((f) => f.code === 'agent_assignment_missing_agent' && f.agent_id === 'ghost' && f.task_id === TASK));
+
+  const retiredAgent = evaluateCrossCoherence(agentInput([
+    registered(100, 'ceo-a', PRODUCER), retired(101, 'ceo-a', PRODUCER), assigned(102, TASK, 'ceo-a', PRODUCER),
+  ]));
+  assert.ok(retiredAgent.findings.some((f) => f.code === 'agent_assignment_retired_agent' && f.agent_id === 'ceo-a'));
+
+  const missingPlan = evaluateCrossCoherence(agentInput([
+    registered(100, 'ceo-a', PRODUCER), assigned(101, TASK3, 'ceo-a', PRODUCER),
+  ]));
+  assert.ok(missingPlan.findings.some((f) => f.code === 'agent_assignment_missing_plan' && f.task_id === TASK3));
+  assert.equal(missingPlan.findings.some((f) => f.code === 'agent_assignment_missing_agent'), false);
+
+  const crossWorkspace = evaluateCrossCoherence(agentInput([
+    registered(100, 'agent-b', CONSUMER), assigned(101, TASK, 'agent-b', PRODUCER),
+  ]));
+  assert.ok(crossWorkspace.findings.some((f) => f.code === 'agent_assignment_workspace_mismatch' && f.agent_id === 'agent-b'));
+});
+
+test('C4-5: delegation and delegation proposal references are checked against roster, workspace and plans', () => {
+  const missingTo = evaluateCrossCoherence(agentInput([
+    registered(100, 'ceo-a', PRODUCER),
+    delegated(101, { from: 'ceo-a', to: 'ghost', parent: TASK, child: TASK2, workspace: PRODUCER }),
+  ]));
+  assert.ok(missingTo.findings.some((f) => f.code === 'delegation_missing_agent' && f.agent_id === 'ghost' && f.task_id === TASK2));
+
+  const crossTenant = evaluateCrossCoherence(agentInput([
+    registered(100, 'ceo-a', PRODUCER), registered(101, 'agent-b', CONSUMER),
+    delegated(102, { from: 'agent-b', to: 'ceo-a', parent: TASK, child: TASK2, workspace: PRODUCER }),
+  ]));
+  assert.ok(crossTenant.findings.some((f) => f.code === 'delegation_workspace_mismatch' && f.agent_id === 'agent-b'));
+
+  const missingPlans = evaluateCrossCoherence(agentInput([
+    registered(100, 'ceo-a', PRODUCER), registered(101, 'spec-a', PRODUCER),
+    delegated(102, { from: 'ceo-a', to: 'spec-a', parent: TASK3, child: TASK2, workspace: PRODUCER }),
+    delegated(103, { from: 'ceo-a', to: 'spec-a', parent: TASK, child: TASK3, workspace: PRODUCER }),
+  ]));
+  assert.ok(missingPlans.findings.some((f) => f.code === 'delegation_missing_parent_plan'));
+  assert.ok(missingPlans.findings.some((f) => f.code === 'delegation_missing_child_plan'));
+
+  const proposal = evaluateCrossCoherence(agentInput([
+    registered(100, 'agent-b', CONSUMER),
+    proposed(101, { from: 'ghost', to: 'agent-b', parent: TASK, workspace: PRODUCER }),
+    proposed(102, { from: 'agent-b', to: 'agent-b', parent: TASK3, workspace: PRODUCER, proposal: 'prop-0000000000000002' }),
+  ]));
+  assert.ok(proposal.findings.some((f) => f.code === 'delegation_proposal_missing_agent' && f.agent_id === 'ghost' && f.proposal_id === 'prop-0000000000000001'));
+  assert.ok(proposal.findings.some((f) => f.code === 'delegation_proposal_workspace_mismatch' && f.agent_id === 'agent-b'));
+  assert.ok(proposal.findings.some((f) => f.code === 'delegation_proposal_missing_parent_plan' && f.task_id === TASK3));
+});
+
+test('C4-5: routine creator agent/workspace and routine workspace are checked', () => {
+  const missingCreator = evaluateCrossCoherence(agentInput([
+    routineCreated(100, { id: 'rt-1', workspace: PRODUCER, byType: 'agent', by: 'ghost' }),
+  ]));
+  assert.ok(missingCreator.findings.some((f) => f.code === 'routine_creator_missing_agent' && f.agent_id === 'ghost' && f.routine_id === 'rt-1'));
+
+  const retiredCreator = evaluateCrossCoherence(agentInput([
+    registered(100, 'ceo-a', PRODUCER), retired(101, 'ceo-a', PRODUCER),
+    routineCreated(102, { id: 'rt-1', workspace: PRODUCER, byType: 'agent', by: 'ceo-a' }),
+  ]));
+  assert.ok(retiredCreator.findings.some((f) => f.code === 'routine_creator_retired_agent'));
+
+  const crossWorkspace = evaluateCrossCoherence(agentInput([
+    registered(100, 'agent-b', CONSUMER),
+    routineCreated(101, { id: 'rt-1', workspace: PRODUCER, byType: 'agent', by: 'agent-b' }),
+  ]));
+  assert.ok(crossWorkspace.findings.some((f) => f.code === 'routine_creator_workspace_mismatch' && f.agent_id === 'agent-b'));
+
+  const unknownWorkspace = evaluateCrossCoherence(agentInput([
+    routineCreated(100, { id: 'rt-9', workspace: 'nowhere-ws', byType: 'owner', by: 'owner-1' }),
+  ]));
+  assert.ok(unknownWorkspace.findings.some((f) => f.code === 'routine_missing_workspace' && f.workspace_id === 'nowhere-ws'));
+
+  const unchecked = evaluateCrossCoherence(agentInput([
+    routineCreated(100, { id: 'rt-9', workspace: 'nowhere-ws', byType: 'owner', by: 'owner-1' }),
+  ], { knownWorkspaceIds: undefined }));
+  assert.equal(unchecked.findings.some((f) => f.code === 'routine_missing_workspace'), false);
+});
+
+test('C4-5: agent memory and CEO conversation references are checked; historical retired memory is not a finding', () => {
+  const memory = evaluateCrossCoherence(agentInput([
+    registered(100, 'agent-b', CONSUMER), registered(101, 'ceo-a', PRODUCER), retired(102, 'ceo-a', PRODUCER),
+    memoryWritten(103, { note: 'note-ghost', workspace: PRODUCER, actorType: 'agent', actorId: 'ghost' }),
+    memoryWritten(104, { note: 'note-cross', workspace: PRODUCER, actorType: 'agent', actorId: 'agent-b' }),
+    memoryWritten(105, { note: 'note-retired', workspace: PRODUCER, actorType: 'agent', actorId: 'ceo-a' }),
+  ]));
+  assert.ok(memory.findings.some((f) => f.code === 'agent_memory_missing_agent' && f.agent_id === 'ghost' && f.note_id === 'note-ghost'));
+  assert.ok(memory.findings.some((f) => f.code === 'agent_memory_workspace_mismatch' && f.note_id === 'note-cross'));
+  assert.equal(memory.findings.some((f) => f.note_id === 'note-retired'), false, 'nota histórica de agente aposentado é legítima');
+
+  const ceo = evaluateCrossCoherence(agentInput([
+    registered(100, 'agent-b', CONSUMER),
+    ceoAsked(101, { conversation: 'conv-9', agent: 'ghost', workspace: PRODUCER, task: TASK }),
+    ceoAsked(102, { conversation: 'conv-9', agent: 'ghost', workspace: PRODUCER, task: TASK }),
+    ceoAsked(103, { conversation: 'conv-10', agent: 'agent-b', workspace: PRODUCER, task: TASK }),
+  ]));
+  const missing = ceo.findings.filter((f) => f.code === 'ceo_conversation_missing_agent');
+  assert.equal(missing.length, 1, 'mesma conversa/agente deduplica');
+  assert.equal(missing[0]!.conversation_id, 'conv-9');
+  assert.ok(ceo.findings.some((f) => f.code === 'ceo_conversation_workspace_mismatch' && f.conversation_id === 'conv-10'));
+  assert.equal(ceo.agent_surface.ceo_conversations_checked, 2);
+});
+
+test('C4-5: workspace filter scopes agent-surface findings and no payload text leaks', () => {
+  const dirty = agentInput([
+    assigned(100, TASK, 'ghost', PRODUCER),
+    routineCreated(101, {
+      id: 'rt-1', workspace: PRODUCER, byType: 'agent', by: 'ghost',
+      payloadOverrides: { objective: 'SECRET-ROUTINE-OBJECTIVE' },
+    }),
+  ]);
+  const scoped = evaluateCrossCoherence({ ...dirty, workspaceId: CONSUMER });
+  assert.equal(scoped.total_findings, 0);
+  assert.equal(scoped.agent_surface.assignments_checked, 1, 'totais conferidos permanecem globais');
+  const all = evaluateCrossCoherence(dirty);
+  assert.ok(all.total_findings >= 2);
+  const serialized = JSON.stringify(all);
+  assert.equal(serialized.includes('SECRET-ROUTINE-OBJECTIVE'), false);
+  assert.equal(serialized.includes('SECRET-OBJECTIVE'), false);
+});
