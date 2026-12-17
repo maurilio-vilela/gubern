@@ -1483,52 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 102 — C3-5: diagnóstico somente leitura de coerência cruzada (planos ↔ Context Bridge ↔ reservas de orçamento ↔ Event Ledger) (Camada 3 Bloco A) — 2026-12-17
-
-- **Entrega:** PR #159 mergeada na `main` em `a1ba2cb` (squash; CI validate 22/24/26 + GitGuardian
-  verdes). Arquivos novos `src/coherence-diagnostic.ts` (avaliador puro `evaluateCrossCoherence`) e
-  `test/coherence-diagnostic.test.ts` (10 testes). **Sem wiring de CLI nesta frente**: `src/cli.ts`
-  está em `claimed_paths` da Trilha B; a ligação `gubern coherence` já prototipada foi desligada da
-  entrega e salva como patch em `.Codex/coord/c3-5-cli-wiring.patch` (130 linhas), com recado
-  `[ABERTA]` em `.Codex/coord/inbox-human.md` pedindo à Trilha B para aplicá-lo quando liberar o
-  path (o patch foi feito sobre a base `6691781` e pode precisar de ajuste de contexto).
-- **Retomada (não reinício):** trabalho retomado do worktree da Frente 102 (base `6691781`),
-  rebased sobre `origin/main` (`251f750`); as superfícies dependentes
-  (`context-bridge-work-request`, `event-ledger`, `route-budget-reservation`, `task-scheduler`)
-  estavam inalteradas entre base e `main`. Dois defeitos residuais corrigidos na retomada:
-  (1) módulo — a chave de dedupe de eventos `route.budget_reserved` sem registro incluía
-  `record.sequence`, duplicando findings da mesma reserva lógica (mesma
-  `task|fingerprint|profile`); `sequence` removido, consistente com released/consumed/refunded;
-  (2) teste — a fixture de plano em workspace errado diverge legitimamente também da reserva de
-  orçamento do produtor, e o conjunto esperado passou a incluir
-  `route_reservation_workspace_mismatch` (o módulo reporta as duas superfícies corretamente).
-- **Semântica:** relatório JSON estável e determinístico (findings ordenados por chaves estáveis,
-  contagens com chaves ordenadas, dedupe por chave de registro); totais verificados são globais e
-  o filtro de workspace restringe apenas findings/contagens; `read_only: true` e
-  `auto_repaired: false` — zero reparo, zero escrita em disco, zero criação de `.gubern/`, zero
-  rede, sem importar `node:fs`. Códigos cobertos: vínculo de plano órfão (pedido/revisão/plano/
-  evento de ledger ausentes), divergências de par e fingerprint, revisão rejeitada, plano em
-  workspace errado, eventos `plan_created` sem vínculo deduplicados, reserva sem plano e sem evento
-  de ledger, divergências reserva↔plano (workspace/risco/orçamento), registros de rota órfãos com
-  `record_type` e eventos de rota sem registro (um finding por tipo, deduplicado por chave).
-- **Validações:** teste focado 10/10; `npm run check` verde (typecheck + fase 1 completa + fase 2
-  serial 40/40, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde (apenas executado, nunca
-  editado — claimed da Trilha B); `git diff --check` limpo; `package-lock.json` e `.omc/` fora do
-  commit.
-- **Impacto:** nenhum contrato existente alterado; módulo aditivo, ainda sem chamador no código
-  (desligamento intencional da CLI). Gates humanos preservados PENDENTE DE APROVAÇÃO HUMANA
-  (GUB-012, GUB-008 fora do arranjo provado, GUB-016, integração CLI/vault do GUB-013, promoção do
-  v2) — sem aprovação nem remoção por esta Trilha.
-- **Próxima frente exata:** Camada 3 Bloco A CONCLUÍDO (C3-1 #138, C3-2 #140, C3-3 #141,
-  C3-4 #143, C3-5 #159). Bloco B condicional: **C3-6** (rotação/arquivamento deste handoff para
-  `docs/34-agent-handoff-archive.md`, mantendo aqui as últimas ~10–15 frentes + resumo executivo +
-  tabela de gates humanos + orquestração) e depois **C3-7** (re-sonda de caos offline e
-  conformidade sobre as superfícies locais novas da Fatia 8 do GUB-008, sem VPS/rede/credenciais) —
-  executáveis SOMENTE quando `.Codex/coord/claim-human.md` estiver `status: idle` e não reivindicar
-  `scripts/validate-blueprint.sh` nem a Fatia 8. No fechamento desta frente a Trilha B está ativa
-  (`gubern routine serve`, claiming `src/cli.ts` e o script de blueprint) → Trilha A em checkpoint
-  estável aguardando a condição do Bloco B.
-
 ## Frente 103 — C3-6: rotação e arquivamento do handoff (Camada 3 Bloco B) — 2026-12-16
 
 - **Entrega:** `docs/34-agent-handoff.md` reduzido de 657.557 bytes e 9.472 linhas para um
@@ -3278,3 +3232,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** focadas 53/53 (nova + `runtime-adapter.test.ts`); `npm run check` exit 0; blueprint verde; `git diff --check` limpo. (Detalhe de contagens/PR no registro de fechamento em `.Codex/coord/sprint-progress.md` e no inbox.)
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes com fakes locais sobre o código já mergeado, sem rede, provider real, VPS ou credencial e nenhum byte de `src/` alterado. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-008 fora do arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C6-24 — `src/owner-runtime-quota.ts` + `src/owner-runtime-host.ts` (GUB-008/014, Bloco B: SOMENTE TESTES; concorrência e estado adulterado).
+
+## Frente 137-AUTO — C6-24: vetores de concorrência e estado adulterado da quota/host de runtime do dono (GUB-008/014, Bloco B, somente testes)
+
+- **Cobertura prévia conferida (não refeita):** `test/owner-runtime-quota.test.ts` (8: janelas/concorrência/turnos/pausas/auditoria), `test/owner-runtime-host.test.ts` (6: plano/firewall/mismatch/credenciais no HOME/liberação em erro), `test/durable-owner-quota.test.ts` (6: persistência entre processos, corrida cross-process pela única vaga, exaustão/pausa cruzadas, caps duráveis, recoverStale nominal) e `test/gub008-local-chaos.test.ts` (ledger da quota durável corrompido/adulterado/truncado). Nada disso foi refeito.
+- **Entrega (somente testes, nenhum `src/` tocado):** suíte nova `test/owner-runtime-chaos.test.ts` (25 testes) pinando o que já nega fail-closed: bordas exatas de janela (teto em boundary−1 ms com `retry_after` exato, liberado no boundary; relógio voltando mantém o início futuro contando, com retry no futuro), bordas de registro (60 s/31 d/10000 exatos aceitos e vizinhos recusados, 4 janelas sim/5 não, duplicada e chave extra não), execução duplicada com folga de concorrência lança PT sem consumir janela, pause de operador sobrepõe pausa temporizada e o `resume` explícito limpa tudo antes do reset, concorrência do host com duas execuções simultâneas (exatamente um run chega ao runner; o perdedor recebe `concurrency_limit` e a auditoria é `start/deny/finish`), `task_id` hostil com `/` negado pela quota com erro PT estável e sem run, falha de `detect_firewall`/`audit_home` propaga antes de qualquer slot (auditoria vazia), consumidor de stdout que lança ainda registra `finish`, dois `recordStart` concorrentes na mesma instância durável (um vence; o perdedor vira rejeição `start_concurrency_limit` no replay) e `recoverStale` exatamente na idade-limite (em −1 ms nada, no limite libera, de novo nada).
+- **Achados `[ABERTA]` (Bloco B — NÃO corrigidos em `src/`, registrados em `.Codex/coord/inbox-human.md` para decisão humana):** (1) coerção por `RegExp.test` no gate em memória: `taskId` numérico/`undefined`/`null`/array é aceito em `canStart`/`recordStart` (auditoria grava o `undefined` cru onde o tipo promete `string|null`), `executionId` numérico também, ator numérico pausa e ator `undefined` passa em `recordHumanTurn`; passam igualmente pela quota durável (`canStart(undefined)` permitido); (2) `register` aceita `window_id` numérico (a decisão de teto devolve o número onde `string` é tipado) e um array de janelas esparso (o `Set` conta o `undefined` do iterador de buracos) — o buraco chega ao laço de janelas como `undefined` e escapa como `TypeError` cru em `canStart`; (3) o perfil registrado é guardado por referência: mutar `limits.max_concurrency` depois do `register` muda a regra em vigor (segunda execução concorrente liberada); (4) superfície direta com erro cru: `register(null)`, `new OwnerQuotaGate(null)`, relógio não-função/string/`Date`NaN (`TypeError`/`RangeError` crus), `DurableOwnerQuotaGate.open` com registro `null`; (5) `automatic` não-booleano é coercitivo (`'yes'` contou como turno automático) e `source` forjado de `reportExhausted` é aceito no gate em memória (pausa); (6) o host confia na veracidade da decisão da quota: controlador forjado com `allowed: 1` ou `allowed: 'false'` executa o run, e decisão `null` escapa como `TypeError` cru; (7) falha de `recordFinish` mascara o desfecho: sucesso vira o erro do finish, e erro do run é substituído (perdido) pelo erro do finish; (8) `quotaTaskKey` trunca em 64 chars após lower/underscore: duas tarefas longas distintas com o mesmo prefixo compartilham o bucket de turnos automáticos (a segunda herda o cap da primeira — direção fail-closed, mas com identidade errada no audit) e um `task_id` `undefined` escapa como `TypeError` cru em `execute` (≠ do `/` hostil, negado limpo); (9) durável: `pause` de perfil desconhecido resolve em silêncio e só aparece como rejeição `invalid` no replay; `reportExhausted` com `source` forjado resolve mas a pausa se perde (`malformed` no replay — sinal de esgotamento perdido, no gate em memória o mesmo forjado pausa); `recordStart` com `executionId` numérico grava evento envenenado no ledger, é rejeitado no replay (`invalid`) e devolve `concurrency_limit` enganoso sem nada ter rodado; `pause` com ator `undefined` morre na validação de payload do ledger a meio da API sem pausar nada. Nenhum vetor demonstrou execução além dos tetos declarados com entradas bem-formadas: os fail-opens são de identidade/coerção da superfície direta e de sinais administrativos perdidos, sempre com o chamador interno confiável do host como fronteira.
+- **Validações:** focadas 25/25 na suíte nova (2 corridas) + vizinhos 61/61 (`owner-runtime-chaos`/`quota`/`host`/`durable-owner-quota`/`gub008-local-chaos`); `npm run check` exit 0 completo; blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes com fakes locais sobre o código já mergeado, sem rede, provider real, VPS ou credencial e nenhum byte de `src/` alterado. Rotação mínima verbatim da Frente 102 ao arquivo para respeitar o teto de 256 KiB do teste do handoff. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-008 fora do arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-016 fatias além da local, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C6-25 — se `docs/34-agent-handoff.md` passar de 300 KB, rotação integral para `docs/34-agent-handoff-archive.md` (mesma régua da C3-6/Frente 103) mantendo as últimas ~15 frentes; hoje ~259 KB (abaixo de 300 KB, mas o teto de teste de 256 KiB exige rotações mínimas verbatim a cada frente que estoure). Se não disparar, a fila C5-2..C6-25 está concluída e a tag final honesta é `<STATUS:DONE>` com os gates humanos preservados como pendentes de aprovação.

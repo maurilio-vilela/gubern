@@ -8130,3 +8130,49 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Validações:** `npm run check` verde (NNNN testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Impacto:** novo comando de longa duração; nenhum contrato existente mudou. Nada foi exposto à rede.
 - **Próxima frente:** agente persistente dono de rotinas e conversa do CEO (docs/58 §6 item 3).
+
+## Frente 102 — C3-5: diagnóstico somente leitura de coerência cruzada (planos ↔ Context Bridge ↔ reservas de orçamento ↔ Event Ledger) (Camada 3 Bloco A) — 2026-12-17
+
+- **Entrega:** PR #159 mergeada na `main` em `a1ba2cb` (squash; CI validate 22/24/26 + GitGuardian
+  verdes). Arquivos novos `src/coherence-diagnostic.ts` (avaliador puro `evaluateCrossCoherence`) e
+  `test/coherence-diagnostic.test.ts` (10 testes). **Sem wiring de CLI nesta frente**: `src/cli.ts`
+  está em `claimed_paths` da Trilha B; a ligação `gubern coherence` já prototipada foi desligada da
+  entrega e salva como patch em `.Codex/coord/c3-5-cli-wiring.patch` (130 linhas), com recado
+  `[ABERTA]` em `.Codex/coord/inbox-human.md` pedindo à Trilha B para aplicá-lo quando liberar o
+  path (o patch foi feito sobre a base `6691781` e pode precisar de ajuste de contexto).
+- **Retomada (não reinício):** trabalho retomado do worktree da Frente 102 (base `6691781`),
+  rebased sobre `origin/main` (`251f750`); as superfícies dependentes
+  (`context-bridge-work-request`, `event-ledger`, `route-budget-reservation`, `task-scheduler`)
+  estavam inalteradas entre base e `main`. Dois defeitos residuais corrigidos na retomada:
+  (1) módulo — a chave de dedupe de eventos `route.budget_reserved` sem registro incluía
+  `record.sequence`, duplicando findings da mesma reserva lógica (mesma
+  `task|fingerprint|profile`); `sequence` removido, consistente com released/consumed/refunded;
+  (2) teste — a fixture de plano em workspace errado diverge legitimamente também da reserva de
+  orçamento do produtor, e o conjunto esperado passou a incluir
+  `route_reservation_workspace_mismatch` (o módulo reporta as duas superfícies corretamente).
+- **Semântica:** relatório JSON estável e determinístico (findings ordenados por chaves estáveis,
+  contagens com chaves ordenadas, dedupe por chave de registro); totais verificados são globais e
+  o filtro de workspace restringe apenas findings/contagens; `read_only: true` e
+  `auto_repaired: false` — zero reparo, zero escrita em disco, zero criação de `.gubern/`, zero
+  rede, sem importar `node:fs`. Códigos cobertos: vínculo de plano órfão (pedido/revisão/plano/
+  evento de ledger ausentes), divergências de par e fingerprint, revisão rejeitada, plano em
+  workspace errado, eventos `plan_created` sem vínculo deduplicados, reserva sem plano e sem evento
+  de ledger, divergências reserva↔plano (workspace/risco/orçamento), registros de rota órfãos com
+  `record_type` e eventos de rota sem registro (um finding por tipo, deduplicado por chave).
+- **Validações:** teste focado 10/10; `npm run check` verde (typecheck + fase 1 completa + fase 2
+  serial 40/40, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde (apenas executado, nunca
+  editado — claimed da Trilha B); `git diff --check` limpo; `package-lock.json` e `.omc/` fora do
+  commit.
+- **Impacto:** nenhum contrato existente alterado; módulo aditivo, ainda sem chamador no código
+  (desligamento intencional da CLI). Gates humanos preservados PENDENTE DE APROVAÇÃO HUMANA
+  (GUB-012, GUB-008 fora do arranjo provado, GUB-016, integração CLI/vault do GUB-013, promoção do
+  v2) — sem aprovação nem remoção por esta Trilha.
+- **Próxima frente exata:** Camada 3 Bloco A CONCLUÍDO (C3-1 #138, C3-2 #140, C3-3 #141,
+  C3-4 #143, C3-5 #159). Bloco B condicional: **C3-6** (rotação/arquivamento deste handoff para
+  `docs/34-agent-handoff-archive.md`, mantendo aqui as últimas ~10–15 frentes + resumo executivo +
+  tabela de gates humanos + orquestração) e depois **C3-7** (re-sonda de caos offline e
+  conformidade sobre as superfícies locais novas da Fatia 8 do GUB-008, sem VPS/rede/credenciais) —
+  executáveis SOMENTE quando `.Codex/coord/claim-human.md` estiver `status: idle` e não reivindicar
+  `scripts/validate-blueprint.sh` nem a Fatia 8. No fechamento desta frente a Trilha B está ativa
+  (`gubern routine serve`, claiming `src/cli.ts` e o script de blueprint) → Trilha A em checkpoint
+  estável aguardando a condição do Bloco B.
