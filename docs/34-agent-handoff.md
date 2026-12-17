@@ -1483,61 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 99 — C3-2: TTL e expiração determinística de reservas de orçamento (GUB-014, Camada 3 Bloco A) — 2026-12-16
-
-- **Entrega:** suporte opcional/aditivo de expiração local às reservas de orçamento em
-  `src/route-budget-reservation.ts` e `src/cli.ts`, com contrato em `docs/29` (seção própria
-  da Frente 99), cláusulas GUB-014 em `docs/11`/`docs/25` e suíte nova de caos offline
-  `test/route-budget-ttl-chaos.test.ts` (8 testes). Nenhum teste removido ou afrouxado;
-  `scripts/validate-blueprint.sh` apenas executado, nunca editado.
-- **Semântica:** `gubern route reserve --ttl-seconds <s>` aceita somente inteiro de 1 a
-  31536000 (validado na CLI antes de carregar o projeto/criar estado e no construtor puro).
-  O registro persiste aditivamente `ttl_seconds` + `expires_at` canônico
-  (`created_at + ttl`, ida-e-volta de `toISOString()` na releitura), juntos ou ausentes;
-  registros legados sem os campos seguem validando e replaying byte-idênticos e o fingerprint
-  v1 permanece somente sobre os campos do teto (a divergência de TTL no replay é verificada
-  explicitamente: mesmo TTL devolve o `expires_at` original, TTL diferente ou
-  presente/ausente em relação ao persistido falha fechado). Classificação pura e inclusiva na
-  fronteira: expirada quando `expires_at <=` instante avaliado; a passagem da janela nunca
-  escreve baixa, evento ou débito.
-- **Fail-closed nos escritores e na projeção:** consumo no instante ou após `expires_at` é
-  recusado no construtor e na loja (mesmo montado à mão — o ID do consumo não cobre
-  `consumed_at`); baixa nova no instante ou após é recusada na loja (autoridade de expiração,
-  pois o construtor puro não enxerga baixas persistidas), enquanto baixa persistida antes da
-  expiração segue replay idempotente após a janela. `route budget` permanece somente leitura
-  (zero criação de `.gubern/`, zero escrita), expõe `ttl_seconds`/`expires_at`/`expired`/
-  `evaluated_at`, mantém precedência `released > expired > fully_consumed >
-  partially_consumed > reserved`, conserva `remaining_amount` como restante aritmético do
-  teto e declara quando expirada que esse restante está liberado e não consumível; consumo ou
-  baixa timestampados no instante ou após `expires_at` fecham a projeção. Evento `route.budget_reserved`
-  registra `ttl_seconds`/`expires_at` somente quando informados.
-- **Validações:** suítes focadas verdes (`route-budget-reservation` + `route-budget-chaos` +
-  `route-resolution` 66/66; `cli` 97/97; `writer-option-conformance` +
-  `local-layers-reverification` + `remaining-catalogs-chaos` + `model-routing` 138/138;
-  suíte nova de TTL 8/8); `npm run check` verde (1514 + 40 testes sobre a base da Frente 98,
-  0 falhas, 0 skips; contagem final pós-rebase registrada no corpo da PR);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Segurança, autorização e multi-workspace:** nenhum impacto novo — TTL é metadado local
-  ao diretório de estado de cada workspace, sem rede, sem credencial, sem preço oficial, sem
-  seleção de provider/modelo e sem dispatch; expiração nunca autoriza nem executa nada,
-  apenas recusa escritores e classifica em leitura. Gates humanos preservados como
-  PENDENTE DE APROVAÇÃO HUMANA (GUB-012, GUB-008 fora do arranjo provado do perfil Claude
-  Code por assinatura, GUB-016, integração CLI/vault do GUB-013, promoção do v2); nenhum
-  deles aprovado, executado ou removido por esta frente.
-- **Resíduo honesto:** a relação exata `expires_at = created_at + ttl_seconds` é exigida na
-  releitura, mas o fingerprint é público e sem chave (como o v1 sempre foi): quem edita o
-  estado local pode recomputar campos coerentes — a proteção é contra corrupção/divergência
-  acidental, não contra editor deliberado do próprio estado, mesmo modelo das Frentes
-  57/59/61. Sem avaliações retroativas: `evaluated_at` é sempre o instante da invocação.
-- **Próxima frente exata:** Frente 100 — C3-3 (`GUB-014` local: estorno auditável de consumo
-  de reserva de orçamento em `gubern route refund`, append-only encadeado, parcial/total sem
-  exceder o efetivamente consumido, fail-closed sob reserva liberada/expirada/corrompida,
-  idempotência/sequência coerente com `route consume`, reflexão em `route budget` e
-  `--output json`, com testes unitários, CLI e caos offline), conforme a fila da Camada 3
-  definida pelo operador. O Bloco B (C3-6/C3-7) segue condicional à Trilha B em `idle` sem
-  reivindicar `scripts/validate-blueprint.sh` nem a Fatia 8 do GUB-008, e o pedido da Trilha
-  B de opção de CLI em `runtime run|retry` permanece registrado para depois do Bloco A.
-
 ## Frente 100 — C3-3: estorno auditável de consumo local de reserva de orçamento (GUB-014, Camada 3 Bloco A) — 2026-12-16
 
 - **Entrega:** `gubern route refund <perfil> --task <id> --amount <n> --currency <ISO> [--output json]`
@@ -3329,3 +3274,52 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   (testes unitários diretos da validação prévia `assertGovernanceInvocation`,
   matriz de subcomandos/opções). Nota: `docs/34` segue abaixo de 300 KB;
   a rotação integral da C6-25 continua na fila.
+
+## Frente 129-AUTO — C6-16: validação prévia de governança com superfície direta fail-closed, comando fechado e sem coerção (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/cli-governance.test.ts`
+  (9 testes via handlers/CLI) e `test/governance-cli-conformance.test.ts` (C4-1/C5-2 via CLI)
+  já cobriam a validação prévia indiretamente com argumentos do parser real — nada refeito.
+  Nenhum teste chamava `assertGovernanceInvocation` diretamente.
+- **Lacunas reais provadas por sonda (antes do fix):** (1) comando fora da união
+  (`vault`, `bogus`, `null`) caía no ramo final `ceo` e uma invocação com forma de
+  `ceo list` passava — fail-open direto; (2) `TypeError` cru para `args` nulo,
+  `positionals` nulo, `options` objeto comum/nulo e `enabledWorkspaces` não-`Set`;
+  (3) coerção aceita: `--as` numérico/objeto com `toString()` passava no `ID.test`
+  coagido e `--port` numérico/objeto passava no regex coagido; (4) posicionais
+  esparsos (`['list', <hole>]`) passavam como alvo ausente.
+- **Entrega:** correção mínima fail-closed — `src/cli-governance.ts`
+  (`GOVERNANCE_COMMANDS` fechado no topo de `assertGovernanceInvocation`;
+  `assertGovernanceArgsShape` exige objeto, `positionals` denso de strings,
+  `options` `Map` com chaves string e valores densos de strings, e
+  `enabledWorkspaces` `Set` — tudo com erro estável PT
+  `Invocação de governança inválida: argumentos malformados.`;
+  guardas `typeof` em `owner`/`domainValue`/`webhookPort`). Suíte nova
+  `test/cli-governance-invocation-chaos.test.ts` (11 testes; pré-fix 4/11 vermelhos
+  por reversão do `src/`, 7 pinavam comportamento já correto: matriz nominal
+  completa dos 5 comandos, matriz de opções/opção duplicada/`--output`, ids de
+  dono 1–64, aridade posicional, domínio fechado da memória, bordas de porta
+  0/65535 e pureza sem mutação). Contrato de camada pinado honestamente:
+  `--file` ausente e `kind`/`title` ausentes passam nesta sonda pura por desenho
+  (C4-1) e são recusados antes do estado pela sonda somente leitura seguinte
+  (`readProjectFile`/`assertNoteAllowed`, C4-4/C5-2) — não é fail-open.
+  Nenhum byte muda para invocações do parser real (sempre strings densas).
+- **Validações:** focada nova + `cli-governance` + `governance-cli-conformance`:
+  29/29; `npm run check` exit 0 (1999 paralelos + 40 seriais, 0 falhas, 0 skips —
+  corrida repetida por erro de tipo corrigido na suíte nova, verde nas duas);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a
+  validação prévia segue sem E/S e sem autorizar nada. As mudanças fecham o
+  fallthrough direto para o ramo `ceo`, erros crus e coerções que só existiam
+  para quem chama a função sem passar pelo parser/CLI. Sem mudança de wire,
+  de formato ou de semântica para invocações válidas. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Rotação do handoff:** registro desta frente excederia o teto de 256 KiB do
+  teste de rotação; a Frente 99 foi movida verbatim para
+  `docs/34-agent-handoff-archive.md` (nenhum registro perdido; a rotação
+  integral da C6-25 segue na fila quando o arquivo passar de 300 KB).
+- **Próxima frente exata desta fila:** C6-17 — conformidade docs ↔ HELP ↔ CLI dos
+  comandos acrescentados depois da Frente 91 (`coherence`, `routine serve`,
+  `delegation`, `ceo`, `memory`, `agent assign`, `vault` — para o `vault` só
+  HELP/texto, sem tocar `src/` dele).
