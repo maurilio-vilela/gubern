@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const MAX_FILES = 2048;
 const MAX_TOTAL_BYTES = 32 * 1024 * 1024;
@@ -51,15 +51,33 @@ function sensitivePath(path: string): boolean {
   const base = basename(path).toLowerCase();
   const extension = extname(base);
   return parts.some((part) => BLOCKED_DIRECTORIES.has(part.toLowerCase()))
-    || BLOCKED_BASENAMES.has(base) || /^\.env(?:$|[._-])/i.test(base)
+    || BLOCKED_BASENAMES.has(base) || /^\.env(?:$|[._-])/i.test(base) || /\.env$/i.test(base)
     || /\.(?:pem|key|p12|pfx|p7b|p7c|jks|keystore)$/i.test(base)
-    || /(?:credential|secret|token)/i.test(base);
+    || /(?:credential|creds|secret|token)/i.test(base);
 }
 
 export async function computeSkillDigest(directory: string): Promise<SkillDigest> {
-  const root = await realpath(directory);
-  const rootInfo = await lstat(directory);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || root !== directory) {
+  // C7-11: entrada impossível e erro cru do SO (com caminho absoluto) viram
+  // um único erro estável PT; os erros estáveis desta função passam intactos.
+  if (typeof directory !== 'string' || directory === '') {
+    throw new Error('Diretório da skill inválido.');
+  }
+  try {
+    return await computeSkillDigestInner(directory);
+  } catch (error) {
+    if (error instanceof Error && !(error as NodeJS.ErrnoException).code) throw error;
+    throw new Error('Falha ao inspecionar o diretório da skill.');
+  }
+}
+
+async function computeSkillDigestInner(directory: string): Promise<SkillDigest> {
+  // C7-11: resolve() normaliza barra final, `.`/`..` e caminhos relativos
+  // antes da comparação canônica — a recusa de symlink é preservada porque
+  // realpath diverge de qualquer componente simbólico.
+  const requested = resolve(directory);
+  const root = await realpath(requested);
+  const rootInfo = await lstat(requested);
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || root !== requested) {
     throw new Error('Diretório da skill precisa ser real e sem symlinks.');
   }
   const files: Array<{ path: string; bytes: Buffer }> = [];
@@ -76,7 +94,7 @@ export async function computeSkillDigest(directory: string): Promise<SkillDigest
       const candidate = join(currentReal, entry.name);
       const rel = relative(root, candidate).split(sep).join('/');
       if (sensitivePath(rel)) throw new Error('Skill contém caminho potencialmente sensível; verificação bloqueada.');
-      if (entry.name === '.git') throw new Error('Skill contém metadados .git; remova-os antes da verificação.');
+      if (entry.name.toLowerCase() === '.git') throw new Error('Skill contém metadados .git; remova-os antes da verificação.');
       if (entry.isSymbolicLink()) throw new Error('Skill contém symlink; verificação bloqueada.');
       if (entry.isDirectory()) { await walk(candidate, depth + 1); continue; }
       if (!entry.isFile()) throw new Error('Skill contém entrada especial; verificação bloqueada.');
@@ -96,7 +114,7 @@ export async function computeSkillDigest(directory: string): Promise<SkillDigest
           throw new Error('Arquivo da skill mudou durante a verificação.');
         }
         bytes = await readFileBounded(handle, before.size, opened.mtimeMs, opened.ctimeMs);
-      } finally { await handle.close(); }
+      } finally { await handle.close().catch(() => undefined); }
       totalBytes += bytes.length;
       if (totalBytes > MAX_TOTAL_BYTES) throw new Error('Skill excede o limite de 32 MiB.');
       files.push({ path: rel, bytes });

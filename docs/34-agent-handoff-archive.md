@@ -8601,3 +8601,58 @@ exatamente uma vez entre o handoff e este arquivo.
   existência/estado lido sem criar o ledger) movidas para antes da preparação de estado
   SOMENTE onde demonstradas; autorização permanece onde está, com a mesma ordem e
   mensagens. Testes primeiro em `test/governance-cli-conformance.test.ts` ou suíte própria.
+
+## Frente 111-AUTO — C5-2: recusas de segunda ordem dos escritores de governança sem estado prematuro (GUB-017, Camada 5) — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
+  operador em 2026-12-17 (~12:10), após a C5-1 (Frente 110-AUTO, PR #174). `claim-sprint`,
+  `claim-sprint-auto` (claim próprio desta sessão) e `claim-human` conferidos antes de editar:
+  Trilha B e sessão interativa em `idle`, `claimed_paths` vazios; `docs/58` não reservado.
+  Worktree exclusivo `.Codex/worktrees/c5-2-second-order` na branch
+  `feat/c5-2-second-order-refusals`.
+- **Entrega:** a sonda somente leitura `assertGovernanceTargetsExist` (`src/cli-governance.ts`)
+  passa a lançar também as recusas de segunda ordem que são puras ou somente leitura, na mesma
+  ordem e com a mesma mensagem do handler, antes de `ensureStateInsideProject` (`vault` fora,
+  gate GUB-012): conteúdo das definições — parse YAML (`readDefinitionFile`), campo desconhecido
+  (`pick`), workspace desabilitado no arquivo (`assertWorkspace`), forma do perfil
+  (`validateAgentProfile`) e da rotina inteira (`validateRoutineDefinition`, com o template e a
+  recusa `Rotina sem template.`); corpo puro — nota (`assertNoteAllowed`, exportado e reusado) e
+  mensagem do CEO (`assertMessage`, agora exportado de `ceo-conversation.ts` sem mudar a função);
+  estado lido sem criar o ledger — id duplicado de agente/rotina, proposta já decidida, rotina em
+  estado errado (`Rotina não aguarda aprovação.`/`Pausa inválida.`/`Retomada inválida.`), agente já
+  aposentado na aposentadoria repetida, e em `agent assign`: atribuição prévia, tarefa de
+  delegação com responsável, plano não atribuível e tetos (`ceilingRejection` exportado e reusado).
+  Onde o handler confere patrocínio antes da recusa de estado (assign, register `not_sponsor`,
+  delegation), a sonda replica essa ordem com a mensagem idêntica — o handler continua sendo a
+  imposição e repete cada checagem; nenhuma biblioteca mudou de comportamento (única edição fora de
+  `cli-governance.ts`/`cli.ts` é o `export` de `assertMessage`).
+- **Resíduo honesto:** seguem só nos handlers, alcançáveis apenas com estado já existente (sem
+  criação prematura em projeto fresco): hierarquia/limites do quadro no registro (CEO duplicado,
+  gerente inválido, tetos acima do chefe, limite de agentes/rotinas), dono e workspace da conversa
+  continuada e CEO aposentado em `ceo ask`, patrocínio de escrita da memória (`assertCanWrite`),
+  aprovador inválido/igual ao criador em `routine approve` e texto de proposta adulterado na
+  aprovação de delegação.
+- **Testes:** `test/governance-cli-conformance.test.ts` ganha duas suítes — uma fresca (YAML
+  malformado nos dois escritores com definição, campo desconhecido, workspace `off` dentro do
+  arquivo, papel inválido, patrocinador divergente no registro, rotina sem template/sem objetivo,
+  tipo de nota inválido, texto vazio e com cara de credencial, mensagem vazia/do CEO com credencial;
+  sempre com a árvore idêntica) e uma semeada (ids duplicados, rotina em estado errado nos três
+  verbos, atribuição saudável + já atribuída + teto excedido + plano `running`, proposta rejeitada
+  e redecisão recusada com a ordem patrocínio-antes-de-estado pinada, aposentadoria repetida).
+  Antes da correção, a suíte fresca falhava provando a criação de `.gubern/` (diff da árvore);
+  a semeada já passava e segue pinada.
+- **Validações:** suíte focada 9/9 verde (pré-fix: fresca vermelha por mutação da árvore);
+  vizinhas verdes (delegation-proposals/agent-assignment/routine-registry/agent-memory/
+  ceo-conversation/agent-roster, cli-governance/agent-delegation/cli); `npm run check` verde com
+  exit 0 (1796 testes na fase paralela + 40 na serial, 0 falhas); `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo, grant ou efeito;
+  somente a antecipação de recusas puras/de leitura já existentes, fail-closed, com mensagens e
+  ordem preservadas; patrocínio segue conferido nas bibliotecas e repetido nos handlers. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C5-3 — re-sonda de caos do estado persistido de propostas
+  de delegação e de atribuição (GUB-019/GUB-017, somente testes): verificar o que
+  `test/delegation-proposals.test.ts` e `test/agent-assignment.test.ts` já cobrem (adulteração,
+  replay, forja, ausência, permissão de arquivo, ledger reescrito) e cobrir só lacunas reais em
+  suíte nova, em diretórios temporários, sem rede/provider.
