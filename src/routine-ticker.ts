@@ -55,9 +55,10 @@ export async function readRoutineTickerStatus(stateDirectory: string): Promise<R
     const status = {} as Record<string, unknown>;
     for (const key of Object.keys(EMPTY)) status[key] = value[key];
     return status as unknown as RoutineTickerStatus;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) return EMPTY;
-    throw error;
+  } catch {
+    // Observabilidade apenas: qualquer leitura impossível (ausente, corrompida, sem permissão)
+    // devolve zeros — nunca erro cru nem caminho do host para quem exibe o status.
+    return EMPTY;
   }
 }
 
@@ -88,17 +89,31 @@ export class RoutineTicker {
   readonly #stateDirectory: string;
   readonly #now: () => Date;
   #engine: RoutineEngine | null = null;
-  #status: RoutineTickerStatus | null = null;
+  #chain: Promise<unknown> = Promise.resolve();
 
   public constructor(options: RoutineTickerOptions) {
     this.#stateDirectory = options.stateDirectory;
     this.#now = options.now ?? (() => new Date());
   }
 
+  /**
+   * Ticks da mesma instância são serializados: chamadas concorrentes rodam uma após a outra,
+   * sem recontar o mesmo disparo nem perder contadores por leitura/escrita entrelaçadas.
+   * Instâncias/processos distintos seguem protegidos no disparo pela idempotência do motor.
+   */
+  public tick(): Promise<TickReport | null> {
+    const run = () => this.#tickOnce();
+    const result = this.#chain.then(run, run);
+    this.#chain = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
   /** Um tick: devolve o relatório, ou `null` se falhou (a falha fica só contada no status). */
-  public async tick(): Promise<TickReport | null> {
-    const status = this.#status ?? await readRoutineTickerStatus(this.#stateDirectory);
+  async #tickOnce(): Promise<TickReport | null> {
     const at = this.#now();
+    // Relógio impossível é erro do chamador: falha fechada e estável antes de qualquer
+    // disparo ou escrita — nunca `RangeError`/`TypeError` cru escapando do ticker.
+    if (!(at instanceof Date) || !Number.isFinite(at.getTime())) throw new Error('Instante inválido.');
     let report: TickReport | null = null;
     try {
       // Registro aberto uma vez e mantido: cada tick do motor faz `sync()` incremental no ledger.
@@ -108,6 +123,9 @@ export class RoutineTicker {
       // Registro pode ter ficado com estado parcial: reabre do ledger no próximo tick.
       this.#engine = null;
     }
+    // Contadores são lidos frescos do arquivo (outra instância pode ter escrito entre ticks);
+    // o status é metadado de observabilidade — o ledger é a fonte da verdade do disparo.
+    const status = await readRoutineTickerStatus(this.#stateDirectory);
     const next: RoutineTickerStatus = report
       ? {
         ...status,
@@ -119,8 +137,13 @@ export class RoutineTicker {
         paused: status.paused + report.paused.length,
       }
       : { ...status, last_tick_at: at.toISOString(), tick_count: status.tick_count + 1, failures: status.failures + 1, last_failure_at: at.toISOString() };
-    this.#status = next;
-    await writeStatus(this.#stateDirectory, next);
+    try {
+      await writeStatus(this.#stateDirectory, next);
+    } catch {
+      // Persistência do status falhou (ex.: diretório ainda ausente): não derruba quem chamou
+      // nem perde o relatório — o disparo já está no ledger e o próximo tick tenta de novo.
+      this.#engine = null;
+    }
     return report;
   }
 }

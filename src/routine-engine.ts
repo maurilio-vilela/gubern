@@ -35,13 +35,27 @@ async function readTask(stateDirectory: string, taskId: string): Promise<TaskPla
     return await getTaskPlan(stateDirectory, taskId);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT' || /não encontrad/i.test((error as Error).message)) return null;
+    // Plano persistido corrompido/adulterado (mensagens estáveis do produtor em task-scheduler.ts):
+    // equivale a tarefa ausente para o desfecho — a execução conta como falha e a rotina segue,
+    // em vez de travar para sempre num run aberto ilegível. Problemas de ambiente/diretório seguem lançando.
+    if (/^(Plano|Arquivo do plano|Não foi possível ler o plano)/.test((error as Error).message)) return null;
     throw error;
   }
 }
 
 /** Próximo horário devido: o mais recente dentro da tolerância ou, se não houver, a recuperação limitada. */
 export function dueSlot(routine: RoutineState, nowMs: number): number | null {
+  if (typeof routine !== 'object' || routine === null) throw new Error('Rotina inválida para o cálculo do disparo.');
   if (routine.status !== 'active' || routine.active_since_ms === null || routine.cron === null) return null;
+  const badInstant = (value: unknown) => typeof value !== 'number' || !Number.isFinite(value);
+  const timeZone = (routine as { readonly definition?: { readonly time_zone?: unknown } }).definition?.time_zone;
+  if (badInstant(nowMs) || badInstant(routine.active_since_ms)
+    || (routine.last_handled_ms !== null && routine.last_handled_ms !== undefined && badInstant(routine.last_handled_ms))
+    || typeof routine.cron !== 'object' || typeof timeZone !== 'string' || timeZone.length === 0) {
+    throw new Error(nowMs !== null && typeof nowMs === 'number' && Number.isFinite(nowMs)
+      ? 'Rotina inválida para o cálculo do disparo.'
+      : 'Instante inválido.');
+  }
   const base = Math.max(routine.active_since_ms, routine.last_handled_ms ?? Number.NEGATIVE_INFINITY);
   const cron = routine.cron;
   const zone = routine.definition.time_zone;
@@ -52,14 +66,27 @@ export function dueSlot(routine: RoutineState, nowMs: number): number | null {
 
 export class RoutineEngine {
   readonly #registry: DurableRoutineRegistry;
+  #tickChain: Promise<unknown> = Promise.resolve();
 
   public constructor(registry: DurableRoutineRegistry) {
     this.#registry = registry;
   }
 
-  public async tick(now: Date): Promise<TickReport> {
+  /**
+   * Ticks da mesma instância são serializados: dois `tick()` concorrentes rodam um após o outro
+   * (o segundo vê o estado já atualizado pelo primeiro e não redispara nem reconta o disparo).
+   * Processos concorrentes seguem protegidos pela chave de execução e pelo ledger idempotente.
+   */
+  public tick(now: Date): Promise<TickReport> {
+    const run = () => this.#tickOnce(now);
+    const result = this.#tickChain.then(run, run);
+    this.#tickChain = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  async #tickOnce(now: Date): Promise<TickReport> {
+    if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('Instante inválido.');
     const nowMs = now.getTime();
-    if (!Number.isFinite(nowMs)) throw new Error('Instante inválido.');
     const report = { fired: [] as TickReport['fired'][number][], skipped: [] as TickReport['skipped'][number][], finished: [] as TickReport['finished'][number][], paused: [] as string[] };
     await this.#registry.sync();
     for (const routine of this.#registry.routines()) {
@@ -109,6 +136,12 @@ export class RoutineEngine {
  * por esta rotina com o mesmo Task ID é adotada; qualquer outra colisão falha fechado.
  */
 export async function createRoutineTask(stateDirectory: string, routine: RoutineState, runKey: string, nowMs: number): Promise<string> {
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) throw new Error('Diretório de estado inválido.');
+  if (typeof routine !== 'object' || routine === null || typeof routine.definition !== 'object' || routine.definition === null) {
+    throw new Error('Rotina inválida para criar a tarefa.');
+  }
+  if (typeof runKey !== 'string') throw new Error('Run key inválida.');
+  if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) throw new Error('Instante inválido.');
   const { definition } = routine;
   const taskId = routineTaskId(runKey);
   const requestedBy = 'routine:' + definition.routine_id;
