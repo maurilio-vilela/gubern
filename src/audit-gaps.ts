@@ -13,6 +13,10 @@ import type { TaskPlan } from './task-scheduler.js';
 // dos carregadores (cadeia do ledger, grafo de planos e registros de sessão
 // falham fechados antes desta comparação); o filtro de workspace, quando
 // presente, é aplicado depois dessa validação, sobre as lacunas encontradas.
+// Entradas estruturalmente impossíveis (coleção ausente, entrada nula ou
+// registro sem evento) falham fechadas com erro estável — nunca erro cru de
+// runtime — em vez de descartar silenciosamente uma fonte do diagnóstico;
+// valores de campo não-string seguem tratados como ausentes, como antes.
 
 export const PLAN_CREATION_EVENT_TYPE = 'task.plan.created';
 export const RUNTIME_SESSION_STARTED_EVENT_TYPE = 'task.runtime.session.started';
@@ -57,8 +61,16 @@ export interface AuditGapsInput {
 
 const AUDITED_SESSION_SCHEMA_VERSION = 2;
 
+const INVALID_AUDIT_GAPS_INPUT = 'Entradas inválidas para o diagnóstico de lacunas de auditoria.';
+
+function assertObjectEntry(value: unknown): void {
+  if (typeof value !== 'object' || value === null) throw new Error(INVALID_AUDIT_GAPS_INPUT);
+}
+
 function payloadString(record: LedgerRecord, key: string): string | undefined {
-  const value = record.event.payload[key];
+  const payload: unknown = record.event.payload;
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const value = (payload as Record<string, unknown>)[key];
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
@@ -92,6 +104,17 @@ function countBy(values: readonly string[]): Record<string, number> {
 }
 
 export function evaluateAuditGaps(input: AuditGapsInput): AuditGapsReport {
+  if (typeof input !== 'object' || input === null
+    || !Array.isArray(input.plans) || !Array.isArray(input.records) || !Array.isArray(input.sessions)) {
+    throw new Error(INVALID_AUDIT_GAPS_INPUT);
+  }
+  for (const plan of input.plans) assertObjectEntry(plan);
+  for (const session of input.sessions) assertObjectEntry(session);
+  for (const record of input.records) {
+    assertObjectEntry(record);
+    assertObjectEntry((record as LedgerRecord).event);
+  }
+
   const plansByTaskId = new Map<string, TaskPlan>();
   for (const plan of input.plans) {
     if (!plansByTaskId.has(plan.task_id)) plansByTaskId.set(plan.task_id, plan);
