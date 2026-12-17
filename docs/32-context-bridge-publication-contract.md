@@ -32,3 +32,9 @@ proteções de arquivo; veja
   privacidade antes de qualquer publicação.
 - O futuro consumo remoto read-only depende do Authorization Gateway, grants explícitos e
   testes de negação cruzada descritos em [08 — Modelo de autoridade](08-authority-and-mcp-access.md).
+
+- A identidade do produtor é hoje autodeclarada por formato e o relógio do produtor não é
+  confrontado com o do consumidor; o desenho proposto dos dois pontos (identidade
+  verificável e desvio de relógio declarado, nunca corrigido em silêncio) está em
+  [ADR-0053](adr/ADR-0053-bridge-producer-identity-clock.md) (`Proposto`; implementação
+  `PENDENTE DE APROVAÇÃO HUMANA`).

@@ -28,3 +28,9 @@ gubern ledger freshness --stale-after 300 --workspace firmvs
   da confiança e validação do futuro produtor.
 - A idade é relativa ao relógio local. Desvio de relógio pode produzir estado futuro ou
   idade inexata.
+
+- O desenho da identidade verificável do produtor e do tratamento explícito do desvio de
+  relógio (par declarado × local, tolerância do consumidor, classes `producer_*`/`clock_*`)
+  está em [ADR-0053](adr/ADR-0053-bridge-producer-identity-clock.md) (`Proposto`;
+  implementação `PENDENTE DE APROVAÇÃO HUMANA`, gates GUB-012/GUB-013). Nada muda
+  enquanto `Proposto`.

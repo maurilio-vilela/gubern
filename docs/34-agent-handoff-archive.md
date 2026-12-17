@@ -9274,3 +9274,80 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C6-11 — `src/plan-decomposition.ts` (invariantes: ciclos, ids
   duplicados, dependência inexistente, tamanho/profundidade extremos; verificar a Frente 94 e
   `git grep -l` do módulo em `test/` antes).
+
+## Frente 124-AUTO — C6-11: decomposição de planos com invariantes diretas fail-closed, sem TypeError cru nem avaliação forjada aceita (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/plan-decomposition.test.ts`
+  (avaliação nominal, cópias sem mutação, duplicado/desconhecida/auto-dependência/ciclo,
+  risco/budget/campos desconhecidos, perfil não catalogado, materialização válida e
+  divergências clássicas, loader dentro do projeto/symlink/fora da raiz) e
+  `test/plan-decompose-workspace-chaos.test.ts` da Frente 94 (vetores do loader via CLI:
+  chave duplicada, UTF-8 inválido, truncado, vazio, hardlink, symlink, oversize, campo
+  extra, dependência desconhecida, 101 passos — com e sem `--apply`, sem criar estado).
+  A lacuna era a superfície direta das quatro funções exportadas com objetos forjados em
+  memória, arrays esparsos, divergências finas da avaliação consumida pela materialização
+  e condições de arquivo do loader chamando a função (não a CLI).
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) array esparso em
+  `steps` estourava `TypeError` cru ao ler `.key`, e buraco em `acceptance_criteria`
+  era aceito (`some` pula buracos) gerando critério `undefined` na saída — só morria
+  depois, no envelope; dependência com espaço (`' '`) passava no parser e só falhava
+  como desconhecida na avaliação; (2) `evaluatePlanDecomposition` confiava na forma:
+  proposta forjada com risco `L9`/numérico voltava com `overall_risk_level` silenciosamente
+  `L0`, chaves duplicadas e maiúsculas avaliavam, budget negativo com campo `evil`
+  atravessava, `acceptance_criteria` string virava lista de caracteres, workspace inválido
+  e chave de topo extra passavam, e `steps` string/`null`/esparso, dependências
+  null/string/número e rotas null/não-lista/com entrada null estouravam `TypeError` cru;
+  (3) `buildPlanDecompositionDrafts` aceitava mint duplicado diferindo só na caixa
+  (`task_...` × `TASK_...`, o padrão é case-insensitive), propagava divergências finas da
+  avaliação sem conferir (risco geral `L0` para proposta `L2/L3`, `level_count` 99,
+  `level` 99 fora dos níveis, perfil divergente do declarado, `capability_support:
+  'verified'` forjado), estourava `TypeError` cru para avaliação/proposta/opções `null`,
+  entrada `null` em `steps`, `levels` null/string e `requested_by` não-string, e deixava
+  `created_at` objeto cuja coerção textual é data válida cair no validador de envelope
+  em vez da checagem própria; (4) o loader vazava erro cru do SO com caminho absoluto
+  para raiz inexistente/vazia/não-string e para arquivo ilegível (`EACCES ... open
+  '/tmp/...'`), e `TypeError` cru para tipos impossíveis nos dois parâmetros. Já corretos
+  e apenas pinados: cadeia de 100 passos gera 100 níveis, ciclo longo de 100 detectado,
+  leque de 99 dependências avalia, tetos de 100 passos/100 dependências, divergências
+  clássicas de objetivo/dependências/workspace já recusadas, e arquivo de exatamente
+  256 KiB carrega (262145 recusa).
+- **Entrega:** correção mínima fail-closed em `src/plan-decomposition.ts` — laços por
+  índice em `steps`/`acceptance_criteria`/`dependencies` (buraco vira erro estável, nunca
+  leitura crua nem aceitação silenciosa) e dependência exige a mesma chave simbólica dos
+  passos; `evaluatePlanDecomposition` revalida a proposta pelo próprio parser antes de
+  avaliar (objeto forjado falha igual ao caminho do arquivo, sem mudar nenhum byte para
+  propostas válidas) e trata o catálogo de rotas como contrato: não-lista recusada com
+  erro estável, entradas não-objeto/esparsas ignoradas (perfil sem rota correspondente
+  segue não catalogado); `buildPlanDecompositionDrafts` revalida a proposta, exige
+  avaliação/opções-objeto e entradas-objeto, confere `requested_by`/`created_at` como
+  string antes de qualquer coerção, compara duplicidade de mint sem distinguir caixa e
+  cruza a avaliação com a proposta também em perfil lógico, capacidade (conjunto fechado
+  `absent` sem perfil/`unverified` com perfil, acompanhando `capability`), índice de
+  nível de cada passo contra `levels`, `level_count` e risco geral recalculado — tudo
+  antes de cunhar qualquer identidade; loader rejeita tipos impossíveis e embrulha
+  `realpath` (raiz e candidato) e `open` em erro estável PT sem caminho absoluto,
+  preservando as mensagens já existentes (`não encontrada` com o argumento do operador,
+  `não pôde ser lida`, `mudou durante a leitura`). Suíte nova
+  `test/plan-decomposition-chaos.test.ts` (9 testes; pré-fix, 7/9 falhavam — sonda +
+  suíte vermelha antes do `src/` — e 2 pinavam invariantes já corretos). Nenhum byte de
+  proposta/avaliação/plano muda para entradas válidas: chamadores reais (CLI `plan
+  decompose` com/sem `--apply`) passam pelo loader e pelo parser como antes.
+- **Validações:** focadas nova + `plan-decomposition` + caos da Frente 94: 44/44;
+  `npm run check` exit 0 (fase serial 40/40 verde; nenhuma falha nas paralelas);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; avaliação
+  segue pura e sem efeitos (não persiste envelope, não cunha IDs, não despacha) e a
+  materialização segue montando só rascunhos validados antes de qualquer escrita do
+  chamador. As mudanças fecham quatro vias que só existiam para quem chama as funções
+  diretamente com objetos forjados (avaliação que molda risco/budget/chaves fora do
+  contrato, materialização que propaga divergência fina ou identidade duplicada por
+  caixa, parser que aceita buraco como critério, loader que vaza caminho absoluto em
+  erro do SO). Textos individuais (objetivo/critérios) seguem sem teto próprio no parser
+  direto — limitados a 256 KiB no total pelo loader no caminho CLI, resíduo registrado.
+  `docs/34` com ~256 KB < 300 KB: a rotação C6-25 não dispara nesta passagem. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012, integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016,
+  promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-12 — `src/skill-registry.ts` (manifestos
+  adulterados/duplicados/ausentes; verificar a Frente 91 e `git grep -l` do módulo em
+  `test/` antes).

@@ -54,3 +54,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0050 — Rotação da chave mestra do cofre: desenho proposto (GUB-012)](ADR-0050-vault-master-key-rotation.md)
 - [ADR-0051 — Índice incremental do `sync()` de grants duráveis: desenho proposto (GUB-012)](ADR-0051-grants-sync-incremental-index.md)
 - [ADR-0052 — Lock de processo do Control Plane: desenho proposto (GUB-016)](ADR-0052-control-plane-process-lock.md)
+- [ADR-0053 — Identidade do produtor e correção de relógio no Context Bridge: desenho proposto (GUB-012/GUB-013)](ADR-0053-bridge-producer-identity-clock.md)
