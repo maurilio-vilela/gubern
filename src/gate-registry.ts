@@ -204,9 +204,9 @@ export async function saveGateCheckRecord(stateDirectory: string, record: GateCh
     directoryReal = await realpath(directory);
     if (!isWithinRoot(stateRoot, directoryReal)) throw new Error('Diretório de gate checks resolve para fora do estado local.');
   } catch (error) {
-    if (error instanceof Error
-      && (error.message.startsWith('Diretório local de gate checks')
-        || error.message.startsWith('Diretório de gate checks'))) throw error;
+    // C7-04: erros estáveis PT sem código do SO passam intactos (os desta
+    // função e os de durable-fs); o restante vira um único erro estável.
+    if (error instanceof Error && !(error as NodeJS.ErrnoException).code) throw error;
     throw new Error('Falha ao gravar registro de gate check no estado local.');
   }
   const target = join(directoryReal, record.check_id + '.json');
@@ -223,11 +223,9 @@ export async function saveGateCheckRecord(stateDirectory: string, record: GateCh
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
-    // C7-04: erros estáveis PT do próprio módulo passam; o restante (SO cru
-    // com caminho absoluto) vira um único erro estável, sem vazar caminho.
-    if (error instanceof Error
-      && (error.message.startsWith('Diretório local de gate checks')
-        || error.message.startsWith('Diretório de gate checks'))) throw error;
+    // C7-04: erros estáveis PT sem código do SO passam intactos; o restante
+    // (SO cru com caminho absoluto) vira um único erro estável, sem vazar caminho.
+    if (error instanceof Error && !(error as NodeJS.ErrnoException).code) throw error;
     throw new Error('Falha ao gravar registro de gate check no estado local.');
   }
   return target;
@@ -307,9 +305,11 @@ export async function listGateCheckRecords(stateDirectory: string): Promise<read
   try {
     entries = await readPrivateJsonRecords(stateDirectory, 'gate-checks', /^[a-z0-9][a-z0-9-]{0,47}$/i, 256 * 1024);
   } catch (error) {
-    // C7-04: erros estáveis PT de local-records passam; SO cru (ENOTDIR com
-    // caminho absoluto quando o estado é um arquivo) vira erro estável.
-    if (error instanceof Error && error.message.startsWith('Diretório de registros')) throw error;
+    // C7-04: erros estáveis PT já emitidos por local-records (sem código do
+    // SO) passam intactos — contratos de substring dos consumidores valem;
+    // só o erro cru do SO (ENOTDIR/EACCES com caminho absoluto, p.ex.
+    // quando o estado é um arquivo) vira um único erro estável.
+    if (error instanceof Error && !(error as NodeJS.ErrnoException).code) throw error;
     throw new Error('Estado local de gate checks ilegível.');
   }
   return entries.map(({ id, value }) => validateGateCheckRecord(value, id))

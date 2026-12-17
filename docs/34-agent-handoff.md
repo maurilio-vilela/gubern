@@ -3199,8 +3199,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   48/caixa/UUID verde nos dois lados).
 - **Validações:** focados 125/125 (nova + `gate-registry` + `gate-review-chaos` +
   `review-integration-chaos` + `execution-report-chaos`); suíte nova pré-fix 7/8 vermelha com o
-  `src/` revertido; `npm run check` exit 0 (0 falhas; seriais 40/40); blueprint verde;
-  `git diff --check` limpo. Rotação mínima verbatim das Frentes 105–106 ao archive (teto de 256 KiB).
+  `src/` revertido; `npm run check` exit 0 (2163 paralelos + 40 seriais, 0 falhas); blueprint
+  verde; `git diff --check` limpo. Nota honesta: a 1ª rodada de CI da PR falhou nos três nós no
+  teste da Frente 97 (`local-layers-reverification`), que espera `inválido` no stderr sob gate
+  checks corrompidos — o primeiro embrulho substituía também os erros estáveis PT do
+  `local-records`; corrigido para deixar passar todo `Error` estável sem código do SO e embrulhar
+  só o erro cru, com `npm run check` completo verde sobre a árvore corrigida antes do merge.
+  Rotação mínima verbatim das Frentes 105–106 ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a escrita de
   evidência de gates não sai mais do diretório `gate-checks` do estado local sob `check_id`
   hostil, e leituras/filtros forjados recusam fechados em vez de coercionar ou vazar erro cru.
