@@ -48,13 +48,13 @@ function withinRoot(root: string, candidate: string): boolean {
   return value === '' || (value !== '..' && !value.startsWith('..' + sep) && !isAbsolute(value));
 }
 
-function validateIds(workspaceId: string, taskId: string): void {
-  if (!WORKSPACE_ID_PATTERN.test(workspaceId)) throw new Error('Workspace inválido para operação de worktree.');
-  if (!TASK_ID_PATTERN.test(taskId)) throw new Error('Task ID inválido. Use um identificador criado por gubern plan.');
+function validateIds(workspaceId: unknown, taskId: unknown): void {
+  if (typeof workspaceId !== 'string' || !WORKSPACE_ID_PATTERN.test(workspaceId)) throw new Error('Workspace inválido para operação de worktree.');
+  if (typeof taskId !== 'string' || !TASK_ID_PATTERN.test(taskId)) throw new Error('Task ID inválido. Use um identificador criado por gubern plan.');
 }
 
-function validateBranchName(branch: string, label: string): void {
-  if (!branch || branch.length > 200 || branch.startsWith('-') || branch.includes('..')
+function validateBranchName(branch: unknown, label: string): void {
+  if (typeof branch !== 'string' || !branch || branch.length > 200 || branch.startsWith('-') || branch.includes('..')
     || branch.endsWith('/') || branch.endsWith('.') || branch.includes('//')
     || /[\u0000-\u0020~^:?*\\[]/.test(branch) || branch.includes('@{')) {
     throw new Error(label + ' inválido.');
@@ -94,14 +94,23 @@ async function gitRequired(cwd: string, args: string[], label: string, disableHo
   return result.stdout;
 }
 
+function isOsError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error;
+}
+
 async function ensurePrivateDirectory(path: string, root: string): Promise<string> {
-  await mkdir(path, { recursive: true, mode: 0o700 });
-  const info = await lstat(path);
-  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Diretório gerenciado de worktrees inválido.');
-  const resolved = await realpath(path);
-  if (!withinRoot(root, resolved)) throw new Error('Diretório gerenciado resolve para fora do estado local.');
-  await chmod(resolved, 0o700);
-  return resolved;
+  try {
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    const info = await lstat(path);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Diretório gerenciado de worktrees inválido.');
+    const resolved = await realpath(path);
+    if (!withinRoot(root, resolved)) throw new Error('Diretório gerenciado resolve para fora do estado local.');
+    await chmod(resolved, 0o700);
+    return resolved;
+  } catch (error) {
+    if (isOsError(error)) throw new Error('Diretório gerenciado de worktrees inválido ou indisponível.');
+    throw error;
+  }
 }
 
 function metadataPath(stateRoot: string, workspaceId: string, taskId: string): string {
@@ -133,36 +142,54 @@ async function writeMetadata(stateRoot: string, metadata: ManagedWorktree): Prom
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
+    if (isOsError(error)) throw new Error('Não foi possível registrar os metadados do worktree.');
     throw error;
   }
 }
 
 async function readMetadataFile(path: string, stateRoot: string): Promise<ManagedWorktree> {
   const directoryPath = join(stateRoot, 'worktree-metadata');
-  const directoryInfo = await lstat(directoryPath);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
-    throw new Error('Diretório de metadados de worktree inválido ou com permissões amplas.');
+  let directoryInfo: Awaited<ReturnType<typeof lstat>>;
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    directoryInfo = await lstat(directoryPath);
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
+      throw new Error('Diretório de metadados de worktree inválido ou com permissões amplas.');
+    }
+    const directoryReal = await realpath(directoryPath);
+    if (!withinRoot(stateRoot, directoryReal)) throw new Error('Metadados de worktree resolvem para fora do estado local.');
+    info = await lstat(path);
+  } catch (error) {
+    if (isOsError(error)) throw new Error('Metadados de worktree indisponíveis.');
+    throw error;
   }
-  const directoryReal = await realpath(directoryPath);
-  if (!withinRoot(stateRoot, directoryReal)) throw new Error('Metadados de worktree resolvem para fora do estado local.');
-  const info = await lstat(path);
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > MAX_METADATA_BYTES || (info.mode & 0o077) !== 0) {
     throw new Error('Metadados de worktree inválidos ou com permissões amplas.');
   }
-  const handle = await open(path, 'r');
   let raw: string;
   try {
-    const opened = await handle.stat();
-    const after = await lstat(path);
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== info.dev || opened.ino !== info.ino
-      || after.isSymbolicLink() || after.nlink !== 1 || after.dev !== opened.dev || after.ino !== opened.ino) {
-      throw new Error('Metadados de worktree mudaram durante a leitura.');
+    const handle = await open(path, 'r');
+    try {
+      const opened = await handle.stat();
+      const after = await lstat(path);
+      if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== info.dev || opened.ino !== info.ino
+        || after.isSymbolicLink() || after.nlink !== 1 || after.dev !== opened.dev || after.ino !== opened.ino) {
+        throw new Error('Metadados de worktree mudaram durante a leitura.');
+      }
+      raw = await handle.readFile('utf8');
+    } finally {
+      await handle.close();
     }
-    raw = await handle.readFile('utf8');
-  } finally {
-    await handle.close();
+  } catch (error) {
+    if (isOsError(error)) throw new Error('Metadados de worktree indisponíveis.');
+    throw error;
   }
-  const value: unknown = JSON.parse(raw);
+  let value: unknown;
+  try {
+    value = JSON.parse(raw!);
+  } catch {
+    throw new Error('Metadados de worktree inválidos.');
+  }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Metadados de worktree inválidos.');
   const item = value as Record<string, unknown>;
   // Forma fechada do writer (`createManagedWorktree`): exatamente os oito
@@ -216,10 +243,18 @@ function parseWorktreeList(content: string): Array<{ path: string; branch?: stri
 }
 
 export async function createManagedWorktree(input: CreateWorktreeInput): Promise<ManagedWorktree> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Entrada de criação de worktree inválida.');
+  if (typeof input.state_directory !== 'string' || !input.state_directory
+    || typeof input.workspace_root !== 'string' || !input.workspace_root) {
+    throw new Error('Diretórios de estado ou workspace inválidos para criar worktree.');
+  }
+  if (input.now !== undefined && (!(input.now instanceof Date) || Number.isNaN(input.now.getTime()))) {
+    throw new Error('Data de criação do worktree inválida.');
+  }
   validateIds(input.workspace_id, input.task_id);
   validateBranchName(input.base_branch, 'Branch base');
-  const stateRoot = await realpath(input.state_directory);
-  const workspaceRoot = await realpath(input.workspace_root);
+  const stateRoot = await realpath(input.state_directory).catch(() => { throw new Error('Diretório de estado local inválido ou indisponível.'); });
+  const workspaceRoot = await realpath(input.workspace_root).catch(() => { throw new Error('Diretório do workspace inválido ou indisponível.'); });
   const repositoryRoot = await realpath(await gitRequired(workspaceRoot, ['rev-parse', '--show-toplevel'], 'identificar a raiz do repositório'));
   const baseCommit = await gitRequired(repositoryRoot, ['rev-parse', '--verify', 'refs/heads/' + input.base_branch + '^{commit}'], 'localizar a branch base');
   if (!/^[a-f0-9]{40,64}$/i.test(baseCommit)) throw new Error('Git retornou um commit base inválido.');
@@ -230,7 +265,10 @@ export async function createManagedWorktree(input: CreateWorktreeInput): Promise
     await lstat(metadataFile);
     throw new Error('Já existem metadados para esta tarefa; nenhuma alteração foi feita.');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (isOsError(error)) throw new Error('Não foi possível verificar o estado local do worktree.');
+      throw error;
+    }
   }
   const worktreesRoot = await ensurePrivateDirectory(join(stateRoot, 'worktrees'), stateRoot);
   const workspaceWorktrees = await ensurePrivateDirectory(join(worktreesRoot, input.workspace_id), worktreesRoot);
@@ -239,7 +277,10 @@ export async function createManagedWorktree(input: CreateWorktreeInput): Promise
     await lstat(targetPath);
     throw new Error('Já existe um diretório para esta tarefa; nenhuma alteração foi feita.');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (isOsError(error)) throw new Error('Não foi possível verificar o estado local do worktree.');
+      throw error;
+    }
   }
   if (await gitRequired(repositoryRoot, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/gubern/' + input.workspace_id + '/' + input.task_id], 'verificar a branch gerenciada')) {
     throw new Error('A branch gerenciada para esta tarefa já existe.');
@@ -306,6 +347,7 @@ export interface WorkspaceRepositoryInspection {
 export async function inspectWorkspaceRepository(
   input: InspectWorkspaceRepositoryInput,
 ): Promise<WorkspaceRepositoryInspection> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Entrada de inspeção de workspace inválida.');
   const workspaceRoot = await realpath(input.workspace_root).catch(() => undefined);
   if (!workspaceRoot) throw new Error('Não foi possível resolver o diretório do workspace para inspeção.');
   const branchNameValid = (() => {
@@ -323,7 +365,7 @@ export async function inspectWorkspaceRepository(
     ? await git(repositoryRoot, ['rev-parse', '--verify', 'refs/heads/' + input.default_branch + '^{commit}'], true)
     : { stdout: '', stderr: '', code: 1 };
   const branchExists = branchCommit.code === 0 && /^[a-f0-9]{40,64}$/i.test(branchCommit.stdout);
-  let statePath = input.state_directory;
+  let statePath = typeof input.state_directory === 'string' ? input.state_directory : '';
   try { statePath = await realpath(input.state_directory); } catch { /* read-only: state may not exist yet; keep the lexical path */ }
   const stateInsideRepository = withinRoot(repositoryRoot, statePath);
   let stateIgnored = false;
@@ -342,6 +384,7 @@ export async function inspectWorkspaceRepository(
 }
 
 export async function listManagedWorktrees(stateDirectory: string): Promise<readonly ManagedWorktree[]> {
+  if (typeof stateDirectory !== 'string' || !stateDirectory) throw new Error('Diretório de estado inválido para listar worktrees.');
   let stateRoot: string;
   try {
     stateRoot = await realpath(stateDirectory);
@@ -350,6 +393,7 @@ export async function listManagedWorktrees(stateDirectory: string): Promise<read
     // nenhum worktree gerenciado, sem criar estado. Os demais chamadores
     // preparam o estado antes e não dependem deste ENOENT.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (isOsError(error)) throw new Error('Diretório de estado local indisponível.');
     throw error;
   }
   const directory = join(stateRoot, 'worktree-metadata');
@@ -362,6 +406,7 @@ export async function listManagedWorktrees(stateDirectory: string): Promise<read
     entries = await readdir(directoryReal);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (isOsError(error)) throw new Error('Diretório de metadados de worktree indisponível.');
     throw error;
   }
   const records: ManagedWorktree[] = [];
@@ -392,10 +437,27 @@ export function filterManagedWorktrees(
   records: readonly ManagedWorktree[],
   filter: ManagedWorktreeListFilter = {},
 ): readonly ManagedWorktree[] {
-  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+  if (!Array.isArray(records)) throw new Error('Registros de worktree inválidos para filtro.');
+  if (typeof filter !== 'object' || filter === null || Array.isArray(filter)) {
     throw new Error('Filtro de workspace inválido para worktree list.');
   }
-  return records.filter((record) => filter.workspace_id === undefined || record.workspace_id === filter.workspace_id);
+  if (filter.workspace_id !== undefined
+    && (typeof filter.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(filter.workspace_id))) {
+    throw new Error('Filtro de workspace inválido para worktree list.');
+  }
+  const selected: ManagedWorktree[] = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const candidate: unknown = records[index];
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+      throw new Error('Registros de worktree inválidos para filtro.');
+    }
+    const record = candidate as ManagedWorktree;
+    if (typeof record.workspace_id !== 'string') {
+      throw new Error('Registros de worktree inválidos para filtro.');
+    }
+    if (filter.workspace_id === undefined || record.workspace_id === filter.workspace_id) selected.push(record);
+  }
+  return selected;
 }
 
 async function acquireWorktreeRemovalLock(
@@ -404,12 +466,19 @@ async function acquireWorktreeRemovalLock(
   taskId: string,
 ): Promise<() => Promise<void>> {
   const directory = join(stateRoot, 'runner-locks');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await lstat(directory);
-  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    throw new Error('Diretório de locks do runner inválido ou com permissões amplas.');
+  let info: Awaited<ReturnType<typeof lstat>>;
+  let realDirectory: string;
+  try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    info = await lstat(directory);
+    if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+      throw new Error('Diretório de locks do runner inválido ou com permissões amplas.');
+    }
+    realDirectory = await realpath(directory);
+  } catch (error) {
+    if (isOsError(error)) throw new Error('Não foi possível adquirir o lock de remoção do worktree.');
+    throw error;
   }
-  const realDirectory = await realpath(directory);
   if (!withinRoot(stateRoot, realDirectory)) throw new Error('Diretório de locks resolve para fora do estado local.');
   const lockPath = join(realDirectory, workspaceId + '-' + taskId + '.lock');
   let handle: Awaited<ReturnType<typeof open>>;
@@ -419,6 +488,7 @@ async function acquireWorktreeRemovalLock(
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error('A tarefa possui execução runner ativa ou lock residual; não remova o worktree até inspecionar o lock.');
     }
+    if (isOsError(error)) throw new Error('Não foi possível adquirir o lock de remoção do worktree.');
     throw error;
   }
   try {
@@ -433,6 +503,7 @@ async function acquireWorktreeRemovalLock(
   } catch (error) {
     await handle.close().catch(() => undefined);
     await rm(lockPath, { force: true }).catch(() => undefined);
+    if (isOsError(error)) throw new Error('Não foi possível adquirir o lock de remoção do worktree.');
     throw error;
   }
   let released = false;
@@ -445,8 +516,13 @@ async function acquireWorktreeRemovalLock(
 }
 
 export async function removeManagedWorktree(input: RemoveWorktreeInput): Promise<ManagedWorktree> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Entrada de remoção de worktree inválida.');
+  if (typeof input.state_directory !== 'string' || !input.state_directory
+    || typeof input.workspace_root !== 'string' || !input.workspace_root) {
+    throw new Error('Diretórios de estado ou workspace inválidos para remover worktree.');
+  }
   validateIds(input.workspace_id, input.task_id);
-  const stateRoot = await realpath(input.state_directory);
+  const stateRoot = await realpath(input.state_directory).catch(() => { throw new Error('Diretório de estado local inválido ou indisponível.'); });
   const releaseLock = await acquireWorktreeRemovalLock(stateRoot, input.workspace_id, input.task_id);
   try {
     const metadataFile = metadataPath(stateRoot, input.workspace_id, input.task_id);
@@ -454,17 +530,17 @@ export async function removeManagedWorktree(input: RemoveWorktreeInput): Promise
     if (metadata.workspace_id !== input.workspace_id || metadata.task_id !== input.task_id) {
       throw new Error('Metadados não correspondem à tarefa solicitada.');
     }
-    const workspaceRoot = await realpath(input.workspace_root);
+    const workspaceRoot = await realpath(input.workspace_root).catch(() => { throw new Error('Diretório do workspace inválido ou indisponível.'); });
     const repositoryRoot = await realpath(await gitRequired(workspaceRoot, ['rev-parse', '--show-toplevel'], 'identificar a raiz do repositório'));
     if (repositoryRoot !== metadata.repository_root) throw new Error('O workspace aponta para um repositório diferente do worktree registrado.');
     const worktreeParent = join(stateRoot, 'worktrees', input.workspace_id);
-    const parentInfo = await lstat(worktreeParent);
+    const parentInfo = await lstat(worktreeParent).catch(() => { throw new Error('Diretório pai do worktree inválido.'); });
     if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) throw new Error('Diretório pai do worktree inválido.');
     const worktreeParentReal = await realpath(worktreeParent);
     if (!withinRoot(stateRoot, worktreeParentReal)) throw new Error('Diretório pai do worktree resolve para fora do estado local.');
     const expectedPath = join(worktreeParentReal, input.task_id);
     if (metadata.worktree_path !== expectedPath) throw new Error('Caminho registrado não corresponde ao caminho gerenciado.');
-    const worktreeInfo = await lstat(expectedPath);
+    const worktreeInfo = await lstat(expectedPath).catch(() => { throw new Error('Diretório do worktree inválido.'); });
     if (!worktreeInfo.isDirectory() || worktreeInfo.isSymbolicLink()) throw new Error('Diretório do worktree inválido.');
     const worktreePath = await realpath(expectedPath);
     if (!withinRoot(stateRoot, worktreePath)) throw new Error('Worktree resolve para fora do estado local.');

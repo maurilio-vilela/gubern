@@ -8176,3 +8176,43 @@ exatamente uma vez entre o handoff e este arquivo.
   `scripts/validate-blueprint.sh` nem a Fatia 8. No fechamento desta frente a Trilha B está ativa
   (`gubern routine serve`, claiming `src/cli.ts` e o script de blueprint) → Trilha A em checkpoint
   estável aguardando a condição do Bloco B.
+
+## Frente 103 — C3-6: rotação e arquivamento do handoff (Camada 3 Bloco B) — 2026-12-16
+
+- **Entrega:** `docs/34-agent-handoff.md` reduzido de 657.557 bytes e 9.472 linhas para um
+  documento enxuto, com preâmbulo, resumo executivo, tabela de gates humanos, próxima frente
+  exata, orquestração e os registros recentes. `docs/34-agent-handoff-archive.md` preserva o
+  registro da frente GUB-003, as Frentes 2 a 87 e os registros da Trilha B intercalados, com
+  índice próprio; o `README.md` passa a linkar os dois documentos.
+- **Integridade:** as 7.319 linhas movidas foram conferidas byte a byte contra o handoff anterior
+  à rotação; os registros da Frente 88 em diante permanecem no handoff. Nenhum registro histórico
+  foi reescrito ou apagado. As referências antigas em `docs/40` a `docs/43` continuam levando ao
+  handoff de entrada, que agora direciona explicitamente ao arquivo para as Frentes anteriores
+  à 88.
+- **Contrato de rotação:** `test/agent-handoff-rotation.test.ts` fixa o teto de 256 KiB, as
+  seções obrigatórias, a ocorrência única de cada frente numerada entre handoff e arquivo e a
+  preservação de todos os gates como PENDENTE DE APROVAÇÃO HUMANA. O script de blueprint recebeu
+  somente os dois novos caminhos obrigatórios e foi editado com a Trilha B ociosa e sem claim do
+  path.
+- **Validações:** teste focado `test/agent-handoff-rotation.test.ts` 3/3 verde; `npm run check`
+  verde (typecheck + fase 1 com 1696 testes + fase 2 serial com 40, 0 falhas);
+  `bash ./scripts/validate-blueprint.sh` verde (apenas executado, editado com a Trilha B ociosa
+  sem claim do path); `git diff --check` limpo; `package-lock.json` e `.omc/` fora do commit.
+- **Impacto:** mudança exclusivamente documental e de teste; nenhum módulo de runtime, contrato de
+  autorização, comportamento multi-workspace, provider, rede, credencial ou host externo alterado.
+- **Próxima frente exata:** **C3-7** — re-sonda de caos offline e conformidade sobre as
+  superfícies locais das Fatias 1 a 8 do GUB-008, sem VPS, rede real, credenciais ou hooks
+  externos, somente com a Trilha B ociosa e sem os claims proibitivos. Depois dela a Camada 3
+  estará esgotada.
+
+## Trilha B — GUB-018/GUB-019 Fatia 4: tarefa de agente executa como o agente (2026-12-17)
+
+- **Entrega:** branch `feat/human-agent-assignment`. `src/agent-assignment.ts` (`AgentAssignments`,
+  `responsibleAgent`), seção de memória no montador de prompt, `runtime run` com prompt do agente,
+  `gubern agent assign`, 5 testes novos e docs/58 §11.
+- **Decisão:** responsável = delegação, senão atribuição do patrocinador, senão rotina criada por agente;
+  atribuição definitiva e dentro dos tetos; `runtime run` reconfere tetos, exige v2 e envia `task.prompt`;
+  memória fica fora enquanto o sandbox não declara o que o runtime lê.
+- **Validações:** `npm run check` verde (1701 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Impacto:** tarefa sem agente roda igual a antes (prompt ausente); nenhum contrato existente mudou.
+- **Próxima frente:** conversa do CEO (GUB-018) e declaração de conteúdo externo no perfil para ligar a memória.
