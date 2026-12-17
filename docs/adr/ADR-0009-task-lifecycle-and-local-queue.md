@@ -29,4 +29,7 @@ são adicionados ao Event Ledger local.
 - Nenhum estado de execução pode ser falsificado por comandos da CLI.
 - A fila não tem leases, concorrência, retries ou execução até a entrega do runner/runtime.
 - Persistência do plano e Event Ledger ainda não formam uma transação ACID única.
-- Lock residual após crash é tratado manualmente; recuperação automática fica para etapa futura.
+- Lock residual após crash: recuperação automática determinística (C7-16) — o detentor grava
+  `{pid, token, acquired_at}` e o contendente rouba o lock somente com PID comprovadamente morto
+  (ESRCH), inode/conteúdo reconferidos estáveis; PID vivo, lock vazio/corrompido ou qualquer erro
+  seguem fail-closed sem mutação (padrão da Frente 98 no Event Ledger).

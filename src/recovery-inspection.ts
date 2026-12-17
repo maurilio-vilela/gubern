@@ -89,10 +89,33 @@ async function readLockFile(directory: string, name: string, kind: LocalLockDiag
   // '\n'`); a ida-e-volta canônica fecha chaves duplicadas, espaçamento e
   // escapes não produzidos pelo escritor mesmo com a forma válida.
   if (JSON.stringify(value) !== content.trim()) return base;
-  // O lock de transição de plano é um arquivo vazio (`open(wx, 0o600)` em
-  // `task-scheduler.ts`): qualquer conteúdo não é forma do escritor e nunca
-  // vira diagnóstico `available` com campos forjados.
-  if (kind === 'task-transition') return base;
+  // O lock de transição de plano grava `{pid, token, acquired_at}` desde a
+  // C7-16 (antes era um arquivo vazio): só a forma exata do escritor, com
+  // ida-e-volta canônica já conferida acima, vira diagnóstico `available`
+  // (pid + started_at projetado de acquired_at; task_id vem do nome, que é a
+  // identidade do lock). Qualquer outra forma segue `invalid`/`empty` sem
+  // campos forjados.
+  if (kind === 'task-transition') {
+    const candidate = value as Record<string, unknown>;
+    const nameMatch = PLAN_LOCK_NAME.exec(name);
+    const exactKeys = Object.keys(candidate).length === 3
+      && ['pid', 'token', 'acquired_at'].every((key) => Object.hasOwn(candidate, key));
+    const pid = typeof candidate.pid === 'number' && Number.isSafeInteger(candidate.pid) && candidate.pid > 0
+      ? candidate.pid : undefined;
+    const tokenOk = typeof candidate.token === 'string'
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(candidate.token);
+    const started = typeof candidate.acquired_at === 'string' && Number.isFinite(Date.parse(candidate.acquired_at))
+      && new Date(candidate.acquired_at).toISOString() === candidate.acquired_at
+      ? candidate.acquired_at : undefined;
+    if (!exactKeys || !nameMatch?.[1] || !pid || !tokenOk || !started) return base;
+    return {
+      ...base,
+      metadata: 'available',
+      task_id: nameMatch[1] as string,
+      pid,
+      started_at: started,
+    };
+  }
   const candidate = value as Record<string, unknown>;
   const task = typeof candidate.task_id === 'string' && new RegExp('^' + TASK_ID + '$', 'i').test(candidate.task_id)
     ? candidate.task_id : undefined;

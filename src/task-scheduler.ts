@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { link, lstat, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
 
@@ -363,6 +364,194 @@ async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<vo
   }
 }
 
+// Lock por tarefa (C7-16, ADR-0009): o arquivo `.lock` era criado vazio e
+// sem dono; um crash (SIGKILL) entre adquirir e liberar deixava um lock
+// residual indistinguível de um escritor vivo, e toda transição/revisão
+// seguinte falhava fechada para sempre. Agora o detentor grava
+// `{pid, token, acquired_at}` logo após o `wx` (mesmo padrão da Frente 98 no
+// ledger) e o contendente: (a) aguarda um escritor vivo por até 2 s com
+// polls de 10 ms; (b) rouba o lock somente quando o PID do dono está
+// comprovadamente morto (ESRCH), com inode/conteúdo estáveis em
+// reconferência e remoção por rename verificado; (c) falha fechado diante
+// de lock vazio/desconhecido estável por >250 ms, PID vivo/próprio ou
+// qualquer erro. O conteúdo é só dica volátil de contenção: a escrita do
+// plano segue atômica com fsync de arquivo e diretório.
+const TASK_LOCK_TIMEOUT_MS = 2_000;
+const TASK_LOCK_UNKNOWN_GRACE_MS = 250;
+const TASK_LOCK_STABLE_MS = 30;
+const TASK_LOCK_MAX_BYTES = 512;
+const TASK_LOCK_BUSY = 'Esta tarefa está sendo atualizada por outro processo; tente novamente.';
+
+interface TaskLockOwner {
+  readonly pid: number;
+  readonly token: string;
+  readonly acquired_at: string;
+}
+
+interface InspectedTaskLock {
+  readonly owner: TaskLockOwner | null;
+  readonly identity: string;
+  readonly dev: number;
+  readonly ino: number;
+}
+
+interface AcquiredTaskLock {
+  readonly handle: Awaited<ReturnType<typeof open>>;
+  readonly dev: number;
+  readonly ino: number;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+function parseTaskLockOwner(content: string): TaskLockOwner | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(content); }
+  catch { return null; }
+  if (!isRecord(parsed)) return null;
+  const keys = Object.keys(parsed).sort();
+  if (keys.length !== 3 || keys[0] !== 'acquired_at' || keys[1] !== 'pid' || keys[2] !== 'token') return null;
+  const { pid, token, acquired_at } = parsed;
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid < 1) return null;
+  if (typeof token !== 'string'
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(token)) return null;
+  if (typeof acquired_at !== 'string' || !Number.isFinite(Date.parse(acquired_at))
+    || new Date(acquired_at).toISOString() !== acquired_at) return null;
+  return { pid, token, acquired_at };
+}
+
+async function inspectTaskLock(lockPath: string): Promise<InspectedTaskLock | null> {
+  let before;
+  try { before = await lstat(lockPath); }
+  catch { return null; }
+  const identity = before.dev + ':' + before.ino + ':' + before.size + ':' + before.mtimeMs;
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
+    || (before.mode & 0o077) !== 0 || before.size > TASK_LOCK_MAX_BYTES) {
+    return { owner: null, identity, dev: before.dev, ino: before.ino };
+  }
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(lockPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1) {
+      return { owner: null, identity, dev: before.dev, ino: before.ino };
+    }
+    const content = await handle.readFile('utf8');
+    const after = await handle.stat();
+    if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || after.nlink !== 1
+      || Buffer.byteLength(content, 'utf8') > TASK_LOCK_MAX_BYTES) {
+      return { owner: null, identity, dev: before.dev, ino: before.ino };
+    }
+    return { owner: parseTaskLockOwner(content), identity, dev: before.dev, ino: before.ino };
+  } catch {
+    return { owner: null, identity, dev: before.dev, ino: before.ino };
+  } finally {
+    if (handle) await handle.close().catch(() => undefined);
+  }
+}
+
+// Só um ESRCH POSIX prova morte; EPERM (outro UID), PID reutilizado vivo ou
+// plataforma sem a semântica tratam o dono como vivo (fail-closed).
+function taskLockOwnerIsDead(pid: number): boolean {
+  if (process.platform === 'win32') return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
+async function stealStaleTaskLock(lockPath: string): Promise<boolean> {
+  const first = await inspectTaskLock(lockPath);
+  if (!first?.owner || first.owner.pid === process.pid) return false;
+  if (!taskLockOwnerIsDead(first.owner.pid)) return false;
+  await delay(TASK_LOCK_STABLE_MS);
+  const second = await inspectTaskLock(lockPath);
+  if (!second?.owner || second.identity !== first.identity
+    || second.owner.pid !== first.owner.pid || second.owner.token !== first.owner.token) return false;
+  if (!taskLockOwnerIsDead(first.owner.pid)) return false;
+  const stalePath = lockPath + '.stale.' + randomUUID();
+  try { await rename(lockPath, stalePath); }
+  catch { return false; }
+  let moved;
+  try { moved = await lstat(stalePath); }
+  catch { return false; }
+  if (moved.dev !== first.dev || moved.ino !== first.ino) {
+    // Corrida residual: movemos o lock novo de outro escritor; tenta
+    // restaurar com link (nunca sobrescreve um lock existente) e segue
+    // contendendo — nada é garantido sobre essa janela.
+    try { await link(stalePath, lockPath); await rm(stalePath, { force: true }); }
+    catch { /* best effort: restauração impossível não libera este escritor */ }
+    return false;
+  }
+  await rm(stalePath, { force: true }).catch(() => undefined);
+  return true;
+}
+
+async function acquireTaskLock(lockPath: string): Promise<AcquiredTaskLock> {
+  const payload = JSON.stringify({
+    pid: process.pid, token: randomUUID(), acquired_at: new Date().toISOString(),
+  }) + '\n';
+  const deadline = Date.now() + TASK_LOCK_TIMEOUT_MS;
+  let unknownIdentity = '';
+  let unknownSince = 0;
+  for (;;) {
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(lockPath, 'wx', 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
+      }
+      if (await stealStaleTaskLock(lockPath)) {
+        unknownIdentity = '';
+        continue;
+      }
+      const now = Date.now();
+      const inspected = await inspectTaskLock(lockPath);
+      if (inspected?.owner) {
+        unknownIdentity = '';
+        if (now >= deadline) throw new Error(TASK_LOCK_BUSY);
+      } else {
+        const identity = inspected?.identity ?? 'missing';
+        if (unknownIdentity !== identity) {
+          unknownIdentity = identity;
+          unknownSince = now;
+        }
+        if (now - unknownSince >= TASK_LOCK_UNKNOWN_GRACE_MS || now >= deadline) {
+          throw new Error(TASK_LOCK_BUSY);
+        }
+      }
+      await delay(Math.min(10, Math.max(1, deadline - Date.now())));
+      continue;
+    }
+    const opened = await handle.stat();
+    try {
+      await handle.writeFile(payload, 'utf8');
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      try {
+        const current = await lstat(lockPath);
+        if (current.dev === opened.dev && current.ino === opened.ino) {
+          await rm(lockPath, { force: true });
+        }
+      } catch { /* lock já removido/substituído: nunca apagar o lock alheio */ }
+      wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
+    }
+    return { handle, dev: opened.dev, ino: opened.ino };
+  }
+}
+
+async function releaseTaskLock(lockPath: string, lock: AcquiredTaskLock): Promise<void> {
+  await lock.handle.close().catch(() => undefined);
+  try {
+    const current = await lstat(lockPath);
+    if (current.dev === lock.dev && current.ino === lock.ino) await rm(lockPath, { force: true });
+  } catch { /* lock já removido ou substituído: nunca apagar o lock alheio */ }
+}
+
 // Persists a brand-new envelope (Frente 56, GUB-004 materialization): the
 // envelope is revalidated here, the plans directory is created/validated by
 // the same gate as transitions, and an already-existing target file is never
@@ -571,15 +760,7 @@ export async function reviseDraftTaskPlan(
   // mensagem de leitura já conhecida, sem criar diretório nem lock.
   await readPlanFile(directory, taskId);
   const lockPath = join(directory, '.' + taskId + '.lock');
-  let lock: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    lock = await open(lockPath, 'wx', 0o600);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error('Esta tarefa está sendo atualizada por outro processo; tente novamente.');
-    }
-    wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
-  }
+  const lock = await acquireTaskLock(lockPath);
   try {
     const previous = await readPlanFile(directory, taskId);
     const built = buildRevisedTaskPlan(previous, revision);
@@ -597,8 +778,7 @@ export async function reviseDraftTaskPlan(
     await savePlanAtomically(directory, current);
     return { previous, current, changed_fields: built.changed_fields };
   } finally {
-    if (lock) await lock.close().catch(() => undefined);
-    await rm(lockPath, { force: true }).catch(() => undefined);
+    await releaseTaskLock(lockPath, lock);
   }
 }
 
@@ -622,15 +802,7 @@ export async function transitionTask(
   }
   const directory = await getPlansDirectory(stateDirectory);
   const lockPath = join(directory, '.' + taskId + '.lock');
-  let lock: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    lock = await open(lockPath, 'wx', 0o600);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error('Esta tarefa está sendo atualizada por outro processo; tente novamente.');
-    }
-    wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
-  }
+  const lock = await acquireTaskLock(lockPath);
 
   try {
     const previous = await readPlanFile(directory, taskId);
@@ -664,8 +836,7 @@ export async function transitionTask(
     await savePlanAtomically(directory, current);
     return { previous, current, replay: 'none', replay_from: previous.status };
   } finally {
-    if (lock) await lock.close().catch(() => undefined);
-    await rm(lockPath, { force: true }).catch(() => undefined);
+    await releaseTaskLock(lockPath, lock);
   }
 }
 
