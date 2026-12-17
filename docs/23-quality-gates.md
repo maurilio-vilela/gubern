@@ -52,8 +52,18 @@ O registro é renomeado atomicamente e o diretório recebe `fsync` para persisti
 Gates obrigatórios que não terminam com código zero resultam em check `failed` e exit code
 não-zero da CLI. Gates opcionais também são executados e registrados, mas não bloqueiam o
 resultado agregado. A coleta separada de mudanças está descrita em
-[`docs/24-execution-reports.md`](24-execution-reports.md); ainda não existe registry de
-reviewers independentes.
+[`docs/24-execution-reports.md`](24-execution-reports.md).
+
+O registry de reviewers independentes vive em `.gubern/reviewers.yaml`: `gubern init` o cria
+vazio (`version: 1`, `reviewers: []`, permissões `0600`) e cada etapa de revisão valida o
+arquivo como subconjunto fechado — no máximo 128 reviewers, arquivo de até 128 KiB com
+permissões `0600`, identificadores únicos e `workspace_id`/`profile_id` sintaticamente
+válidos — falhando fechado em qualquer divergência. Os comandos são `gubern review list`
+(somente leitura, com filtro opcional por `--workspace`), `gubern review run <task-id>`,
+`gubern review show <review-id>` e `gubern review history`; o `run` exige reviewer
+independente em relação ao autor da tarefa e executa somente-leitura pelo perfil
+configurado. Semântica de evidência e limites estão em
+[`docs/47-integration-evaluation.md`](47-integration-evaluation.md).
 
 `gubern integration evaluate <task-id>` combina somente-leitura o gate check mais novo da tarefa com a review e o relatório mais novos e bloqueia deterministicamente quando há gate obrigatório falho ou evidência ausente/inconsistente; o veredito positivo é apenas ausência de evidência impeditiva e nunca autoriza integração. Semântica completa, códigos de motivo e o limite do vínculo gate↔snapshot em [docs/47](47-integration-evaluation.md).
 
