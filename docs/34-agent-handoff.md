@@ -1483,67 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 98 — C3-1: estabilização determinística do flake R5/R3 do lock do Event Ledger (GUB-017, Camada 3 Bloco A) — 2026-12-16
-
-- **Entrega:** correção da causa raiz do flake intermitente R5/R3 de contenção do Event
-  Ledger somente em `src/event-ledger.ts`, com suíte nova de lock em
-  `test/event-ledger.test.ts` (4 testes), contrato atualizado em `docs/18-event-ledger.md`
-  e registro em `docs/43-real-worker-qualification.md` §17. Nenhum teste removido ou
-  afrouxado; `docs/11`/`docs/25` não enumeravam este flake (verificado por busca) e não
-  foram alterados. `scripts/validate-blueprint.sh` apenas executado, nunca editado.
-- **Causa raiz (sondas pré-fix, reproduzidas antes da correção):** o lock de escrita era
-  um arquivo vazio criado com `wx`, sem dono conhecido e sem retry. Sonda local: lock
-  órfão vazio rejeita todo append seguinte; 8 appends concorrentes no mesmo processo
-  concluíam 1 e rejeitavam 7 na hora. No R5/R3, o SIGKILL do controlador logo após a
-  sessão aparecer pode pousar durante o append de `started`, deixando lock órfão
-  indistinguível de escritor vivo; o `recover`/replay seguinte herdava o lock morto.
-- **Correção:** o detentor grava `{pid, token, acquired_at}` no lock; o contendente
-  aguarda escritor vivo até 2 s (polls de 10 ms), substitui lock órfão somente com PID
-  comprovadamente morto (ESRCH; EPERM/PID reutilizado/tratado como vivo), inode e
-  conteúdo estáveis em reconferência e remoção por rename verificado, e segue
-  fail-closed — lock vazio/corrompido estável por >250 ms, PID vivo/próprio ou qualquer
-  erro — com a mesma mensagem `Event Ledger está sendo atualizado...`. A liberação só
-  remove o lock se o inode ainda é o do detentor. Durabilidade (fsync de arquivo e de
-  diretório) e idempotência dentro do lock inalteradas; o conteúdo do lock é dica
-  volátil de contenção, nunca autoridade sobre os dados.
-- **Validações:** suíte focada `event-ledger` 9/9; `runtime-restart` verde em 5 execuções
-  repetidas locais (5/5 cada); `runtime-recovery` + `runtime-effect-identity` +
-  `runtime-real-bridge` em série 47/47 (o lock vazio determinístico que essas suítes
-  pinam continua fail-closed, só ~250 ms mais lento por ocorrência); `npm run check`
-  verde (1506 + 40 testes, 0 falhas, 0 skips); `bash ./scripts/validate-blueprint.sh`
-  verde; `git diff --check` limpo.
-- **Segurança, autorização e multi-workspace:** nenhum impacto novo — o lock continua
-  local ao diretório de estado de cada workspace, sem rede, sem credencial, sem dispatch
-  e sem mudança de permissão/escopo; a substituição de órfão exige prova de morte do PID
-  e qualquer dúvida falha fechada. Gates humanos preservados como PENDENTE DE APROVAÇÃO
-  HUMANA (GUB-012, GUB-008 fora do arranjo provado do perfil Claude Code por assinatura,
-  GUB-016, integração CLI/vault do GUB-013, promoção do v2); nenhum deles aprovado,
-  executado ou removido por esta frente.
-- **Resíduo honesto:** SIGKILL entre o `wx` e a gravação do dono deixa lock vazio,
-  indistinguível do lock simulado pelos testes determinísticos, e segue exigindo remoção
-  manual após verificar que não há escritor ativo (`docs/18`); a janela residual é uma
-  única escrita, contra read+hash+write+dois fsyncs antes da correção.
-- **Próxima frente exata:** Frente 99 — C3-2 (`GUB-014` local: TTL e expiração
-  determinística de reservas de orçamento em `route reserve|budget|consume|release`,
-  fail-closed, sem preço oficial/rede/dispatch, com caos offline), conforme a fila da
-  Camada 3 definida pelo operador. O pedido da Trilha B de opção de CLI em
-  `runtime run|retry` para o `OwnerRuntimeExecutionHost` (quando `src/cli.ts` estiver
-  livre) permanece registrado e será avaliado após o Bloco A da Camada 3.
-
-## Trilha B — GUB-012/GUB-013 Fatia 2: grants duráveis, prova do aprovador e vault (2026-12-16)
-
-- **Entrega:** `src/durable-connector-grants.ts` (Event Ledger como fonte da verdade; `sync()`
-  antes de cada decisão aplica revogações de outros processos e invalida o cache do gateway;
-  replay rejeita `connector.grant.issued` sem assinatura válida), `src/approver-signature.ts`
-  (registro de chaves Ed25519, assinatura sobre o hash canônico da aprovação; interoperável com
-  `openssl pkeyutl -sign -rawin`), `src/secret-vault.ts` (lease redigido, vault padrão recusa),
-  `checkIssue`/`restore*` em `src/connector-grants.ts`, `docs/54`, ADR-0040.
-- **Validações:** `npm run check` verde (1521 + 40, 0 falhas); blueprint verde; teste com
-  revogação gravada por outro processo do sistema.
-- **Sem** `src/cli.ts`, rede, OAuth, cofre real ou edição de `src/event-ledger.ts` (só import).
-- **Pendente:** cofre cifrado (ADR-0004), comandos `gubern grant ...`, assinatura no
-  `HumanApproval` das ações do gateway, índice incremental do `sync()`.
-
 ## Frente 99 — C3-2: TTL e expiração determinística de reservas de orçamento (GUB-014, Camada 3 Bloco A) — 2026-12-16
 
 - **Entrega:** suporte opcional/aditivo de expiração local às reservas de orçamento em
@@ -3292,3 +3231,56 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
 - **Próxima frente exata desta fila:** C6-14 — `src/workspace-context.ts`
   (testes diretos; hoje só indiretos — verificar as Frentes 94/96 antes).
+
+## Frente 127-AUTO — C6-14: contexto de workspace com superfície direta fail-closed, sem erro cru do SO nem coerção aceita (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** nenhum teste importava
+  `src/workspace-context.ts` diretamente (`git grep -l` vazio em `test/`);
+  a cobertura era só indireta via CLI em `test/workspace-config-chaos.test.ts`
+  e `test/plan-decompose-workspace-chaos.test.ts` (Frentes 94/96) — nada refeito.
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `TypeError`
+  cru para seleção não-lista/entrada não-string (`null`, número, objeto com
+  `toString()`), input `null`, `rootPath` numérico, `discoveredFiles` não-lista,
+  entrada `null` do inventário e `now` string; (2) `RangeError` cru para
+  `now` Date inválido (`toISOString`); (3) `ENOENT` cru com caminho absoluto
+  vazando para raiz ausente (`realpath` fora do try); (4) coerção aceita:
+  categoria fora do conjunto fechado e `workspaceId` numérico saiam no bundle
+  tipado como mentira de tipo. Esparsos já falhavam fechados pelo curto-circuito
+  de `!filePath` — apenas pinados.
+- **Entrega:** correção mínima fail-closed — `src/workspace-context.ts`
+  (`validateWorkspaceContextSelectionShape` exige lista com laço por índice e
+  entrada string exata antes de `validateRelativePath`, que ganha guarda de
+  tipo; `retrieveWorkspaceContext` valida input como objeto com
+  `workspaceId`/`displayName`/`policy`/`rootPath` strings, `discoveredFiles`
+  em lista e `now` Date válido quando presente; cada entrada do inventário é
+  conferida como objeto com `path` string e, para o arquivo selecionado,
+  `size_bytes` inteiro seguro ≥ 0, `sha256` hex minúsculo de 64 e categoria no
+  conjunto fechado — divergência = erro estável PT de inventário inválido;
+  `realpath` da raiz embrulhado em erro estável PT sem caminho absoluto,
+  preservando só o código `ENOENT`). Suíte nova
+  `test/workspace-context-chaos.test.ts` (9 testes; pré-fix 4/9 vermelhos por
+  reversão temporária do `src/`, 5 pinavam comportamento já correto: caminho
+  feliz/determinismo, caminhos hostis e sensíveis, conteúdo alterado, symlink
+  para fora da raiz, binário/UTF-8 inválido, tetos de 64 KiB/256 KiB e
+  redações). Nenhum byte muda para entradas válidas: o chamador real
+  (`workspace retrieve` na CLI) passa manifesto validado pela descoberta.
+- **Validações:** focada nova 9/9; vizinhos `workspace-config-chaos` +
+  `plan-decompose-workspace-chaos` 108/108; `npm run check` exit 0
+  (1978 paralelos + 40 seriais, 0 falhas, 0 skips); blueprint verde;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo;
+  a recuperação segue somente leitura, sem persistir conteúdo. As mudanças
+  fecham vias diretas de forja em memória (coerção de tipos, inventário
+  adulterado, erro cru com caminho absoluto) que só existiam para quem chama
+  as funções sem passar pela descoberta/CLI validadoras. Sem mudança de
+  formato de arquivo, de wire ou de semântica para registros válidos. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
+  provado, GUB-012, integração CLI/vault do GUB-013, GUB-008 fora do arranjo,
+  GUB-016, promoção do `v2`).
+- **Rotação do handoff:** registro desta frente excedeu o teto de 256 KiB do
+  teste de rotação; a Frente 98 foi movida verbatim para
+  `docs/34-agent-handoff-archive.md` (nenhum registro perdido; a rotação
+  integral da C6-25 segue na fila quando o arquivo passar de 300 KB).
+- **Próxima frente exata desta fila:** C6-15 — `src/coherence-diagnostic.ts`
+  (entradas malformadas/corrompidas de cada fonte — nunca lança erro cru,
+  nunca escreve, achados estáveis; verificar as suítes de coerência existentes).

@@ -43,8 +43,10 @@ function isWithinRoot(root: string, candidate: string): boolean {
   const value = relative(root, candidate);
   return value === '' || (value !== '..' && !value.startsWith('..' + sep) && !isAbsolute(value));
 }
+const CONTEXT_CATEGORIES = new Set(['instructions', 'documentation', 'skill', 'reference']);
+
 function validateRelativePath(filePath: string): void {
-  if (!filePath || filePath.trim() !== filePath || isAbsolute(filePath)
+  if (typeof filePath !== 'string' || !filePath || filePath.trim() !== filePath || isAbsolute(filePath)
     || filePath.includes('\\') || filePath.includes('\0')
     || filePath.split('/').some((part) => !part || part === '.' || part === '..')) {
     throw new Error('Caminho inválido. Informe um caminho relativo sem segmentos . ou ...');
@@ -58,10 +60,15 @@ function validateRelativePath(filePath: string): void {
   if (!TEXT_EXTENSIONS.has(extension)) throw new Error('Somente arquivos textuais permitidos podem ser recuperados.');
 }
 export function validateWorkspaceContextSelectionShape(selectedPaths: readonly string[]): void {
+  if (!Array.isArray(selectedPaths)) throw new Error('Informe ao menos um --file para recuperar contexto.');
   if (selectedPaths.length === 0) throw new Error('Informe ao menos um --file para recuperar contexto.');
   if (selectedPaths.length > MAX_SELECTED_FILES) throw new Error('O limite é de 10 arquivos por recuperação.');
   if (new Set(selectedPaths).size !== selectedPaths.length) throw new Error('Não repita o mesmo caminho em --file.');
-  for (const filePath of selectedPaths) validateRelativePath(filePath);
+  for (let index = 0; index < selectedPaths.length; index += 1) {
+    const filePath: unknown = selectedPaths[index];
+    if (typeof filePath !== 'string') throw new Error('Caminho inválido. Informe um caminho relativo sem segmentos . ou ...');
+    validateRelativePath(filePath);
+  }
 }
 function redactSecrets(value: string): { content: string; redactions: number } {
   let content = value;
@@ -79,15 +86,47 @@ function redactSecrets(value: string): { content: string; redactions: number } {
   return { content, redactions };
 }
 
+function stableRootError(error: unknown): Error {
+  const wrapped = new Error('Não foi possível localizar a raiz do workspace para recuperar o contexto.');
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'ENOENT') (wrapped as Error & { code?: string }).code = 'ENOENT';
+  return wrapped;
+}
+
 export async function retrieveWorkspaceContext(input: WorkspaceContextInput): Promise<WorkspaceContextBundle> {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)
+    || typeof input.workspaceId !== 'string' || typeof input.displayName !== 'string'
+    || typeof input.policy !== 'string' || typeof input.rootPath !== 'string' || input.rootPath.trim() === ''
+    || !Array.isArray(input.discoveredFiles)
+    || (input.now !== undefined && (!(input.now instanceof Date) || !Number.isFinite(input.now.getTime())))) {
+    throw new Error('Entrada de recuperação de contexto inválida; execute gubern workspace inspect e tente novamente.');
+  }
   // Shape first (same diagnostics as the CLI pre-discovery check, Frente 96);
   // inventory membership and the 64 KiB ceiling below still require the
   // freshly discovered inventory.
   validateWorkspaceContextSelectionShape(input.selectedPaths);
-  const root = await realpath(input.rootPath);
+  let root: string;
+  try {
+    root = await realpath(input.rootPath);
+  } catch (error) {
+    throw stableRootError(error);
+  }
   const selected = input.selectedPaths.map((filePath) => {
-    const discovered = input.discoveredFiles.find((entry) => entry.path === filePath);
+    let discovered: ContextInventoryFile | undefined;
+    for (let index = 0; index < input.discoveredFiles.length; index += 1) {
+      const entry: unknown = input.discoveredFiles[index];
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)
+        || typeof (entry as { path?: unknown }).path !== 'string') {
+        throw new Error('Inventário de contexto inválido; execute gubern workspace inspect e tente novamente.');
+      }
+      if ((entry as ContextInventoryFile).path === filePath) discovered = entry as ContextInventoryFile;
+    }
     if (!discovered) throw new Error('O arquivo solicitado não consta no inventário atual de contexto permitido: ' + filePath);
+    if (!Number.isSafeInteger(discovered.size_bytes) || discovered.size_bytes < 0
+      || typeof discovered.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(discovered.sha256)
+      || !CONTEXT_CATEGORIES.has(discovered.category)) {
+      throw new Error('Inventário de contexto inválido; execute gubern workspace inspect e tente novamente.');
+    }
     if (discovered.size_bytes > MAX_FILE_BYTES) throw new Error('O arquivo excede o limite de 64 KiB para recuperação: ' + filePath);
     return discovered;
   });
