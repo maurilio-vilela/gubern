@@ -7,6 +7,10 @@ workspaces cadastrados e materializar planos revisáveis. Esta fase não despach
 
 ## Comandos implementados
 
+Tabela do slice inicial (GUB-001). Comandos acrescentados depois estão no
+`--help` e no bloco "Initial command vocabulary" do `README.md`; esta tabela
+não é o inventário completo atual da CLI.
+
 | Comando | Comportamento | Efeitos permitidos |
 |---|---|---|
 | `gubern init` | Cria `gubern.yaml`, um registry vazio quando não existe e `.gubern/plans/` | Cria somente arquivos locais do GUBERN; não sobrescreve `gubern.yaml` |
@@ -63,14 +67,19 @@ não criam estado local.
 
 ## Limites de segurança
 
-- Não há shell runner, runtime adapter, Git write ou dispatch.
+- Neste slice inicial não havia shell runner, runtime adapter, Git write ou
+  dispatch; runner (`runner`), runtime adapter (`runtime`) e worktrees Git
+  (`worktree create`) foram entregues depois — ver `--help` e os guias
+  específicos (`docs/21`, `docs/22`).
 - Criar ou consultar um plano não executa trabalho.
 - O registry é validado antes de listar ou planejar.
 - Workspace desabilitado ou inexistente é recusado.
 - A raiz do workspace precisa estar configurada e apontar para diretório absoluto existente.
 - Falhas de configuração são fail-closed; status de diretório ausente é mostrado sem revelar
   caminho local.
-- O GUBERN ainda não lê arquivos internos do workspace nem carrega contexto de repositório.
+- Neste slice inicial o GUBERN não lia arquivos internos do workspace;
+  descoberta e leitura allowlisted de contexto chegaram depois com
+  `workspace inspect`/`workspace context` (ver `docs/14` e `docs/16`).
 
 ## Critérios de aceite do primeiro slice
 

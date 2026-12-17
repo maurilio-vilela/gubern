@@ -3103,3 +3103,50 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   documentação de comandos: cada comando citado em `README.md`,
   `CONTRIBUTING.md` e `docs/13-cli-bootstrap.md` existe no HELP e roda como
   descrito num projeto temporário (Bloco 7D).
+
+## Frente 167-AUTO — C7-30: conformidade de toda a documentação de comandos (README/CONTRIBUTING/docs/13 ↔ HELP/CLI num projeto temporário) (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
+
+- **Cobertura prévia verificada (não refeita):** `contract-conformance`
+  (vocabulário do README ⊆ HELP ou planejados `audit`/`run`/`wave status`,
+  HELP top-level == despachados, exit codes, `--output json` selecionados),
+  `help-exit-conformance` (Examples do HELP executados) e
+  `help-governance-conformance` (governança no HELP/README). Lacunas provadas
+  por sonda: (1) menções `gubern ...` de CONTRIBUTING\docs/13 nunca conferidas
+  contra o HELP; (2) o bloco de vocabulário do README omitia 10 comandos
+  implementados — `workspace inspect`, `workspace context`, `task cancel`,
+  `integration evaluate`, `route consume`, `route refund`, `route budget`,
+  `runtime auto-retry`, `runtime supervisor start/stop` (citei em prosa, mas
+  fora do bloco); (3) claims de efeito do docs/13 nunca executados como fluxo;
+  (4) bullets present-tense do docs/13 falsos hoje ("Não há shell runner,
+  runtime adapter, Git write ou dispatch" e "ainda não lê arquivos internos
+  do workspace").
+- **Entrega (só texto de docs + suíte; nenhum `src/` tocado):** README ganha
+  as 10 linhas no bloco de vocabulário (assinaturas do HELP); docs/13 ganha
+  nota de escopo do slice inicial (GUB-001) na tabela e os dois bullets
+  reescritos como limites daquele slice, com ponteiros para runner/runtime/
+  worktree e `workspace inspect/context` entregues depois. Suíte nova
+  `test/command-docs-conformance.test.ts` (5 testes, 3 vermelhos pré-fix):
+  cada menção `gubern ...` dos três docs existe no HELP ou é planejado
+  declarado; vocabulário do README == HELP implementado (bidirecional, sem
+  omissão silenciosa); scripts `npm run` citados ∈ `package.json`, bin do
+  `npm link`, `validate-blueprint.sh` existe e a fase serial do CONTRIBUTING
+  == `run-tests.mjs` (3 nomes); docs/13 sem as negações present-tense falsas;
+  fluxo do docs/13 executado num projeto temporário (`init` cria e não
+  sobrescreve `gubern.yaml`, `doctor`/`workspace list`/`validate` exit 0,
+  `plan --output json` == arquivo persistido draft, `plan show` == arquivo,
+  `plan list` array, históricos `runtime list`/`runner runs`/`gate checks`/
+  `review history`/`recovery plan` exit 0).
+- **Validações:** focados+vizinhos 23/23 (nova suíte + contract/help-exit/
+  help-governance); `npm run check` exit 0 (2289+40, 0 falhas);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
+  texto de documentação e testes sobre CLI pública com fixture temporária.
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
+  ADR-0048..0053).
+- **Próxima frente exata desta fila:** C7-31 — conformidade de HELP de TODOS
+  os comandos (C6-17 cobriu só os novos): exemplos executáveis, exit codes e
+  `--output json` coerentes (Bloco 7D). CSV: docs/34 abaixo do teto de
+  262144 bytes após esta frente; rotação integral C6-25/C7-32 não dispara
+  (< 300 KB).
