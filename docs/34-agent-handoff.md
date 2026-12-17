@@ -1483,61 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 111-AUTO — C5-2: recusas de segunda ordem dos escritores de governança sem estado prematuro (GUB-017, Camada 5) — 2026-12-17
-
-- **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
-  operador em 2026-12-17 (~12:10), após a C5-1 (Frente 110-AUTO, PR #174). `claim-sprint`,
-  `claim-sprint-auto` (claim próprio desta sessão) e `claim-human` conferidos antes de editar:
-  Trilha B e sessão interativa em `idle`, `claimed_paths` vazios; `docs/58` não reservado.
-  Worktree exclusivo `.Codex/worktrees/c5-2-second-order` na branch
-  `feat/c5-2-second-order-refusals`.
-- **Entrega:** a sonda somente leitura `assertGovernanceTargetsExist` (`src/cli-governance.ts`)
-  passa a lançar também as recusas de segunda ordem que são puras ou somente leitura, na mesma
-  ordem e com a mesma mensagem do handler, antes de `ensureStateInsideProject` (`vault` fora,
-  gate GUB-012): conteúdo das definições — parse YAML (`readDefinitionFile`), campo desconhecido
-  (`pick`), workspace desabilitado no arquivo (`assertWorkspace`), forma do perfil
-  (`validateAgentProfile`) e da rotina inteira (`validateRoutineDefinition`, com o template e a
-  recusa `Rotina sem template.`); corpo puro — nota (`assertNoteAllowed`, exportado e reusado) e
-  mensagem do CEO (`assertMessage`, agora exportado de `ceo-conversation.ts` sem mudar a função);
-  estado lido sem criar o ledger — id duplicado de agente/rotina, proposta já decidida, rotina em
-  estado errado (`Rotina não aguarda aprovação.`/`Pausa inválida.`/`Retomada inválida.`), agente já
-  aposentado na aposentadoria repetida, e em `agent assign`: atribuição prévia, tarefa de
-  delegação com responsável, plano não atribuível e tetos (`ceilingRejection` exportado e reusado).
-  Onde o handler confere patrocínio antes da recusa de estado (assign, register `not_sponsor`,
-  delegation), a sonda replica essa ordem com a mensagem idêntica — o handler continua sendo a
-  imposição e repete cada checagem; nenhuma biblioteca mudou de comportamento (única edição fora de
-  `cli-governance.ts`/`cli.ts` é o `export` de `assertMessage`).
-- **Resíduo honesto:** seguem só nos handlers, alcançáveis apenas com estado já existente (sem
-  criação prematura em projeto fresco): hierarquia/limites do quadro no registro (CEO duplicado,
-  gerente inválido, tetos acima do chefe, limite de agentes/rotinas), dono e workspace da conversa
-  continuada e CEO aposentado em `ceo ask`, patrocínio de escrita da memória (`assertCanWrite`),
-  aprovador inválido/igual ao criador em `routine approve` e texto de proposta adulterado na
-  aprovação de delegação.
-- **Testes:** `test/governance-cli-conformance.test.ts` ganha duas suítes — uma fresca (YAML
-  malformado nos dois escritores com definição, campo desconhecido, workspace `off` dentro do
-  arquivo, papel inválido, patrocinador divergente no registro, rotina sem template/sem objetivo,
-  tipo de nota inválido, texto vazio e com cara de credencial, mensagem vazia/do CEO com credencial;
-  sempre com a árvore idêntica) e uma semeada (ids duplicados, rotina em estado errado nos três
-  verbos, atribuição saudável + já atribuída + teto excedido + plano `running`, proposta rejeitada
-  e redecisão recusada com a ordem patrocínio-antes-de-estado pinada, aposentadoria repetida).
-  Antes da correção, a suíte fresca falhava provando a criação de `.gubern/` (diff da árvore);
-  a semeada já passava e segue pinada.
-- **Validações:** suíte focada 9/9 verde (pré-fix: fresca vermelha por mutação da árvore);
-  vizinhas verdes (delegation-proposals/agent-assignment/routine-registry/agent-memory/
-  ceo-conversation/agent-roster, cli-governance/agent-delegation/cli); `npm run check` verde com
-  exit 0 (1796 testes na fase paralela + 40 na serial, 0 falhas); `bash ./scripts/validate-blueprint.sh`
-  verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo, grant ou efeito;
-  somente a antecipação de recusas puras/de leitura já existentes, fail-closed, com mensagens e
-  ordem preservadas; patrocínio segue conferido nas bibliotecas e repetido nos handlers. Gates
-  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
-  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C5-3 — re-sonda de caos do estado persistido de propostas
-  de delegação e de atribuição (GUB-019/GUB-017, somente testes): verificar o que
-  `test/delegation-proposals.test.ts` e `test/agent-assignment.test.ts` já cobrem (adulteração,
-  replay, forja, ausência, permissão de arquivo, ledger reescrito) e cobrir só lacunas reais em
-  suíte nova, em diretórios temporários, sem rede/provider.
-
 ## Frente 112-AUTO — C5-3: re-sonda de caos do estado persistido de propostas de delegação e de atribuição (GUB-019/GUB-017, Camada 5) — 2026-12-17
 
 - **Entrega:** suíte nova somente de testes `test/delegation-assignment-chaos.test.ts` (7 testes,
@@ -3196,3 +3141,10 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 9/9 + `model-routing`/`route-resolution` nominais; vizinhos 170/170 no conjunto focado (`remaining-catalogs-chaos`, `route-budget-reservation-direct-chaos`, `plan-decomposition` + chaos); `npm run check` completo e blueprint antes do merge (ver registro do fechamento no inbox). Rotação mínima verbatim da Frente 110-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; uma rota forjada pela superfície direta não resolve mais como se fosse do catálogo, candidato com forma de segredo não é ecoado como referência selecionada, e o loader não vaza caminhos absolutos do host em erro. `dispatch_authorized`/`reservation_persisted` seguem `false` sempre. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-11 — `src/skill-integrity.ts` (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+## Frente 148-AUTO — C7-11: skill-integrity fail-closed na superfície direta, erro estável PT sem caminho, variantes sensíveis bloqueadas e limites exatos pinados (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/skill-registry.test.ts` (digest nominal determinístico, `.env` e symlink recusados) e `test/skill-tree-chaos.test.ts` (Frente 91, via CLI `skill verify`: symlink de arquivo/diretório/raiz, FIFO, hard link, profundidade 18, `.env`/`.envrc`/`secret`/`.ssh`/`.git`, ausências e ledger inapto) + `test/cli.test.ts` (verify nominal). Lacunas reais provadas por sonda pré-fix na superfície direta: `computeSkillDigest(null/undefined/número/objeto/array)` vazava `TypeError` cru; diretório ausente, string vazia e arquivo/diretório ilegível vazavam `ENOENT`/`EACCES` cru com caminho absoluto; barra final, `sub/..` e caminho relativo eram recusados espuriamente (`root !== directory` sem normalizar); `prod.env`/`Prod.ENV` (extensão `.env` fora do prefixo), `.GIT` em maiúsculas e `my-creds.json` escapavam do bloqueio de caminho sensível/metadados e entravam no digest. Limites 2048 arquivos/32 MiB/profundidade 16 existiam sem pin direto de borda.
+- **Entrega:** hardening mínimo fail-closed em `src/skill-integrity.ts` (nenhum byte muda para a árvore válida do CLI: digest idêntico). Validação prévia de entrada (string não-vazia, erro estável PT) + embrulho único no estilo das frentes recentes (erros estáveis do módulo passam intactos; o resto — SO cru com caminho — vira `Falha ao inspecionar o diretório da skill.`, sem código nem caminho); `resolve()` antes da comparação canônica (barra final/relativo/`..` aceitos, symlink em qualquer componente segue recusado porque `realpath` diverge); `sensitivePath` bloqueia também `*.env` (qualquer prefixo) e `creds` no basename, com controles benignos pinados (`environment.md`, `prod.env.md`, `credit.md` seguem válidos); `.git` comparado sem caixa; `handle.close()` best-effort não mascara erro de leitura. Suíte nova `test/skill-integrity-direct-chaos.test.ts` (11 testes, 4 vermelhos pré-fix: tipos impossíveis, formas canônicas, variantes sensíveis, EACCES cru) pinando ainda: symlink no pai, `SKILL.md` minúsculo/em subdiretório/como diretório, 2048 aceito × 2049 recusado, >32 MiB esparso recusado antes de ler, profundidade 16 aceita × 17 recusada, determinismo sob ordem inversa de criação e `SKILL.md` vazio aceito.
+- **Validações:** focados 26/26 (nova 11 + `skill-registry` + `skill-tree-chaos`); `npm run check` exit 0 completo; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 111-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; um chamador direto não obtém mais `TypeError`/caminho absoluto do host nem inclui arquivo `.env`/`creds`/`.GIT` no digest pinado de uma skill, e erro de permissão não vaza a árvore instalada. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-12 — `src/runtime-session.ts` (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
