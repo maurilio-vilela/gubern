@@ -200,6 +200,73 @@ async function assertNoState(fixture: Fixture): Promise<void> {
   );
 }
 
+// Frente 110-AUTO (C5-1, GUB-017): causa raiz do flake "status rico".
+// `status` e `alerts` são invocações sequenciais, cada uma com seu `now`;
+// os avaliadores derivam `age_seconds`/`observed_age_seconds`/
+// `received_age_seconds` como piso em segundos entre o carimbo persistido
+// e esse `now`. Remover só `evaluated_at` da comparação pressupunha as
+// duas avaliações no mesmo segundo — sob carga paralela a fronteira de
+// 1s é cruzada entre elas e as idades diferem legitimamente (sonda
+// determinística pré-fix: 1,2s entre as chamadas ⇒ `age_seconds` +1, todo
+// o resto idêntico). A correção não afrouxa a asserção: cada idade
+// presente é conferida exatamente contra o `evaluated_at` do próprio
+// relatório (mesma fórmula dos avaliadores em `operational-alerts.ts` e
+// `event-ledger.ts`), a presença de cada campo de idade por alerta é
+// pinada e todo o restante do relatório segue em `deepEqual` integral.
+interface AlertsReportRow {
+  readonly age_seconds?: number;
+  readonly observed_age_seconds?: number;
+  readonly received_age_seconds?: number;
+  readonly started_at?: string;
+  readonly observed_at?: string;
+  readonly received_at?: string;
+  readonly [key: string]: unknown;
+}
+
+interface AlertsReportForComparison {
+  readonly evaluated_at: string;
+  readonly alerts: readonly AlertsReportRow[];
+  readonly [key: string]: unknown;
+}
+
+function normalizeAlertsByOwnClock(report: AlertsReportForComparison): unknown {
+  const evaluatedMs = Date.parse(report.evaluated_at);
+  assert.ok(Number.isFinite(evaluatedMs), 'evaluated_at ilegível: ' + report.evaluated_at);
+  const expectedAge = (stamp: string | undefined, field: string): number => {
+    assert.ok(stamp !== undefined, field + ' presente sem carimbo de origem');
+    const stampMs = Date.parse(stamp);
+    assert.ok(Number.isFinite(stampMs), field + ' com carimbo ilegível: ' + String(stamp));
+    return Math.floor((evaluatedMs - stampMs) / 1000);
+  };
+  const { evaluated_at: _evaluatedAt, alerts, ...rest } = report;
+  return {
+    ...rest,
+    alerts: alerts.map((alert) => {
+      if (alert.age_seconds !== undefined) {
+        assert.equal(alert.age_seconds, expectedAge(alert.started_at, 'age_seconds'),
+          'age_seconds diverge do evaluated_at do próprio relatório');
+      }
+      if (alert.observed_age_seconds !== undefined) {
+        assert.equal(alert.observed_age_seconds, expectedAge(alert.observed_at, 'observed_age_seconds'),
+          'observed_age_seconds diverge do evaluated_at do próprio relatório');
+      }
+      if (alert.received_age_seconds !== undefined) {
+        assert.equal(alert.received_age_seconds, expectedAge(alert.received_at, 'received_age_seconds'),
+          'received_age_seconds diverge do evaluated_at do próprio relatório');
+      }
+      const { age_seconds, observed_age_seconds, received_age_seconds, ...row } = alert;
+      return {
+        ...row,
+        age_fields_present: [
+          age_seconds !== undefined,
+          observed_age_seconds !== undefined,
+          received_age_seconds !== undefined,
+        ],
+      };
+    }),
+  };
+}
+
 type JsonRecord = Record<string, Record<string, unknown>>;
 
 test('status em projeto fresco: zeros honestos, texto e JSON concordam, nenhum estado criado', async (t) => {
@@ -273,7 +340,7 @@ test('status rico: compõe os mesmos valores dos comandos irmãos sem segunda fo
     recovery: { state_present: boolean; pending_counts: unknown; pending_total: number; locks_total: number };
     ledger: { events_checked: number; head_hash: string; summary: unknown };
     gaps: { total_gaps: number; counts_by_code: unknown };
-    alerts: { total_alerts: number; counts_by_code: unknown; evaluated_at: string };
+    alerts: AlertsReportForComparison;
     cost: { sessions_checked: number; sessions_in_scope: number; usage_unknown: number; complete: boolean; workspaces: Array<{ workspace_id: string; usage_unknown: number }> };
     read_only: boolean;
   };
@@ -296,12 +363,34 @@ test('status rico: compõe os mesmos valores dos comandos irmãos sem segunda fo
   assert.deepEqual(parsed.cost, siblingCost);
   const siblingSummary = JSON.parse(await assertHealthy(fixture, ['ledger', 'summary', '--output', 'json'])) as unknown;
   assert.deepEqual(parsed.ledger.summary, siblingSummary);
-  const siblingAlerts = JSON.parse(await assertHealthy(fixture, ['alerts', '--stale-after', '3600', '--output', 'json'])) as {
-    evaluated_at: string; [key: string]: unknown;
+  const siblingAlerts = JSON.parse(await assertHealthy(fixture, ['alerts', '--stale-after', '3600', '--output', 'json'])) as AlertsReportForComparison;
+  assert.deepEqual(
+    normalizeAlertsByOwnClock(parsed.alerts),
+    normalizeAlertsByOwnClock(siblingAlerts),
+  );
+  // Regressão determinística da Frente 110-AUTO (C5-1): relatórios a
+  // 1,2s de distância têm `age_seconds` diferentes em exatamente 1 e
+  // normalizam iguais; uma idade adulterada é recusada pelo próprio
+  // relatório, sem depender de relógio nem de carga do host.
+  const syntheticStatus: AlertsReportForComparison = {
+    evaluated_at: '2026-01-01T00:00:01.200Z',
+    stale_after_seconds: 3600,
+    alerts: [{ code: 'runtime_session_stale', started_at: '2026-01-01T00:00:00.000Z', age_seconds: 1 }],
   };
-  const { evaluated_at: _statusAt, ...statusAlerts } = parsed.alerts;
-  const { evaluated_at: _siblingAt, ...siblingAlertsRest } = siblingAlerts;
-  assert.deepEqual(statusAlerts, siblingAlertsRest);
+  const syntheticSibling: AlertsReportForComparison = {
+    evaluated_at: '2026-01-01T00:00:02.400Z',
+    stale_after_seconds: 3600,
+    alerts: [{ code: 'runtime_session_stale', started_at: '2026-01-01T00:00:00.000Z', age_seconds: 2 }],
+  };
+  assert.deepEqual(
+    normalizeAlertsByOwnClock(syntheticStatus),
+    normalizeAlertsByOwnClock(syntheticSibling),
+  );
+  assert.throws(() => normalizeAlertsByOwnClock({
+    evaluated_at: '2026-01-01T00:00:01.200Z',
+    stale_after_seconds: 3600,
+    alerts: [{ code: 'runtime_session_stale', started_at: '2026-01-01T00:00:00.000Z', age_seconds: 99 }],
+  }), /age_seconds diverge do evaluated_at/);
   const doctor = JSON.parse(await assertHealthy(fixture, ['doctor', '--output', 'json'])) as {
     workspaces: unknown; recovery: { pending_counts: unknown };
   };
