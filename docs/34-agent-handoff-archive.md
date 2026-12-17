@@ -8819,3 +8819,52 @@ exatamente uma vez entre o handoff e este arquivo.
   coberta por `test/event-ledger-chaos.test.ts`, leitor `trace` incluso — cobrir só lacunas reais
   da superfície direta/do filtro).
 
+
+## Frente 116-AUTO — C6-03: rastreio do ledger sobre registros forjados sem erro cru (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/ledger-trace.test.ts` (5 testes —
+  seleção exata em ordem com contadores/duração derivada, correlação desconhecida/vazia,
+  `unscoped` e evento único, timestamps inválidos/decrescentes, validação do ID);
+  `test/event-ledger-chaos.test.ts` fecha o leitor `ledger trace` (exit 1, stdout vazio,
+  estado byte-idêntico, sem vazamento) sob toda corrupção/truncamento/forja/reencadeamento
+  da cadeia persistida, inclusive com hash recomputado; o loader
+  `validateAndVerifyRecords` já garante forma/tipos dos registros persistidos.
+- **Lacuna real provada por sonda (direta, antes do fix):** `evaluateLedgerCorrelationTrace`
+  lançava `TypeError` cru para entradas estruturalmente impossíveis — coleção nula/ausente/
+  string, registro nulo/sem evento, evento nulo e `correlation_id` não-string da consulta.
+  Pior: evento correspondente forjado com `actor` nulo/ausente/sem campos, `actor.id` numérico,
+  `event_type` numérico, `sequence` string, `recorded_at` numérico ou `occurred_at` nulo
+  produzia projeção silenciosamente corrompida (ex.: `first_recorded_at: 123`,
+  contadores `"undefined:undefined"`), violando os tipos declarados da saída.
+- **Entrega:** correção mínima fail-closed em `src/ledger-trace.ts` — coleção não-array e
+  qualquer registro sem evento-objeto lançam `Error` estável PT ("Registros inválidos para o
+  ledger trace."), antes de qualquer seleção (nada é descartado para montar rastreio parcial);
+  `correlation_id` não-string da consulta cai na validação estável já existente; campos
+  projetados de evento correspondente (`sequence` finita, `event_type`/`occurred_at`/
+  `recorded_at` string, `actor` objeto com `type`/`id` string não-vazios) com tipo impossível
+  lançam o mesmo erro estável. Campos não lidos de eventos não correspondentes seguem sem
+  validação (ator nulo forjado fora da correlação não derruba o rastreio) e `workspace_id`
+  não-string/vazio segue `unscoped`, como antes. Suíte nova `test/ledger-trace-chaos.test.ts`
+  (10 testes): erro estável sem `TypeError` nos formatos impossíveis e nas 20 forjas de campo
+  (vermelhos pré-fix, junto com o caso de entrada que lançava deixando-a byte-idêntica);
+  exatidão da igualdade (caixa, espaço nas bordas do evento forjado, NFC×NFD nunca casam;
+  espaço interno casa exatamente); workspace tolerante; ordem da entrada preservada como dada
+  (sequências fora de ordem não são reordenadas; duração por posição, nunca por relógio),
+  contadores com chaves ordenadas e estabilidade sob reversão; bordas de duração (último
+  timestamp inválido, fração de 0,5s); inundação de 1200 forjas com contadores exatos, sem
+  vazamento de payload/canário e sem mutação da entrada (inclusive a saída adulterada).
+- **Validações:** focadas 24/24 (nova + `ledger-trace` + `event-ledger`) e vizinhas 83/83
+  (`event-ledger-chaos`, `audit-gaps` ×2, `operational-alerts`); pré-fix os testes de
+  hardening falhavam (sonda + suíte vermelha antes do `src/`); `npm run check`, blueprint e
+  `git diff --check` na entrega da sessão.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o rastreio segue
+  somente leitura, metadata-only e sem inferência de correlação. A única mudança de
+  comportamento é em entradas que o loader já rejeita antes da projeção no caminho
+  persistido (erro estável em vez de `TypeError` cru ou saída corrompida na superfície
+  direta); nenhum chamador atual afetado (CLI consome só registros verificados).
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012, integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-04 — `src/recovery-inspection.ts` (verificar antes
+  `test/recovery-locks-chaos.test.ts` e `git grep -l recovery-inspection test/`; cobrir só
+  lacunas reais). `docs/34` com ~216 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
+
