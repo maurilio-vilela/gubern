@@ -120,7 +120,7 @@ instante da invocação, o control plane decide sozinho — sem nova declaraçã
 operador por tentativa — se pode criar exatamente uma nova tentativa, apenas
 registra o resultado, ou falha fechado. Automático **não** é a execução em
 segundo plano: na ausência de daemon (fora do escopo, seção 2), a tentativa só
-nasce no instante em que o operador invoca a operação proposta na seção 4.6. Se
+nasce no instante em que o operador invoca a operação da seção 4.6. Se
 a invocação ocorrer antes do backoff devido, a resposta é informativa e
 nenhuma escrita acontece (seção 4.4).
 
@@ -154,8 +154,8 @@ tentativa — e aceitar `unknown` automaticamente está proibido (seção 4.6).
 ### 4.3 Orçamento: opt-in por perfil, teto rígido, contagem derivada
 
 - O retry automático é **opt-in por perfil v2**: somente perfis que declararem um
-  bloco de política dedicado (nome de trabalho proposto `automatic_retry`, a fixar
-  pela frente de implementação) podem criar tentativas automáticas. Perfil sem o
+  bloco de política dedicado (`automatic_retry`, nome e forma fixados pela
+  Frente 11/13 — seção 12) podem criar tentativas automáticas. Perfil sem o
   bloco é idêntico ao comportamento atual: apenas o retry manual.
 - O único parâmetro configurável pelo perfil é o orçamento:
   `max_automatic_attempts`, inteiro em **[1, 3]**, com padrão **2** quando o bloco
@@ -208,20 +208,24 @@ tentativa — e aceitar `unknown` automaticamente está proibido (seção 4.6).
   manualmente (`docs/38` seção 6 estendida por esta decisão: `run` sobre uma
   ponta `interrupted` continua apontando as vias existentes, nunca despachando).
 - `runtime retry` manual continua byte-idêntico em flags, confirmações, ordem e
-  replay. A operação automática proposta é separada e não aceita as flags de
+  replay. A operação automática é separada e não aceita as flags de
   confirmação do manual (seção 4.6).
 - Nenhuma sessão existente é reescrita; leitores continuam aceitando v1–v4
   estritamente. A forma exata de marcar “criada automaticamente” é decisão da
   frente de implementação (seção 4.7), com vetores fixos obrigatórios, no padrão
   aditivo das ADR-0027/0028/0029.
 
-### 4.6 Operação proposta (não implementada nesta frente)
+### 4.6 Operação (implementada na Frente 11/13 sobre o fake local)
 
-Nome de trabalho proposto: `gubern runtime auto-retry <session-id>` — **não existe
-no código atual** e nenhuma flag é alegada como existente. A frente de
-implementação fixará a lista fechada de opções (espelhando o padrão de
-`runtime run`/`runtime retry`, com `--profile` obrigatório produzindo o mesmo
-`request_sha256` da ponta). Duas ausências são parte do contrato, não lacunas:
+`gubern runtime auto-retry <session-id> --profile <id>` **existe no código
+atual**: foi implementada na Frente 11/13 somente sobre o worker fake
+contratual local (registro na seção 12), com a lista fechada de opções
+`--config`/`--profile` (flags de confirmação manual rejeitadas) espelhando o
+padrão de `runtime run`/`runtime retry`, e `--profile` obrigatório produzindo
+o mesmo `request_sha256` da ponta. O supervisor da Frente 14/14 delega a este
+mesmo núcleo (seção 13). Habilitar `automatic_retry` em perfil real fora do
+arranjo provado (Portão P8) segue `PENDENTE DE APROVAÇÃO HUMANA`; GUB-005
+permanece parcial. Duas ausências são parte do contrato, não lacunas:
 
 - **Sem `--confirm-process-stopped`:** a operação só é elegível sobre uma ponta
   já `interrupted`, ou seja, o término do processo anterior daquela sessão já foi
@@ -302,9 +306,10 @@ reinterpretar nenhum registro e sem enfraquecer o portão.
   namespace (`runtime:v4:*`), comparação estrita, fence e reparo determinístico
   (`reconciled` incluído). Nenhuma chave histórica muda de significado.
 - A origem automática deve ser distinguível de forma auditável e derivável:
-  proposta desta frente — campo metadata-only na sessão e nos payloads
-  `started`/`finished`/`recovered`/`reconciled` da tentativa (nome de trabalho
-  `retry_trigger: "automatic"`, mais o ordinal automático e o orçamento vigente),
+  campo metadata-only na sessão e nos payloads
+  `started`/`finished`/`recovered`/`reconciled` da tentativa (na implementação
+  da Frente 11/13, o trio `retry_trigger: "automatic"` mais o ordinal
+  automático e o orçamento vigente — seção 12),
   presente **somente** nas sessões criadas pela operação automática e ausente nas
   manuais e em v1–v3. A forma exata (campo opcional estrito na v4, novo namespace
   ou combinação) é decisão da implementação, com duas obrigações: nunca exigir o
