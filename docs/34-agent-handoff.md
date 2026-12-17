@@ -1483,78 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 113-AUTO — C5-4: desenho (somente documentação) da execução automática das filhas aprovadas (GUB-019, Camada 5) — 2026-12-17
-
-- **Contexto de coordenação:** sessão headless da Trilha A, última frente da fila da Camada 5
-  definida pelo operador em 2026-12-17 (~12:10), após C5-0..C5-3 (Frentes 109-AUTO..112-AUTO).
-  `claim-human`, `claim-sprint` e `claim-sprint-auto` (claim próprio) conferidos antes de editar:
-  Trilha B e sessão interativa em `idle`, `claimed_paths` vazios; `docs/58` não reservado.
-  Worktree exclusivo `.Codex/worktrees/c5-4-auto-delegation` na branch
-  `feat/c5-4-auto-delegation-design`.
-- **Entrega (somente documentação, nenhum `src/`, nenhum teste alterado):** nova seção em
-  `docs/58-persistent-agents-and-delegation.md` (nova §14) e ADR-0048 novo com status **Proposto**
-  (registrado também em `docs/adr/README.md` e na lista obrigatória de
-  `scripts/validate-blueprint.sh`). O desenho cobre: quem dispara (duas etapas desligadas por
-  padrão — comando explícito do operador reusando `runtime run`, depois fase no tick do supervisor
-  local single-instance, só com a primeira provada); de qual estado (filha de delegação `queued`
-  com proposta aplicada, rechecagem fail-closed de hierarquia/workspace/tetos/quota no despacho);
-  tetos e orçamento (rechecados no despacho, limites por tick/concorrência propostos, retry vigente);
-  patrocínio e aprovação humana preservados (modos do ADR-0047 intactos; `waiting_approval` L3/L4
-  segue esperando ADR-0043; despacho automático não aprova proposta); idempotência (evento com id
-  determinístico de proposta+tarefa, recuperação de dispatch de docs/37); falhas fail-closed
-  deixando a filha `queued` para o operador; auditoria proposta `agent.delegation_dispatched` com
-  replay recusando forja/duplicado/teto divergente; kill switch desligado por padrão (workspace +
-  global) sem migração ao desligar; fora de escopo explícito (modos ADR-0047, tetos §3, tarefas não
-  filhas, GUB-016, promoção do `v2`, P8, aprovação automática de qualquer portão). Implementação
-  marcada `PENDENTE DE APROVAÇÃO HUMANA` no ADR e na §14; aceite do ADR é pré-condição de qualquer
-  frente de implementação, cujos critérios (caos offline do despacho, zero mudança com o interruptor
-  desligado) estão registrados na §14.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo;
-  `npm run check` verde (nenhum `src/`/`test/` tocado — relatório na entrega da sessão).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento, permissão ou
-  autonomia alterado — desenho somente; o estado vigente segue ADR-0047 ("nada roda sozinho").
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
-  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`), e a
-  implementação desenhada nesta frente soma-se a essa lista até aprovação humana explícita.
-- **Próxima frente exata desta fila:** nenhuma — C5-0..C5-4 concluídas. Fila da Camada 5 esgotada;
-  parada em checkpoint estável até nova definição do operador (frente gated específica aprovada ou
-  nova fatia local definida). Não há PR aberta desta sessão após o merge desta frente.
-
-## Frente 114-AUTO — C6-01: testes diretos de local-records/durable-fs e recusa fail-closed de travessia e regex com estado (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Entrega:** suíte direta nova `test/local-records.test.ts` (8 testes) para `readPrivateJsonRecords`
-  (antes só exercitado indiretamente por suítes de consumidores) e ampliação de
-  `test/durable-fs.test.ts` (+2 testes: rejeição de symlink/ausente/vazio e sequência temp+rename+sync
-  sem resíduo). Correção mínima fail-closed em `src/local-records.ts`, provada pela sonda antes do fix:
-  1) `childDirectory` com separador/`..`/absoluto (ex.: `'../outside'`) lia registros FORA do estado
-  local — o `join` normaliza e o check de caminho canônico passava; agora qualquer nome que não seja
-  um segmento único é recusado antes do `realpath` (todos os chamadores atuais passam nomes simples
-  conferidos: bridge rotas/reservas, reports, gate-checks, reviews, runtime-sessions, runs);
-  2) padrão de id com flag `g`/`y` carregava `lastIndex` e descartava registros válidos em silêncio —
-  o teste roda sempre a partir de `lastIndex = 0`.
-- **Cobertura pinada:** registros válidos e diretório filho ausente (`[]`); travessia
-  (`../outside`, `a/../recs`, `..`, `.`, vazio, absoluto, barra final, backslash) recusada; regex `/g`
-  sem descarte; permissões amplas de diretório/arquivo, arquivo symlink, hardlink (`nlink != 1`),
-  subdiretório `.json` e diretório filho symlink recusados; JSON truncado/vazio/NUL/inválido com
-  mensagem estável; fronteira exata de tamanho (`maxBytes` passa, `maxBytes+1` recusa); nomes
-  não-JSON/não-correspondentes ignorados com irmão válido, irmão correspondente corrompido falha;
-  limite agregado de 16 MiB; `syncDirectory` rejeita symlink para diretório, caminho ausente, vazio e
-  arquivo (escrita atômica temp+rename+fsync dos escritores segue coberta pelas suítes de caos
-  indiretas, sem vetor novo demonstrado).
-- **Validações:** focadas 11/11 (pré-fix a sonda provou a travessia lendo `{"x":9}` fora do estado e o
-  descarte pela regex `/g`; pós-fix ambas recusadas/corretas); vizinhos consumidores verdes
-  (runner-runs-chaos, context-bridge-chaos, route-budget-chaos, gate-review-chaos,
-  execution-report-chaos, runtime-session-chaos — 269/269); `npm run check` verde;
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o leitor de registros
-  locais deixa de aceitar caminho filho fora do estado e deixa de descartar registros por estado da
-  regex do chamador — fail-closed, sem mudança para os chamadores atuais. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-02 — `src/audit-gaps.ts`: diagnóstico sobre ledger
-  corrompido/forjado/truncado nunca escreve, nunca lança erro cru, achados estáveis
-  (verificar antes `git grep -l audit-gaps test/` e as suítes de Event Ledger/auditoria).
-
 ## Frente 115-AUTO — C6-02: diagnóstico de lacunas sobre ledger forjado/corrompido sem erro cru (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/audit-gaps.test.ts` (5 testes —
@@ -3111,3 +3039,76 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** focada 8/8; vizinhos 182 no conjunto (direct-chaos + session-chaos + recovery + restart + adapter + effect-identity + automatic-retry + recovery-inspection + backoff-supervisor[+chaos]): 181 verdes, 1 skip honesto de probe; `npm run check` com 1 falha no flake conhecido de probe B11 (`runtime-real-bridge`, bwrap/prlimit sob carga da suíte completa) — verde isolado 11/11 na rerun, sem relação com o módulo; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 112-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidade/status forjados por coerção não aliasam mais sessões legítimas nem são recarregados como válidos, a superfície direta não vaza mais `TypeError` cru nem caminho absoluto do host, e escritores de auditoria não gravam mais eventos a partir de registro que o próprio parser recusaria. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-13 — `src/routine-registry.ts` + `src/routine-schedule.ts` (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+## Frente 150-AUTO — C7-13: routine-registry + routine-schedule fail-closed na superfície direta, sem erro cru de Intl/Date, sem coerção de identidade, snapshots destacados e replay cross-workspace recusado (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/routine-schedule.test.ts` (cron estrito,
+  fusos IANA, DST, agenda impossível), `test/routine-registry-chaos.test.ts` (persistido:
+  truncamento, hash adulterado, duplicado, auto-aprovação, pausa inválida),
+  `test/routine-engine(-chaos).test.ts`, `test/routine-ticker(-chaos).test.ts`,
+  `test/routine-webhook(-server).test.ts`, `test/routine-guards(-chaos).test.ts` (C6-08/C6-09) e
+  `test/vault-webhook-chaos.test.ts` — todos com entradas bem-tipadas vindas do parser/CLI/Motor.
+  Lacunas reais provadas por sonda pré-fix na superfície direta: `wallClock` vazava `RangeError`
+  cru para instante inválido e fuso inválido e coercionava `null`→época e string de data;
+  `nextRun` vazava `TypeError` cru para agenda forjada (`null`, sem Sets, Sets como arrays) e
+  varria o horizonte em silêncio para Sets de strings; `runsBetween` fabricava disparos com
+  `toMs` `NaN`/string e aceitava `max` fracionário/string por coerção; `routineTaskId(null)`
+  vazava `TypeError` cru e `webhookRunKey` hasheava array/`null`/`123` como se fossem o id/nonce
+  legítimos (aliasing); `validateRoutineDefinition` vazava `TypeError` cru para
+  definição/template `null` e espalhava string de `context_refs` em caracteres;
+  `webhookRunRejection` vazava `TypeError` cru para estado forjado; `open` vazava `TypeError` cru
+  (`path`, `options.now`) e `ENOTDIR` cru com caminho absoluto, e relógio mentiroso vazava
+  `TypeError`/`RangeError`; atores em array passavam pelo `ID.test` coercitivo e vazavam
+  `TypeError` cru do ledger; `get`/`routines`/`create` devolviam o estado vivo mutável (status,
+  `runs`, Sets de cron saltaram pelo chamador); `recordFinished` com desfecho bogus, corrida
+  desconhecida e `recordSkipped` com motivo forjado "sucedia" sem aplicar (rejeição silenciosa no
+  replay), `recordFailurePause` aceitava run key forjada; replay aceitava criação com
+  `workspace_id` do payload divergente do evento e pausa com `actor` do payload divergente do
+  ator do evento; duas aprovações concorrentes "venciam", e o motor relia o objeto vivo para
+  saber o desfecho aplicado.
+- **Entrega:** hardening mínimo fail-closed em `src/routine-schedule.ts`,
+  `src/routine-registry.ts` e no consumidor `src/routine-engine.ts` (nenhum byte de ledger muda
+  para entradas válidas). Agenda: `assertScheduleShape` (Sets densos não-vazios com inteiros nas
+  faixas de cada campo — domingo 7 forjado recusa em vez de nunca casar — e booleanos de
+  restrição), `assertInstantMs` (inteiro seguro dentro do intervalo de `Date`) em
+  `wallClock`/`nextRun`/`runsBetween`, fuso validado antes do cache, mensagens de fuso sem ecoar
+  valor não-string, `runsBetween` recusando `max` não-inteiro/negativo (0 segue []), candidatura
+  além do último instante de `Date` devolve `null` sem `RangeError`. Registro: `typeof` string
+  exata em `routineTaskId`, `webhookRunKey` (sem aliasing por coerção), `require`, atores de
+  approve/pause/resume e listas por índice (sem buraco) no parser e na definição;
+  `validateRoutineDefinition` recusa definição/template/orçamento não-objeto, listas não-lista
+  (string não vira caracteres) e relógio não-inteiro com erro estável PT;
+  `webhookRunRejection` devolve `malformed` para estado estruturalmente impossível (nunca lança);
+  `open` valida diretório/opções/relógio e `#nowMs` embrulha qualquer desvio do relógio em
+  `Relógio inválido.` sem vazar a causa; erros do SO na leitura/escrita do ledger embrulhados em
+  PT sem caminho preservando só o `code`. Escritores: `recordFinished` valida desfecho fechado e
+  formato/existência da execução antes de escrever (a remota já terminada resolve: vale o
+  primeiro, semântica preservada); `recordSkipped` valida o motivo literal e o instante;
+  `recordFailurePause` exige run existente; `recordTriggered` valida instante seguro e digest
+  hex-64 antes de escrever; approve/pause/resume/skip/autopause conferem a rejeição da própria
+  sequência no replay e lançam erro estável quando recusados — concorrentes determinísticas:
+  exatamente um aprovador vence, creates idênticas seguem uma pela chave de idempotência.
+  Leituras devolvem snapshots destacados (`get`/`routines`/`create`/`recordFired`/
+  `recordTriggered`): mutar o retorno não pausa, inventa execução nem reescreve o cronograma
+  vivo; o motor passou a reler o estado fresco depois de reconciliar (incluindo o desfecho
+  efetivamente aplicado que reporta) em vez de depender de aliasing. Replay: evento de criação
+  com workspace do payload divergente do evento e qualquer evento `routine.*` com workspace
+  divergente da rotina recusam `workspace_mismatch`; campo `actor` presente em pausa/retomada
+  confere com o ator do evento (ausente segue compatível com o histórico). Suíte nova
+  `test/routine-registry-schedule-direct-chaos.test.ts` (10 testes, 10 vermelhos pré-fix com o
+  `src/` revertido).
+- **Validações:** focados 91/91 (nova + schedule + registry-chaos + engine/engine-chaos +
+  ticker/ticker-chaos + webhook/webhook-server + guards/guards-chaos + vault-webhook-chaos);
+  suíte nova pré-fix 10/10 vermelha com o `src/` revertido; `npm run check` exit 0 (2243+40);
+  blueprint verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 113-AUTO e
+  114-AUTO ao archive (teto de 256 KiB; `docs/34` em 261058 bytes).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidade e nonce
+  forjados por coerção não aliasam mais chaves legítimas de disparo/webhook, estado devolvido não
+  pode ser mutado para pausar rotina alheia nem inventar execução ocupada, escritores não
+  reportam mais sucesso por evento que o replay recusou, e evento forjado de outro workspace não
+  cria nem pausa rotina neste registro. O motor apenas relê o estado que já sincronizava — nenhuma
+  regra de disparo, guarda ou teto mudou. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-14 — `src/agent-roster.ts` + `src/agent-assignment.ts`
+  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
