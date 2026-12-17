@@ -1483,58 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 108-AUTO — C4-5: diagnóstico de coerência cobrindo agentes, rotinas, memória e delegação (GUB-017, Camada 4) — 2026-12-17
-
-- **Contexto de coordenação:** sessão headless da Trilha A, após a C4-4 (Frente 107-AUTO, PR #172).
-  A C4-2 permanece com a sessão interativa da Trilha A (PR #170 aberta à data deste registro):
-  `test/agent-state-chaos.test.ts`, `src/ceo-conversation.ts` e `src/agent-memory.ts` não foram
-  tocados (só importados), e a "Próxima workstream exata" da C4-2 não foi reescrita — este registro
-  é append-only no fim do arquivo. `claim-human` conferido em `idle` antes de editar, push e merge.
-- **Entrega:** `evaluateCrossCoherence` (`src/coherence-diagnostic.ts`) ganha a seção
-  `agent_surface` e 19 códigos estáveis novos, derivados somente dos eventos já verificados do
-  ledger e dos planos já carregados (replay leve do quadro: primeiro `agent.registered` vale,
-  `agent.retired` posterior marca), sem abrir nenhuma superfície nova e sem copiar
-  objetivo/persona/título/texto para a saída: atribuição de tarefa a agente
-  inexistente/aposentado/sem plano/workspace divergente (`agent.task_assigned`); delegação
-  executada e proposta de delegação de/para agente inexistente ou de outro workspace, com
-  tarefa mãe/filha sem plano (`agent.delegated`, `agent.delegation_proposed`); rotina criada por
-  agente inexistente/aposentado/de outro workspace e rotina cujo workspace não consta no registry
-  (`routine.created` × `knownWorkspaceIds` opcional); escrita de memória do ator agente
-  inexistente ou de outro workspace (`memory.written` — escrita histórica de agente depois
-  aposentado é legítima e não é achado); conversa do CEO com agente inexistente ou de outro
-  workspace (`ceo.asked`, deduplicada por conversa/agente). Achados novos carregam `agent_id` e,
-  conforme a superfície, `routine_id`, `proposal_id`, `note_id` ou `conversation_id`; o filtro de
-  workspace segue posterior à validação e os totais conferidos permanecem globais. Saída JSON
-  estável com `read_only: true` e `auto_repaired: false` preservados.
-- **CLI:** `gubern coherence` carrega os ids do registry quando o arquivo existe (ausência só
-  desliga a checagem rotina→workspace; com `--workspace`, a recusa a workspace fora do registry
-  segue intacta e registry corrompido continua fail-closed), inclui as contagens da superfície de
-  agentes na saída em texto e atualiza a linha do HELP. Nenhum estado é criado ou escrito: o
-  diagnóstico continua abrindo somente os carregadores somente leitura já existentes.
-- **Testes:** `test/coherence-diagnostic.test.ts` ganha 6 testes (superfície coerente sem achados
-  com contagens exatas; vetores de atribuição; vetores de delegação/proposta; vetores de rotina
-  inclusive registry desligado sem `knownWorkspaceIds`; memória/conversa CEO com deduplicação e
-  histórico aposentado legítimo; filtro de workspace + não vazamento de texto);
-  `test/coherence-cli.test.ts` ganha asserção de `agent_surface` no JSON; suíte nova
-  `test/coherence-agents-chaos.test.ts` (2) exercita a CLI de ponta a ponta com eventos válidos
-  na cadeia apontando para agentes/tarefas/workspaces inexistentes, provando códigos estáveis,
-  ausência de vazamento de persona/objetivo/título/digest, filtro por workspace e snapshot do
-  estado inalterado.
-- **Validações:** suítes focadas verdes (coerência diagnóstico+CLI+caos 21/21;
-  help-exit-conformance verde); `npm run check` verde (typecheck limpo; 1767 testes na fase
-  paralela + 40 na fase serial, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho de escrita, nenhuma
-  concessão e nenhuma mudança de autorização; o diagnóstico apenas lê artefatos locais já
-  validados e nunca copia conteúdo. Divergência de workspace entre superfícies vira achado
-  nomeado em vez de acesso cruzado silencioso. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
-  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** nenhuma frente restante na fila da Camada 4 desta sessão
-  (C4-3 ✓ PR #171, C4-4 ✓ PR #172, C4-5 ✓ esta frente); a C4-2 segue na sessão interativa da
-  Trilha A (PR #170). Parada em checkpoint estável até nova definição do operador ou aprovação
-  humana de frente gated específica.
-
 ## Frente 109-AUTO — C5-0: integração da PR #170 (C4-2, Frente 106) sobre a main pós-C4-5 — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
@@ -3231,3 +3179,47 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C7-08 — `src/route-budget-reservation.ts`
   (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru;
   inclui o resíduo do histórico com intercalação temporal impossível).
+
+## Frente 145-AUTO — C7-08: route-budget-reservation fail-closed na superfície direta, sem coerção de identidade nos ids, sem TypeError cru e com recusa keyless do histórico temporalmente impossível (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/route-budget-reservation.test.ts` (19),
+  `test/route-budget-chaos.test.ts` (30), `test/route-budget-refund.test.ts` (9),
+  `test/route-budget-refund-chaos.test.ts` (15), `test/route-budget-ttl-chaos.test.ts` (8) —
+  todos via CLI/persistido com entradas bem-tipadas. Lacuna real provada por sonda pré-fix na
+  superfície direta: `RegExp.test` coercionava array/objeto/`undefined` nos ids (aliasing da
+  chave legítima por coerção); builders, fingerprint, `expiredAt` e stores vazavam `TypeError`
+  cru para input/resolução/reserva/coleções `null`, listas esparsas e diretório não-string; a
+  projeção aceitava consumo antes de `created_at`, timestamps decrescentes na cadeia e estorno
+  intercalado antes do consumo que reverte.
+- **Entrega:** hardening mínimo fail-closed em `src/route-budget-reservation.ts` (`typeof`
+  string antes dos regexes nos quatro ids e nos campos interpolados — sem aliasing por coerção;
+  guardas estruturais com erro estável PT em builders/fingerprint/`expiredAt`/stores/listagens —
+  nunca `TypeError` cru; cadeias parseadas por índice, esparso recusado em vez de descartado em
+  silêncio; diretório de estado validado e erros do SO embrulhados em PT sem caminho absoluto
+  preservando só o `ENOENT` do diretório de estado; `assertTemporalHistory` keyless — evento
+  anterior a `created_at`, timestamps decrescentes na cadeia e cumulativo estornado maior que o
+  consumido em qualquer instante recusam na projeção, nos escritores de consumo/estorno e na
+  baixa (`released_at < created_at`); instantes iguais seguem legítimos, com o consumo contando
+  antes do estorno no mesmo milissegundo; teto e expiração mantêm precedência de mensagem sobre
+  a checagem temporal nos builders). Suíte nova
+  `test/route-budget-reservation-direct-chaos.test.ts` (7 testes, 7 vermelhos pré-fix com o
+  `src/` revertido).
+- **Resíduo do histórico (item C7-08):** a intercalação temporal impossível **é recusável sem
+  chave** — os timestamps persistidos são conferidos entre si (`created_at` ≤ consumos,
+  cadeias monotônicas, cumulativo de estornos nunca acima do consumido em qualquer instante).
+  O que não se prova sem assinatura é a autoria de um histórico temporalmente coerente forjado;
+  isso continua dependendo da integridade do diretório de estado privado, ameaça fora do modelo
+  local — nenhum poder novo criado.
+- **Validações:** focados 124/124 (nova + as cinco suítes pré-existentes + coerência);
+  suíte nova pré-fix 7/7 vermelha com o `src/` revertido; `npm run check` exit 0; blueprint
+  verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 108-AUTO ao archive
+  (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidades
+  forjadas por coerção não aliasam mais chaves legítimas de reserva/consumo/estorno, a
+  superfície direta não vaza mais erro cru com caminho, e históricos temporalmente impossíveis
+  recusam fechados na projeção e nos escritores. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-09 — `src/task-scheduler.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).

@@ -100,6 +100,76 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function parseIndexedRecords<T>(
+  values: unknown,
+  parseOne: (record: Record<string, unknown>) => T,
+  invalidMessage: string,
+): T[] {
+  if (!Array.isArray(values)) throw new Error(invalidMessage);
+  const parsed: T[] = [];
+  for (let index = 0; index < values.length; index += 1) {
+    if (!(index in values)) throw new Error(invalidMessage);
+    const record: unknown = values[index];
+    if (!isRecord(record)) throw new Error(invalidMessage);
+    parsed.push(parseOne(record));
+  }
+  return parsed;
+}
+
+function assertStateDirectory(stateDirectory: unknown): string {
+  if (typeof stateDirectory !== 'string' || stateDirectory === '') {
+    throw new Error('Diretório de estado inválido para orçamento de rota.');
+  }
+  return stateDirectory;
+}
+
+function stableOsError(error: unknown, fallback: string): Error {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code !== undefined) return new Error(fallback);
+  return error instanceof Error ? error : new Error(fallback);
+}
+
+// Keyless temporal coherence of one reservation history (C7-08): without any
+// signing key, a forged history can still be refused when its timestamps are
+// mutually impossible — an event before the reservation existed, chain
+// timestamps going backwards, or a refund interleaved before the consumption
+// it reverses (at any instant, cumulative refunded never exceeds cumulative
+// consumed; consumptions at the same instant count first). Equal timestamps
+// are legitimate (same-millisecond ordering by the writers) and stay allowed.
+function assertTemporalHistory(
+  reservation: Pick<RouteBudgetReservationRecord, 'reservation_id' | 'created_at'>,
+  consumptions: ReadonlyArray<Pick<RouteBudgetConsumptionRecord, 'consumed_at' | 'amount' | 'sequence'>>,
+  refunds: ReadonlyArray<Pick<RouteBudgetRefundRecord, 'refunded_at' | 'amount' | 'sequence'>>,
+): void {
+  const fail = (): never => {
+    throw new Error('Registro de orçamento de rota inválido: histórico temporalmente impossível da reserva ' + reservation.reservation_id + '.');
+  };
+  const createdAt = Date.parse(reservation.created_at);
+  const orderedConsumptions = [...consumptions].sort((a, b) => a.sequence - b.sequence);
+  let previousConsumedAt = createdAt;
+  for (const record of orderedConsumptions) {
+    const at = Date.parse(record.consumed_at);
+    if (!Number.isFinite(at) || at < previousConsumedAt) fail();
+    previousConsumedAt = at;
+  }
+  const orderedRefunds = [...refunds].sort((a, b) => a.sequence - b.sequence);
+  let previousRefundedAt = createdAt;
+  for (const record of orderedRefunds) {
+    const at = Date.parse(record.refunded_at);
+    if (!Number.isFinite(at) || at < previousRefundedAt) fail();
+    previousRefundedAt = at;
+  }
+  const events: Array<{ readonly at: number; readonly delta: number; readonly order: number }> = [
+    ...consumptions.map((record) => ({ at: Date.parse(record.consumed_at), delta: record.amount, order: 0 })),
+    ...refunds.map((record) => ({ at: Date.parse(record.refunded_at), delta: -record.amount, order: 1 })),
+  ].sort((a, b) => a.at - b.at || a.order - b.order);
+  let balance = 0;
+  for (const event of events) {
+    balance += event.delta;
+    if (balance < 0) fail();
+  }
+}
+
 function isWithinRoot(root: string, candidate: string): boolean {
   const value = relative(root, candidate);
   return value === '' || (value !== '..' && !value.startsWith('..' + sep) && !isAbsolute(value));
@@ -113,8 +183,8 @@ function sha256(text: string): string {
 // hold at most one record. The id is the SHA-256 of the canonical key, so a
 // replay names the same file without needing a lookup table.
 export function routeBudgetReservationId(taskId: string, logicalProfile: string): string {
-  if (!TASK_ID_PATTERN.test(taskId)) throw new Error('Task ID inválido para reserva de orçamento de rota.');
-  if (!PROFILE_PATTERN.test(logicalProfile)) throw new Error('Perfil lógico inválido para reserva de orçamento de rota.');
+  if (typeof taskId !== 'string' || !TASK_ID_PATTERN.test(taskId)) throw new Error('Task ID inválido para reserva de orçamento de rota.');
+  if (typeof logicalProfile !== 'string' || !PROFILE_PATTERN.test(logicalProfile)) throw new Error('Perfil lógico inválido para reserva de orçamento de rota.');
   return sha256('gubern.route-reservation.v1|' + taskId + '|' + logicalProfile);
 }
 
@@ -135,6 +205,9 @@ interface ReservationFingerprintFields {
 // stable, and any divergence in profile, capability, ceiling, risk or flags
 // for the same task+profile key is detectable and fails closed.
 export function routeBudgetReservationFingerprint(fields: ReservationFingerprintFields): string {
+  if (!isRecord(fields) || !isRecord(fields.budget)) {
+    throw new Error('Campos de fingerprint da reserva de orçamento inválidos.');
+  }
   return sha256(JSON.stringify({
     logical_profile: fields.logical_profile,
     capability: fields.capability,
@@ -168,6 +241,9 @@ export function buildRouteBudgetReservation(input: {
   readonly reserved_at: string;
   readonly ttl_seconds?: number;
 }): RouteBudgetReservationRecord {
+  if (!isRecord(input) || !isRecord(input.resolution)) {
+    throw new Error('Resolução inválida para reserva de orçamento de rota.');
+  }
   const { resolution } = input;
   if (resolution.status !== 'resolved_unverified') {
     throw new Error('Reserva de orçamento exige resolução resolved_unverified; estado recebido: ' + resolution.status + '.');
@@ -175,12 +251,12 @@ export function buildRouteBudgetReservation(input: {
   if (resolution.task_id === null || resolution.workspace_id === null || resolution.risk_level === null) {
     throw new Error('Reserva de orçamento exige --task: sem tarefa não há teto declarado e nada se reserva.');
   }
-  if (!TASK_ID_PATTERN.test(resolution.task_id)) throw new Error('Task ID inválido para reserva de orçamento de rota.');
-  if (!WORKSPACE_PATTERN.test(resolution.workspace_id)) throw new Error('Workspace da tarefa inválido para reserva de orçamento de rota.');
-  if (!PROFILE_PATTERN.test(resolution.logical_profile)) throw new Error('Perfil lógico inválido para reserva de orçamento de rota.');
-  if (!CAPABILITY_PATTERN.test(resolution.capability)) throw new Error('Capability do perfil inválida para reserva de orçamento de rota.');
-  if (!RISK_LEVELS.has(resolution.risk_level)) throw new Error('Nível de risco da tarefa inválido para reserva de orçamento de rota.');
-  if (!Number.isFinite(Date.parse(input.reserved_at))) throw new Error('Timestamp da reserva inválido.');
+  if (typeof resolution.task_id !== 'string' || !TASK_ID_PATTERN.test(resolution.task_id)) throw new Error('Task ID inválido para reserva de orçamento de rota.');
+  if (typeof resolution.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(resolution.workspace_id)) throw new Error('Workspace da tarefa inválido para reserva de orçamento de rota.');
+  if (typeof resolution.logical_profile !== 'string' || !PROFILE_PATTERN.test(resolution.logical_profile)) throw new Error('Perfil lógico inválido para reserva de orçamento de rota.');
+  if (typeof resolution.capability !== 'string' || !CAPABILITY_PATTERN.test(resolution.capability)) throw new Error('Capability do perfil inválida para reserva de orçamento de rota.');
+  if (typeof resolution.risk_level !== 'string' || !RISK_LEVELS.has(resolution.risk_level)) throw new Error('Nível de risco da tarefa inválido para reserva de orçamento de rota.');
+  if (typeof input.reserved_at !== 'string' || !Number.isFinite(Date.parse(input.reserved_at))) throw new Error('Timestamp da reserva inválido.');
   if (input.ttl_seconds !== undefined
     && (!Number.isInteger(input.ttl_seconds) || input.ttl_seconds < 1
       || input.ttl_seconds > ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS)) {
@@ -188,11 +264,14 @@ export function buildRouteBudgetReservation(input: {
       + ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS + '.');
   }
   const budget = resolution.budget;
+  if (!isRecord(budget)) {
+    throw new Error('Reserva de orçamento exige teto declarado válido do envelope da tarefa.');
+  }
   if (budget.source !== 'task_envelope'
     || budget.max_estimated_cost === null || budget.currency === null
     || budget.max_runtime_seconds === null
     || typeof budget.max_estimated_cost !== 'number' || !Number.isFinite(budget.max_estimated_cost) || budget.max_estimated_cost < 0
-    || !/^[A-Z]{3}$/.test(budget.currency)
+    || typeof budget.currency !== 'string' || !/^[A-Z]{3}$/.test(budget.currency)
     || !Number.isInteger(budget.max_runtime_seconds) || budget.max_runtime_seconds < 1
     || (budget.max_model_calls !== null && (!Number.isInteger(budget.max_model_calls) || budget.max_model_calls < 1))) {
     throw new Error('Reserva de orçamento exige teto declarado válido do envelope da tarefa.');
@@ -257,8 +336,12 @@ export function routeBudgetReservationExpiredAt(
   record: RouteBudgetReservationRecord,
   at: string,
 ): boolean {
-  if (!Number.isFinite(Date.parse(at))) throw new Error('Timestamp de avaliação da reserva inválido.');
+  if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) throw new Error('Timestamp de avaliação da reserva inválido.');
+  if (!isRecord(record)) throw new Error('Timestamp de avaliação da reserva inválido.');
   if (record.expires_at === undefined) return false;
+  if (typeof record.expires_at !== 'string' || !Number.isFinite(Date.parse(record.expires_at))) {
+    throw new Error('Timestamp de expiração da reserva inválido.');
+  }
   return Date.parse(record.expires_at) <= Date.parse(at);
 }
 
@@ -336,11 +419,12 @@ function parseStoredRecord(id: string, value: unknown): RouteBudgetReservationRe
 export async function listRouteBudgetReservations(
   stateDirectory: string,
 ): Promise<readonly RouteBudgetReservationRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw stableOsError(error, 'Diretório de estado de orçamento de rota inacessível.');
   }
   const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
   return entries
@@ -349,14 +433,23 @@ export async function listRouteBudgetReservations(
 }
 
 async function reservationsDirectory(stateDirectory: string): Promise<string> {
-  const stateRoot = await realpath(stateDirectory);
+  assertStateDirectory(stateDirectory);
+  let stateRoot: string;
+  let info: Awaited<ReturnType<typeof lstat>>;
+  let canonical: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+    const directory = join(stateRoot, DIRECTORY);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    info = await lstat(directory);
+    canonical = await realpath(directory);
+  } catch (error) {
+    throw stableOsError(error, 'Diretório de reservas de orçamento de rota inacessível.');
+  }
   const directory = join(stateRoot, DIRECTORY);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await lstat(directory);
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
     throw new Error('Diretório de reservas de orçamento de rota inválido ou com permissões amplas.');
   }
-  const canonical = await realpath(directory);
   if (!isWithinRoot(stateRoot, canonical)) {
     throw new Error('Diretório de reservas de orçamento de rota resolve para fora do estado local.');
   }
@@ -377,6 +470,9 @@ export async function reserveRouteBudget(
   stateDirectory: string,
   record: RouteBudgetReservationRecord,
 ): Promise<RouteBudgetReservationResult> {
+  if (!isRecord(record)) {
+    throw new Error('Registro de reserva de orçamento de rota inválido.');
+  }
   const validated = parseStoredRecord(record.reservation_id, record);
   const directory = await reservationsDirectory(stateDirectory);
   const target = join(directory, validated.reservation_id + '.json');
@@ -460,8 +556,8 @@ export interface RouteBudgetReleaseResult {
 // (its id and its v1 fingerprint), so a divergent ceiling can never reuse the
 // release id of the reservation it diverges from.
 export function routeBudgetReleaseId(reservationId: string, fingerprintSha256: string): string {
-  if (!ID_PATTERN.test(reservationId)) throw new Error('Reserva de orçamento inválida para baixa de orçamento de rota.');
-  if (!/^[a-f0-9]{64}$/.test(fingerprintSha256)) throw new Error('Fingerprint de reserva inválido para baixa de orçamento de rota.');
+  if (typeof reservationId !== 'string' || !ID_PATTERN.test(reservationId)) throw new Error('Reserva de orçamento inválida para baixa de orçamento de rota.');
+  if (typeof fingerprintSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprintSha256)) throw new Error('Fingerprint de reserva inválido para baixa de orçamento de rota.');
   return sha256('gubern.route-release.v1|' + reservationId + '|' + fingerprintSha256);
 }
 
@@ -473,8 +569,14 @@ export function buildRouteBudgetRelease(input: {
   readonly reservation: RouteBudgetReservationRecord;
   readonly released_at: string;
 }): RouteBudgetReleaseRecord {
-  if (!Number.isFinite(Date.parse(input.released_at))) throw new Error('Timestamp da baixa inválido.');
+  if (!isRecord(input) || !isRecord(input.reservation)) {
+    throw new Error('Registro de reserva de orçamento de rota inválido.');
+  }
+  if (typeof input.released_at !== 'string' || !Number.isFinite(Date.parse(input.released_at))) throw new Error('Timestamp da baixa inválido.');
   const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
+  if (Date.parse(input.released_at) < Date.parse(reservation.created_at)) {
+    throw new Error('Timestamp da baixa inválido: anterior à reserva.');
+  }
   return {
     schema_version: 1,
     release_id: routeBudgetReleaseId(reservation.reservation_id, reservation.fingerprint_sha256),
@@ -527,11 +629,12 @@ function parseStoredRelease(fileId: string, value: unknown): RouteBudgetReleaseR
 export async function listRouteBudgetReleases(
   stateDirectory: string,
 ): Promise<readonly RouteBudgetReleaseRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw stableOsError(error, 'Diretório de estado de orçamento de rota inacessível.');
   }
   const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, RELEASE_ID_PATTERN, MAX_RECORD_BYTES);
   return entries
@@ -549,6 +652,9 @@ export async function releaseRouteBudget(
   stateDirectory: string,
   record: RouteBudgetReleaseRecord,
 ): Promise<RouteBudgetReleaseResult> {
+  if (!isRecord(record)) {
+    throw new Error('Registro de baixa de orçamento de rota inválido.');
+  }
   const validated = parseStoredRelease(RELEASE_FILE_PREFIX + record.release_id, record);
   const reservations = await listRouteBudgetReservations(stateDirectory);
   const reservation = reservations.find((candidate) => candidate.reservation_id === validated.reservation_id);
@@ -570,6 +676,9 @@ export async function releaseRouteBudget(
       throw new Error('Baixa divergente da reserva persistida: fingerprint difere da baixa já persistida (' + validated.reservation_id + ').');
     }
     return { record: existing, created: false };
+  }
+  if (Date.parse(validated.released_at) < Date.parse(reservation.created_at)) {
+    throw new Error('Baixa divergente da reserva persistida: timestamp anterior à reserva (' + validated.reservation_id + ').');
   }
   if (routeBudgetReservationExpiredAt(reservation, validated.released_at)) {
     throw new Error('Reserva de orçamento expirada não aceita baixa nova: ' + validated.reservation_id + '.');
@@ -674,12 +783,13 @@ interface ConsumptionIdFields {
 // position in the consumption chain and the accumulated/value preimage, so a
 // hand-edited amount, sequence or accumulated total is detectable on reread.
 export function routeBudgetConsumptionId(fields: ConsumptionIdFields): string {
-  if (!ID_PATTERN.test(fields.reservation_id)) throw new Error('Reserva de orçamento inválida para consumo de orçamento de rota.');
-  if (!/^[a-f0-9]{64}$/.test(fields.fingerprint_sha256)) throw new Error('Fingerprint de reserva inválido para consumo de orçamento de rota.');
+  if (!isRecord(fields)) throw new Error('Reserva de orçamento inválida para consumo de orçamento de rota.');
+  if (typeof fields.reservation_id !== 'string' || !ID_PATTERN.test(fields.reservation_id)) throw new Error('Reserva de orçamento inválida para consumo de orçamento de rota.');
+  if (typeof fields.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(fields.fingerprint_sha256)) throw new Error('Fingerprint de reserva inválido para consumo de orçamento de rota.');
   if (!Number.isInteger(fields.sequence) || fields.sequence < 1) throw new Error('Sequência de consumo inválida para consumo de orçamento de rota.');
   if (typeof fields.accumulated_before !== 'number' || !Number.isFinite(fields.accumulated_before) || fields.accumulated_before < 0) throw new Error('Acumulado de consumo inválido para consumo de orçamento de rota.');
   if (typeof fields.amount !== 'number' || !Number.isFinite(fields.amount) || fields.amount <= 0) throw new Error('Valor de consumo inválido para consumo de orçamento de rota.');
-  if (!/^[A-Z]{3}$/.test(fields.currency)) throw new Error('Moeda inválida para consumo de orçamento de rota.');
+  if (typeof fields.currency !== 'string' || !/^[A-Z]{3}$/.test(fields.currency)) throw new Error('Moeda inválida para consumo de orçamento de rota.');
   return sha256('gubern.route-consumption.v1|' + fields.reservation_id + '|' + fields.fingerprint_sha256
     + '|' + String(fields.sequence) + '|' + String(fields.accumulated_before)
     + '|' + String(fields.amount) + '|' + fields.currency);
@@ -781,7 +891,10 @@ export function buildRouteBudgetConsumption(input: {
   readonly currency: string;
   readonly consumed_at: string;
 }): RouteBudgetConsumptionRecord {
-  if (!Number.isFinite(Date.parse(input.consumed_at))) throw new Error('Timestamp do consumo inválido.');
+  if (!isRecord(input) || !isRecord(input.reservation) || !Array.isArray(input.consumptions)) {
+    throw new Error('Registro de consumo de orçamento de rota inválido: cadeia de consumos da reserva.');
+  }
+  if (typeof input.consumed_at !== 'string' || !Number.isFinite(Date.parse(input.consumed_at))) throw new Error('Timestamp do consumo inválido.');
   const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
   if (routeBudgetReservationExpiredAt(reservation, input.consumed_at)) {
     throw new Error('Reserva de orçamento expirada não aceita consumo: ' + reservation.reservation_id + '.');
@@ -795,17 +908,21 @@ export function buildRouteBudgetConsumption(input: {
   if (currency !== reservation.budget.currency) {
     throw new Error('Moeda divergente do teto declarado da reserva (' + reservation.reservation_id + ').');
   }
-  const existing = input.consumptions
-    .map((record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record))
-    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const existing = parseIndexedRecords(
+    input.consumptions,
+    (record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + String(record.consumption_id), record as unknown as RouteBudgetConsumptionRecord),
+    'Registro de consumo de orçamento de rota inválido: ' + reservation.reservation_id + '.',
+  ).filter((record) => record.reservation_id === reservation.reservation_id);
   if (existing.length !== input.consumptions.length) {
     throw new Error('Consumo divergente da reserva persistida: consumo de outra reserva na cadeia (' + reservation.reservation_id + ').');
   }
   const next = validateConsumptionChain(reservation, existing);
   const accumulatedAfter = next.accumulated_before + input.amount;
-  const existingRefunds = (input.refunds ?? [])
-    .map((record) => parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record))
-    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const existingRefunds = parseIndexedRecords(
+    input.refunds ?? [],
+    (record) => parseStoredRefund(REFUND_FILE_PREFIX + String(record.refund_id), record as unknown as RouteBudgetRefundRecord),
+    'Registro de estorno de orçamento de rota inválido: ' + reservation.reservation_id + '.',
+  ).filter((record) => record.reservation_id === reservation.reservation_id);
   if (existingRefunds.length !== (input.refunds ?? []).length) {
     throw new Error('Consumo divergente da reserva persistida: estorno de outra reserva na cadeia (' + reservation.reservation_id + ').');
   }
@@ -813,6 +930,10 @@ export function buildRouteBudgetConsumption(input: {
   if ((accumulatedAfter - refundedTotal) > reservation.budget.max_estimated_cost) {
     throw new Error('Consumo excede o teto declarado da reserva (' + reservation.reservation_id + ').');
   }
+  if (Date.parse(input.consumed_at) < Date.parse(reservation.created_at)) {
+    throw new Error('Timestamp do consumo inválido: anterior à reserva.');
+  }
+  assertTemporalHistory(reservation, existing, existingRefunds);
   return {
     schema_version: 1,
     consumption_id: routeBudgetConsumptionId({
@@ -847,11 +968,12 @@ export function buildRouteBudgetConsumption(input: {
 export async function listRouteBudgetConsumptions(
   stateDirectory: string,
 ): Promise<readonly RouteBudgetConsumptionRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw stableOsError(error, 'Diretório de estado de orçamento de rota inacessível.');
   }
   const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, CONSUMPTION_ID_PATTERN, MAX_RECORD_BYTES);
   const records = entries
@@ -897,6 +1019,9 @@ export async function consumeRouteBudget(
   stateDirectory: string,
   record: RouteBudgetConsumptionRecord,
 ): Promise<RouteBudgetConsumptionResult> {
+  if (!isRecord(record)) {
+    throw new Error('Registro de consumo de orçamento de rota inválido.');
+  }
   const validated = parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record);
   const reservations = await listRouteBudgetReservations(stateDirectory);
   const reservation = reservations.find((candidate) => candidate.reservation_id === validated.reservation_id);
@@ -934,6 +1059,7 @@ export async function consumeRouteBudget(
   if ((validated.accumulated_after - refundedTotal) > reservation.budget.max_estimated_cost) {
     throw new Error('Consumo excede o teto declarado da reserva (' + validated.reservation_id + ').');
   }
+  assertTemporalHistory(reservation, [...existing, validated], existingRefunds);
   const directory = await reservationsDirectory(stateDirectory);
   const target = join(directory, CONSUMPTION_FILE_PREFIX + validated.consumption_id + '.json');
   const temporary = join(directory, '.' + CONSUMPTION_FILE_PREFIX + validated.consumption_id + '.' + randomUUID() + '.tmp');
@@ -1035,12 +1161,13 @@ interface RefundIdFields {
 // in the refund chain and the refunded/value preimage, so a hand-edited
 // amount, sequence or refunded total is detectable on reread.
 export function routeBudgetRefundId(fields: RefundIdFields): string {
-  if (!ID_PATTERN.test(fields.reservation_id)) throw new Error('Reserva de orçamento inválida para estorno de orçamento de rota.');
-  if (!/^[a-f0-9]{64}$/.test(fields.fingerprint_sha256)) throw new Error('Fingerprint de reserva inválido para estorno de orçamento de rota.');
+  if (!isRecord(fields)) throw new Error('Reserva de orçamento inválida para estorno de orçamento de rota.');
+  if (typeof fields.reservation_id !== 'string' || !ID_PATTERN.test(fields.reservation_id)) throw new Error('Reserva de orçamento inválida para estorno de orçamento de rota.');
+  if (typeof fields.fingerprint_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(fields.fingerprint_sha256)) throw new Error('Fingerprint de reserva inválido para estorno de orçamento de rota.');
   if (!Number.isInteger(fields.sequence) || fields.sequence < 1) throw new Error('Sequência de estorno inválida para estorno de orçamento de rota.');
   if (typeof fields.refunded_before !== 'number' || !Number.isFinite(fields.refunded_before) || fields.refunded_before < 0) throw new Error('Acumulado de estorno inválido para estorno de orçamento de rota.');
   if (typeof fields.amount !== 'number' || !Number.isFinite(fields.amount) || fields.amount <= 0) throw new Error('Valor de estorno inválido para estorno de orçamento de rota.');
-  if (!/^[A-Z]{3}$/.test(fields.currency)) throw new Error('Moeda inválida para estorno de orçamento de rota.');
+  if (typeof fields.currency !== 'string' || !/^[A-Z]{3}$/.test(fields.currency)) throw new Error('Moeda inválida para estorno de orçamento de rota.');
   return sha256('gubern.route-refund.v1|' + fields.reservation_id + '|' + fields.fingerprint_sha256
     + '|' + String(fields.sequence) + '|' + String(fields.refunded_before)
     + '|' + String(fields.amount) + '|' + fields.currency);
@@ -1137,7 +1264,10 @@ export function buildRouteBudgetRefund(input: {
   readonly currency: string;
   readonly refunded_at: string;
 }): RouteBudgetRefundRecord {
-  if (!Number.isFinite(Date.parse(input.refunded_at))) throw new Error('Timestamp do estorno inválido.');
+  if (!isRecord(input) || !isRecord(input.reservation) || !Array.isArray(input.consumptions) || !Array.isArray(input.refunds)) {
+    throw new Error('Registro de estorno de orçamento de rota inválido: cadeia de estornos da reserva.');
+  }
+  if (typeof input.refunded_at !== 'string' || !Number.isFinite(Date.parse(input.refunded_at))) throw new Error('Timestamp do estorno inválido.');
   const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
   if (routeBudgetReservationExpiredAt(reservation, input.refunded_at)) {
     throw new Error('Reserva de orçamento expirada não aceita estorno: ' + reservation.reservation_id + '.');
@@ -1151,16 +1281,20 @@ export function buildRouteBudgetRefund(input: {
   if (currency !== reservation.budget.currency) {
     throw new Error('Moeda divergente do teto declarado da reserva (' + reservation.reservation_id + ').');
   }
-  const existingConsumptions = input.consumptions
-    .map((record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record))
-    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const existingConsumptions = parseIndexedRecords(
+    input.consumptions,
+    (record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + String(record.consumption_id), record as unknown as RouteBudgetConsumptionRecord),
+    'Registro de estorno de orçamento de rota inválido: consumo da reserva ' + reservation.reservation_id + '.',
+  ).filter((record) => record.reservation_id === reservation.reservation_id);
   if (existingConsumptions.length !== input.consumptions.length) {
     throw new Error('Estorno divergente da reserva persistida: consumo de outra reserva na cadeia (' + reservation.reservation_id + ').');
   }
   const grossConsumed = validateConsumptionChain(reservation, existingConsumptions).accumulated_before;
-  const existingRefunds = input.refunds
-    .map((record) => parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record))
-    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const existingRefunds = parseIndexedRecords(
+    input.refunds,
+    (record) => parseStoredRefund(REFUND_FILE_PREFIX + String(record.refund_id), record as unknown as RouteBudgetRefundRecord),
+    'Registro de estorno de orçamento de rota inválido: ' + reservation.reservation_id + '.',
+  ).filter((record) => record.reservation_id === reservation.reservation_id);
   if (existingRefunds.length !== input.refunds.length) {
     throw new Error('Estorno divergente da reserva persistida: estorno de outra reserva na cadeia (' + reservation.reservation_id + ').');
   }
@@ -1168,6 +1302,10 @@ export function buildRouteBudgetRefund(input: {
   const refundedAfter = next.refunded_before + input.amount;
   if (refundedAfter > grossConsumed) {
     throw new Error('Estorno excede o valor efetivamente consumido da reserva (' + reservation.reservation_id + ').');
+  }
+  {
+    const candidate = { sequence: next.sequence, amount: input.amount, refunded_at: input.refunded_at };
+    assertTemporalHistory(reservation, existingConsumptions, [...existingRefunds, candidate]);
   }
   return {
     schema_version: 1,
@@ -1203,11 +1341,12 @@ export function buildRouteBudgetRefund(input: {
 export async function listRouteBudgetRefunds(
   stateDirectory: string,
 ): Promise<readonly RouteBudgetRefundRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw stableOsError(error, 'Diretório de estado de orçamento de rota inacessível.');
   }
   const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, REFUND_ID_PATTERN, MAX_RECORD_BYTES);
   const records = entries
@@ -1254,6 +1393,9 @@ export async function refundRouteBudget(
   stateDirectory: string,
   record: RouteBudgetRefundRecord,
 ): Promise<RouteBudgetRefundResult> {
+  if (!isRecord(record)) {
+    throw new Error('Registro de estorno de orçamento de rota inválido.');
+  }
   const validated = parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record);
   const reservations = await listRouteBudgetReservations(stateDirectory);
   const reservation = reservations.find((candidate) => candidate.reservation_id === validated.reservation_id);
@@ -1288,6 +1430,7 @@ export async function refundRouteBudget(
   if (validated.refunded_after > grossConsumed) {
     throw new Error('Estorno excede o valor efetivamente consumido da reserva (' + validated.reservation_id + ').');
   }
+  assertTemporalHistory(reservation, consumptions, [...existing, validated]);
   const directory = await reservationsDirectory(stateDirectory);
   const target = join(directory, REFUND_FILE_PREFIX + validated.refund_id + '.json');
   const temporary = join(directory, '.' + REFUND_FILE_PREFIX + validated.refund_id + '.' + randomUUID() + '.tmp');
@@ -1394,13 +1537,18 @@ export function buildRouteBudgetStatus(input: {
   readonly refunds?: readonly RouteBudgetRefundRecord[];
   readonly evaluated_at?: string;
 }): RouteBudgetStatusProjection {
+  if (!isRecord(input) || !isRecord(input.reservation) || !Array.isArray(input.releases) || !Array.isArray(input.consumptions)) {
+    throw new Error('Registro de orçamento de rota inválido: projeção do teto declarado.');
+  }
   const evaluatedAt = input.evaluated_at ?? new Date().toISOString();
-  if (!Number.isFinite(Date.parse(evaluatedAt))) throw new Error('Timestamp de avaliação da projeção de orçamento inválido.');
+  if (typeof evaluatedAt !== 'string' || !Number.isFinite(Date.parse(evaluatedAt))) throw new Error('Timestamp de avaliação da projeção de orçamento inválido.');
   const reservation = parseStoredRecord(input.reservation.reservation_id, input.reservation);
   const fail = (): never => { throw new Error('Registro de orçamento de rota inválido: projeção do teto declarado da reserva ' + reservation.reservation_id + '.'); };
-  const releases = input.releases
-    .map((record) => parseStoredRelease(RELEASE_FILE_PREFIX + record.release_id, record))
-    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const releases = parseIndexedRecords(
+    input.releases,
+    (record) => parseStoredRelease(RELEASE_FILE_PREFIX + String(record.release_id), record as unknown as RouteBudgetReleaseRecord),
+    'Registro de orçamento de rota inválido: projeção do teto declarado da reserva ' + reservation.reservation_id + '.',
+  ).filter((record) => record.reservation_id === reservation.reservation_id);
   if (releases.length > 1) fail();
   const release = releases[0];
   if (release !== undefined
@@ -1410,9 +1558,11 @@ export function buildRouteBudgetStatus(input: {
       || release.workspace_id !== reservation.workspace_id
       || release.task_id !== reservation.task_id
       || release.risk_level !== reservation.risk_level)) fail();
-  const consumptions = input.consumptions
-    .map((record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + record.consumption_id, record))
-    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const consumptions = parseIndexedRecords(
+    input.consumptions,
+    (record) => parseStoredConsumption(CONSUMPTION_FILE_PREFIX + String(record.consumption_id), record as unknown as RouteBudgetConsumptionRecord),
+    'Registro de orçamento de rota inválido: projeção do teto declarado da reserva ' + reservation.reservation_id + '.',
+  ).filter((record) => record.reservation_id === reservation.reservation_id);
   const chain = validateConsumptionChain(reservation, consumptions);
   if (release !== undefined
     && consumptions.some((record) => Date.parse(record.consumed_at) > Date.parse(release.released_at))) fail();
@@ -1426,9 +1576,11 @@ export function buildRouteBudgetStatus(input: {
   // and the net must never exceed the declared ceiling. A refund
   // timestamped after the release or at/after expiry cannot be produced by
   // the writers, so its presence fails the projection closed.
-  const refunds = (input.refunds ?? [])
-    .map((record) => parseStoredRefund(REFUND_FILE_PREFIX + record.refund_id, record))
-    .filter((record) => record.reservation_id === reservation.reservation_id);
+  const refunds = parseIndexedRecords(
+    input.refunds ?? [],
+    (record) => parseStoredRefund(REFUND_FILE_PREFIX + String(record.refund_id), record as unknown as RouteBudgetRefundRecord),
+    'Registro de orçamento de rota inválido: projeção do teto declarado da reserva ' + reservation.reservation_id + '.',
+  ).filter((record) => record.reservation_id === reservation.reservation_id);
   let refundedTotal = 0;
   try {
     refundedTotal = validateRefundChain(reservation, refunds, chain.accumulated_before).refunded_before;
@@ -1439,6 +1591,8 @@ export function buildRouteBudgetStatus(input: {
     && refunds.some((record) => Date.parse(record.refunded_at) > Date.parse(release.released_at))) fail();
   if (reservation.expires_at !== undefined
     && refunds.some((record) => Date.parse(record.refunded_at) >= Date.parse(reservation.expires_at!))) fail();
+  if (release !== undefined && Date.parse(release.released_at) < Date.parse(reservation.created_at)) fail();
+  assertTemporalHistory(reservation, consumptions, refunds);
   const grossConsumed = chain.accumulated_before;
   const accumulated = grossConsumed - refundedTotal;
   const ceiling = reservation.budget.max_estimated_cost;
