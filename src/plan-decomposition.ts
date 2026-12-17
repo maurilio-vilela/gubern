@@ -138,23 +138,35 @@ function parseStep(value: unknown, index: number): PlanDecompositionStep {
   if (typeof value.risk_level !== 'string' || !RISK_LEVELS.has(value.risk_level)) {
     fail(label + '.risk_level deve ser um entre L0, L1, L2, L3 e L4.');
   }
-  if (!Array.isArray(value.acceptance_criteria) || value.acceptance_criteria.length === 0
-    || value.acceptance_criteria.some((item) => typeof item !== 'string' || !item.trim())) {
+  if (!Array.isArray(value.acceptance_criteria) || value.acceptance_criteria.length === 0) {
     fail(label + '.acceptance_criteria deve ser uma lista não vazia de textos.');
+  }
+  for (let index = 0; index < value.acceptance_criteria.length; index++) {
+    const criterion: unknown = value.acceptance_criteria[index];
+    if (typeof criterion !== 'string' || !criterion.trim()) {
+      fail(label + '.acceptance_criteria deve ser uma lista não vazia de textos.');
+    }
   }
   let dependencies: readonly string[] = [];
   if (value.dependencies !== undefined) {
-    if (!Array.isArray(value.dependencies) || value.dependencies.length > MAX_DEPENDENCIES
-      || value.dependencies.some((item) => typeof item !== 'string' || !item)) {
+    if (!Array.isArray(value.dependencies) || value.dependencies.length > MAX_DEPENDENCIES) {
       fail(label + '.dependencies deve ser uma lista de chaves de passo.');
     }
-    if (new Set(value.dependencies).size !== value.dependencies.length) {
+    const collected: string[] = [];
+    for (let index = 0; index < value.dependencies.length; index++) {
+      const item: unknown = value.dependencies[index];
+      if (typeof item !== 'string' || !STEP_KEY_PATTERN.test(item)) {
+        fail(label + '.dependencies deve ser uma lista de chaves de passo.');
+      }
+      collected.push(item);
+    }
+    if (new Set(collected).size !== collected.length) {
       fail(label + '.dependencies contém duplicidade.');
     }
-    if (value.dependencies.includes(key)) {
+    if (collected.includes(key)) {
       fail(label + ' depende de si mesmo.');
     }
-    dependencies = [...value.dependencies];
+    dependencies = collected;
   }
   let logicalProfile: string | null = null;
   if (value.logical_profile !== undefined && value.logical_profile !== null) {
@@ -190,7 +202,10 @@ export function parsePlanDecompositionProposal(value: unknown): PlanDecompositio
   if (!Array.isArray(value.steps) || value.steps.length === 0 || value.steps.length > MAX_STEPS) {
     fail('steps deve ser uma lista de 1 a ' + MAX_STEPS + ' passos.');
   }
-  const steps = value.steps.map((step, index) => parseStep(step, index));
+  const steps: PlanDecompositionStep[] = [];
+  for (let index = 0; index < value.steps.length; index++) {
+    steps.push(parseStep(value.steps[index], index));
+  }
   const seen = new Set<string>();
   for (const step of steps) {
     if (seen.has(step.key)) fail('chave de passo duplicada: ' + step.key + '.');
@@ -203,20 +218,25 @@ export function evaluatePlanDecomposition(
   proposal: PlanDecompositionProposal,
   routes: readonly LogicalModelRoute[],
 ): PlanDecomposition {
-  const byKey = new Map(proposal.steps.map((step) => [step.key, step]));
-  for (const step of proposal.steps) {
+  // A avaliação revalida a proposta no mesmo contrato do parser: quem chama
+  // evaluate diretamente com um objeto forjado (risco fora do conjunto,
+  // chaves duplicadas, budget adulterado) falha fechado igual ao loader.
+  const validated = parsePlanDecompositionProposal(proposal);
+  if (!Array.isArray(routes)) fail('o catálogo de rotas deve ser uma lista.');
+  const byKey = new Map(validated.steps.map((step) => [step.key, step]));
+  for (const step of validated.steps) {
     for (const dependencyKey of step.dependencies) {
       if (!byKey.has(dependencyKey)) {
         fail('dependência desconhecida ' + JSON.stringify(dependencyKey) + ' no passo ' + step.key + '.');
       }
     }
-    if (step.logical_profile !== null && !routes.some((route) => route.profile === step.logical_profile)) {
+    if (step.logical_profile !== null && !routes.some((route) => isRecord(route) && route.profile === step.logical_profile)) {
       fail('perfil lógico não catalogado no passo ' + step.key + ': ' + step.logical_profile + '.');
     }
   }
 
   const levelByKey = new Map<string, number>();
-  let pending = [...proposal.steps];
+  let pending = [...validated.steps];
   while (pending.length > 0) {
     const remaining: PlanDecompositionStep[] = [];
     let progressed = false;
@@ -238,15 +258,20 @@ export function evaluatePlanDecomposition(
   }
 
   let overallRiskLevel = RISK_ORDER[0]!;
-  for (const step of proposal.steps) {
+  for (const step of validated.steps) {
     if (RISK_ORDER.indexOf(step.risk_level) > RISK_ORDER.indexOf(overallRiskLevel)) {
       overallRiskLevel = step.risk_level;
     }
   }
 
-  const routeByProfile = new Map(routes.map((route) => [route.profile, route]));
-  const orderByKey = new Map(proposal.steps.map((step, index) => [step.key, index]));
-  const steps: PlanDecompositionStepProposal[] = proposal.steps.map((step) => {
+  const routeByProfile = new Map<string, LogicalModelRoute>();
+  for (const route of routes) {
+    if (isRecord(route) && typeof route.profile === 'string') {
+      routeByProfile.set(route.profile, route as unknown as LogicalModelRoute);
+    }
+  }
+  const orderByKey = new Map(validated.steps.map((step, index) => [step.key, index]));
+  const steps: PlanDecompositionStepProposal[] = validated.steps.map((step) => {
     const route = step.logical_profile === null ? undefined : routeByProfile.get(step.logical_profile);
     return {
       key: step.key,
@@ -269,8 +294,8 @@ export function evaluatePlanDecomposition(
   for (const step of steps) levels[step.level]!.push(step.key);
 
   return {
-    objective: proposal.objective,
-    workspace_id: proposal.workspace_id,
+    objective: validated.objective,
+    workspace_id: validated.workspace_id,
     overall_risk_level: overallRiskLevel,
     total_steps: steps.length,
     level_count: levels.length,
@@ -325,7 +350,10 @@ export function buildPlanDecompositionDrafts(
   mintTaskId: () => string,
   options: { readonly requested_by?: string; readonly created_at?: string } = {},
 ): PlanDecompositionMaterialization {
-  if (decomposition.workspace_id !== proposal.workspace_id) {
+  if (!isRecord(options)) fail('as opções de materialização devem ser um objeto.');
+  const validatedProposal = parsePlanDecompositionProposal(proposal);
+  if (!isRecord(decomposition)) fail('a avaliação deve ser um objeto.');
+  if (decomposition.workspace_id !== validatedProposal.workspace_id) {
     fail('a avaliação não corresponde ao workspace da proposta.');
   }
   if (decomposition.dispatch_authorized !== false || decomposition.envelope_persisted !== false
@@ -333,16 +361,18 @@ export function buildPlanDecompositionDrafts(
     fail('a avaliação declara efeitos que esta materialização não aceita.');
   }
   const createdAt = options.created_at ?? new Date().toISOString();
-  if (!Number.isFinite(Date.parse(createdAt))) fail('created_at inválido para materialização.');
+  if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) fail('created_at inválido para materialização.');
   const requestedBy = options.requested_by;
-  if (requestedBy !== undefined && !requestedBy.trim()) fail('requested_by não pode ser vazio.');
+  if (requestedBy !== undefined && (typeof requestedBy !== 'string' || !requestedBy.trim())) fail('requested_by não pode ser vazio.');
 
-  const proposalByKey = new Map(proposal.steps.map((step) => [step.key, step]));
-  if (decomposition.steps.length !== proposal.steps.length) {
+  const proposalByKey = new Map(validatedProposal.steps.map((step) => [step.key, step]));
+  if (!Array.isArray(decomposition.steps) || decomposition.steps.length !== validatedProposal.steps.length) {
     fail('a avaliação não cobre todos os passos da proposta.');
   }
   const seenKeys = new Set<string>();
   for (const step of decomposition.steps) {
+    const candidate: unknown = step;
+    if (!isRecord(candidate)) fail('a avaliação diverge dos passos da proposta.');
     const declared = proposalByKey.get(step.key);
     if (!declared || seenKeys.has(step.key)) fail('a avaliação diverge dos passos da proposta.');
     seenKeys.add(step.key);
@@ -351,11 +381,44 @@ export function buildPlanDecompositionDrafts(
       || declared.dependencies.some((dependency, index) => dependency !== step.dependencies[index])) {
       fail('a avaliação diverge das dependências declaradas no passo ' + step.key + '.');
     }
+    if (declared.logical_profile !== step.logical_profile) {
+      fail('a avaliação diverge do perfil lógico declarado no passo ' + step.key + '.');
+    }
+    if (declared.logical_profile === null
+      ? step.capability_support !== 'absent' || step.capability !== null
+      : step.capability_support !== 'unverified' || typeof step.capability !== 'string') {
+      fail('a avaliação diverge da capacidade declarada no passo ' + step.key + '.');
+    }
+  }
+  if (!Array.isArray(decomposition.levels) || decomposition.levels.some((level) => !Array.isArray(level))) {
+    fail('os níveis da avaliação divergem dos passos da proposta.');
   }
   const flatLevels = decomposition.levels.flat();
   if (flatLevels.length !== seenKeys.size || flatLevels.some((key) => !seenKeys.has(key))
     || new Set(flatLevels).size !== flatLevels.length) {
     fail('os níveis da avaliação divergem dos passos da proposta.');
+  }
+
+  if (decomposition.level_count !== decomposition.levels.length) {
+    fail('a avaliação diverge da contagem de níveis da proposta.');
+  }
+  let expectedOverallRisk = RISK_ORDER[0]!;
+  for (const declared of validatedProposal.steps) {
+    if (RISK_ORDER.indexOf(declared.risk_level) > RISK_ORDER.indexOf(expectedOverallRisk)) {
+      expectedOverallRisk = declared.risk_level;
+    }
+  }
+  if (decomposition.overall_risk_level !== expectedOverallRisk) {
+    fail('a avaliação diverge do risco geral da proposta.');
+  }
+  const levelIndexByKey = new Map<string, number>();
+  decomposition.levels.forEach((levelKeys, levelIndex) => {
+    for (const levelKey of levelKeys) levelIndexByKey.set(levelKey, levelIndex);
+  });
+  for (const step of decomposition.steps) {
+    if (step.level !== levelIndexByKey.get(step.key)) {
+      fail('a avaliação diverge dos níveis declarados no passo ' + step.key + '.');
+    }
   }
 
   const taskIdByKey = new Map<string, string>();
@@ -364,7 +427,8 @@ export function buildPlanDecompositionDrafts(
     if (typeof taskId !== 'string' || !TASK_ID_PATTERN.test(taskId)) {
       fail('identidade cunhada inválida para o passo ' + step.key + '.');
     }
-    if ([...taskIdByKey.values()].includes(taskId)) {
+    const normalizedTaskId = taskId.toLowerCase();
+    if ([...taskIdByKey.values()].some((existing) => existing.toLowerCase() === normalizedTaskId)) {
       fail('identidade cunhada duplicada para o passo ' + step.key + '.');
     }
     taskIdByKey.set(step.key, taskId);
@@ -401,7 +465,7 @@ export function buildPlanDecompositionDrafts(
     const materialized = steps.find((item) => item.key === step.key)!;
     const plan: TaskPlan = {
       task_id: materialized.task_id,
-      workspace_id: proposal.workspace_id,
+      workspace_id: validatedProposal.workspace_id,
       objective: declared.objective,
       status: 'draft',
       dependencies: [...materialized.dependencies],
@@ -418,7 +482,7 @@ export function buildPlanDecompositionDrafts(
   });
 
   return {
-    workspace_id: proposal.workspace_id,
+    workspace_id: validatedProposal.workspace_id,
     overall_risk_level: decomposition.overall_risk_level,
     total_steps: steps.length,
     level_count: decomposition.level_count,
@@ -437,7 +501,15 @@ export async function loadPlanDecompositionProposal(
   projectRoot: string,
   fileArg: string,
 ): Promise<PlanDecompositionProposal> {
-  const root = await realpath(projectRoot);
+  if (typeof fileArg !== 'string') {
+    throw new Error('Proposta de decomposição inválida: o arquivo deve ser um texto.');
+  }
+  if (typeof projectRoot !== 'string' || projectRoot === '') {
+    throw new Error('Proposta de decomposição não encontrada: ' + fileArg + '.');
+  }
+  let root: string;
+  try { root = await realpath(projectRoot); }
+  catch { throw new Error('Proposta de decomposição não encontrada: ' + fileArg + '.'); }
   const candidate = isAbsolute(fileArg) ? resolve(fileArg) : resolve(root, fileArg);
   let before;
   try { before = await lstat(candidate); }
@@ -445,12 +517,16 @@ export async function loadPlanDecompositionProposal(
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > MAX_PROPOSAL_BYTES) {
     throw new Error('Proposta de decomposição deve ser arquivo regular não-symlink de até 256 KiB.');
   }
-  const canonical = await realpath(candidate);
+  let canonical: string;
+  try { canonical = await realpath(candidate); }
+  catch { throw new Error('Proposta de decomposição não encontrada: ' + fileArg + '.'); }
   const rel = relative(root, canonical);
   if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
     throw new Error('Proposta de decomposição resolve para fora do projeto.');
   }
-  const handle = await open(candidate, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let handle;
+  try { handle = await open(candidate, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch { throw new Error('Proposta de decomposição não pôde ser lida: ' + fileArg + '.'); }
   let content: string;
   try {
     const opened = await handle.stat();
@@ -464,6 +540,9 @@ export async function loadPlanDecompositionProposal(
     }
     try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
     catch { throw new Error('Proposta de decomposição não é UTF-8 válido.'); }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Proposta de decomposição')) throw error;
+    throw new Error('Proposta de decomposição mudou durante a leitura.');
   } finally { await handle.close(); }
   let parsed: unknown;
   try {
