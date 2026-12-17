@@ -9,6 +9,12 @@ import type { LedgerRecord } from './event-ledger.js';
 // duração é derivada dos `recorded_at` já persistidos (primeiro e último
 // evento correspondente, em ordem de sequência), nunca medida de relógio;
 // sem dois timestamps válidos e não decrescentes, a duração é `null`.
+// Entradas estruturalmente impossíveis (coleção ausente, registro sem
+// evento) e campos projetados de um evento correspondente com tipo
+// impossível falham fechados com erro estável — nunca erro cru de runtime
+// nem projeção silenciosamente corrompida; campos que a projeção não lê
+// em eventos não correspondentes não são validados, e `workspace_id`
+// não-string/vazio segue tratado como ausente (`unscoped`), como antes.
 
 export interface LedgerTraceEvent {
   readonly sequence: number;
@@ -37,10 +43,29 @@ export interface LedgerCorrelationTrace {
 // Mesmas regras de identificador gravadas por `appendLedgerEvent`
 // (`validateIdentifier` em `event-ledger.ts`): não vazio, sem espaços nas
 // bordas, no máximo 128 caracteres e sem controles.
+const INVALID_LEDGER_TRACE_RECORDS = 'Registros inválidos para o ledger trace.';
+
 export function validateLedgerCorrelationId(correlationId: string): void {
-  if (!correlationId || correlationId.trim() !== correlationId
+  if (typeof correlationId !== 'string' || !correlationId || correlationId.trim() !== correlationId
     || correlationId.length > 128 || /[\u0000-\u001f]/.test(correlationId)) {
     throw new Error('Correlation ID inválido para ledger trace.');
+  }
+}
+
+function assertMatchingTraceFields(record: LedgerRecord): void {
+  const event: unknown = record.event;
+  const actor: unknown = (event as { actor: unknown }).actor;
+  if (typeof record.sequence !== 'number' || !Number.isFinite(record.sequence)
+    || typeof (event as { event_type: unknown }).event_type !== 'string'
+    || (event as { event_type: string }).event_type.length === 0
+    || typeof (event as { occurred_at: unknown }).occurred_at !== 'string'
+    || typeof (event as { recorded_at: unknown }).recorded_at !== 'string'
+    || typeof actor !== 'object' || actor === null
+    || typeof (actor as { type: unknown }).type !== 'string'
+    || (actor as { type: string }).type.length === 0
+    || typeof (actor as { id: unknown }).id !== 'string'
+    || (actor as { id: string }).id.length === 0) {
+    throw new Error(INVALID_LEDGER_TRACE_RECORDS);
   }
 }
 
@@ -57,10 +82,18 @@ export function evaluateLedgerCorrelationTrace(
   correlationId: string,
 ): LedgerCorrelationTrace {
   validateLedgerCorrelationId(correlationId);
+  if (!Array.isArray(records)) throw new Error(INVALID_LEDGER_TRACE_RECORDS);
+  for (const record of records) {
+    if (typeof record !== 'object' || record === null
+      || typeof record.event !== 'object' || record.event === null) {
+      throw new Error(INVALID_LEDGER_TRACE_RECORDS);
+    }
+  }
   const events: LedgerTraceEvent[] = [];
   for (const record of records) {
     const event = record.event;
     if (event.correlation_id !== correlationId) continue;
+    assertMatchingTraceFields(record);
     events.push({
       sequence: record.sequence,
       event_type: event.event_type,
