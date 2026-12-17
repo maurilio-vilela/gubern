@@ -8656,3 +8656,49 @@ exatamente uma vez entre o handoff e este arquivo.
   `test/delegation-proposals.test.ts` e `test/agent-assignment.test.ts` já cobrem (adulteração,
   replay, forja, ausência, permissão de arquivo, ledger reescrito) e cobrir só lacunas reais em
   suíte nova, em diretórios temporários, sem rede/provider.
+
+## Frente 112-AUTO — C5-3: re-sonda de caos do estado persistido de propostas de delegação e de atribuição (GUB-019/GUB-017, Camada 5) — 2026-12-17
+
+- **Entrega:** suíte nova somente de testes `test/delegation-assignment-chaos.test.ts` (7 testes,
+  diretórios temporários, sem rede/provider). Nenhum `src/` alterado: nenhum vetor demonstrou
+  fail-open; todas as lacunas re-sondadas já eram fail-closed e ficaram pinadas.
+- **Cobertura pré-existente verificada (não refeita):** `test/delegation-proposals.test.ts` —
+  parse fechado/limitado/do arquivo de propostas, symlink do arquivo de entrada, aplicação
+  automática e modo de aprovação com dono patrocinador, texto adulterado no `objective`,
+  resubmissão conflitante, resoluções forjadas por agente e `auto` em proposta de aprovação;
+  `test/agent-assignment.test.ts` — persona/tetos na execução, patrocinador único, teto de risco,
+  agente desconhecido, uso inválido, atribuição definitiva, drift de custo do plano, aposentadoria,
+  forjas por agente e por outro dono em replay, dono por rotina de agente;
+  `test/agent-delegation.test.ts` — delegação direta, orçamento compartilhado, corrida concorrente
+  e forja com `actor_mismatch`; `test/agent-state-chaos.test.ts` (C4-2) cobre as conversas do CEO
+  e a memória particionada, não propostas/atribuições.
+- **Lacunas reais cobertas pela suíte nova:** texto persistido da proposta adulterado em campo
+  não-objetivo (`to_agent`), ausente, com modo `0644`, trocado por symlink de cópia idêntica e
+  com JSON corrompido — nos cinco casos `approve` responde `rejected/text_tampered` sem criar
+  tarefa filha e o `details` devolve texto nulo, com a entrada do ledger intacta e o arquivo
+  nascendo `0600`; eventos `agent.delegation_proposed` forjados em replay (`not_agent` por ator
+  dono e por ator ≠ `from_agent`, `agent_not_active`, `id_mismatch`, `malformed` por modo fora
+  do enum, `duplicate` com digest divergente — a primeira versão vale e aprova); eventos
+  `agent.delegation_resolved` forjados (`not_sponsor` por outro dono, `auto` pelo dono,
+  `outcome` malformado, `unknown_proposal`, `already_resolved`); ledger truncado divergindo em
+  instâncias vivas de propostas e de atribuições; eventos `agent.task_assigned` forjados
+  (`invalid_task`, `malformed`, `agent_inactive`, `workspace_mismatch`, `already_assigned` e
+  atribuição anterior ao registro do agente); `assign()` recusando tarefa filha de delegação e
+  precedência do delegado no `responsibleAgent` mesmo havendo `task_assigned` forjado válido no
+  ledger; `assign()` recusando plano em estado não atribuível (cancelado, com envelope e
+  `last_transition` coerentes) e `currency_mismatch` fail-closed no `responsibleAgent`.
+- **Validações:** suíte nova 7/7 e vizinhas verdes (delegation-proposals, agent-assignment,
+  agent-delegation — 20/20 no conjunto focado); `npm run check` verde (fases paralela e serial
+  completas, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento, permissão ou
+  autonomia alterado — somente testes; as superfícies persistidas de propostas e atribuições
+  seguem fail-closed nos vetores re-sondados. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
+  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C5-4 — desenho (somente documentação) da execução
+  automática das filhas aprovadas (GUB-019): nova seção em `docs/58-persistent-agents-and-delegation.md`
+  e ADR novo com status **Proposto** (quem dispara, de qual estado, tetos/orçamento, patrocínio e
+  aprovação humana, idempotência, falhas, auditoria no Event Ledger, kill switch, fora de escopo),
+  implementação marcada `PENDENTE DE APROVAÇÃO HUMANA`; conferir antes o `claim-human.md` para
+  `docs/58`. Não implementar código.
+

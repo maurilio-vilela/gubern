@@ -281,13 +281,17 @@ test('closed key sets reject __proto__ extras and v1 reconciliation frames witho
   assert.equal(recon.events.some((event) => event.type === 'result'), false);
 });
 
-test('String() coercion of enum fields is accepted today and pollutes the persisted record ([ABERTA] Bloco B)', async (t) => {
-  // Vetor principal: status do resultado como array ["succeeded"] passa no
-  // includes(String(status)); a sessão termina needs_approval (não sucede),
-  // mas result_status vira o array e é persistido/lido de volta como array.
+test('String() coercion at the adapter layer is now refused at persistence (C7-12) but event-stream arrays remain ([ABERTA] Bloco B residual)', async (t) => {
+  // Vetor principal: status do resultado como array ["succeeded"] ainda
+  // passa no includes(String(status)) do adapter (gateado, intocado), mas
+  // o save do registro terminal agora recusa result_status não-string no
+  // parser fechado (C7-12): nada poluído é persistido e a sessão fica em
+  // starting (terminal recusado), em vez de needs_approval com o array
+  // recarregado como válido. A coerção na camada do adapter segue [ABERTA].
   const arrayStatus = await runCase(t, new RawChunkHost([J(resultFrame({ status: ['succeeded'] }))]));
-  assert.equal(endStatus(arrayStatus.events), 'needs_approval');
-  assert.deepEqual(arrayStatus.persisted.result_status, ['succeeded']);
+  assert.equal(endStatus(arrayStatus.events), 'starting');
+  assert.equal(arrayStatus.persisted.status, 'starting');
+  assert.equal(arrayStatus.persisted.result_status, undefined);
 
   const arrayCheck = await runCase(t, new RawChunkHost([
     J(resultFrame({ checks: [{ name: 't', status: ['passed'] }] })),

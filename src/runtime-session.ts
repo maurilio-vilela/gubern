@@ -160,11 +160,45 @@ export type DurableRuntimeSessionRecord = RuntimeSessionRecordV2 | RuntimeSessio
 /** Sessões com linhagem de retry: v3 ou retry v4. */
 export type AttemptLineageRuntimeSessionRecord = RuntimeSessionRecordV3 | RuntimeSessionRecordV4Retry;
 
+function hasHole(list: readonly unknown[]): boolean {
+  for (let index = 0; index < list.length; index += 1) {
+    if (!(index in list)) return true;
+  }
+  return false;
+}
+
+function requireStateDirectory(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error('Diretório de estado inválido para Runtime Session.');
+  }
+  return value;
+}
+
+function requireSessionId(value: unknown): string {
+  if (typeof value !== 'string' || !SESSION_ID_PATTERN.test(value)) {
+    throw new Error('Session ID inválido.');
+  }
+  return value;
+}
+
+/** Erros estáveis do próprio módulo (sem `code` do SO) passam intactos; o SO cru
+ *  vira erro PT sem caminho absoluto, preservando apenas o `code` original
+ *  (consumidores como `recovery-inspection` distinguem erro codificado). */
+function wrapOsError(error: unknown, message: string): Error {
+  if (error instanceof Error && (error as NodeJS.ErrnoException).code === undefined) return error;
+  const wrapped = new Error(message) as Error & { code?: string };
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  if (typeof code === 'string') wrapped.code = code;
+  return wrapped;
+}
+
 export function hasAttemptLineage(record: DurableRuntimeSessionRecord): record is AttemptLineageRuntimeSessionRecord {
+  if (!isRecord(record)) throw new Error('Registro de Runtime Session inválido.');
   return record.schema_version === 3 || (record.schema_version === 4 && 'attempt_id' in record);
 }
 
 export function isRuntimeSessionV4(record: DurableRuntimeSessionRecord): record is RuntimeSessionRecordV4 | RuntimeSessionRecordV4Retry {
+  if (!isRecord(record)) throw new Error('Registro de Runtime Session inválido.');
   return record.schema_version === 4;
 }
 
@@ -213,6 +247,11 @@ function sha256(value: unknown): string {
 }
 
 export function runtimeLimits(profile: RunnerProfile): RuntimeSessionLimits {
+  if (!isRecord(profile)
+    || ['timeout_seconds', 'cpu_seconds', 'memory_mb', 'process_limit', 'file_size_mb', 'max_output_bytes']
+      .some((key) => typeof profile[key] !== 'number' || !Number.isFinite(profile[key] as number))) {
+    throw new Error('Perfil de runner inválido para limites runtime.');
+  }
   return {
     timeout_seconds: profile.timeout_seconds,
     cpu_seconds: profile.cpu_seconds,
@@ -228,6 +267,10 @@ export function createRuntimeDispatchIdentity(input: {
   readonly plan_revision: string;
   readonly profile: RunnerProfile;
 }): RuntimeDispatchIdentity {
+  if (!isRecord(input) || !isRecord(input.task) || typeof input.task.task_id !== 'string'
+    || !isRecord(input.profile) || typeof input.profile.id !== 'string') {
+    throw new Error('Identidade de dispatch runtime inválida.');
+  }
   if (!validTimestamp(input.plan_revision)) throw new Error('Revisão do plano inválida para o dispatch runtime.');
   const limits = runtimeLimits(input.profile);
   return {
@@ -253,6 +296,10 @@ export function createRuntimeAttemptId(input: {
   readonly retry_of_session_id: string;
   readonly request_sha256: string;
 }): string {
+  if (!isRecord(input) || typeof input.dispatch_id !== 'string'
+    || typeof input.retry_of_session_id !== 'string' || typeof input.request_sha256 !== 'string') {
+    throw new Error('Identidade de tentativa runtime inválida.');
+  }
   return sha256({
     domain: 'gubern.runtime.attempt.v1',
     dispatch_id: input.dispatch_id,
@@ -270,6 +317,9 @@ export function createRuntimeEffectScope(input: {
   readonly dispatch_id: string;
   readonly request_sha256: string;
 }): string {
+  if (!isRecord(input) || typeof input.dispatch_id !== 'string' || typeof input.request_sha256 !== 'string') {
+    throw new Error('Escopo de efeitos runtime inválido.');
+  }
   return sha256({
     domain: 'gubern.runtime.effect-scope.v1',
     dispatch_id: input.dispatch_id,
@@ -283,6 +333,12 @@ export function createRuntimeReconciliationHash(input: {
   readonly effect_scope: string;
   readonly effects: readonly RuntimeReconciledEffect[];
 }): string {
+  if (!isRecord(input) || typeof input.dispatch_id !== 'string' || typeof input.effect_scope !== 'string'
+    || !Array.isArray(input.effects) || hasHole(input.effects)
+    || input.effects.some((effect) => !isRecord(effect) || typeof effect.effect_key !== 'string'
+      || !['completed', 'failed', 'unknown'].includes(effect.outcome as string))) {
+    throw new Error('Efeitos de reconciliação runtime inválidos.');
+  }
   const effects = [...input.effects].sort((a, b) => a.effect_key.localeCompare(b.effect_key));
   return sha256({
     domain: 'gubern.runtime.reconciliation.v1',
@@ -297,6 +353,9 @@ export function runtimeAttemptNumber(record: DurableRuntimeSessionRecord): numbe
 }
 
 export function isRuntimeSessionTerminal(record: RuntimeSessionRecord): boolean {
+  if (!isRecord(record) || typeof record.status !== 'string') {
+    throw new Error('Registro de Runtime Session inválido.');
+  }
   return !NONTERMINAL_STATUSES.has(record.status);
 }
 
@@ -304,6 +363,9 @@ export function isRuntimeSessionTerminal(record: RuntimeSessionRecord): boolean 
 export function countAutomaticAttempts(
   chain: readonly DurableRuntimeSessionRecord[],
 ): number {
+  if (!Array.isArray(chain) || hasHole(chain) || chain.some((record) => !isRecord(record))) {
+    throw new Error('Cadeia de tentativas de Runtime Session inválida para este dispatch; nenhuma nova sessão foi criada.');
+  }
   return chain.filter((record) => record.schema_version === 4
     && 'retry_trigger' in record && record.retry_trigger === 'automatic').length;
 }
@@ -355,9 +417,9 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
     || (value.schema_version === 4 && automaticKeysPresent !== 0 && automaticKeysPresent !== automaticKeys.length)
     || (value.schema_version === 4 && attemptKeysPresent !== 0 && attemptKeysPresent !== v3Keys.length)
     || value.protocol !== GUBERN_RUNTIME_PROTOCOL
-    || value.session_id !== sessionId || !SESSION_ID_PATTERN.test(sessionId)
-    || !TASK_ID_PATTERN.test(String(value.task_id))
-    || !WORKSPACE_ID_PATTERN.test(String(value.workspace_id))
+    || value.session_id !== sessionId || typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)
+    || typeof value.task_id !== 'string' || !TASK_ID_PATTERN.test(value.task_id)
+    || typeof value.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(value.workspace_id)
     || typeof value.profile_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(value.profile_id)
     || typeof value.command_sha256 !== 'string' || !SHA256_PATTERN.test(value.command_sha256)
     || typeof value.status !== 'string'
@@ -423,11 +485,13 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
     throw new Error('Exit code inválido no Runtime Session.');
   }
   if (value.runner_status !== undefined
-    && !['completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'].includes(String(value.runner_status))) {
+    && (typeof value.runner_status !== 'string'
+      || !['completed', 'failed', 'timed_out', 'output_limit', 'cancelled', 'spawn_error'].includes(value.runner_status))) {
     throw new Error('Runner status inválido no Runtime Session.');
   }
   if (value.result_status !== undefined
-    && !['succeeded', 'failed', 'blocked', 'cancelled', 'needs_approval'].includes(String(value.result_status))) {
+    && (typeof value.result_status !== 'string'
+      || !['succeeded', 'failed', 'blocked', 'cancelled', 'needs_approval'].includes(value.result_status))) {
     throw new Error('Result status inválido no Runtime Session.');
   }
   for (const key of ['input_tokens', 'output_tokens', 'runtime_seconds'] as const) {
@@ -481,28 +545,49 @@ function sessionRecordFromUnknown(value: unknown, sessionId: string): RuntimeSes
   return value as unknown as RuntimeSessionRecord;
 }
 
+function notFoundError(sessionId: string): Error {
+  const error = new Error('Runtime Session não encontrada: ' + sessionId + '.') as Error & { code?: string };
+  error.code = 'ENOENT';
+  return error;
+}
+
 export async function readRuntimeSessionRecord(stateDirectory: string, sessionId: string): Promise<RuntimeSessionRecord> {
-  if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error('Session ID inválido.');
-  const root = await realpath(stateDirectory);
+  requireSessionId(sessionId);
+  requireStateDirectory(stateDirectory);
+  let root: string;
+  try { root = await realpath(stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw notFoundError(sessionId);
+    throw wrapOsError(error, 'Falha ao acessar o estado de Runtime Sessions.');
+  }
   const directory = join(root, 'runtime-sessions');
   let directoryInfo;
   try { directoryInfo = await lstat(directory); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Runtime Session não encontrada: ' + sessionId + '.');
-    throw error;
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw notFoundError(sessionId);
+    throw wrapOsError(error, 'Falha ao acessar o estado de Runtime Sessions.');
   }
   if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
     throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
   }
-  const directoryReal = await realpath(directory);
+  let directoryReal: string;
+  try { directoryReal = await realpath(directory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao acessar o estado de Runtime Sessions.'); }
   if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
   const filePath = join(directoryReal, sessionId + '.json');
-  const info = await lstat(filePath);
+  let info;
+  try { info = await lstat(filePath); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw notFoundError(sessionId);
+    throw wrapOsError(error, 'Falha ao ler o registro de Runtime Session.');
+  }
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1
     || info.size > MAX_SESSION_RECORD_BYTES || (info.mode & 0o077) !== 0) {
     throw new Error('Arquivo de Runtime Session inválido ou com permissões amplas.');
   }
-  const handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let handle: Awaited<ReturnType<typeof open>>;
+  try { handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch (error) { throw wrapOsError(error, 'Falha ao ler o registro de Runtime Session.'); }
   let content: string;
   try {
     const opened = await handle.stat();
@@ -511,8 +596,10 @@ export async function readRuntimeSessionRecord(stateDirectory: string, sessionId
       throw new Error('Arquivo de Runtime Session mudou durante a leitura ou excedeu as permissões/limites.');
     }
     content = await handle.readFile('utf8');
+  } catch (error) {
+    throw wrapOsError(error, 'Falha ao ler o registro de Runtime Session.');
   } finally {
-    await handle.close();
+    await handle.close().catch(() => undefined);
   }
   let parsed: unknown;
   try { parsed = JSON.parse(content); }
@@ -521,16 +608,23 @@ export async function readRuntimeSessionRecord(stateDirectory: string, sessionId
 }
 
 export async function listRuntimeSessionRecords(stateDirectory: string): Promise<readonly RuntimeSessionRecord[]> {
+  requireStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     // Estado ainda não criado (leitura somente leitura, p.ex. `runtime list`
     // em projeto vazio): nenhuma sessão registrada, sem criar estado. Os
     // demais chamadores preparam o estado antes e não dependem deste ENOENT.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+    throw wrapOsError(error, 'Falha ao acessar o estado de Runtime Sessions.');
   }
-  const entries = await readPrivateJsonRecords(stateDirectory, 'runtime-sessions', SESSION_ID_PATTERN, MAX_SESSION_RECORD_BYTES);
+  let entries: readonly { readonly id: string; readonly value: unknown }[];
+  try {
+    entries = await readPrivateJsonRecords(stateDirectory, 'runtime-sessions', SESSION_ID_PATTERN, MAX_SESSION_RECORD_BYTES);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+    throw wrapOsError(error, 'Falha ao listar os registros de Runtime Session.');
+  }
   return entries.map(({ id, value }) => sessionRecordFromUnknown(value, id))
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
@@ -544,6 +638,10 @@ export function resolveRuntimeAttemptChain(
   records: readonly RuntimeSessionRecord[],
   dispatchId: string,
 ): readonly DurableRuntimeSessionRecord[] | undefined {
+  if (!Array.isArray(records) || hasHole(records) || records.some((record) => !isRecord(record))
+    || typeof dispatchId !== 'string') {
+    throw new Error('Cadeia de tentativas de Runtime Session inválida para este dispatch; nenhuma nova sessão foi criada.');
+  }
   const matches = records.filter(
     (record): record is DurableRuntimeSessionRecord => record.schema_version !== 1 && record.dispatch_id === dispatchId,
   );
@@ -609,6 +707,9 @@ export function resolveRuntimeAttemptChain(
  * projeção; caminhos de escrita seguem resolvendo apenas o próprio dispatch.
  */
 export function validateRuntimeAttemptChains(records: readonly RuntimeSessionRecord[]): void {
+  if (!Array.isArray(records) || hasHole(records) || records.some((record) => !isRecord(record))) {
+    throw new Error('Cadeia de tentativas de Runtime Session inválida para este dispatch; nenhuma nova sessão foi criada.');
+  }
   const dispatchIds = [...new Set(
     records.filter((record) => record.schema_version !== 1).map((record) => record.dispatch_id),
   )].sort();
@@ -616,15 +717,29 @@ export function validateRuntimeAttemptChains(records: readonly RuntimeSessionRec
 }
 
 export async function saveRuntimeSessionRecord(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
-  sessionRecordFromUnknown(JSON.parse(JSON.stringify(record)) as unknown, record.session_id);
-  const root = await realpath(stateDirectory);
+  if (!isRecord(record) || typeof record.session_id !== 'string') {
+    throw new Error('Registro de Runtime Session inválido.');
+  }
+  let roundTripped: unknown;
+  try { roundTripped = JSON.parse(JSON.stringify(record)) as unknown; }
+  catch { throw new Error('Registro de Runtime Session inválido.'); }
+  sessionRecordFromUnknown(roundTripped, record.session_id);
+  requireStateDirectory(stateDirectory);
+  let root: string;
+  try { root = await realpath(stateDirectory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao salvar o registro de Runtime Session.'); }
   const directory = join(root, 'runtime-sessions');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const directoryInfo = await lstat(directory);
+  try { await mkdir(directory, { recursive: true, mode: 0o700 }); }
+  catch (error) { throw wrapOsError(error, 'Falha ao salvar o registro de Runtime Session.'); }
+  let directoryInfo;
+  try { directoryInfo = await lstat(directory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao salvar o registro de Runtime Session.'); }
   if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) !== 0) {
     throw new Error('Diretório de Runtime Sessions inválido ou com permissões amplas.');
   }
-  const directoryReal = await realpath(directory);
+  let directoryReal: string;
+  try { directoryReal = await realpath(directory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao salvar o registro de Runtime Session.'); }
   if (directoryReal !== directory) throw new Error('Diretório de Runtime Sessions resolve para outro caminho.');
   const target = join(directoryReal, record.session_id + '.json');
   const temporary = join(directoryReal, '.' + record.session_id + '.' + randomUUID() + '.tmp');
@@ -640,7 +755,7 @@ export async function saveRuntimeSessionRecord(stateDirectory: string, record: R
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
+    throw wrapOsError(error, 'Falha ao salvar o registro de Runtime Session.');
   }
 }
 
@@ -773,25 +888,39 @@ function reconciledEvent(record: DurableRuntimeSessionRecord): Parameters<typeof
   };
 }
 
+/** Escritores de auditoria só aceitam o que o parser fechado aceita: registro
+ *  forjado ou estruturalmente impossível recusa antes de tocar o ledger. */
+function validatedDurableRecord(record: unknown): DurableRuntimeSessionRecord {
+  if (!isRecord(record) || typeof record.session_id !== 'string' || record.schema_version === 1) {
+    throw new Error('Registro de Runtime Session inválido.');
+  }
+  let roundTripped: unknown;
+  try { roundTripped = JSON.parse(JSON.stringify(record)) as unknown; }
+  catch { throw new Error('Registro de Runtime Session inválido.'); }
+  sessionRecordFromUnknown(roundTripped, record.session_id);
+  return record as unknown as DurableRuntimeSessionRecord;
+}
+
 export async function appendRuntimeSessionStarted(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
-  await appendLedgerEvent(stateDirectory, startedEvent(record));
+  await appendLedgerEvent(stateDirectory, startedEvent(validatedDurableRecord(record)));
 }
 
 export async function appendRuntimeSessionFinished(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
-  await appendLedgerEvent(stateDirectory, finishedEvent(record));
+  await appendLedgerEvent(stateDirectory, finishedEvent(validatedDurableRecord(record)));
 }
 
 export async function appendRuntimeSessionRecovered(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
-  await appendLedgerEvent(stateDirectory, recoveredEvent(record));
+  await appendLedgerEvent(stateDirectory, recoveredEvent(validatedDurableRecord(record)));
 }
 
 export async function appendRuntimeSessionReconciled(stateDirectory: string, record: DurableRuntimeSessionRecord): Promise<void> {
-  await appendLedgerEvent(stateDirectory, reconciledEvent(record));
+  await appendLedgerEvent(stateDirectory, reconciledEvent(validatedDurableRecord(record)));
 }
 
 export async function auditRuntimeSessionReplay(stateDirectory: string, record: RuntimeSessionRecord): Promise<void> {
+  if (!isRecord(record)) throw new Error('Registro de Runtime Session inválido.');
   if (record.schema_version === 1) return;
-  await appendRuntimeSessionStarted(stateDirectory, record);
+  await appendRuntimeSessionStarted(stateDirectory, record as DurableRuntimeSessionRecord);
   if (record.status === 'interrupted') await appendRuntimeSessionRecovered(stateDirectory, record);
   else if (isRuntimeSessionTerminal(record)) {
     if (record.schema_version === 4 && hasAttemptLineage(record) && record.reconciliation_summary !== undefined) {
@@ -807,8 +936,10 @@ function parseMutationLock(value: unknown): RuntimeSessionMutationLock {
     || Object.keys(value).some((key) => !keys.includes(key))
     || value.schema_version !== 1 || typeof value.operation_id !== 'string' || !SESSION_ID_PATTERN.test(value.operation_id)
     || typeof value.session_id !== 'string' || !SESSION_ID_PATTERN.test(value.session_id)
-    || !TASK_ID_PATTERN.test(String(value.task_id)) || !WORKSPACE_ID_PATTERN.test(String(value.workspace_id))
-    || !['finish', 'recover'].includes(String(value.operation)) || !validTimestamp(value.started_at)) {
+    || typeof value.task_id !== 'string' || !TASK_ID_PATTERN.test(value.task_id)
+    || typeof value.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(value.workspace_id)
+    || typeof value.operation !== 'string' || !['finish', 'recover'].includes(value.operation)
+    || !validTimestamp(value.started_at)) {
     throw new Error('Lock de mutação Runtime Session inválido.');
   }
   return value as unknown as RuntimeSessionMutationLock;
@@ -838,25 +969,33 @@ async function readMutationLock(path: string): Promise<RuntimeSessionMutationLoc
 
 /** Existência somente leitura do lock de mutação de uma sessão (docs/38 seção 5.2 passo 5). */
 export async function runtimeSessionMutationLockExists(stateDirectory: string, sessionId: string): Promise<boolean> {
-  if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error('Session ID inválido.');
-  const root = await realpath(stateDirectory);
+  requireSessionId(sessionId);
+  requireStateDirectory(stateDirectory);
+  let root: string;
+  try { root = await realpath(stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    throw wrapOsError(error, 'Falha ao acessar o estado de Runtime Sessions.');
+  }
   const directory = join(root, 'runtime-locks');
   let info;
   try { info = await lstat(directory); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    throw wrapOsError(error, 'Falha ao acessar o estado de Runtime Sessions.');
   }
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
     throw new Error('Diretório de locks Runtime Session inválido ou com permissões amplas.');
   }
-  const canonical = await realpath(directory);
+  let canonical: string;
+  try { canonical = await realpath(directory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao acessar o estado de Runtime Sessions.'); }
   if (canonical !== directory) throw new Error('Diretório de locks Runtime Session resolve para outro caminho.');
   let lock: RuntimeSessionMutationLock;
   try { lock = await readMutationLock(join(canonical, sessionId + '.lock')); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    throw wrapOsError(error, 'Falha ao ler o lock de mutação Runtime Session.');
   }
   if (lock.session_id !== sessionId) {
     throw new Error('Lock de mutação Runtime Session inválido para esta sessão.');
@@ -869,14 +1008,28 @@ export async function acquireRuntimeSessionMutationLock(
   record: DurableRuntimeSessionRecord,
   operation: 'finish' | 'recover',
 ): Promise<() => Promise<void>> {
-  const root = await realpath(stateDirectory);
+  if (!isRecord(record) || typeof record.session_id !== 'string' || !SESSION_ID_PATTERN.test(record.session_id)
+    || typeof record.task_id !== 'string' || !TASK_ID_PATTERN.test(record.task_id)
+    || typeof record.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(record.workspace_id)
+    || (operation !== 'finish' && operation !== 'recover')) {
+    throw new Error('Lock de mutação Runtime Session inválido.');
+  }
+  requireStateDirectory(stateDirectory);
+  let root: string;
+  try { root = await realpath(stateDirectory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao adquirir o lock de mutação Runtime Session.'); }
   const directory = join(root, 'runtime-locks');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await lstat(directory);
+  try { await mkdir(directory, { recursive: true, mode: 0o700 }); }
+  catch (error) { throw wrapOsError(error, 'Falha ao adquirir o lock de mutação Runtime Session.'); }
+  let info;
+  try { info = await lstat(directory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao adquirir o lock de mutação Runtime Session.'); }
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
     throw new Error('Diretório de locks Runtime Session inválido ou com permissões amplas.');
   }
-  const canonical = await realpath(directory);
+  let canonical: string;
+  try { canonical = await realpath(directory); }
+  catch (error) { throw wrapOsError(error, 'Falha ao adquirir o lock de mutação Runtime Session.'); }
   if (canonical !== directory) throw new Error('Diretório de locks Runtime Session resolve para outro caminho.');
   const path = join(canonical, record.session_id + '.lock');
   const lock: RuntimeSessionMutationLock = {
@@ -891,10 +1044,10 @@ export async function acquireRuntimeSessionMutationLock(
   let handle: Awaited<ReturnType<typeof open>>;
   try { handle = await open(path, 'wx', 0o600); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+    if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
       throw new Error('Existe um lock de mutação para esta Runtime Session; inspecione o resíduo manualmente.');
     }
-    throw error;
+    throw wrapOsError(error, 'Falha ao adquirir o lock de mutação Runtime Session.');
   }
   try {
     await handle.writeFile(JSON.stringify(lock) + '\n', 'utf8');
@@ -903,21 +1056,25 @@ export async function acquireRuntimeSessionMutationLock(
   } catch (error) {
     await handle.close().catch(() => undefined);
     await rm(path, { force: true }).catch(() => undefined);
-    throw error;
+    throw wrapOsError(error, 'Falha ao adquirir o lock de mutação Runtime Session.');
   }
   let released = false;
   return async (): Promise<void> => {
     if (released) return;
     released = true;
     await handle.close().catch(() => undefined);
-    const persisted = await readMutationLock(path);
+    let persisted: RuntimeSessionMutationLock;
+    try { persisted = await readMutationLock(path); }
+    catch (error) { throw wrapOsError(error, 'Falha ao liberar o lock de mutação Runtime Session.'); }
     if (persisted.operation_id !== lock.operation_id || persisted.session_id !== lock.session_id
       || persisted.task_id !== lock.task_id || persisted.workspace_id !== lock.workspace_id
       || persisted.operation !== lock.operation || persisted.started_at !== lock.started_at) {
       throw new Error('Lock de mutação Runtime Session não pertence mais a esta operação; remoção bloqueada.');
     }
-    await rm(path);
-    await syncDirectory(canonical);
+    try {
+      await rm(path);
+      await syncDirectory(canonical);
+    } catch (error) { throw wrapOsError(error, 'Falha ao liberar o lock de mutação Runtime Session.'); }
   };
 }
 

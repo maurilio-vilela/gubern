@@ -1483,51 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 112-AUTO — C5-3: re-sonda de caos do estado persistido de propostas de delegação e de atribuição (GUB-019/GUB-017, Camada 5) — 2026-12-17
-
-- **Entrega:** suíte nova somente de testes `test/delegation-assignment-chaos.test.ts` (7 testes,
-  diretórios temporários, sem rede/provider). Nenhum `src/` alterado: nenhum vetor demonstrou
-  fail-open; todas as lacunas re-sondadas já eram fail-closed e ficaram pinadas.
-- **Cobertura pré-existente verificada (não refeita):** `test/delegation-proposals.test.ts` —
-  parse fechado/limitado/do arquivo de propostas, symlink do arquivo de entrada, aplicação
-  automática e modo de aprovação com dono patrocinador, texto adulterado no `objective`,
-  resubmissão conflitante, resoluções forjadas por agente e `auto` em proposta de aprovação;
-  `test/agent-assignment.test.ts` — persona/tetos na execução, patrocinador único, teto de risco,
-  agente desconhecido, uso inválido, atribuição definitiva, drift de custo do plano, aposentadoria,
-  forjas por agente e por outro dono em replay, dono por rotina de agente;
-  `test/agent-delegation.test.ts` — delegação direta, orçamento compartilhado, corrida concorrente
-  e forja com `actor_mismatch`; `test/agent-state-chaos.test.ts` (C4-2) cobre as conversas do CEO
-  e a memória particionada, não propostas/atribuições.
-- **Lacunas reais cobertas pela suíte nova:** texto persistido da proposta adulterado em campo
-  não-objetivo (`to_agent`), ausente, com modo `0644`, trocado por symlink de cópia idêntica e
-  com JSON corrompido — nos cinco casos `approve` responde `rejected/text_tampered` sem criar
-  tarefa filha e o `details` devolve texto nulo, com a entrada do ledger intacta e o arquivo
-  nascendo `0600`; eventos `agent.delegation_proposed` forjados em replay (`not_agent` por ator
-  dono e por ator ≠ `from_agent`, `agent_not_active`, `id_mismatch`, `malformed` por modo fora
-  do enum, `duplicate` com digest divergente — a primeira versão vale e aprova); eventos
-  `agent.delegation_resolved` forjados (`not_sponsor` por outro dono, `auto` pelo dono,
-  `outcome` malformado, `unknown_proposal`, `already_resolved`); ledger truncado divergindo em
-  instâncias vivas de propostas e de atribuições; eventos `agent.task_assigned` forjados
-  (`invalid_task`, `malformed`, `agent_inactive`, `workspace_mismatch`, `already_assigned` e
-  atribuição anterior ao registro do agente); `assign()` recusando tarefa filha de delegação e
-  precedência do delegado no `responsibleAgent` mesmo havendo `task_assigned` forjado válido no
-  ledger; `assign()` recusando plano em estado não atribuível (cancelado, com envelope e
-  `last_transition` coerentes) e `currency_mismatch` fail-closed no `responsibleAgent`.
-- **Validações:** suíte nova 7/7 e vizinhas verdes (delegation-proposals, agent-assignment,
-  agent-delegation — 20/20 no conjunto focado); `npm run check` verde (fases paralela e serial
-  completas, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento, permissão ou
-  autonomia alterado — somente testes; as superfícies persistidas de propostas e atribuições
-  seguem fail-closed nos vetores re-sondados. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
-  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C5-4 — desenho (somente documentação) da execução
-  automática das filhas aprovadas (GUB-019): nova seção em `docs/58-persistent-agents-and-delegation.md`
-  e ADR novo com status **Proposto** (quem dispara, de qual estado, tetos/orçamento, patrocínio e
-  aprovação humana, idempotência, falhas, auditoria no Event Ledger, kill switch, fora de escopo),
-  implementação marcada `PENDENTE DE APROVAÇÃO HUMANA`; conferir antes o `claim-human.md` para
-  `docs/58`. Não implementar código.
-
 ## Frente 113-AUTO — C5-4: desenho (somente documentação) da execução automática das filhas aprovadas (GUB-019, Camada 5) — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, última frente da fila da Camada 5
@@ -3148,3 +3103,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** focados 26/26 (nova 11 + `skill-registry` + `skill-tree-chaos`); `npm run check` exit 0 completo; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 111-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; um chamador direto não obtém mais `TypeError`/caminho absoluto do host nem inclui arquivo `.env`/`creds`/`.GIT` no digest pinado de uma skill, e erro de permissão não vaza a árvore instalada. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-12 — `src/runtime-session.ts` (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 149-AUTO — C7-12: runtime-session fail-closed na superfície direta, sem coerção de identidade/status, sem TypeError cru e sem caminho absoluto vazando (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/runtime-session-chaos.test.ts` (persistido via CLI), `test/runtime-recovery.test.ts`, `test/runtime-restart.test.ts`, `test/runtime-adapter.test.ts`, `test/runtime-effect-identity.test.ts`, `test/runtime-automatic-retry.test.ts` e `test/recovery-inspection.test.ts` — todas com entradas bem-tipadas vindas do parser/escritores validados. Lacunas reais provadas por sonda pré-fix na superfície direta: o parser coercionava `task_id`/`workspace_id` em array pela régua do `String()` (aliasing da chave legítima) e aceitava `runner_status`/`result_status` em array, persistindo o registro com arrays recarregados como válidos; `read`/`list`/`save`/`lockExists`/`recover` vazavam `ENOENT` cru com caminho absoluto e `TypeError` cru para diretório/`sessionId` não-string; `save` vazava `TypeError` cru para registro circular/`null`; predicados (`hasAttemptLineage`, `isRuntimeSessionV4`, `runtimeAttemptNumber`, `isRuntimeSessionTerminal`), `countAutomaticAttempts`, `resolveRuntimeAttemptChain`/`validateRuntimeAttemptChains` (inclusive cadeias esparsas aceitas em silêncio), builders de identidade/escopo/hash de reconciliação e os escritores `appendRuntimeSession*`/`auditRuntimeSessionReplay` vazavam `TypeError` cru para entradas impossíveis; `acquireRuntimeSessionMutationLock` aceitava operação forjadas (`'bogus'`) e gravava lock órfão ilegível antes de recusar na liberação.
+- **Entrega:** hardening mínimo fail-closed em `src/runtime-session.ts` (nenhum byte muda para registros válidos). `typeof` string exata em `task_id`/`workspace_id`/`runner_status`/`result_status` no parser e nos campos do lock de mutação (sem aliasing por coerção); guardas estruturais com erro estável PT em predicados, contagem de tentativas automáticas, resolução/validação de cadeias (listas densas de registros, `dispatch_id` string), `runtimeLimits`, builders de dispatch/tentativa/escopo e hash de reconciliação (efeitos densos com `effect_key` string e desfecho no conjunto fechado); `requireSessionId`/`requireStateDirectory` pré-efeito em leitura/listagem/save/locks/recuperação; `wrapOsError` único — erros estáveis do módulo passam intactos, SO cru vira mensagem PT sem caminho absoluto preservando só o `code` original (o `recovery-inspection` distingue erro codificado); leitura de arquivo/sessão ausente vira "não encontrada" com `ENOENT`; `save` valida registro e serialização antes de criar estado; `appendRuntimeSession*`/`auditRuntimeSessionReplay` só aceitam o que o parser fechado aceita (registro forjado recusa antes de tocar o ledger); `acquire` valida sessão/tarefa/workspace/operação ∈ {finish, recover} antes de qualquer escrita — operação forjada não deixa mais lock órfão. Suíte nova `test/runtime-session-direct-chaos.test.ts` (8 testes, 8 vermelhos pré-fix com o `src/` revertido). O pin da C6-23 em `test/runtime-adapter-chaos.test.ts` ("String() coercion … pollutes the persisted record") foi atualizado para o comportamento corrigido: a coerção na camada do adapter (gateado, intocado) agora recusa na persistência — a sessão fica `starting`, sem registro poluído recarregado; o resíduo da coerção no adapter segue `[ABERTA]` do Bloco B.
+- **Validações:** focada 8/8; vizinhos 182 no conjunto (direct-chaos + session-chaos + recovery + restart + adapter + effect-identity + automatic-retry + recovery-inspection + backoff-supervisor[+chaos]): 181 verdes, 1 skip honesto de probe; `npm run check` com 1 falha no flake conhecido de probe B11 (`runtime-real-bridge`, bwrap/prlimit sob carga da suíte completa) — verde isolado 11/11 na rerun, sem relação com o módulo; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 112-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidade/status forjados por coerção não aliasam mais sessões legítimas nem são recarregados como válidos, a superfície direta não vaza mais `TypeError` cru nem caminho absoluto do host, e escritores de auditoria não gravam mais eventos a partir de registro que o próprio parser recusaria. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-13 — `src/routine-registry.ts` + `src/routine-schedule.ts` (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
