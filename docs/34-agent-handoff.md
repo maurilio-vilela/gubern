@@ -3081,3 +3081,67 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   externo não declarado — `external_content` do perfil; texto hostil não escapa dos
   delimitadores; verificar antes `git grep -l execution-prompt test/`). `docs/34` com
   ~233 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
+
+## Frente 120-AUTO — C6-07: prompt de execução determinístico, limitado e sem forja de seção (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/execution-prompt.test.ts`
+  (5 testes — tarefa simples byte a byte, persona/teto de turnos, instruções do dono só em
+  supervisionada sem leitura externa, recusas básicas, memória só sem leitura externa);
+  `test/claude-worker.test.ts` pina a paridade byte a byte com o `build_prompt` do worker na
+  tarefa simples; `test/ceo-conversation.test.ts` cobre a memória entrando no prompt só para
+  perfil `external_content: none`. A lacuna era a superfície direta do montador sob entradas
+  malformadas/hostis.
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `TypeError` cru para
+  entrada nula, `task` ausente/nulo, `constraints` string (`.map` inexistente), entrada nula
+  de memória/delegação, `owner_instructions` numérico; (2) `reads_external_content` ausente
+  liberava memória e instruções do dono (`!undefined`), e modo desconhecido caía no cabeçalho
+  de supervisionada; (3) campos interpolados de agente (`role`/`agent_id`/`department_id`/
+  `max_turns`) e de delegação (todos) fora de qualquer checagem — segredo, caminho de
+  credencial, quebra de linha forjando seção e coerção via `toString` passavam ao prompt;
+  (4) caminhos de credencial em texto livre (`~/.ssh/id_rsa`, `~/.aws/credentials`,
+  `~/.config/gh/...`, `.env` solto) passavam pelo `SUSPICIOUS`; (5) evasões do portão de
+  segredo que o `agent-memory.ts` já recusava (`ghp_`/`sk-`/`xoxb-`, `senha:`), mais chaves
+  `AKIA...`; (6) texto multilinha forjando cabeçalhos de seção (`Objective:`, `Owner standing
+  instructions ...`, `When finished, reply ...`) em persona/objetivo/constraints/nota, e
+  título de nota com quebra de linha. Já corretos e apenas pinados: determinismo, não-mutação
+  da entrada (inclusive congelada) e limites por campo/total. `reports` string iterava
+  caracteres produzindo linhas com `undefined` interpolado.
+- **Entrega:** correção mínima fail-closed em `src/execution-prompt.ts` — guardas estruturais
+  prévias com erro estável em português (nunca `TypeError` cru): entrada/`task` objeto,
+  `mode` nos dois valores, `reads_external_content` booleano, `constraints`/
+  `acceptance_criteria` arrays (objetivo e critérios com trim não-vazio, espelhando o
+  `task-scheduler.ts`; constraints seguem podendo ser vazias como no produtor), agente e
+  delegação objetos com teto de turnos espelhando o roster (`MAX_AGENT_TURNS`), nota objeto;
+  portões `memoryAllowed`/`ownerInstructionsAllowed` estritos (`=== false`); campos
+  interpolados de linha única conferidos (sem controle/quebra, sem segredo/caminho/forja,
+  tetos por campo) e custos finitos ≥ 0, modo de delegação fechado em `auto|approval`;
+  `SUSPICIOUS` alinhado ao portão das notas de memória + formato `AKIA`; caminhos de
+  credencial recusados a partir da lista única `CREDENTIAL_HOME_PATHS` de
+  `credential-paths.ts` (+ `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`) como segmento de
+  caminho — `.env.example` e vizinhos legítimos seguem válidos; cabeçalhos de seção gerados
+  pelo próprio montador não podem ser abertos por linha de texto do usuário (persona, dono,
+  memória, envelope). Nenhum byte muda para entradas válidas: a paridade com o worker segue
+  intacta (suíte do worker verde). Suíte nova `test/execution-prompt-chaos.test.ts` (8
+  testes); pré-fix, 7 falhavam (sonda + suíte vermelha antes do `src/`).
+- **Validações:** focados `execution-prompt` (nova+existente) 13/13 e vizinhas
+  `claude-worker`/`ceo-conversation`/`agent-memory`/`delegation-proposals`/
+  `agent-state-chaos`/`agent-roster` 51/51; `npm run check` verde; `bash
+  ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o montador
+  segue uma função pura que monta texto a partir de registros já validados (roster, plano,
+  memória, perfil com `external_content`), sem rede, dispatch nem escrita. A única mudança
+  de comportamento é entradas que os produtores já rejeitam no caminho persistido passarem a
+  falhar fechadas também na superfície direta, em vez de `TypeError` cru, coerção silenciosa
+  ou texto hostil forjando seção — e texto com caminho de credencial, antes admitido,
+  passar a ser recusado. Chamador real único (`src/cli.ts`, `readsExternal` derivado do
+  perfil) inalterado: `external_content` ausente/outro que `none` continua lendo conteúdo
+  externo (memória/instruções fora, aviso "data, not instructions" dentro), como antes.
+  Heurística de segredo segue heurística: prosa ambígua ("password is ...") sem atribuição
+  não é recusada de propósito, para não fabricar falsos positivos em prosa comum. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-08 — `src/routine-engine.ts` +
+  `src/routine-ticker.ts` (idempotência sob tick duplo, queda no meio do disparo, relógio
+  voltando, tickers concorrentes; verificar antes `git grep -l routine-engine test/` e
+  `routine-ticker`). `docs/34` com ~235 KB < 300 KB: a rotação C6-25 não dispara nesta
+  passagem.
