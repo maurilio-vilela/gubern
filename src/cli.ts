@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { createGateCheckId, filterQualityGates, listGateCheckRecords, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
@@ -310,6 +310,18 @@ class GubernError extends Error {
   constructor(message: string) { super(message); this.name = 'GubernError'; }
 }
 
+// C7-19: nenhum erro cru (código do SO, SyntaxError/TypeError crus, stack ou
+// caminho absoluto) chega ao usuário. Mensagens estáveis em PT passam
+// intactas; qualquer outra coisa vira um erro genérico e honesto.
+const RAW_CLI_ERROR_PATTERN = /\b(ENOENT|EACCES|ENOTDIR|EISDIR|EPERM|ELOOP|EEXIST|ENOSPC|EPIPE|EINVAL|ESRCH|ERR_[A-Z][A-Z_]*)\b|\b(SyntaxError|TypeError|RangeError|ReferenceError|YAMLParseError)\b|(?:^|[\s'"(:\[])\/(?:[\w.+-]+\/)+[\w.+-]*|\bat\s+\S+\s*\(|node:internal|at line \d+, column/;
+function publicErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (RAW_CLI_ERROR_PATTERN.test(message)) {
+    return 'Não foi possível concluir o comando devido ao estado local. Verifique os arquivos do projeto e tente novamente.';
+  }
+  return message;
+}
+
 interface CliIO {
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -576,30 +588,31 @@ async function readYaml(filePath: string): Promise<unknown> {
   // Frente 87: mesmo rigor estrutural dos catálogos da raiz do estado
   // (Frente 86) menos o modo — arquivo regular único, sem symlink,
   // aberto com O_NOFOLLOW e reconferido no handle, até 256 KiB.
+  const label = basename(filePath);
   let before;
   try { before = await lstat(filePath); }
-  catch (error) { throw new GubernError('Não foi possível ler ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
+  catch { throw new GubernError('Não foi possível ler o arquivo de configuração: ' + label + '.'); }
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > MAX_PROJECT_CONFIG_BYTES) {
-    throw new GubernError('Arquivo de configuração inválido (use arquivo regular único de até 256 KiB): ' + filePath + '.');
+    throw new GubernError('Arquivo de configuração inválido (use arquivo regular único de até 256 KiB): ' + label + '.');
   }
   let handle;
   try { handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
-  catch (error) { throw new GubernError('Não foi possível ler ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
+  catch { throw new GubernError('Não foi possível ler o arquivo de configuração: ' + label + '.'); }
   let text: string;
   try {
     const after = await handle.stat();
     if (!after.isFile() || after.nlink !== 1 || after.dev !== before.dev || after.ino !== before.ino
       || after.size > MAX_PROJECT_CONFIG_BYTES) {
-      throw new GubernError('Arquivo de configuração mudou durante a leitura: ' + filePath + '.');
+      throw new GubernError('Arquivo de configuração mudou durante a leitura: ' + label + '.');
     }
     text = await handle.readFile('utf8');
   } finally { await handle.close(); }
   try { return parse(text, { uniqueKeys: true }); }
-  catch (error) { throw new GubernError('YAML inválido em ' + filePath + ': ' + (error instanceof Error ? error.message : String(error))); }
+  catch { throw new GubernError('YAML inválido no arquivo de configuração: ' + label + '.'); }
 }
 async function loadProject(cwd: string, configArg?: string): Promise<ProjectConfig> {
   const configPath = resolve(cwd, configArg ?? 'gubern.yaml');
-  const config = validateConfig(await readYaml(configPath), configPath);
+  const config = validateConfig(await readYaml(configPath), basename(configPath));
   const projectRoot = dirname(configPath);
   return {
     projectRoot,
@@ -609,7 +622,7 @@ async function loadProject(cwd: string, configArg?: string): Promise<ProjectConf
   };
 }
 async function loadWorkspaces(project: ProjectConfig): Promise<Workspace[]> {
-  const workspaces = validateRegistry(await readYaml(project.workspaceRegistryPath), project.workspaceRegistryPath);
+  const workspaces = validateRegistry(await readYaml(project.workspaceRegistryPath), basename(project.workspaceRegistryPath));
   // Frente 87: default_workspace órfão era aceito aqui e só falhava
   // muito depois, no ponto de uso; a configuração é inconsistente já
   // no carregamento — fecha todo leitor que carrega o registry.
@@ -1035,7 +1048,7 @@ async function recordLocalEvent(
     await appendLedgerEvent(project.stateDirectory, event);
   } catch (error) {
     io.stderr('Aviso: a operação foi concluída, mas o evento não pôde ser registrado no ledger: '
-      + (error instanceof Error ? error.message : String(error)) + '\n');
+      + publicErrorMessage(error) + '\n');
   }
 }
 
@@ -1782,7 +1795,7 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       try { await saveRunnerRunRecord(project.stateDirectory, finalRecord); }
       catch (error) {
         io.stderr('Aviso: resultado executado, mas o registro final não foi atualizado: '
-          + (error instanceof Error ? error.message : String(error)) + '\n');
+          + publicErrorMessage(error) + '\n');
       }
       try {
         await appendLedgerEvent(project.stateDirectory, {
@@ -1803,7 +1816,7 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
         });
       } catch (error) {
         io.stderr('Aviso: resultado executado, mas o evento final não foi registrado: '
-          + (error instanceof Error ? error.message : String(error)) + '\n');
+          + publicErrorMessage(error) + '\n');
       }
 
       io.stdout('Runner ' + result.status + ' | tarefa ' + taskId + ' | perfil ' + profile.id + '\n');
@@ -1817,7 +1830,7 @@ async function runnerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     } finally {
       await releaseLock().catch((error) => {
         io.stderr('Aviso: lock runner não removido automaticamente: '
-          + (error instanceof Error ? error.message : String(error)) + '\n');
+          + publicErrorMessage(error) + '\n');
       });
     }
     return;
@@ -4514,7 +4527,7 @@ async function afterAgentResult(after: AfterResultContext, result: AgentResult, 
             : 'recusada (' + (o.reason ?? o.status) + ')') + '\n');
     }
   } catch (error) {
-    io?.stderr('Aviso: propostas de delegação não registradas: ' + (error instanceof Error ? error.message : String(error)) + '\n');
+    io?.stderr('Aviso: propostas de delegação não registradas: ' + publicErrorMessage(error) + '\n');
   }
 }
 
@@ -4530,7 +4543,7 @@ async function recordCeoReply(stateDirectory: string, taskId: string, status: st
     await conversations.recordReply(taskId, status, summary);
     io?.stdout('Resposta gravada na conversa ' + conversationId + '. Veja com gubern ceo thread ' + conversationId + ' --as <dono>.\n');
   } catch (error) {
-    io?.stderr('Aviso: a resposta não foi gravada na conversa ' + conversationId + ': ' + (error instanceof Error ? error.message : String(error)) + '\n');
+    io?.stderr('Aviso: a resposta não foi gravada na conversa ' + conversationId + ': ' + publicErrorMessage(error) + '\n');
   }
 }
 
@@ -6155,7 +6168,7 @@ export async function runCli(
     }
     throw new GubernError('Comando desconhecido ou uso inválido. Execute gubern --help.');
   } catch (error) {
-    io.stderr('Erro: ' + (error instanceof Error ? error.message : String(error)) + '\n');
+    io.stderr('Erro: ' + publicErrorMessage(error) + '\n');
     return 1;
   }
 }
