@@ -9224,3 +9224,53 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C6-10 — `src/context-bridge-access.ts` (matriz fail-closed de
   acesso entre workspaces/produtor/consumidor; verificar antes `git grep -l` do módulo em `test/`).
   `docs/34` com ~248 KB < 300 KB: a rotação C6-25 não dispara nesta passagem.
+
+## Frente 123-AUTO — C6-10: acesso ao Context Bridge fail-closed com erro estável PT, sem coerção de status e sem auto-grant/permissão forjada (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura pré-existente verificada (não refeita):** `test/context-bridge.test.ts` (cada
+  wrapper nomeado contra todas as outras concessões e o par invertido; duplicado
+  aprovado+revogado; permissão desconhecida); `test/remaining-catalogs-chaos.test.ts` (vetores de
+  conteúdo do `bridge-access.yaml` via CLI); `test/context-bridge-chaos.test.ts` e
+  `context-bridge-work-request`/`bridge-work-request-ttl*` (registros persistidos). A lacuna era a
+  superfície direta: parse com tipos impossíveis, `authorize*` com coleções/identidades impossíveis
+  ou concessões forjadas à mão, fronteiras exatas (512 concessões, 64/65 caracteres, 256 KiB) e as
+  condições de arquivo de `loadContextBridgeAccess` (diretamente: ausente→`[]`, 0644, symlink,
+  diretório, hardlink, tamanho — hoje só indiretas via CLI).
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `status` era conferido via
+  `String(item.status)`: lista `['approved']`, objeto com `toString()` e `new String('approved')`
+  passavam no parse e voltavam com tipo não-string (mentira de tipo; o `authorize` negava por
+  igualdade estrita, mas o contrato do parser estava furado); (2) `authorizeContextBridgeRead`
+  lançava `TypeError` cru para concessões `null`/não-lista e para entrada `null` na lista;
+  (3) fail-open do portão com concessões forjadas à mão (o parse da policy impede, mas o portão é a
+  última linha): auto-concessão (`consumer === producer`) autorizava, permissão desconhecida
+  (`project.admin.read`) concedida+pedida autorizava, e concessões sem ids casavam com
+  argumentos `undefined`; (4) `loadContextBridgeAccess` vazava erro cru do SO com caminho absoluto
+  (`ENOENT ... realpath '/...'`) para diretório de estado ausente e `TypeError` cru para diretório
+  não-string. Já corretos e apenas pinados: matriz 10×10 exata (nenhuma permissão implica outra),
+  par invertido e terceiros negam tudo, teto de 512 concessões, ids de 64 aceitos/65 negados,
+  duplicado por tripla mesmo com status divergente, arquivo ausente → `[]` (nega por ausência).
+- **Entrega:** correção mínima fail-closed em `src/context-bridge-access.ts` — `status` exige string
+  exata (`approved`/`revoked`) sem coerção; `authorizeContextBridgeRead` valida antes de tocar a
+  coleção (identidades string, `consumer !== producer`, permissão no conjunto fechado de 10,
+  concessões em lista) e ignora entradas não-objeto sem desreferenciar cru, sempre com a mensagem
+  estável de negação já existente por família de permissão (nenhum byte de mensagem muda para
+  entradas válidas); `loadContextBridgeAccess` rejeita diretório não-string/vazio com erro estável
+  e embrulha `realpath`/`lstat`/`open`/`stat`/`readFile` em erro estável PT sem caminho, preservando
+  apenas o código `ENOENT` (contrato dos chamadores da CLI, que mapeiam diretório ausente para
+  negar por ausência). Suíte nova `test/context-bridge-access-chaos.test.ts` (15 testes; pré-fix,
+  6/15 falhavam — sonda + suíte vermelha antes do `src/`). Nenhum byte muda para policies válidas:
+  chamadores reais (CLI `bridge *`) passam ids de workspaces já resolvidos e permissões literais.
+- **Validações:** focada nova 15/15 + vizinhas `context-bridge`/`-chaos`/`-work-request`/
+  `bridge-work-request-ttl*`/`remaining-catalogs-chaos` 235/235 no conjunto rodado; `npm run check`
+  e `bash ./scripts/validate-blueprint.sh` verdes (ver fechamento da frente); `git diff --check`
+  limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; ao contrário, o portão
+  fecha duas vias que só existiam para chamadores fora do caminho do parser (auto-concessão e
+  permissão desconhecida forjadas) e elimina coerção de tipo na fronteira onde a policy é lida do
+  disco. Sem mudança de wire, de formato de arquivo ou de semântica para concessões válidas; `docs/34`
+  com ~251 KB < 300 KB: a rotação C6-25 não dispara nesta passagem. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
+  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-11 — `src/plan-decomposition.ts` (invariantes: ciclos, ids
+  duplicados, dependência inexistente, tamanho/profundidade extremos; verificar a Frente 94 e
+  `git grep -l` do módulo em `test/` antes).
