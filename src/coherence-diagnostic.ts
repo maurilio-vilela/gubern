@@ -190,7 +190,9 @@ function routeRecordSource(record: RouteRecordLike): CoherenceFindingSource {
 }
 
 function payloadString(record: LedgerRecord, key: string): string | undefined {
-  const value = record.event.payload[key];
+  const payload: unknown = record.event.payload;
+  if (payload === null || typeof payload !== 'object') return undefined;
+  const value = (payload as Record<string, unknown>)[key];
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
@@ -241,7 +243,132 @@ function firstBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string
   return byKey;
 }
 
+// Guarda estrutural prévia (C6-15): chamadores diretos que não passam pelos
+// carregadores validadores recebiam TypeError cru do motor (entrada nula,
+// coleção não-lista/esparsa, entrada não-objeto, budget/evento ausente) ou
+// coerção silenciosa (ids/status numéricos projetados como string nos
+// achados). Estrutura impossível vira erro estável em português; valores de
+// payload do ledger seguem tolerantes pela projeção (payloadString), como
+// já era, e nunca vazam texto para o relatório.
+function coherenceInvalid(detail: string): Error {
+  return new Error(`Entrada de coerência inválida: ${detail}.`);
+}
+
+function isEntryObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requireCoherenceCollection(value: unknown, source: string): readonly Record<string, unknown>[] {
+  if (!Array.isArray(value)) throw coherenceInvalid(`a coleção ${source} deve ser uma lista`);
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) throw coherenceInvalid(`a coleção ${source} não pode ter itens ausentes (esparsa)`);
+    if (!isEntryObject(value[index])) throw coherenceInvalid(`cada item de ${source} deve ser um objeto`);
+  }
+  return value as readonly Record<string, unknown>[];
+}
+
+function requireStringFields(
+  entries: readonly Record<string, unknown>[],
+  fields: readonly string[],
+  source: string,
+): void {
+  for (const entry of entries) {
+    for (const field of fields) {
+      if (typeof entry[field] !== 'string') {
+        throw coherenceInvalid(`cada item de ${source} deve ter ${field} como string`);
+      }
+    }
+  }
+}
+
+function requireBudgetObjects(
+  entries: readonly Record<string, unknown>[],
+  source: string,
+): void {
+  for (const entry of entries) {
+    if (!isEntryObject(entry.budget)) {
+      throw coherenceInvalid(`cada item de ${source} deve ter budget como objeto`);
+    }
+  }
+}
+
+function requireExactStatuses(
+  entries: readonly Record<string, unknown>[],
+  expected: string,
+  source: string,
+): void {
+  for (const entry of entries) {
+    if (entry.status !== expected) {
+      throw coherenceInvalid(`cada item de ${source} deve ter status ${expected}`);
+    }
+  }
+}
+
+function validateCoherenceInput(input: CoherenceInput): void {
+  if (!isEntryObject(input)) throw coherenceInvalid('a entrada deve ser um objeto');
+  if (typeof input.evaluatedAt !== 'string') throw coherenceInvalid('evaluatedAt deve ser string');
+  if (typeof input.statePresent !== 'boolean') throw coherenceInvalid('statePresent deve ser booleano');
+  if (input.workspaceId !== undefined && typeof input.workspaceId !== 'string') {
+    throw coherenceInvalid('workspaceId deve ser string quando presente');
+  }
+  if (input.knownWorkspaceIds !== undefined) {
+    if (!Array.isArray(input.knownWorkspaceIds)) {
+      throw coherenceInvalid('knownWorkspaceIds deve ser uma lista quando presente');
+    }
+    for (let index = 0; index < input.knownWorkspaceIds.length; index += 1) {
+      if (!(index in input.knownWorkspaceIds)) {
+        throw coherenceInvalid('knownWorkspaceIds não pode ter itens ausentes (esparsa)');
+      }
+      if (typeof input.knownWorkspaceIds[index] !== 'string') {
+        throw coherenceInvalid('cada item de knownWorkspaceIds deve ser string');
+      }
+    }
+  }
+  const plans = requireCoherenceCollection(input.plans, 'plans');
+  requireStringFields(plans, ['task_id', 'workspace_id', 'risk_level'], 'plans');
+  requireBudgetObjects(plans, 'plans');
+  const requests = requireCoherenceCollection(input.requests, 'requests');
+  requireStringFields(requests, ['request_id', 'consumer_workspace_id', 'producer_workspace_id', 'fingerprint_sha256'], 'requests');
+  const reviews = requireCoherenceCollection(input.reviews, 'reviews');
+  requireStringFields(reviews, ['request_id', 'consumer_workspace_id', 'producer_workspace_id', 'decision', 'fingerprint_sha256'], 'reviews');
+  const planLinks = requireCoherenceCollection(input.planLinks, 'planLinks');
+  requireStringFields(planLinks, [
+    'request_id', 'consumer_workspace_id', 'producer_workspace_id', 'task_id',
+    'request_fingerprint_sha256', 'review_fingerprint_sha256', 'fingerprint_sha256',
+  ], 'planLinks');
+  const reservations = requireCoherenceCollection(input.reservations, 'reservations');
+  requireStringFields(reservations, [
+    'reservation_id', 'task_id', 'workspace_id', 'risk_level', 'logical_profile', 'fingerprint_sha256',
+  ], 'reservations');
+  requireBudgetObjects(reservations, 'reservations');
+  const releases = requireCoherenceCollection(input.releases, 'releases');
+  requireStringFields(releases, [
+    'release_id', 'reservation_id', 'workspace_id', 'task_id', 'logical_profile', 'fingerprint_sha256',
+  ], 'releases');
+  requireExactStatuses(releases, 'released_unverified', 'releases');
+  const consumptions = requireCoherenceCollection(input.consumptions, 'consumptions');
+  requireStringFields(consumptions, [
+    'consumption_id', 'reservation_id', 'workspace_id', 'task_id', 'logical_profile', 'fingerprint_sha256',
+  ], 'consumptions');
+  requireExactStatuses(consumptions, 'consumed_unverified', 'consumptions');
+  const refunds = requireCoherenceCollection(input.refunds, 'refunds');
+  requireStringFields(refunds, [
+    'refund_id', 'reservation_id', 'workspace_id', 'task_id', 'logical_profile', 'fingerprint_sha256',
+  ], 'refunds');
+  requireExactStatuses(refunds, 'refunded_unverified', 'refunds');
+  const records = requireCoherenceCollection(input.records, 'records');
+  for (const record of records) {
+    if (!isEntryObject(record.event) || typeof record.event.event_type !== 'string') {
+      throw coherenceInvalid('cada registro do ledger deve ter event como objeto com event_type string');
+    }
+    if (typeof record.sequence !== 'number' || !Number.isFinite(record.sequence)) {
+      throw coherenceInvalid('cada registro do ledger deve ter sequence numérico finito');
+    }
+  }
+}
+
 export function evaluateCrossCoherence(input: CoherenceInput): CoherenceReport {
+  validateCoherenceInput(input);
   const plansByTaskId = firstBy(input.plans, (plan) => plan.task_id);
   const requestsById = firstBy(input.requests, (request) => request.request_id);
   const reviewsByRequestId = firstBy(input.reviews, (review) => review.request_id);
@@ -683,8 +810,10 @@ export function evaluateCrossCoherence(input: CoherenceInput): CoherenceReport {
   for (const record of input.records) {
     if (record.event.event_type !== MEMORY_WRITTEN_EVENT) continue;
     agentSurface.memory_writes_checked += 1;
-    if (record.event.actor.type !== 'agent') continue;
-    const agentId = record.event.actor.id;
+    const actor: unknown = record.event.actor;
+    if (!isEntryObject(actor) || actor.type !== 'agent') continue;
+    const agentId = typeof actor.id === 'string' && actor.id.length > 0 ? actor.id : undefined;
+    if (agentId === undefined) continue;
     const noteId = payloadString(record, 'note_id');
     const workspaceId = payloadString(record, 'workspace') ?? eventString(record, 'workspace_id');
     const base: Pick<CoherenceFinding, 'workspace_id' | 'agent_id' | 'note_id'> = {
@@ -750,7 +879,7 @@ export function evaluateCrossCoherence(input: CoherenceInput): CoherenceReport {
     },
     ledger: {
       events_checked: input.records.length,
-      head_hash: input.records.at(-1)?.record_hash ?? null,
+      head_hash: typeof input.records.at(-1)?.record_hash === 'string' ? input.records.at(-1)!.record_hash : null,
     },
     agent_surface: { ...agentSurface },
     total_findings: reported.length,
