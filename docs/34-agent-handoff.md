@@ -1483,52 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 110-AUTO — C5-1: flake "status rico" eliminado na causa (GUB-017) — 2026-12-17
-
-- **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
-  operador em 2026-12-17 (~12:10). `claim-sprint` e `claim-human` em `idle` (sem
-  `claimed_paths`) antes e depois; worktree exclusivo `.Codex/worktrees/c5-1-status-flake`
-  na branch `feat/c5-1-status-rich-flake`. Nenhum `src/` alterado.
-- **Causa raiz (provada, não hipotetizada):** em `test/cli-ergonomics-observability.test.ts`,
-  o teste "status rico" comparava o relatório `alerts` de `gubern status --output json`
-  com o de `gubern alerts --output json` removendo apenas `evaluated_at`. As duas
-  invocações são sequenciais e cada uma captura o seu `new Date()`; os avaliadores
-  (`evaluateOperationalAlerts`, `summarizeSourceFreshness`) derivam
-  `age_seconds`/`observed_age_seconds`/`received_age_seconds` como piso em segundos
-  entre o carimbo persistido e esse instante. Cruzada a fronteira de 1s entre as duas
-  avaliações — provável sob a carga da fase paralela, rara isolado — as idades diferem
-  legitimamente e o `deepEqual` falha. Sonda determinística pré-fix (mesma fixture rica,
-  sleep de 1,2s entre as chamadas): `age_seconds` 30296315 → 30296316 com todo o resto
-  byte-idêntico. Não era relógio do sistema, ordem de testes, estado compartilhado nem
-  timeout: era a premissa "mesmo segundo" embutida na asserção.
-- **Correção (somente teste, sem afrouxar):** helper `normalizeAlertsByOwnClock` confere
-  cada campo de idade presente exatamente contra o `evaluated_at` do próprio relatório
-  (mesma fórmula dos avaliadores), pina a presença de cada campo por alerta e mantém o
-  `deepEqual` integral de todo o restante (totais, contagens, demais campos de cada
-  alerta). Regressão sintética determinística no mesmo teste: dois relatórios a 1,2s de
-  distância com idades diferindo de 1 normalizam iguais; uma idade adulterada (99) é
-  recusada com erro nomeado. Nenhum `skip`, nenhum timeout alterado, nenhuma asserção
-  removida — a comparação ficou mais forte (idades agora conferidas contra o próprio
-  relógio de cada relatório, não só por igualdade mútua).
-- **Validações:** suíte focada 6/6 verde; 10 cópias paralelas do teste "status rico" sob
-  hogs de CPU 10/10 verdes pós-fix (pré-fix, nesta máquina sem saturação da suíte
-  completa: 8 cópias paralelas e 6 execuções sob hogs verdes — a reprodução ao vivo
-  depende da saturação dos ~1800 testes; o mecanismo está provado pela sonda).
-  `npm run check` final verde (typecheck limpo; 1794 paralelos + 38 seriais, 0 falhas,
-  2 skips honestos de probe) — a 1ª corrida completa falhou só no probe de sandbox da
-  fase serial (teto `--nproc` do UID consumido por hogs de CPU residuais desta própria
-  sessão, já encerrados; verdes na reexecução). `bash ./scripts/validate-blueprint.sh`
-  verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; entrega somente-testes
-  sobre comportamento já mergeado, sem rede/provider e sem tocar gates. Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
-  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C5-2 — resíduo da C4-4: recusas de segunda ordem
-  sem estado prematuro (GUB-017): checagens puras e somente leitura (parse/shape/
-  existência/estado lido sem criar o ledger) movidas para antes da preparação de estado
-  SOMENTE onde demonstradas; autorização permanece onde está, com a mesma ordem e
-  mensagens. Testes primeiro em `test/governance-cli-conformance.test.ts` ou suíte própria.
-
 ## Frente 111-AUTO — C5-2: recusas de segunda ordem dos escritores de governança sem estado prematuro (GUB-017, Camada 5) — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, fila da Camada 5 definida pelo
@@ -3235,3 +3189,10 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-10 — `src/model-routing.ts` + `src/route-resolution.ts`
   (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+## Frente 147-AUTO — C7-10: model-routing + route-resolution fail-closed na superfície direta, sem esparso silencioso, sem candidato/perfil forjado e sem erro cru do SO (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/model-routing.test.ts` (parse nominal, regras/capacidade enfraquecidas, candidato com segredo, loader feliz + symlink), `test/route-resolution.test.ts` (resolução nominal, risco/orçamento/candidatos malformados bem-tipados, cópia de flags), `test/remaining-catalogs-chaos.test.ts` (Frente 88, via CLI) e as suítes consumidoras de route-budget — todas com entradas bem-tipadas vindas do catálogo/envelope validados. Lacunas reais provadas por sonda pré-fix na superfície direta: `parseModelRoutingConfig` aceitava candidates **esparsos** (buraco serializava `null`) e devolvia rotas cujo array de candidates **aliasava** o objeto de entrada; `resolveLogicalRoute` aceitava par perfil/capacidade forjado, `task_id`/`workspace_id` em array/objeto ecoados verbatim, flags de política não-booleanas (`'false'`/`1` passavam), candidatos que o próprio loader recusaria (segredo `token=`, userinfo `user:pass@`, byte de controle, >256 chars, esparso virando fallback `null`) e lançava `TypeError` cru para input/route `null`; `loadModelRoutingConfig` vazava `ENOENT` cru com caminho absoluto e `TypeError` cru para raiz não-string.
+- **Entrega:** hardening mínimo fail-closed nos dois módulos. Em `src/model-routing.ts`: `listHasHole` recusa esparsos em candidates e routing_rules (mensagens existentes preservadas); candidates devolvidos são **cópia** (mutar entrada ou rota não reescreve o outro lado); o loader valida a raiz não-string/vazia com erro estável PT e embrulha erros do SO em PT sem caminho absoluto (`wrapOsError` preservando só o código `ENOENT`), passando intactos os erros estáveis do módulo. Em `src/route-resolution.ts`: input/route estruturalmente impossíveis viram resultado `blocked` com razão `invalid_route_input` (nunca `TypeError` cru); perfil fora do conjunto fechado dos 5 perfis ou capacidade divergente do catálogo bloqueiam (`invalid_route_profile`/`invalid_route_capability`, sem ecoar não-string); candidatos passam pela **mesma régua do loader** (`validCandidateRef`: string 1–256, sem controles, sem forma de segredo/userinfo) e por índice sem buracos; identidade da tarefa exige os dois ids string e é ecoada atomicamente (metade forjada apaga os dois, razão `invalid_route_identity`); flags não-booleanas bloqueiam (`invalid_route_policy`) e são emitidas `false`. Suíte nova `test/model-route-direct-chaos.test.ts` (9 testes, 8 vermelhos pré-fix). Nenhum byte muda para entradas válidas do catálogo/envelope (consumidores de route-budget verdes).
+- **Validações:** suíte nova 9/9 + `model-routing`/`route-resolution` nominais; vizinhos 170/170 no conjunto focado (`remaining-catalogs-chaos`, `route-budget-reservation-direct-chaos`, `plan-decomposition` + chaos); `npm run check` completo e blueprint antes do merge (ver registro do fechamento no inbox). Rotação mínima verbatim da Frente 110-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; uma rota forjada pela superfície direta não resolve mais como se fosse do catálogo, candidato com forma de segredo não é ecoado como referência selecionada, e o loader não vaza caminhos absolutos do host em erro. `dispatch_authorized`/`reservation_persisted` seguem `false` sempre. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-11 — `src/skill-integrity.ts` (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
