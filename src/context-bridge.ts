@@ -87,7 +87,7 @@ function assertPackageIdentity(
     || (expectedWorkspaceId !== undefined && value.workspace_id !== expectedWorkspaceId)
     || typeof value.source_system !== 'string' || !ID.test(value.source_system)
     || !isTimestamp(value.published_at) || !isTimestamp(value.source_updated_at)
-    || !['public', 'internal'].includes(String(value.classification))) {
+    || (value.classification !== 'public' && value.classification !== 'internal')) {
     throw new Error('Identidade, proveniência, horário ou classificação inválida no ' + subject + '.');
   }
 }
@@ -95,10 +95,17 @@ function assertPackageIdentity(
 function assertCapabilities(
   value: Record<string, unknown>, label: string,
 ): asserts value is Record<string, unknown> & { capabilities: string[] } {
-  if (!Array.isArray(value.capabilities) || value.capabilities.length > MAX_CAPABILITIES
-    || value.capabilities.some((item) => typeof item !== 'string' || !ID.test(item))
-    || new Set(value.capabilities).size !== value.capabilities.length) {
+  if (!Array.isArray(value.capabilities) || value.capabilities.length > MAX_CAPABILITIES) {
     throw new Error(label + ' inválidas ou duplicadas.');
+  }
+  const seen = new Set<string>();
+  for (let index = 0; index < value.capabilities.length; index += 1) {
+    if (!Object.hasOwn(value.capabilities, index)) throw new Error(label + ' inválidas ou duplicadas.');
+    const item: unknown = value.capabilities[index];
+    if (typeof item !== 'string' || !ID.test(item) || seen.has(item)) {
+      throw new Error(label + ' inválidas ou duplicadas.');
+    }
+    seen.add(item);
   }
 }
 
@@ -107,12 +114,17 @@ function parseMetricsArray(value: Record<string, unknown>): PublishedMetric[] {
     throw new Error('Métricas do Context Bridge inválidas ou acima do limite.');
   }
   const metricIds = new Set<string>();
-  return value.metrics.map((item, index): PublishedMetric => {
+  const metrics: PublishedMetric[] = [];
+  for (let index = 0; index < value.metrics.length; index += 1) {
+    if (!Object.hasOwn(value.metrics, index)) {
+      throw new Error('Métricas do Context Bridge inválidas ou acima do limite.');
+    }
+    const item: unknown = value.metrics[index];
     if (!isRecord(item)) throw new Error('Métrica ' + index + ' precisa ser um objeto.');
     assertKeys(item, ['id', 'value', 'status'], ['unit', 'period_start', 'period_end'], 'Métrica ' + index);
     if (typeof item.id !== 'string' || !ID.test(item.id) || metricIds.has(item.id)
       || (item.value !== null && (typeof item.value !== 'number' || !Number.isFinite(item.value)))
-      || !['observed', 'estimated', 'unavailable'].includes(String(item.status))
+      || (item.status !== 'observed' && item.status !== 'estimated' && item.status !== 'unavailable')
       || (item.status === 'unavailable' ? item.value !== null : item.value === null)
       || (item.unit !== undefined && (typeof item.unit !== 'string' || !ID.test(item.unit)))
       || (item.period_start !== undefined && !isTimestamp(item.period_start))
@@ -122,15 +134,16 @@ function parseMetricsArray(value: Record<string, unknown>): PublishedMetric[] {
       throw new Error('Métrica ' + index + ' possui identidade, período ou valor inválido.');
     }
     metricIds.add(item.id);
-    return {
+    metrics.push({
       id: item.id,
       value: item.value as number | null,
       status: item.status as PublishedMetric['status'],
       ...(item.unit !== undefined ? { unit: item.unit as string } : {}),
       ...(item.period_start !== undefined ? { period_start: item.period_start as string } : {}),
       ...(item.period_end !== undefined ? { period_end: item.period_end as string } : {}),
-    };
-  });
+    });
+  }
+  return metrics;
 }
 
 export function parsePublishedProjectContext(value: unknown): PublishedProjectContext {
@@ -187,10 +200,23 @@ export function parsePublishedMetrics(value: unknown, expectedWorkspaceId?: stri
   };
 }
 
+function wrapPublishedOsError(error: unknown, artifactLabel: string): Error {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (typeof code !== 'string') return error instanceof Error ? error : new Error(artifactLabel + ' inválido.');
+  const wrapped = new Error(artifactLabel + ' não pôde ser lido do estado local do workspace.');
+  if (code === 'ENOENT') (wrapped as NodeJS.ErrnoException).code = 'ENOENT';
+  return wrapped;
+}
+
 async function readPublishedArtifact<T>(
   workspaceRoot: string, expectedWorkspaceId: string, fileName: string, artifactLabel: string,
   parseArtifact: (value: unknown, expectedWorkspaceId?: string) => T,
 ): Promise<T> {
+  if (typeof workspaceRoot !== 'string' || workspaceRoot.length === 0
+    || typeof expectedWorkspaceId !== 'string' || expectedWorkspaceId.length === 0) {
+    throw new Error('Workspace inválido para leitura da publicação do Context Bridge.');
+  }
+  try {
   const root = await realpath(workspaceRoot);
   const stateDirectory = join(root, '.gubern');
   const stateInfo = await lstat(stateDirectory);
@@ -229,6 +255,9 @@ async function readPublishedArtifact<T>(
     catch { throw new Error('JSON/YAML inválido no ' + artifactLabel.toLowerCase() + '.'); }
     return parseArtifact(value, expectedWorkspaceId);
   } finally { await handle.close(); }
+  } catch (error) {
+    throw wrapPublishedOsError(error, artifactLabel);
+  }
 }
 
 export async function readPublishedCapabilities(workspaceRoot: string, expectedWorkspaceId: string): Promise<PublishedCapabilities> {

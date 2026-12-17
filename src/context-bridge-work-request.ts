@@ -64,6 +64,49 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function assertObjectInput(value: unknown, message: string): asserts value is Record<string, unknown> {
+  if (!isRecord(value)) throw new Error(message);
+}
+
+function assertStateDirectory(value: unknown): asserts value is string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error('Diretório de estado local do Context Bridge inválido.');
+  }
+}
+
+function wrapOsError(error: unknown, label: string): Error {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (typeof code !== 'string') return error instanceof Error ? error : new Error(label + ' inválido.');
+  const wrapped = new Error(label + ' não pôde ser acessado no estado local.');
+  if (code === 'ENOENT') (wrapped as NodeJS.ErrnoException).code = 'ENOENT';
+  return wrapped;
+}
+
+const createChains = new Map<string, Promise<void>>();
+
+function serializeCreate<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const previous = createChains.get(key) ?? Promise.resolve();
+  const current = previous.then(run, run);
+  const tracked: Promise<void> = current.then(() => undefined, () => undefined);
+  createChains.set(key, tracked);
+  void tracked.then(() => {
+    if (createChains.get(key) === tracked) createChains.delete(key);
+  });
+  return current;
+}
+
+function createQueueKey(stateDirectory: unknown, kind: string): string {
+  return (typeof stateDirectory === 'string' ? stateDirectory : '') + '\0' + kind;
+}
+
+function assertRecordList<T>(value: unknown, message: string): readonly T[] {
+  if (!Array.isArray(value)) throw new Error(message);
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index) || !isRecord(value[index])) throw new Error(message);
+  }
+  return value as T[];
+}
+
 function isWithinRoot(root: string, candidate: string): boolean {
   const value = relative(root, candidate);
   return value === '' || (value !== '..' && !value.startsWith('..' + sep) && !isAbsolute(value));
@@ -123,6 +166,11 @@ interface WorkRequestFingerprintFields {
 // fields (never created_at, so an idempotent replay recomputes the same
 // fingerprint): any hand edit to title, pair or status is detected on reread.
 export function contextBridgeWorkRequestFingerprint(fields: WorkRequestFingerprintFields): string {
+  assertObjectInput(fields, 'Campos de fingerprint do work request inválidos.');
+  if (typeof fields.consumer_workspace_id !== 'string' || typeof fields.producer_workspace_id !== 'string'
+    || typeof fields.title !== 'string') {
+    throw new Error('Campos de fingerprint do work request inválidos.');
+  }
   return sha256(JSON.stringify({
     consumer_workspace_id: fields.consumer_workspace_id,
     producer_workspace_id: fields.producer_workspace_id,
@@ -143,6 +191,7 @@ export function buildContextBridgeWorkRequest(input: {
   readonly created_at: string;
   readonly ttl_seconds?: number;
 }): ContextBridgeWorkRequestRecord {
+  assertObjectInput(input, 'Work request inválido: dados de entrada inválidos.');
   assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
   const title = validateContextBridgeWorkRequestTitle(input.title);
   if (!isTimestamp(input.created_at)) throw new Error('Timestamp do work request inválido.');
@@ -184,7 +233,9 @@ export function contextBridgeWorkRequestExpiredAt(
   at: string,
 ): boolean {
   if (!isTimestamp(at)) throw new Error('Instante de avaliação do work request inválido.');
+  assertObjectInput(record, 'Work request inválido para avaliação de expiração.');
   if (record.expires_at === undefined) return false;
+  if (!isTimestamp(record.expires_at)) throw new Error('Work request inválido para avaliação de expiração.');
   return Date.parse(record.expires_at) <= Date.parse(at);
 }
 
@@ -252,27 +303,43 @@ export function selectContextBridgeWorkRequestsForPair(
   producerWorkspaceId: string,
 ): readonly ContextBridgeWorkRequestRecord[] {
   assertWorkspacePair(consumerWorkspaceId, producerWorkspaceId);
-  return records.filter((record) => record.consumer_workspace_id === consumerWorkspaceId
-    && record.producer_workspace_id === producerWorkspaceId);
+  const valid = assertRecordList<ContextBridgeWorkRequestRecord>(
+    records, 'Registros de work request inválidos para seleção pelo par.',
+  );
+  const selected: ContextBridgeWorkRequestRecord[] = [];
+  for (let index = 0; index < valid.length; index += 1) {
+    const record = valid[index]!;
+    if (record.consumer_workspace_id === consumerWorkspaceId
+      && record.producer_workspace_id === producerWorkspaceId) selected.push(record);
+  }
+  return selected;
 }
 
 export async function listContextBridgeWorkRequests(
   stateDirectory: string,
 ): Promise<readonly ContextBridgeWorkRequestRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw wrapOsError(error, 'Diretório de work requests do Context Bridge');
   }
-  const entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  let entries: Awaited<ReturnType<typeof readPrivateJsonRecords>>;
+  try {
+    entries = await readPrivateJsonRecords(stateDirectory, DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  } catch (error) { throw wrapOsError(error, 'Diretório de work requests do Context Bridge'); }
   return entries
     .map(({ id, value }) => parseStoredRecord(id, value))
     .sort((a, b) => a.request_id.localeCompare(b.request_id));
 }
 
 async function privateRecordsDirectory(stateDirectory: string, directoryName: string, label: string): Promise<string> {
-  const stateRoot = await realpath(stateDirectory);
+  assertStateDirectory(stateDirectory);
+  let stateRoot: string;
+  try {
+    stateRoot = await realpath(stateDirectory);
+  } catch (error) { throw wrapOsError(error, 'Diretório de ' + label + ' do Context Bridge'); }
   const directory = join(stateRoot, directoryName);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
@@ -301,8 +368,16 @@ async function workRequestReviewsDirectory(stateDirectory: string): Promise<stri
 // task, reservation or dispatch in this slice: opening never authorizes work.
 export async function createContextBridgeWorkRequest(
   stateDirectory: string,
+  record: Parameters<typeof createContextBridgeWorkRequestLocked>[1],
+): Promise<ReturnType<typeof createContextBridgeWorkRequestLocked>> {
+  return serializeCreate(createQueueKey(stateDirectory, 'work-requests'), () => createContextBridgeWorkRequestLocked(stateDirectory, record));
+}
+
+async function createContextBridgeWorkRequestLocked(
+  stateDirectory: string,
   record: ContextBridgeWorkRequestRecord,
 ): Promise<ContextBridgeWorkRequestResult> {
+  assertObjectInput(record, 'Registro de work request do Context Bridge inválido.');
   const validated = parseStoredRecord(record.request_id, record);
   const existing = (await listContextBridgeWorkRequests(stateDirectory))
     .find((candidate) => candidate.request_id === validated.request_id);
@@ -404,6 +479,13 @@ interface WorkRequestReviewFingerprintFields {
 // fields (never decided_at, so an idempotent replay recomputes the same
 // fingerprint): any hand edit to pair, decision or binding is detected on reread.
 export function contextBridgeWorkRequestReviewFingerprint(fields: WorkRequestReviewFingerprintFields): string {
+  assertObjectInput(fields, 'Campos de fingerprint da decisão de work request inválidos.');
+  if (typeof fields.consumer_workspace_id !== 'string' || typeof fields.producer_workspace_id !== 'string'
+    || typeof fields.request_id !== 'string'
+    || (fields.decision !== 'accepted' && fields.decision !== 'rejected')
+    || typeof fields.request_fingerprint_sha256 !== 'string') {
+    throw new Error('Campos de fingerprint da decisão de work request inválidos.');
+  }
   return sha256(JSON.stringify({
     consumer_workspace_id: fields.consumer_workspace_id,
     producer_workspace_id: fields.producer_workspace_id,
@@ -426,6 +508,7 @@ export function buildContextBridgeWorkRequestReview(input: {
   readonly request_fingerprint_sha256: string;
   readonly decided_at: string;
 }): ContextBridgeWorkRequestReviewRecord {
+  assertObjectInput(input, 'Decisão de work request inválida: dados de entrada inválidos.');
   assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
   if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
   if (!ID_PATTERN.test(input.request_fingerprint_sha256)) throw new Error('Fingerprint do work request inválido.');
@@ -479,13 +562,17 @@ function parseStoredReviewRecord(id: string, value: unknown): ContextBridgeWorkR
 export async function listContextBridgeWorkRequestReviews(
   stateDirectory: string,
 ): Promise<readonly ContextBridgeWorkRequestReviewRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw wrapOsError(error, 'Diretório de decisões de work requests do Context Bridge');
   }
-  const entries = await readPrivateJsonRecords(stateDirectory, REVIEW_DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  let entries: Awaited<ReturnType<typeof readPrivateJsonRecords>>;
+  try {
+    entries = await readPrivateJsonRecords(stateDirectory, REVIEW_DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  } catch (error) { throw wrapOsError(error, 'Diretório de decisões de work requests do Context Bridge'); }
   return entries
     .map(({ id, value }) => parseStoredReviewRecord(id, value))
     .sort((a, b) => a.request_id.localeCompare(b.request_id));
@@ -507,8 +594,16 @@ function assertCompatibleReview(existing: ContextBridgeWorkRequestReviewRecord, 
 // stored record (`created: false`); a divergent decision fails closed.
 export async function createContextBridgeWorkRequestReview(
   stateDirectory: string,
+  record: Parameters<typeof createContextBridgeWorkRequestReviewLocked>[1],
+): Promise<ReturnType<typeof createContextBridgeWorkRequestReviewLocked>> {
+  return serializeCreate(createQueueKey(stateDirectory, 'work-request-reviews'), () => createContextBridgeWorkRequestReviewLocked(stateDirectory, record));
+}
+
+async function createContextBridgeWorkRequestReviewLocked(
+  stateDirectory: string,
   record: ContextBridgeWorkRequestReviewRecord,
 ): Promise<ContextBridgeWorkRequestReviewResult> {
+  assertObjectInput(record, 'Registro de decisão de work request do Context Bridge inválido.');
   const validated = parseStoredReviewRecord(record.request_id, record);
   const existing = (await listContextBridgeWorkRequestReviews(stateDirectory))
     .find((candidate) => candidate.request_id === validated.request_id);
@@ -580,6 +675,7 @@ export async function reviewContextBridgeWorkRequest(
     readonly decided_at: string;
   },
 ): Promise<ContextBridgeWorkRequestReviewResult> {
+  assertObjectInput(input, 'Decisão de work request inválida: dados de entrada inválidos.');
   assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
   if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
   const decision = validateContextBridgeWorkRequestDecision(input.decision);
@@ -641,6 +737,13 @@ interface WorkRequestPlanFingerprintFields {
 // fields (never created_at, so an idempotent replay recomputes the same
 // fingerprint): any hand edit to pair, task or binding is detected on reread.
 export function contextBridgeWorkRequestPlanFingerprint(fields: WorkRequestPlanFingerprintFields): string {
+  assertObjectInput(fields, 'Campos de fingerprint do vínculo de plano inválidos.');
+  if (typeof fields.consumer_workspace_id !== 'string' || typeof fields.producer_workspace_id !== 'string'
+    || typeof fields.request_id !== 'string' || typeof fields.task_id !== 'string'
+    || typeof fields.request_fingerprint_sha256 !== 'string'
+    || typeof fields.review_fingerprint_sha256 !== 'string') {
+    throw new Error('Campos de fingerprint do vínculo de plano inválidos.');
+  }
   return sha256(JSON.stringify({
     consumer_workspace_id: fields.consumer_workspace_id,
     producer_workspace_id: fields.producer_workspace_id,
@@ -665,6 +768,7 @@ export function buildContextBridgeWorkRequestPlan(input: {
   readonly review_fingerprint_sha256: string;
   readonly created_at: string;
 }): ContextBridgeWorkRequestPlanRecord {
+  assertObjectInput(input, 'Vínculo de plano de work request inválido: dados de entrada inválidos.');
   assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
   if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
   if (!TASK_ID_PATTERN.test(input.task_id)) throw new Error('Task ID do plano vinculado inválido.');
@@ -725,13 +829,17 @@ async function workRequestPlansDirectory(stateDirectory: string): Promise<string
 export async function listContextBridgeWorkRequestPlans(
   stateDirectory: string,
 ): Promise<readonly ContextBridgeWorkRequestPlanRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw wrapOsError(error, 'Diretório de vínculos de plano do Context Bridge');
   }
-  const entries = await readPrivateJsonRecords(stateDirectory, PLAN_DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  let entries: Awaited<ReturnType<typeof readPrivateJsonRecords>>;
+  try {
+    entries = await readPrivateJsonRecords(stateDirectory, PLAN_DIRECTORY, ID_PATTERN, MAX_RECORD_BYTES);
+  } catch (error) { throw wrapOsError(error, 'Diretório de vínculos de plano do Context Bridge'); }
   return entries
     .map(({ id, value }) => parseStoredPlanRecord(id, value))
     .sort((a, b) => a.request_id.localeCompare(b.request_id));
@@ -754,8 +862,16 @@ function assertCompatiblePlanLink(existing: ContextBridgeWorkRequestPlanRecord, 
 // record (`created: false`); a divergent link fails closed.
 export async function createContextBridgeWorkRequestPlan(
   stateDirectory: string,
+  record: Parameters<typeof createContextBridgeWorkRequestPlanLocked>[1],
+): Promise<ReturnType<typeof createContextBridgeWorkRequestPlanLocked>> {
+  return serializeCreate(createQueueKey(stateDirectory, 'work-request-plans'), () => createContextBridgeWorkRequestPlanLocked(stateDirectory, record));
+}
+
+async function createContextBridgeWorkRequestPlanLocked(
+  stateDirectory: string,
   record: ContextBridgeWorkRequestPlanRecord,
 ): Promise<ContextBridgeWorkRequestPlanResult> {
+  assertObjectInput(record, 'Registro de vínculo de plano de work request do Context Bridge inválido.');
   const validated = parseStoredPlanRecord(record.request_id, record);
   const existing = (await listContextBridgeWorkRequestPlans(stateDirectory))
     .find((candidate) => candidate.request_id === validated.request_id);
@@ -834,7 +950,10 @@ export function selectAcceptedContextBridgeWorkRequest(
     throw new Error('Work request não encontrado para o par informado: ' + requestId + '.');
   }
   const expectedFingerprint = contextBridgeWorkRequestFingerprint(request);
-  const candidates = reviews.filter((record) => record.request_id === requestId);
+  const validReviews = assertRecordList<ContextBridgeWorkRequestReviewRecord>(
+    reviews, 'Decisões de work request inválidas para seleção pelo par.',
+  );
+  const candidates = validReviews.filter((record) => record.request_id === requestId);
   for (const record of candidates) {
     if (record.consumer_workspace_id !== consumerWorkspaceId
       || record.producer_workspace_id !== producerWorkspaceId
@@ -885,7 +1004,10 @@ export function selectContextBridgeWorkRequestDecisionForPair(
     throw new Error('Work request não encontrado para o par informado: ' + requestId + '.');
   }
   const expectedFingerprint = contextBridgeWorkRequestFingerprint(request);
-  const candidates = reviews.filter((record) => record.request_id === requestId);
+  const validReviews = assertRecordList<ContextBridgeWorkRequestReviewRecord>(
+    reviews, 'Decisões de work request inválidas para seleção pelo par.',
+  );
+  const candidates = validReviews.filter((record) => record.request_id === requestId);
   for (const record of candidates) {
     if (record.consumer_workspace_id !== consumerWorkspaceId
       || record.producer_workspace_id !== producerWorkspaceId
@@ -907,6 +1029,9 @@ export function assertContextBridgeWorkRequestPlanLinkMatches(
   request: ContextBridgeWorkRequestRecord,
   review: ContextBridgeWorkRequestReviewRecord,
 ): void {
+  assertObjectInput(link, 'Vínculo de plano de work request inválido.');
+  assertObjectInput(request, 'Work request inválido para confronto do vínculo de plano.');
+  assertObjectInput(review, 'Decisão de work request inválida para confronto do vínculo de plano.');
   if (link.request_id !== request.request_id
     || link.consumer_workspace_id !== request.consumer_workspace_id
     || link.producer_workspace_id !== request.producer_workspace_id
@@ -947,7 +1072,10 @@ export function selectContextBridgeWorkRequestPlanLinkForPair(
   const { request, review } = selectContextBridgeWorkRequestDecisionForPair(
     requests, reviews, consumerWorkspaceId, producerWorkspaceId, requestId,
   );
-  const candidates = links.filter((record) => record.request_id === requestId);
+  const validLinks = assertRecordList<ContextBridgeWorkRequestPlanRecord>(
+    links, 'Vínculos de plano de work request inválidos para seleção pelo par.',
+  );
+  const candidates = validLinks.filter((record) => record.request_id === requestId);
   if (candidates.length > 1) {
     throw new Error('Vínculo de plano de work request do Context Bridge divergente do pedido persistido: ' + requestId + '.');
   }
@@ -1015,6 +1143,7 @@ interface WorkRequestCommentIdFields {
 // fingerprint, its position in the per-request chain and the exact comment
 // text, so a hand-edited sequence, text or binding is detectable on reread.
 export function contextBridgeWorkRequestCommentId(fields: WorkRequestCommentIdFields): string {
+  assertObjectInput(fields, 'Campos do comentário de work request inválidos.');
   if (!ID_PATTERN.test(fields.request_id)) throw new Error('Request ID do work request inválido.');
   if (!ID_PATTERN.test(fields.request_fingerprint_sha256)) throw new Error('Fingerprint do work request inválido.');
   if (!Number.isInteger(fields.sequence) || fields.sequence < 1) throw new Error('Sequência de comentário do work request inválida.');
@@ -1036,6 +1165,13 @@ interface WorkRequestCommentFingerprintFields {
 // fields (never commented_at): any hand edit to pair, sequence, text or
 // binding is detected on reread.
 export function contextBridgeWorkRequestCommentFingerprint(fields: WorkRequestCommentFingerprintFields): string {
+  assertObjectInput(fields, 'Campos de fingerprint do comentário de work request inválidos.');
+  if (typeof fields.consumer_workspace_id !== 'string' || typeof fields.producer_workspace_id !== 'string'
+    || typeof fields.request_id !== 'string' || !Number.isInteger(fields.sequence) || fields.sequence < 1
+    || typeof fields.comment !== 'string'
+    || typeof fields.request_fingerprint_sha256 !== 'string') {
+    throw new Error('Campos de fingerprint do comentário de work request inválidos.');
+  }
   return sha256(JSON.stringify({
     consumer_workspace_id: fields.consumer_workspace_id,
     producer_workspace_id: fields.producer_workspace_id,
@@ -1060,6 +1196,7 @@ export function buildContextBridgeWorkRequestComment(input: {
   readonly request_fingerprint_sha256: string;
   readonly commented_at: string;
 }): ContextBridgeWorkRequestCommentRecord {
+  assertObjectInput(input, 'Comentário de work request inválido: dados de entrada inválidos.');
   assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
   if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
   if (!ID_PATTERN.test(input.request_fingerprint_sha256)) throw new Error('Fingerprint do work request inválido.');
@@ -1140,7 +1277,10 @@ function validateCommentChain(
   comments: readonly ContextBridgeWorkRequestCommentRecord[],
 ): number {
   const fail = (): never => { throw new Error('Registro de comentário de work request do Context Bridge inválido: cadeia de comentários do pedido.'); };
-  const ordered = [...comments].sort((a, b) => a.sequence - b.sequence);
+  const valid = assertRecordList<ContextBridgeWorkRequestCommentRecord>(
+    comments, 'Registro de comentário de work request inválido: cadeia de comentários do pedido.',
+  );
+  const ordered = [...valid].sort((a, b) => a.sequence - b.sequence);
   for (let index = 0; index < ordered.length; index += 1) {
     const record = ordered[index]!;
     if (record.sequence !== index + 1) fail();
@@ -1162,13 +1302,17 @@ async function workRequestCommentsDirectory(stateDirectory: string): Promise<str
 export async function listContextBridgeWorkRequestComments(
   stateDirectory: string,
 ): Promise<readonly ContextBridgeWorkRequestCommentRecord[]> {
+  assertStateDirectory(stateDirectory);
   try {
     await realpath(stateDirectory);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw wrapOsError(error, 'Diretório de comentários de work requests do Context Bridge');
   }
-  const entries = await readPrivateJsonRecords(stateDirectory, COMMENT_DIRECTORY, COMMENT_ID_PATTERN, MAX_RECORD_BYTES);
+  let entries: Awaited<ReturnType<typeof readPrivateJsonRecords>>;
+  try {
+    entries = await readPrivateJsonRecords(stateDirectory, COMMENT_DIRECTORY, COMMENT_ID_PATTERN, MAX_RECORD_BYTES);
+  } catch (error) { throw wrapOsError(error, 'Diretório de comentários de work requests do Context Bridge'); }
   const records = entries
     .map(({ id, value }) => parseStoredCommentRecord(id, value))
     .sort((a, b) => a.request_id.localeCompare(b.request_id) || a.sequence - b.sequence);
@@ -1197,8 +1341,16 @@ export async function listContextBridgeWorkRequestComments(
 // comment id fails closed with no partial write and no automatic retry.
 export async function createContextBridgeWorkRequestComment(
   stateDirectory: string,
+  record: Parameters<typeof createContextBridgeWorkRequestCommentLocked>[1],
+): Promise<ReturnType<typeof createContextBridgeWorkRequestCommentLocked>> {
+  return serializeCreate(createQueueKey(stateDirectory, 'work-request-comments'), () => createContextBridgeWorkRequestCommentLocked(stateDirectory, record));
+}
+
+async function createContextBridgeWorkRequestCommentLocked(
+  stateDirectory: string,
   record: ContextBridgeWorkRequestCommentRecord,
 ): Promise<ContextBridgeWorkRequestCommentResult> {
+  assertObjectInput(record, 'Registro de comentário de work request do Context Bridge inválido.');
   const validated = parseStoredCommentRecord(COMMENT_FILE_PREFIX + record.comment_id, record);
   const existing = (await listContextBridgeWorkRequestComments(stateDirectory))
     .filter((candidate) => candidate.request_id === validated.request_id);
@@ -1254,6 +1406,7 @@ export async function commentContextBridgeWorkRequest(
     readonly commented_at: string;
   },
 ): Promise<ContextBridgeWorkRequestCommentResult> {
+  assertObjectInput(input, 'Comentário de work request inválido: dados de entrada inválidos.');
   assertWorkspacePair(input.consumer_workspace_id, input.producer_workspace_id);
   if (!ID_PATTERN.test(input.request_id)) throw new Error('Request ID do work request inválido.');
   const comment = validateContextBridgeWorkRequestComment(input.comment);
@@ -1303,7 +1456,10 @@ export function selectContextBridgeWorkRequestCommentsForPair(
     throw new Error('Work request não encontrado para o par informado: ' + requestId + '.');
   }
   const expectedFingerprint = contextBridgeWorkRequestFingerprint(request);
-  const chain = comments.filter((record) => record.request_id === requestId);
+  const validComments = assertRecordList<ContextBridgeWorkRequestCommentRecord>(
+    comments, 'Comentários de work request inválidos para seleção pelo par.',
+  );
+  const chain = validComments.filter((record) => record.request_id === requestId);
   for (const record of chain) {
     if (record.consumer_workspace_id !== consumerWorkspaceId
       || record.producer_workspace_id !== producerWorkspaceId

@@ -1483,57 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 107-AUTO — C4-4: escritores de governança sem estado prematuro sob arquivo/entidade inexistente (GUB-017, Camada 4) — 2026-12-17
-
-- **Contexto de coordenação:** sessão headless da Trilha A, após a C4-3 (Frente 106-AUTO, PR #171).
-  A C4-2 permanece com a sessão interativa da Trilha A (PR #170 aberta à data deste registro);
-  nenhum arquivo dela foi tocado (`test/agent-state-chaos.test.ts`, `src/ceo-conversation.ts`,
-  `src/agent-memory.ts` — só importados) e a "Próxima workstream exata" da C4-2 não foi reescrita:
-  este registro é append-only. `claim-human` (Trilha B) estava `idle` com `claimed_paths: []`, e
-  `src/cli.ts`/`src/cli-governance.ts` constam liberados para a Trilha A no inbox da Trilha B.
-- **Entrega:** sonda somente leitura `assertGovernanceTargetsExist` em `src/cli-governance.ts`,
-  chamada por `governanceCommand` em `src/cli.ts` após `assertGovernanceInvocation` e antes de
-  `ensureStateInsideProject`/`assertStateInsideProjectReadOnly` (`vault` fora, gate GUB-012).
-  Arquivo: `assertProjectFile` extraído de `readProjectFile` preservando cada mensagem; a sonda
-  confere existência/localização/tipo sem ler o conteúdo. Entidade: só o caso inexistente é
-  lançado na sonda, com a mensagem idêntica à do handler — `agent retire` (`roster.get`),
-  `agent assign` (formato, agente ativo, patrocinador e plano via `getTaskPlan`, na mesma ordem
-  do handler), `routine approve|pause|resume` (`registry.get`), `delegation approve|reject`
-  (formato + `proposals.get`), `memory remove` (presença derivada dos eventos
-  `memory.written`/`memory.deleted` do ledger, por não haver getter público de nota) e `ceo ask`
-  (arquivo; conversa via eventos `ceo.asked`, ou CEO resolvido pelo roster: nenhum/mais de um
-  ativo do dono no workspace). Qualquer outra recusa segue nos handlers, inalcançável sem estado
-  já existente; leitores, `routine tick` e `routine serve` não sondam. Nenhuma biblioteca em
-  `src/` foi alterada e nenhuma mensagem mudou; a precedência nova é apenas entre recusas
-  simultâneas (inexistência vence), como na C4-1 para opções. HELP ganha exemplos executáveis de
-  `agent register`, `memory write` e `ceo ask` no bloco `Example:`.
-- **Testes:** `test/governance-cli-conformance.test.ts` ganha duas suítes — vetores frescos
-  (arquivo ausente/fora do projeto nos quatro escritores com `--file` e entidade inexistente nos
-  alvos, sempre com árvore idêntica) e semeados (os mesmos vetores com estado criado, mais o
-  caminho saudável) — e asserções dos exemplos novos no HELP. Antes da correção, o vetor fresco
-  e o HELP falhavam; o semeado já passava (`ensureStateInsideProject` é no-op com estado
-  existente) e segue pinado. `test/help-exit-conformance.test.ts` semeia
-  `agent-definition.yaml`/`note.md`/`message.md` e substitui `<owner-id>`, para executar os
-  exemplos novos do bloco `Example:` na fixture íntegra.
-- **Resíduo honesto:** recusas de conteúdo ou de segunda ordem seguem nos handlers depois da
-  preparação de estado — YAML malformado, campo desconhecido ou workspace desabilitado dentro
-  do arquivo de definição, id duplicado, patrocínio de `memory write` (autorização, não
-  existência), conversa de outro dono/workspace ou CEO aposentado em `ceo ask`, proposta já
-  decidida ou não patrocinada, rotina em estado errado e tetos/atribuição prévia em
-  `agent assign`. Em projeto fresco, esses vetores ainda podem criar `.gubern/` antes de
-  recusar (sem evento, plano ou nota).
-- **Impacto de autorização/multi-workspace:** nenhum poder novo, grant ou efeito; somente a
-  ordenação de uma sonda somente leitura (as bibliotecas abrem o ledger sem criá-lo) antes da
-  preparação de estado, fail-closed. Partições e patrocínio seguem conferidos nas bibliotecas.
-- **Validações:** suítes focadas verdes (conformidade 7/7, help-exit 11/11 e vizinhas de
-  governança; uma falha do flake conhecido "status rico" sob carga paralela, verde isolada 6/6
-  e no gate completo); `npm run check` verde (typecheck limpo; 1759 testes na fase paralela +
-  40 na fase serial, 0 falhas, exit 0); `bash ./scripts/validate-blueprint.sh` verde;
-  `git diff --check` limpo.
-- **Próxima frente exata desta fila:** C4-5 — diagnóstico de coerência cobrindo agentes, rotinas,
-  memória e delegação (GUB-017, somente leitura em `src/coherence-diagnostic.ts`). A C4-2 segue
-  em paralelo na sessão interativa e não deve ser tocada por esta fila.
-
 ## Frente 108-AUTO — C4-5: diagnóstico de coerência cobrindo agentes, rotinas, memória e delegação (GUB-017, Camada 4) — 2026-12-17
 
 - **Contexto de coordenação:** sessão headless da Trilha A, após a C4-4 (Frente 107-AUTO, PR #172).
@@ -3239,3 +3188,46 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C7-07 — `src/context-bridge.ts` +
   `src/context-bridge-work-request.ts` (Bloco 7A: re-sonda de entradas
   corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 144-AUTO — C7-07: context-bridge e work-requests fail-closed na superfície direta, sem coerção de enum, sem esparso silencioso, sem erro cru do SO nem leitura na janela do link (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/context-bridge.test.ts` (nominal +
+  leitura de publicação), `test/context-bridge-chaos.test.ts` (via CLI),
+  `test/context-bridge-work-request.test.ts` + `test/bridge-work-request-ttl(-chaos).test.ts`
+  (persistido/TTL), `test/context-bridge-access-chaos.test.ts` (C6-10, módulo irmão, não
+  refeito). Lacuna real provada por sonda pré-fix na superfície direta:
+  `classification`/`status` de métrica em array ou objeto com `toString` passavam por
+  `String()` e eram devolvidos com o tipo trocado; `metrics` esparsa era aceita (buracos
+  viraram `null`); `readPublished*` vazava `ENOENT` cru com caminho absoluto e `TypeError`
+  cru para raiz não-string; builders/fingerprints/seletores/criações com entrada `null`
+  vazavam `TypeError` cru (e fingerprint de campos ausentes hasheava `undefined` em
+  silêncio); `contextBridgeWorkRequestExpiredAt` com `expires_at` forjado em array era
+  coercionado por `Date.parse`; duas criações concorrentes idênticas falhavam porque o
+  perdedor lia o registro na janela entre o `link` e o `rm` do temporário (nlink=2).
+- **Entrega:** hardening mínimo fail-closed em `src/context-bridge.ts` (classification e
+  status de métrica como string exata sem `String()`; capabilities/metrics por índice
+  recusando buracos; `readPublishedArtifact` valida raiz/workspace como string não-vazia
+  e embrulha todo erro do SO em PT sem caminho absoluto preservando só o código `ENOENT`,
+  contrato da CLI) e em `src/context-bridge-work-request.ts` (guardas estruturais com
+  erro estável PT em builders, fingerprints — nenhum campo ausente é hasheado —, seletores
+  por índice recusando coleção impossível/esparsa/entrada não-objeto, `expiredAt` com
+  `expires_at` timestamp exato, diretório de estado validado e erros do SO embrulhados
+  preservando só `ENOENT`; criações serializadas por diretório+espécie via cadeia de
+  promessas no mesmo padrão da C7-06 — concorrentes idênticas produzem exatamente um
+  registro, uma vencedora e um replay limpo). Suíte nova
+  `test/context-bridge-direct-chaos.test.ts` (8 testes, 8 vermelhos pré-fix).
+- **Validações:** focada 8/8 (3 rodadas); vizinhos 284/284 (context-bridge, -chaos,
+  work-request, TTL, TTL-chaos, access-chaos, coherence, published-artifacts);
+  `npm run check` exit 0 (2189 paralelos + 40 seriais, 0 falhas); blueprint verde;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 107-AUTO ao archive
+  (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; enums de
+  publicação forjados não são mais coercionados a valores válidos, a superfície direta
+  não vaza mais erro cru com caminho absoluto nem aceita ausência como fingerprint, e a
+  criação concorrente não quebra mais na janela do link. Nenhum claimed_path da Trilha B
+  tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-08 — `src/route-budget-reservation.ts`
+  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru;
+  inclui o resíduo do histórico com intercalação temporal impossível).
