@@ -3229,3 +3229,66 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C6-13 — `src/review-registry.ts` +
   `src/integration-evaluation.ts` (verificar as suítes de caos de gates/revisões
   antes; cobrir só lacunas reais).
+
+## Frente 126-AUTO — C6-13: registries de revisão e avaliação de integração fail-closed (sem fail-open por status forjado)
+
+- **Cobertura prévia conferida antes de escrever:** `test/review-registry.test.ts`
+  (nominal do parser/filtro + loader básico 0600/ENOENT) e
+  `test/integration-evaluation.test.ts` (8 testes nominais: veredito limpo,
+  gate obrigatório/opcional, inconsistências clássicas, faltantes, achados
+  bloqueantes, cross-workspace, relatório revisado/superseded, seleção do
+  mais novo com desempate); `test/gate-review-chaos.test.ts` cobre a camada
+  persistida de gates/revisões — nada disso refeito. A lacuna era a
+  superfície direta das funções exportadas com objetos forjados em memória.
+- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) **fail-open**:
+  gate com `status: 'bogus'`/`'PASSED'` (e até `['passed']`) julgava
+  `no_impeding_evidence` — status fora do conjunto dos produtores
+  (`running|passed|failed`, `gate-registry.ts`) não era inconsistente;
+  (2) `TypeError` cru para input/plano `null`, coleções não-lista, entradas
+  `null`, `gates`/`findings` não-lista ou com item `null` nos dois módulos;
+  (3) `reviewers` esparso no parser voltava com buraco (serializa `null`) e
+  esparso no filtro era descartado em silêncio; (4) `workspace_id` não-string
+  do filtro (`123`, `['firmvs']`, objeto com `toString()`) era coagido pelo
+  regex e aceito e devolvia `[]` em vez do erro estável existente;
+  (5) instantes forjados (`started_at: 123`, `finished_at: 999`) comparavam e
+  saíam no resultado como mentira de tipo; (6) ids de gates falhos e achados
+  bloqueantes duplicados saíam duplicados; (7) loader vazava `TypeError` cru
+  para diretório não-string e erro cru do SO com caminho absoluto (`ENOTDIR`)
+  para arquivo usado como diretório de estado. Já corretos e apenas pinados:
+  status de revisão desconhecido → `review_not_completed`, evidência de outra
+  tarefa ignorada antes do julgamento, teto de 128 reviewers.
+- **Entrega:** correção mínima fail-closed — `src/review-registry.ts` (laço
+  por índice no parser e no filtro, buraco/entrada não-objeto = erro estável;
+  `workspace_id` string exata antes do padrão; loader rejeita diretório
+  não-string/vazio e embrulha `realpath`/`lstat`/`realpath`/`open`/`stat`/
+  `readFile` em erro estável PT sem caminho absoluto via `loaderError`,
+  preservando só o `ENOENT` do diretório de estado e a mensagem de
+  "não encontrado") e `src/integration-evaluation.ts` (plano conferido como
+  registro com 4 campos string exatos; coleções varridas por índice só com
+  registros da tarefa; instantes/id/status projetados conferidos como
+  strings na evidência da tarefa; itens de gate e achados conferidos —
+  `gate_id`/`finding_id` string, `required`/`blocking` booleanos exatos;
+  status de gate fora de `passed|failed` quando não-`running` entra em
+  `gate_check_inconsistent` ⇒ `blocked`; listas de ids deduplicadas).
+  Suíte nova `test/review-integration-chaos.test.ts` (10 testes; pré-fix,
+  9/10 falhavam — sonda + suíte vermelha antes do `src/` — e 1 pinava
+  comportamento já correto). Nenhum byte muda para registros válidos:
+  chamadores reais (CLI `review list`, avaliação de integração sobre
+  registros persistidos validados pelos loaders) passam pelos mesmos
+  caminhos; o `verdict` segue só bloqueando/reportando — nunca autoriza.
+- **Validações:** focadas nova + `review-registry` + `integration-evaluation`
+  + `gate-review-chaos`: 79/79; `npm run check` exit 0 (1969 paralelos +
+  40 seriais, 0 falhas, 0 skips); `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo;
+  avaliação segue pura, somente leitura e com `integration_authorized: false`
+  sempre. As mudanças fecham um fail-open real (status de gate desconhecido
+  julgando ausência de evidência impeditiva) e vias diretas de forja em
+  memória (coerção, esparsos, instantes/ids não-string, duplicação) que só
+  existiam para quem chama as funções sem passar pelos loaders validadores.
+  Sem mudança de formato de arquivo, de wire ou de semântica para registros
+  válidos. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-14 — `src/workspace-context.ts`
+  (testes diretos; hoje só indiretos — verificar as Frentes 94/96 antes).

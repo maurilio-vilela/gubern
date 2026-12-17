@@ -34,7 +34,12 @@ export function parseReviewerProfiles(value: unknown): readonly ReviewerProfile[
     throw new Error('Registry de reviewers inválido: esperado version: 1 e reviewers em lista.');
   }
   const ids = new Set<string>();
-  return value.reviewers.map((item, index) => {
+  // Laço por índice (não `map`, que pula buracos): array esparso expõe
+  // `undefined` no buraco e cai no erro estável abaixo, nunca em registro
+  // com buraco serializável como `null`.
+  const reviewers: ReviewerProfile[] = [];
+  for (let index = 0; index < value.reviewers.length; index += 1) {
+    const item = value.reviewers[index];
     if (!isRecord(item)) throw new Error('Reviewer ' + index + ' precisa ser um objeto.');
     const allowed = new Set(['id', 'workspace_id', 'profile_id']);
     if (Object.keys(item).length !== allowed.size || Object.keys(item).some((key) => !allowed.has(key))) {
@@ -45,8 +50,9 @@ export function parseReviewerProfiles(value: unknown): readonly ReviewerProfile[
     }
     if (ids.has(item.id)) throw new Error('Identidade de reviewer duplicada: ' + item.id + '.');
     ids.add(item.id);
-    return { id: item.id, workspace_id: item.workspace_id, profile_id: item.profile_id };
-  });
+    reviewers.push({ id: item.id, workspace_id: item.workspace_id, profile_id: item.profile_id });
+  }
+  return reviewers;
 }
 
 export interface ReviewerListFilter {
@@ -65,13 +71,44 @@ export function filterReviewerProfiles(
   reviewers: readonly ReviewerProfile[],
   filter: ReviewerListFilter = {},
 ): readonly ReviewerProfile[] {
-  if (filter.workspace_id !== undefined && !WORKSPACE_ID_PATTERN.test(filter.workspace_id)) {
+  if (!Array.isArray(reviewers)) {
+    throw new Error('Reviewers inválidos para review list.');
+  }
+  if (!isRecord(filter)) {
+    throw new Error('Filtro inválido para review list.');
+  }
+  // String exata antes do padrão: número/array/objeto com `toString` não é
+  // coagido pelo `RegExp.test` nem aceito silenciosamente como filtro.
+  if (filter.workspace_id !== undefined
+    && (typeof filter.workspace_id !== 'string' || !WORKSPACE_ID_PATTERN.test(filter.workspace_id))) {
     throw new Error('Filtro de workspace inválido para review list.');
   }
-  return reviewers.filter((reviewer) => filter.workspace_id === undefined || reviewer.workspace_id === filter.workspace_id);
+  // Laço por índice: buraco esparso ou entrada não-objeto falha fechado em
+  // vez de ser descartada em silêncio ou estourar leitura de propriedade.
+  const result: ReviewerProfile[] = [];
+  for (let index = 0; index < reviewers.length; index += 1) {
+    const reviewer = reviewers[index];
+    if (!isRecord(reviewer)) throw new Error('Reviewers inválidos para review list.');
+    if (filter.workspace_id === undefined || reviewer.workspace_id === filter.workspace_id) {
+      result.push(reviewer as unknown as ReviewerProfile);
+    }
+  }
+  return result;
+}
+
+// Erro estável do loader: mensagens próprias do módulo (prefixo
+// `Registry de reviewers`) passam intactas; qualquer erro cru do SO vira a
+// mensagem genérica, sem vazar caminho absoluto nem código operacional.
+// O único `ENOENT` preservado é o do diretório de estado, tratado antes.
+function loaderError(error: unknown): Error {
+  if (error instanceof Error && error.message.startsWith('Registry de reviewers')) return error;
+  return new Error('Registry de reviewers não pôde ser lido do estado local.');
 }
 
 export async function loadReviewerProfiles(stateDirectory: string): Promise<readonly ReviewerProfile[]> {
+  if (typeof stateDirectory !== 'string' || stateDirectory.length === 0) {
+    throw new Error('Diretório de estado inválido para o registry de reviewers.');
+  }
   let root: string;
   try {
     root = await realpath(stateDirectory);
@@ -81,7 +118,7 @@ export async function loadReviewerProfiles(stateDirectory: string): Promise<read
     // preparam o estado antes e não dependem deste ENOENT. Um estado
     // existente sem `reviewers.yaml` continua falhando fechado abaixo.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw loaderError(error);
   }
   const path = join(root, REGISTRY_FILE);
   let before;
@@ -90,24 +127,28 @@ export async function loadReviewerProfiles(stateDirectory: string): Promise<read
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new Error('Registry de reviewers não encontrado. Execute gubern init e configure .gubern/' + REGISTRY_FILE + '.');
     }
-    throw error;
+    throw loaderError(error);
   }
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
     || before.size > MAX_REGISTRY_BYTES || (before.mode & 0o077) !== 0) {
     throw new Error('Registry de reviewers inválido: use arquivo regular com permissões 0600 e até 128 KiB.');
   }
-  const canonical = await realpath(path);
-  if (!withinRoot(root, canonical)) throw new Error('Registry de reviewers resolve para fora do estado local.');
-  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
   let content: string;
   try {
-    const opened = await handle.stat();
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino
-      || opened.size > MAX_REGISTRY_BYTES || (opened.mode & 0o077) !== 0) {
-      throw new Error('Registry de reviewers mudou durante a leitura.');
-    }
-    content = await handle.readFile('utf8');
-  } finally { await handle.close(); }
+    const canonical = await realpath(path);
+    if (!withinRoot(root, canonical)) throw new Error('Registry de reviewers resolve para fora do estado local.');
+    const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== before.dev || opened.ino !== before.ino
+        || opened.size > MAX_REGISTRY_BYTES || (opened.mode & 0o077) !== 0) {
+        throw new Error('Registry de reviewers mudou durante a leitura.');
+      }
+      content = await handle.readFile('utf8');
+    } finally { await handle.close(); }
+  } catch (error) {
+    throw loaderError(error);
+  }
   let parsed: unknown;
   try { parsed = parse(content, { uniqueKeys: true }); }
   catch { throw new Error('YAML inválido no registry de reviewers.'); }
