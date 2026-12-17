@@ -3151,3 +3151,55 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C6-21 — `src/approval-flow.ts` (GUB-012/013 Fatia 3,
   Bloco B: SOMENTE TESTES; estado persistido da aprovação interativa adulterado/duplicado/fora
   de ordem; fail-open demonstrado registra `[ABERTA]` e não se corrige em `src/`).
+
+## Frente 134-AUTO — C6-21: approval-flow sob replay adulterado/duplicado/fora de ordem (Bloco B, somente testes)
+
+- **Cobertura prévia conferida (não refeita):** `test/approval-flow.test.ts` (7 testes: fluxo
+  L3 ponta a ponta com gateway/consumo único, L4 com assinatura válida/inválida também no
+  replay, decisão forjada de assinatura L4 direta no ledger, linhagem/vínculo/autoaprovação,
+  expiração nos dois limites, pedidos inválidos/hash errado, corrida de consumo entre duas
+  instâncias). Sondas pré-suíte sobre o replay do `apply()` e a superfície direta antes de pinar.
+- **Entrega (somente testes, nenhum `src/` tocado):** suíte nova `test/approval-flow-chaos.test.ts`
+  (11 testes) pinando o que já nega fail-closed: eventos `approval.decided` adulterados no
+  replay (vínculo forjado → `binding_mismatch`; decisão do próprio agente → `self_approval`;
+  `decided_at` antes do pedido ou == `expires_at` → `approval_window`; `decision` fora do
+  conjunto e `action_hash` inválido/maiúsculo → `malformed`; id ausente → `malformed`), sempre
+  pendente e nunca consumível; fora de ordem/duplicados (decisão de id inexistente →
+  `not_found`, consumo antes de aprovar → `not_approved`, `requested` duplicado →
+  `duplicate_request`, segunda decisão → `not_pending` com a primeira vencendo, expiração após
+  estado terminal → `not_open`); `approval.requested` forjado fora da envelope (TTL 29 s e
+  15 min+1 ms → `ttl_out_of_range`; risco L2, `turn_seq` 0/fracionário/string, hashes
+  maiúsculos/curtos, sessão não-UUID → `malformed`, sem registro); fronteira de confiança do
+  ledger pinada (pedido forjado bem-formado vira pendente no replay, mas `decide()` recalcula
+  o vínculo e nega com `binding_mismatch` — nunca aprova); expiração prematura →
+  `premature_expiry`, `expired_at` == `expires_at` aceita, evento `approval.*` desconhecido →
+  `unknown_event`; segundo `approval.consumed` forjado → `not_approved` com consumo único
+  preservado; L3 ignora assinatura lixo, deny L4 dispensa assinatura, re-pedido idempotente
+  preserva linhagem/prazo originais; decisão concorrente idêntica em duas instâncias devolve a
+  mesma aprovação (duplicado idempotente do ledger, mesmo `action_hash`) e o consumo continua
+  único; ledger truncado a prefixo válido faz o `sync()` da instância viva rejeitar com erro PT
+  de divergência e o registro truncado não ressuscita na reabertura; um byte adulterado no
+  payload faz a reabertura rejeitar com `Hash inválido`.
+- **Achados `[ABERTA]` (Bloco B — NÃO corrigidos em `src/`, registrados em
+  `.Codex/coord/inbox-human.md` para decisão humana):** (1) `request(null/undefined)` escapa
+  `TypeError` cru (lê `ttl_ms` antes da guarda de tipo); (2) relógio impossível
+  (`now` → `Date` NaN) escapa `RangeError` cru de `toISOString()` em `request()`;
+  (3) `decide()` L4 com `registry` nulo escapa `TypeError` cru na verificação de assinatura
+  (nada é aprovado — o registro segue pendente — mas sem resultado estável; `deny` com
+  registro nulo funciona); (4) coerção por `RegExp.test`: `approval_request_id` numérico passa
+  na forma pelo `ID` (request → `binding_mismatch` sem registro; decide/consume → `not_found`)
+  e `signActionApproval` assina com `keyId` 123/`null` coercionado (a verificação da decisão
+  nega depois por `typeof`, fail-closed); (5) `signActionApproval` com chave nula escapa
+  `TypeError` cru (chave RSA e `keyId` malformado lançam Error PT estável). Nenhum vetor
+  demonstrou concessão de capacidade nova: toda anomalia nega ou não grava.
+- **Validações:** focadas 18/18 (nova + nominal); `npm run check` exit 0; blueprint verde;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes
+  sobre o código já mergeado, sem rede, provider ou credencial real e nenhum byte de `src/`
+  alterado. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
+  provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do arranjo,
+  GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C6-22 — `src/control-plane-leases.ts` +
+  `src/control-plane-events.ts` + `src/control-plane-frames.ts` (GUB-016 Fatia 2a, Bloco B:
+  SOMENTE TESTES; regressão de fencing token, journal truncado/replay, frames
+  malformados/excessivos).
