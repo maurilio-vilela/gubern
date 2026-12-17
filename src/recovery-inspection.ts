@@ -14,6 +14,21 @@ const PLAN_LOCK_NAME = new RegExp('^\\.(' + TASK_ID + ')\\.lock$', 'i');
 const SESSION_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const RUNTIME_SESSION_LOCK_NAME = new RegExp('^(' + SESSION_ID + ')\\.lock$', 'i');
 
+// Falhas estáveis (C6-04): nenhum erro cru do SO (mensagem em inglês com o
+// caminho absoluto) atravessa esta fronteira. O código ENOENT do diretório
+// de estado é preservado porque os consumidores distinguem estado ausente
+// de estado ilegível por ele (`loadRecoveryDiagnosis` em cli.ts); qualquer
+// outro erro do SO vira uma mensagem estável em português, sem caminho.
+function inspectionError(message: string, code?: string): Error & { code?: string } {
+  const error = new Error(message) as Error & { code?: string };
+  if (code !== undefined) error.code = code;
+  return error;
+}
+
+function codedError(error: unknown): boolean {
+  return typeof (error as NodeJS.ErrnoException | null)?.code === 'string';
+}
+
 export interface LocalLockDiagnostic {
   readonly kind: 'execution' | 'task-transition' | 'runtime-session';
   readonly name: string;
@@ -37,12 +52,16 @@ export interface RecoveryInspection {
 
 async function readLockFile(directory: string, name: string, kind: LocalLockDiagnostic['kind']): Promise<LocalLockDiagnostic> {
   const path = join(directory, name);
-  const before = await lstat(path);
+  let before;
+  try { before = await lstat(path); }
+  catch { throw new Error('Arquivo de lock inválido ou com permissões amplas: ' + name + '.'); }
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
     || before.size > MAX_LOCK_BYTES || (before.mode & 0o077) !== 0) {
     throw new Error('Arquivo de lock inválido ou com permissões amplas: ' + name + '.');
   }
-  const handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let handle;
+  try { handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)); }
+  catch { throw new Error('Lock mudou durante a leitura: ' + name + '.'); }
   let content: string;
   try {
     const opened = await handle.stat();
@@ -56,6 +75,9 @@ async function readLockFile(directory: string, name: string, kind: LocalLockDiag
       throw new Error('Lock mudou durante a leitura ou excedeu o limite: ' + name + '.');
     }
     content = buffer.subarray(0, bytesRead).toString('utf8');
+  } catch (error) {
+    if (codedError(error)) throw new Error('Lock mudou durante a leitura: ' + name + '.');
+    throw error;
   } finally { await handle.close(); }
 
   let value: unknown;
@@ -132,14 +154,18 @@ async function scanLockDirectory(
   try { info = await lstat(directory); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
+    throw new Error('Diretório local de locks inválido ou ilegível: ' + child + '.');
   }
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
     throw new Error('Diretório local de locks inválido ou com permissões amplas: ' + child + '.');
   }
-  const canonical = await realpath(directory);
+  let canonical: string;
+  try { canonical = await realpath(directory); }
+  catch { throw new Error('Diretório local de locks inválido ou ilegível: ' + child + '.'); }
   if (canonical !== directory) throw new Error('Diretório de locks resolve para outro caminho: ' + child + '.');
-  const names = await readdir(canonical);
+  let names: string[];
+  try { names = await readdir(canonical); }
+  catch { throw new Error('Diretório local de locks ilegível: ' + child + '.'); }
   if (names.length > MAX_LOCAL_RECORDS) throw new Error('Diretório local excede o limite de inspeção de locks.');
   const output: LocalLockDiagnostic[] = [];
   let totalLockBytes = 0;
@@ -147,7 +173,9 @@ async function scanLockDirectory(
     const pattern = child === 'runner-locks' ? RUNNER_LOCK_NAME
       : child === 'runtime-locks' ? RUNTIME_SESSION_LOCK_NAME : PLAN_LOCK_NAME;
     if (!pattern.test(name)) continue;
-    const metadata = await lstat(join(canonical, name));
+    let metadata;
+    try { metadata = await lstat(join(canonical, name)); }
+    catch { throw new Error('Arquivo de lock inválido ou com permissões amplas: ' + name + '.'); }
     totalLockBytes += metadata.size;
     if (totalLockBytes > 16 * 1024 * 1024) throw new Error('Leitura de locks excedeu o limite agregado de 16 MiB.');
     output.push(await readLockFile(canonical, name,
@@ -157,16 +185,36 @@ async function scanLockDirectory(
 }
 
 export async function inspectRecoveryState(stateDirectory: string): Promise<RecoveryInspection> {
-  const stateInfo = await lstat(stateDirectory);
+  let stateInfo;
+  try { stateInfo = await lstat(stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw inspectionError('Diretório de estado local não encontrado.', 'ENOENT');
+    }
+    throw new Error('Diretório de estado local inválido ou ilegível.');
+  }
   if (!stateInfo.isDirectory() || stateInfo.isSymbolicLink() || (stateInfo.mode & 0o077) !== 0) {
     throw new Error('Diretório de estado local inválido ou com permissões amplas.');
   }
-  const root = await realpath(stateDirectory);
+  let root: string;
+  try { root = await realpath(stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw inspectionError('Diretório de estado local não encontrado.', 'ENOENT');
+    }
+    throw new Error('Diretório de estado local inválido ou ilegível.');
+  }
   if (root !== stateDirectory) throw new Error('Diretório de estado local resolve para outro caminho.');
-  const [runtime, runner, gates, reviews, runnerLocks, runtimeSessionLocks, taskLocks] = await Promise.all([
-    listRuntimeSessionRecords(root), listRunnerRunRecords(root), listGateCheckRecords(root), listReviewRecords(root),
-    scanLockDirectory(root, 'runner-locks'), scanLockDirectory(root, 'runtime-locks'), scanLockDirectory(root, 'plans'),
-  ]);
+  let runtime, runner, gates, reviews, runnerLocks, runtimeSessionLocks, taskLocks;
+  try {
+    [runtime, runner, gates, reviews, runnerLocks, runtimeSessionLocks, taskLocks] = await Promise.all([
+      listRuntimeSessionRecords(root), listRunnerRunRecords(root), listGateCheckRecords(root), listReviewRecords(root),
+      scanLockDirectory(root, 'runner-locks'), scanLockDirectory(root, 'runtime-locks'), scanLockDirectory(root, 'plans'),
+    ]);
+  } catch (error) {
+    if (codedError(error)) throw new Error('Estado local não pôde ser inspecionado.');
+    throw error;
+  }
   // Frente 78 (GUB-005/GUB-017): cadeia de tentativas quebrada fecha também a
   // inspeção de recuperação — `doctor` degrada para não-inspecionado sem
   // emitir pendentes e `alerts` falha fechado, em vez de compor achados
