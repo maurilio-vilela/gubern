@@ -7437,3 +7437,233 @@ exatamente uma vez entre o handoff e este arquivo.
   nenhuma credencial/rede/provider; o caos rodou somente sobre cópias
   em diretório temporário de teste.
 
+
+### Registro da Frente 88 (caos offline sobre os catálogos YAML restantes)
+
+- Branch: `feat/gub-017-remaining-catalogs-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-017-remaining-catalogs-chaos`, a partir da
+  `main` integrada então vigente (`39f7148`, Frente 87). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `src/cli.ts` não
+  foi alterado.
+- Entrega: suíte determinística de caos/recuperação offline
+  (`test/remaining-catalogs-chaos.test.ts`, 126 testes) sobre os três
+  arquivos YAML locais restantes com loader próprio —
+  `.gubern/connectors.yaml` (`loadConnectorRegistry`),
+  `.gubern/bridge-access.yaml` (`loadContextBridgeAccess`) e
+  `config/model-routing.yaml` (`loadModelRoutingConfig`) — exercitada
+  somente pelos leitores somente leitura confirmados em inventário:
+  `connector list|validate` (texto; o comando chama
+  `ensureStateInsideProject` antes de ler, que só faz `mkdir` do diretório
+  de estado — no-op sobre o estado semeado, registrado como semântica),
+  `bridge capabilities|metrics|brief` (JSON; `brief` também texto; em
+  sucesso gravam um evento de auditoria no ledger por desenho, em
+  corrupção/negação falham antes de qualquer append) e
+  `route list|validate|resolve` (texto e `--output json`). Cada vetor
+  prova exit não-zero, `stdout` vazio, stderr sem a sentinela e a árvore
+  do projeto de teste byte-idêntica (hash, modo, `nlink` e links), com o
+  caminho íntegro lendo normalmente antes e depois da restauração.
+  Vetores estruturais por arquivo (symlink para fora do caminho, hardlink,
+  teto de tamanho do loader — 256 KiB estado, 128 KiB roteamento —,
+  diretório no lugar do arquivo, arquivo ausente) mais, nos arquivos da
+  raiz do estado, permissões `0644` (os loaders exigem `0600`, como o
+  `init` escreve) e, no roteamento, diretório `config/` como symlink
+  (recusado pelo loader). Vetores de conteúdo por parser: truncamento,
+  vazio, documento não-objeto/escalar, `version` divergente/string/ausente,
+  chave top-level extra/variante de caixa, campos removidos/extras,
+  ids/duplicatas, enums e domínios inválidos, credencial embutida em
+  `display_name`/candidate, chave YAML duplicada (topo e item) e tab.
+  Referências cruzadas confirmadas foram exercitadas na CLI: conector
+  para workspace inexistente/desabilitado e `authority_domain` divergente
+  do registry fecham `connector list|validate`; grant revogado/invertido/
+  de outra permissão e producer desabilitado negam todo leitor do bridge
+  sem emitir valores.
+- Inventário (hipóteses da definição confirmadas ou refutadas antes de
+  qualquer escrita; probes executados sobre os parsers compilados):
+  (a) REFUTADA — os três loaders já reusavam a infraestrutura estrita
+  (arquivo regular, `nlink=1`, abertura `O_NOFOLLOW` reconferida no handle
+  com dev/ino/tamanho/modo, teto de bytes, `uniqueKeys`); nenhum deles lia
+  via `readFile` simples. (b) CONFIRMADA em dois pontos, corrigidos no
+  ponto mínimo do parser e fixados por vetores: `parseConnectorRegistry`
+  ignorava chaves TOP-LEVEL extras (o conjunto fechado valia só por item;
+  agora o topo é exatamente `{version, connectors}`, como nos outros dois
+  catálogos) e `safeReference` de `model-routing.ts` aceitava candidate
+  com credencial userinfo (`https://user:pass@host/...` e a forma pura
+  `user:pass@host/...` passavam; o padrão de credencial agora também
+  rejeita segmento `segmento:segmento@`, a mesma forma que o
+  `display_name` de connectors já rejeita). (c) CONFIRMADA com precisão —
+  `connector list|validate` e `bridge capabilities|metrics` chamam
+  `ensureStateInsideProject` antes de ler; verificado que ela só cria o
+  diretório de estado se ausente (nenhum arquivo é criado/regravado),
+  logo, com o estado semeado presente, o snapshot byte-idêntico é
+  provável sem exercitar criação de estado sobre adulteração.
+  (d) `config/autonomy-policy.yaml` e `config/skills-registry.yaml`
+  seguem sem loader em `src/` (nenhum leitor somente leitura confirmado;
+  famílias excluídas, como os snapshots write-only de `discovery/`).
+  Modo do roteamento: `0644` versionado lê normalmente como controle
+  explícito — o loader não impõe modo e nenhum candidate carrega valor
+  de credencial no formato aceito; exigir `0600` seria falso positivo
+  sobre o arquivo shipped, na mesma assimetria da Frente 87.
+- Semânticas honestas pinadas como controles (não são fail-opens):
+  `parseContextBridgeAccess` é shape-only — um grant bem-formado para par
+  fantasma carrega no parser, mas todo leitor CLI resolve os dois
+  workspaces no registry (habilitados) e autoriza o par exato, logo o
+  grant fantasma sozinho nega o par real e, somado aos grants reais, nada
+  altera; `connectors: []` e listas de ações vazias são a forma descritiva
+  shipped; o mesmo `id` de conector em dois workspaces é escopado por
+  workspace por desenho; `candidates: []` em todos os perfis é a forma
+  shipped de `config/model-routing.yaml` e `route resolve` degrada
+  explicitamente (`unresolved` impresso + exit não-zero, sem candidate
+  forjado), não uma resolução falsa; um catálogo coerentemente
+  re-forjado na forma exata aceita é configuração do operador,
+  indistinguível para o leitor local — resíduo documentado, como nas
+  Frentes 79–87.
+- Validações: suíte nova isolada com 126/126 testes verdes;
+  `npm run check` verde com 1277 testes na fase paralela + 40 na serial
+  (1317 no total, 0 falhas, 0 skips; baseline pré-frente 1191); `bash
+  ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree
+  dedicado; `package-lock.json` do `npm install` local removido sem
+  commit. Nenhum teste novo sobe sandbox/git reais (fase paralela de
+  `scripts/run-tests.mjs` por descoberta automática, sem registro).
+- Impacto de segurança/autorização e multi-workspace: as duas correções
+  são apertos fail-closed de forma em parsers locais (nenhum formato,
+  nome ou lifecycle de arquivo mudou; nenhum exemplo versionado foi
+  editado); nenhum grant, credencial, rede, provider, `.gubern/` real ou
+  config do repositório real foi lido ou gravado — o caos rodou somente
+  sobre cópias em diretório temporário de teste, e os caminhos de escrita
+  dos catálogos/roteamento não foram exercitados sobre adulteração.
+- Orquestração: sessão autônoma da Trilha A sem subagentes pagos —
+  leitura direta do handoff (Frente 88 já exatamente definida), do estado
+  git/PRs e dos três loaders, leitores CLI e suítes irmãs; probes de
+  inventário executados pelo agente principal sobre os parsers
+  compilados antes das correções; implementação sequencial no worktree
+  dedicado (parsers, suíte, ponteiros `docs/11`/`25` e este registro),
+  auditoria do diff e gates pelo agente principal. Nenhum segredo foi
+  lido ou delegado.
+- Riscos residuais: arquivo integralmente re-forjado com forma e
+  coerência válidas permanece indistinguível (resíduo acima); condições
+  de corrida entre a reconferência no handle e uma escrita local
+  concorrente seguem o mesmo modelo dos demais leitores de estado
+  (verificação pontual no open, sem lock); `config/autonomy-policy.yaml`
+  e `config/skills-registry.yaml` seguem sem leitor (nada a fechar);
+  frentes gated seguem pendentes de aprovação própria.
+
+### Registro da Frente 89 (caos offline sobre os artefatos publicados do Context Bridge)
+
+- Branch: `feat/gub-015-published-artifacts-chaos`; worktree:
+  `.Codex/worktrees/feat-gub-015-published-artifacts-chaos`, a partir da
+  `main` integrada então vigente (`6fb162f`, Frente 88). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `src/cli.ts` e
+  nenhum arquivo de `src/` foram alterados.
+- Decisões de entrada e inventário (probes executados sobre os parsers e
+  leitores compilados antes de qualquer escrita, sem presumir cobertura
+  das Frentes 72/88): (1) mapeados os dois artefatos
+  (`.gubern/bridge/capabilities.json`/`metrics.json` do produtor lidos por
+  `readPublishedCapabilities`/`readPublishedMetrics`), os exemplos
+  versionados `config/published-*.example.json`, os schemas
+  `contracts/context-bridge-capabilities|metrics|publication.schema.json`
+  e os três leitores somente leitura confirmados (`bridge capabilities`
+  e `bridge metrics`, sempre JSON; `bridge brief` texto e
+  `--output json`); não há escritor no repositório (o produtor publica
+  fora de banda), logo nenhuma forma canônica além do schema é imposta.
+  (2) caos somente sobre cópias em diretório temporário de teste, com os
+  dois artefatos semeados no formato exato dos exemplos e grants exatos
+  do consumidor da Frente 88. (3) nenhuma mudança de formato/nome/
+  lifecycle — e, como o inventário demonstrou, nenhuma correção foi
+  necessária. (4) arquivo coerentemente re-forjado segue indistinguível
+  (resíduo controlado).
+- Hipóteses confirmadas ou refutadas: (a) CONFIRMADA — o loader já reusa
+  a infraestrutura estrita das Frentes 86–88: `lstat` de `.gubern` e de
+  `.gubern/bridge` (diretórios, sem symlink, nenhum bit de grupo/outros),
+  contenção por `realpath` do diretório de publicação sob a raiz do
+  produtor, arquivo regular `nlink=1` sem bits de grupo/outros, teto de
+  256 KiB e abertura `O_NOFOLLOW` reconferida no handle
+  (dev/ino/nlink/tamanho/modo). (b) REFUTADA como fonte de fail-open — os
+  parsers já são fechados: conjuntos exatos de chaves no topo e por
+  métrica, `version` estritamente o número 1, `workspace_id` vinculado ao
+  produtor esperado no caminho de leitura, `source_system`/`unit`/ids de
+  capability e de métrica na forma `ID` estrita (credenciais embutidas
+  `https://user:pass@host` e `user:pass@host` recusadas pela forma),
+  enums de `classification`/`status`, timestamps de calendário válidos,
+  duplicatas de capability/métrica recusadas, tetos de 64/128 itens,
+  valores finitos, coerência `unavailable`×`null` e
+  `period_start<=period_end`; as trocas entre os dois artefatos fecham
+  pelos conjuntos de chaves. Nenhum vetor demonstrou fail-open, logo
+  nenhum arquivo de `src/` mudou. (c) CONFIRMADA comando a comando —
+  `bridge capabilities|metrics|brief` autorizam o par exato, leem e
+  validam os artefatos e só então fazem `ensureStateInsideProject` +
+  append do evento de auditoria e imprimem; sobre artefato adulterado
+  falham antes de qualquer append ou stdout (provado pelo snapshot
+  byte-idêntico da árvore inteira, ledger do consumidor incluído).
+  (d) CONFIRMADA — o conteúdo passa por `JSON.parse` e depois pelo parser
+  YAML com `uniqueKeys: true`: sintaxe apenas-YAML, âncoras, BOM, lixo
+  após o JSON e aninhamento profundo são recusados pelo portão JSON, e
+  chaves duplicadas (topo e dentro da métrica) são recusadas pelo parser
+  YAML, ambos pinados por vetor.
+- Entrega: suíte determinística de caos/recuperação offline
+  (`test/published-artifacts-chaos.test.ts`, 159 testes) — estruturais
+  10×2 (symlink de arquivo e dos dois diretórios do produtor, hardlink,
+  teto de 256 KiB, diretório no lugar do arquivo, arquivo ausente,
+  permissões do arquivo e dos diretórios), identidade/proveniência
+  43×2 (truncamento, não-objetos, `version`, chaves extras/`__proto__`/
+  caixa/duplicadas, `workspace_id` divergente/fantasma/malformado,
+  timestamps inválidos e não canônicos além do padrão, `source_system`
+  com credencial/forma inválida, `classification`, sintaxe/encoding),
+  capabilities 13 e metrics 32 (campos ausentes/extras, itens inválidos,
+  tetos/duplicatas, coerências de status×valor×período, troca entre os
+  artefatos), exercitada por `bridge capabilities`, `bridge metrics` e
+  `bridge brief` texto/JSON conforme a família. Cada vetor prova a
+  leitura íntegra antes/depois, exit não-zero sob adulteração, `stdout`
+  vazio, stderr sem a sentinela e a árvore do projeto de teste
+  byte-idêntica (hash, modo, `nlink`, links e tamanhos).
+- Semânticas honestas pinadas como controles (não são fail-opens):
+  timestamps sem fração ou com 1–2 dígitos são o padrão contratual dos
+  schemas (`(?:\.\d{1,3})?`) e leem normalmente, ao contrário dos
+  leitores das Frentes 83–85 cujos escritores emitem `toISOString()`;
+  `capabilities: []`/`metrics: []` são publicação vazia legítima (o brief
+  imprime `(nenhuma)`); período unilateral e métrica `unavailable` com
+  `unit`/período são permitidos pelo `oneOf` do schema (que vincula só
+  status×value); `source_updated_at` posterior a `published_at` não tem
+  regra de ordem no schema e é dado reportado `unverified` do produtor,
+  como todos os campos; `source_system` com 64 caracteres é a fronteira
+  válida do `ID`; JSON pretty-printed com newline final lê normalmente;
+  artefato coerentemente re-forjado na forma exata é configuração do
+  produtor, indistinguível para o leitor local — resíduo, como nas
+  Frentes 79–88. `parsePublishedProjectContext` é exportado sem nenhum
+  chamador de produção (somente testes o importam; verificado por grep):
+  o vínculo `workspace_id`×produtor é responsabilidade de
+  `readPublishedArtifact`, pinado por todos os vetores e por um controle
+  unitário que documenta a ausência de vínculo no parser puro.
+- Validações: suíte nova isolada com 159/159 testes verdes;
+  `npm run check` verde com 1436 testes na fase paralela + 40 na serial
+  (1476 no total, 0 falhas, 0 skips; baseline pré-frente 1317);
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no
+  worktree dedicado; `package-lock.json` do `npm install` local removido
+  sem commit. Nenhum teste novo sobe sandbox/git reais (fase paralela de
+  `scripts/run-tests.mjs` por descoberta automática, sem registro).
+- Impacto de segurança/autorização e multi-workspace: nenhum arquivo de
+  `src/`, contrato ou exemplo versionado foi alterado; nenhum grant,
+  credencial, rede, provider, `.gubern/` real ou host externo foi lido
+  ou gravado — o caos rodou somente sobre cópias em diretório temporário
+  de teste, e nenhum caminho de escrita/publicação foi exercitado sobre
+  adulteração. Os leitores do Context Bridge seguem exigindo grants
+  exatos por workspace/permissão da Frente 88.
+- Orquestração: sessão autônoma da Trilha A sem subagentes pagos —
+  leitura direta do handoff (Frente 89 já exatamente definida), do estado
+  git/PRs, de `src/context-bridge.ts`, dos handlers do bridge em
+  `src/cli.ts`, dos schemas/exemplos e da suíte irmã da Frente 88; probes
+  de inventário executados pelo agente principal sobre os parsers e
+  leitores compilados antes da suíte; implementação sequencial no
+  worktree dedicado (suíte e ponteiros `docs/11`/`25` e este registro),
+  auditoria do diff e gates pelo agente principal. Nenhum segredo foi
+  lido ou delegado.
+- Riscos residuais: arquivo integralmente re-forjado com forma e
+  coerência válidas permanece indistinguível (resíduo acima); condições
+  de corrida entre a reconferência no handle e uma escrita concorrente
+  do produtor no mesmo inode seguem o modelo dos demais leitores de
+  estado (verificação pontual no open, sem lock); o parser combinado
+  exportado sem vínculo segue disponível para testes, sem leitor de
+  produção que o exerça sobre estado; frentes gated seguem pendentes de
+  aprovação própria.
+
