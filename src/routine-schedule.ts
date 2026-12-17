@@ -73,11 +73,37 @@ export function parseCron(expression: string): CronSchedule {
 
 /** Valida um fuso IANA (ex.: `America/Sao_Paulo`); recusa abreviações e deslocamentos fixos. */
 export function assertTimeZone(timeZone: string): void {
-  if (typeof timeZone !== 'string' || !/^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2}$/.test(timeZone)) {
-    if (timeZone !== 'UTC') throw new Error(`Fuso horário inválido: ${String(timeZone)}.`);
+  if (typeof timeZone !== 'string' || (timeZone !== 'UTC' && !/^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2}$/.test(timeZone))) {
+    throw new Error('Fuso horário inválido.');
   }
   try { new Intl.DateTimeFormat('en-US', { timeZone }); }
-  catch { throw new Error(`Fuso horário desconhecido: ${timeZone}.`); }
+  catch { throw new Error('Fuso horário desconhecido.'); }
+}
+
+/** Maior instante representável por `Date` (contrato da plataforma, não uma data de negócio). */
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+/**
+ * Superfície direta (C7-13): instantes e agendas estruturalmente impossíveis falham fechados com
+ * erro estável em português — nunca `RangeError`/`TypeError` cru do `Intl`/`Date` nem coerção de
+ * tipos via `new Date(valor)` / `Number.isFinite` frouxo.
+ */
+function assertInstantMs(value: unknown): asserts value is number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < -MAX_DATE_MS || value > MAX_DATE_MS) {
+    throw new Error('Instante inválido.');
+  }
+}
+
+const FIELD_RANGES: readonly (readonly [number, number])[] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]];
+
+function assertScheduleShape(schedule: unknown): asserts schedule is CronSchedule {
+  const candidate = schedule as Partial<CronSchedule> | null;
+  const sets = [candidate?.minutes, candidate?.hours, candidate?.days_of_month, candidate?.months, candidate?.days_of_week];
+  const ok = typeof schedule === 'object' && schedule !== null && !Array.isArray(schedule)
+    && sets.every((set, index) => set instanceof Set && set.size > 0
+      && [...set].every((item) => Number.isSafeInteger(item) && item >= FIELD_RANGES[index]![0] && item <= FIELD_RANGES[index]![1]))
+    && typeof candidate?.dom_restricted === 'boolean' && typeof candidate?.dow_restricted === 'boolean';
+  if (!ok) throw new Error('Agenda inválida para a rotina.');
 }
 
 export interface WallClock {
@@ -94,6 +120,12 @@ const WEEKDAYS: Readonly<Record<string, number>> = { Sun: 0, Mon: 1, Tue: 2, Wed
 
 /** Relógio de parede de um instante num fuso. */
 export function wallClock(instantMs: number, timeZone: string): WallClock {
+  assertInstantMs(instantMs);
+  assertTimeZone(timeZone);
+  return wallClockUnchecked(instantMs, timeZone);
+}
+
+function wallClockUnchecked(instantMs: number, timeZone: string): WallClock {
   let formatter = formatters.get(timeZone);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-US', {
@@ -127,12 +159,13 @@ function sameWall(a: WallClock, b: WallClock): boolean {
  * nenhum dentro do horizonte (ex.: `0 0 31 2 *`).
  */
 export function nextRun(schedule: CronSchedule, timeZone: string, afterMs: number): number | null {
+  assertScheduleShape(schedule);
   assertTimeZone(timeZone);
-  if (!Number.isFinite(afterMs)) throw new Error('Instante inválido.');
+  assertInstantMs(afterMs);
   let candidate = Math.floor(afterMs / MINUTE) * MINUTE + MINUTE;
-  const limit = afterMs + NEXT_RUN_HORIZON_MS;
+  const limit = Math.min(afterMs + NEXT_RUN_HORIZON_MS, MAX_DATE_MS);
   while (candidate <= limit) {
-    const clock = wallClock(candidate, timeZone);
+    const clock = wallClockUnchecked(candidate, timeZone);
     if (!dayMatches(schedule, clock)) {
       candidate += ((23 - clock.hour) * 60 + (60 - clock.minute)) * MINUTE;
       continue;
@@ -146,7 +179,8 @@ export function nextRun(schedule: CronSchedule, timeZone: string, afterMs: numbe
       continue;
     }
     // Volta do relógio: o mesmo horário de parede já ocorreu na última hora; dispara só na primeira vez.
-    const repeated = [30, 60, 90, 120].some((back) => sameWall(wallClock(candidate - back * MINUTE, timeZone), clock));
+    const repeated = [30, 60, 90, 120].some((back) => candidate - back * MINUTE >= -MAX_DATE_MS
+      && sameWall(wallClockUnchecked(candidate - back * MINUTE, timeZone), clock));
     if (!repeated) return candidate;
     candidate += MINUTE;
   }
@@ -155,6 +189,11 @@ export function nextRun(schedule: CronSchedule, timeZone: string, afterMs: numbe
 
 /** Disparos no intervalo `(fromMs, toMs]`, até `max` (para detectar disparos perdidos). */
 export function runsBetween(schedule: CronSchedule, timeZone: string, fromMs: number, toMs: number, max = 1_000): readonly number[] {
+  assertScheduleShape(schedule);
+  assertTimeZone(timeZone);
+  assertInstantMs(fromMs);
+  assertInstantMs(toMs);
+  if (typeof max !== 'number' || !Number.isSafeInteger(max) || max < 0) throw new Error('Limite de disparos inválido.');
   const runs: number[] = [];
   let cursor = fromMs;
   while (runs.length < max) {

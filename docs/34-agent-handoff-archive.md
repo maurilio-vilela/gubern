@@ -8702,3 +8702,75 @@ exatamente uma vez entre o handoff e este arquivo.
   implementação marcada `PENDENTE DE APROVAÇÃO HUMANA`; conferir antes o `claim-human.md` para
   `docs/58`. Não implementar código.
 
+## Frente 113-AUTO — C5-4: desenho (somente documentação) da execução automática das filhas aprovadas (GUB-019, Camada 5) — 2026-12-17
+
+- **Contexto de coordenação:** sessão headless da Trilha A, última frente da fila da Camada 5
+  definida pelo operador em 2026-12-17 (~12:10), após C5-0..C5-3 (Frentes 109-AUTO..112-AUTO).
+  `claim-human`, `claim-sprint` e `claim-sprint-auto` (claim próprio) conferidos antes de editar:
+  Trilha B e sessão interativa em `idle`, `claimed_paths` vazios; `docs/58` não reservado.
+  Worktree exclusivo `.Codex/worktrees/c5-4-auto-delegation` na branch
+  `feat/c5-4-auto-delegation-design`.
+- **Entrega (somente documentação, nenhum `src/`, nenhum teste alterado):** nova seção em
+  `docs/58-persistent-agents-and-delegation.md` (nova §14) e ADR-0048 novo com status **Proposto**
+  (registrado também em `docs/adr/README.md` e na lista obrigatória de
+  `scripts/validate-blueprint.sh`). O desenho cobre: quem dispara (duas etapas desligadas por
+  padrão — comando explícito do operador reusando `runtime run`, depois fase no tick do supervisor
+  local single-instance, só com a primeira provada); de qual estado (filha de delegação `queued`
+  com proposta aplicada, rechecagem fail-closed de hierarquia/workspace/tetos/quota no despacho);
+  tetos e orçamento (rechecados no despacho, limites por tick/concorrência propostos, retry vigente);
+  patrocínio e aprovação humana preservados (modos do ADR-0047 intactos; `waiting_approval` L3/L4
+  segue esperando ADR-0043; despacho automático não aprova proposta); idempotência (evento com id
+  determinístico de proposta+tarefa, recuperação de dispatch de docs/37); falhas fail-closed
+  deixando a filha `queued` para o operador; auditoria proposta `agent.delegation_dispatched` com
+  replay recusando forja/duplicado/teto divergente; kill switch desligado por padrão (workspace +
+  global) sem migração ao desligar; fora de escopo explícito (modos ADR-0047, tetos §3, tarefas não
+  filhas, GUB-016, promoção do `v2`, P8, aprovação automática de qualquer portão). Implementação
+  marcada `PENDENTE DE APROVAÇÃO HUMANA` no ADR e na §14; aceite do ADR é pré-condição de qualquer
+  frente de implementação, cujos critérios (caos offline do despacho, zero mudança com o interruptor
+  desligado) estão registrados na §14.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo;
+  `npm run check` verde (nenhum `src/`/`test/` tocado — relatório na entrega da sessão).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento, permissão ou
+  autonomia alterado — desenho somente; o estado vigente segue ADR-0047 ("nada roda sozinho").
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`), e a
+  implementação desenhada nesta frente soma-se a essa lista até aprovação humana explícita.
+- **Próxima frente exata desta fila:** nenhuma — C5-0..C5-4 concluídas. Fila da Camada 5 esgotada;
+  parada em checkpoint estável até nova definição do operador (frente gated específica aprovada ou
+  nova fatia local definida). Não há PR aberta desta sessão após o merge desta frente.
+
+## Frente 114-AUTO — C6-01: testes diretos de local-records/durable-fs e recusa fail-closed de travessia e regex com estado (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Entrega:** suíte direta nova `test/local-records.test.ts` (8 testes) para `readPrivateJsonRecords`
+  (antes só exercitado indiretamente por suítes de consumidores) e ampliação de
+  `test/durable-fs.test.ts` (+2 testes: rejeição de symlink/ausente/vazio e sequência temp+rename+sync
+  sem resíduo). Correção mínima fail-closed em `src/local-records.ts`, provada pela sonda antes do fix:
+  1) `childDirectory` com separador/`..`/absoluto (ex.: `'../outside'`) lia registros FORA do estado
+  local — o `join` normaliza e o check de caminho canônico passava; agora qualquer nome que não seja
+  um segmento único é recusado antes do `realpath` (todos os chamadores atuais passam nomes simples
+  conferidos: bridge rotas/reservas, reports, gate-checks, reviews, runtime-sessions, runs);
+  2) padrão de id com flag `g`/`y` carregava `lastIndex` e descartava registros válidos em silêncio —
+  o teste roda sempre a partir de `lastIndex = 0`.
+- **Cobertura pinada:** registros válidos e diretório filho ausente (`[]`); travessia
+  (`../outside`, `a/../recs`, `..`, `.`, vazio, absoluto, barra final, backslash) recusada; regex `/g`
+  sem descarte; permissões amplas de diretório/arquivo, arquivo symlink, hardlink (`nlink != 1`),
+  subdiretório `.json` e diretório filho symlink recusados; JSON truncado/vazio/NUL/inválido com
+  mensagem estável; fronteira exata de tamanho (`maxBytes` passa, `maxBytes+1` recusa); nomes
+  não-JSON/não-correspondentes ignorados com irmão válido, irmão correspondente corrompido falha;
+  limite agregado de 16 MiB; `syncDirectory` rejeita symlink para diretório, caminho ausente, vazio e
+  arquivo (escrita atômica temp+rename+fsync dos escritores segue coberta pelas suítes de caos
+  indiretas, sem vetor novo demonstrado).
+- **Validações:** focadas 11/11 (pré-fix a sonda provou a travessia lendo `{"x":9}` fora do estado e o
+  descarte pela regex `/g`; pós-fix ambas recusadas/corretas); vizinhos consumidores verdes
+  (runner-runs-chaos, context-bridge-chaos, route-budget-chaos, gate-review-chaos,
+  execution-report-chaos, runtime-session-chaos — 269/269); `npm run check` verde;
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o leitor de registros
+  locais deixa de aceitar caminho filho fora do estado e deixa de descartar registros por estado da
+  regex do chamador — fail-closed, sem mudança para os chamadores atuais. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-02 — `src/audit-gaps.ts`: diagnóstico sobre ledger
+  corrompido/forjado/truncado nunca escreve, nunca lança erro cru, achados estáveis
+  (verificar antes `git grep -l audit-gaps test/` e as suítes de Event Ledger/auditoria).
+

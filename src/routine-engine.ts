@@ -92,16 +92,18 @@ export class RoutineEngine {
     for (const routine of this.#registry.routines()) {
       if (routine.status !== 'active') continue;
       await this.reconcile(routine, nowMs, report);
-      if (routine.status !== 'active') continue;
-      const slot = dueSlot(routine, nowMs);
+      // O registro devolve snapshots destacados (C7-13): o estado pós-reconciliação é relido fresco.
+      const current = this.#registry.get(routine.definition.routine_id) ?? routine;
+      if (current.status !== 'active') continue;
+      const slot = dueSlot(current, nowMs);
       if (slot === null) continue;
-      const open = routine.runs.find((run) => run.outcome === null);
+      const open = current.runs.find((run) => run.outcome === null);
       if (open) {
         await this.#registry.recordSkipped(routine.definition.routine_id, slot, 'overlap');
         report.skipped.push({ routine_id: routine.definition.routine_id, scheduled_at: new Date(slot).toISOString() });
         continue;
       }
-      const taskId = await createRoutineTask(this.#registry.stateDirectory, routine, routineRunKey(routine.definition.routine_id, slot), nowMs);
+      const taskId = await createRoutineTask(this.#registry.stateDirectory, current, routineRunKey(routine.definition.routine_id, slot), nowMs);
       await this.#registry.recordFired(routine.definition.routine_id, slot);
       report.fired.push({ routine_id: routine.definition.routine_id, task_id: taskId, scheduled_at: new Date(slot).toISOString() });
     }
@@ -119,12 +121,15 @@ export class RoutineEngine {
       if (outcome === null && overlapDecision(run.scheduled_at_ms, nowMs) === 'timed_out_previous') outcome = 'timed_out';
       if (outcome === null) continue;
       await this.#registry.recordFinished(routineId, run.run_key, outcome);
-      report.finished.push({ routine_id: routineId, task_id: run.task_id, outcome: run.outcome ?? outcome });
+      const applied = this.#registry.get(routineId)?.runs.find((r) => r.run_key === run.run_key)?.outcome ?? outcome;
+      report.finished.push({ routine_id: routineId, task_id: run.task_id, outcome: applied });
     }
-    const summaries = routine.runs.filter((r) => r.outcome !== null)
+    // Relido fresco: os desfechos gravados acima estão no registro, não no snapshot do início.
+    const current = this.#registry.get(routineId) ?? routine;
+    const summaries = current.runs.filter((r) => r.outcome !== null)
       .map((r) => ({ scheduled_at_ms: r.scheduled_at_ms, outcome: r.outcome! }));
-    if (routine.status === 'active' && shouldPauseAfterFailures(summaries, routine.resumed_at_ms)) {
-      const last = routine.runs.filter((r) => r.outcome !== null).at(-1)!;
+    if (current.status === 'active' && shouldPauseAfterFailures(summaries, current.resumed_at_ms)) {
+      const last = current.runs.filter((r) => r.outcome !== null).at(-1)!;
       await this.#registry.recordFailurePause(routineId, last.run_key);
       report.paused.push(routineId);
     }
