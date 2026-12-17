@@ -3323,3 +3323,38 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   comandos acrescentados depois da Frente 91 (`coherence`, `routine serve`,
   `delegation`, `ceo`, `memory`, `agent assign`, `vault` — para o `vault` só
   HELP/texto, sem tocar `src/` dele).
+
+## Frente 130-AUTO — C6-17: conformidade docs ↔ HELP ↔ CLI dos comandos pós-Frente 91 (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/governance-cli-conformance.test.ts`
+  (HELP lista subcomandos de governança+coherence — sem `vault` — e recusa pré-estado via CLI),
+  `test/help-exit-conformance.test.ts` (executa o bloco `Example:`; governança só com
+  `agent register/list`, `memory write`, `ceo ask`, `routine list/tick`),
+  `test/contract-conformance.test.ts` (HELP top-level == despachados; vocabulário do README ⊆ HELP)
+  e `test/cli-governance-invocation-chaos.test.ts` (Frente 129-AUTO) — nada refeito.
+- **Lacunas reais provadas por sonda (antes do fix):** HELP sem `--as`/`--port`/`--domain`/`--kind`/
+  `--agent`/`--conversation` na seção de opções; `--as` obrigatório não anotado em
+  `agent retire` e `routine approve|pause|resume`; `vault generate` omitindo
+  `--workspace`/`--domain` obrigatórios e `memory show` omitindo `--agent`; `--file`/`--title`
+  com escopo menor que o real; `routine serve` sem `--port`/padrão 8742; README sem
+  `coherence`/`agent`/`memory`/`ceo`/`delegation`/`vault`/`routine`; docs/58 §8 declarando
+  "Pendente" a CLI `gubern memory` entregue em §10.
+- **Entrega:** só texto de HELP em `src/cli.ts` (nenhum `src/` do vault tocado; nenhum byte de
+  comportamento muda) com as anotações/opções acima e 4 exemplos executáveis novos
+  (`agent assign`, `memory show`, `ceo list`, `delegation list`) provados na fixture do
+  `help-exit-conformance` (moeda BRL da definição da fixture para o teto do agente);
+  README com os 26 comandos no vocabulário inicial; docs/57 §11 com `routine serve [--port <n>]`
+  e docs/58 §8 sem a pendência obsoleta. Suíte nova `test/help-governance-conformance.test.ts`
+  (4 testes: matriz HELP→handler dos 18 comandos da conformidade sem executar efeito, anotações de
+  opções obrigatórias e porta 8742, vault ponta-a-ponta pela CLI pública com chave em tmp fora do
+  projeto — init-key/list/generate/remove, segredo mostrado uma vez e nunca repetido no list — e
+  conformidade README/docs/57/docs/58). `governance-cli-conformance` estendido aos tokens `vault *`.
+- **Validações:** focadas 18/18 + vizinhas; `npm run check` exit 0 (2003 paralelos + 39 seriais,
+  0 falhas, 1 skip honesto de probe); `bash ./scripts/validate-blueprint.sh` verde;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; texto de ajuda e
+  documentação apenas — nenhuma opção, handler ou formato muda. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
+  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-18 — sincronizar o status em `docs/11` e `docs/25` com as
+  entregas das Camadas 3–6 (só documentação, sem alegar além do que os testes provam).

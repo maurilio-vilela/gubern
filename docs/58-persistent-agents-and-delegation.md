@@ -102,8 +102,8 @@ eventos forjados, herança, idempotência, risco, orçamento compartilhado e cor
 - O replay valida cada evento contra o quadro de agentes como estava naquele ponto do ledger: a
   aposentadoria posterior de um agente não invalida o que ele gravou enquanto ativo; evento forjado
   (agente gravando fora da própria partição) vira rejeição de auditoria.
-- Pendente: injetar notas no montador de prompt (com o mesmo critério de conteúdo externo) e a CLI
-  `gubern memory ...` (Trilha A).
+- Entregue depois desta fatia: a injeção de notas no montador de prompt (§12, com o mesmo critério
+  de conteúdo externo) e a CLI `gubern memory ...` (§10).
 
 ## 9. CLI `gubern agent` (entregue)
 

@@ -142,6 +142,8 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
   quem aprova e de retomada.
 - `routine tick [--output json]` roda um tick do motor agora: o mesmo caminho que o laço do
   supervisor vai usar. As tarefas criadas ficam `queued`; nenhuma execução é iniciada.
+- `routine serve [--port <n>]` sobe o endpoint do webhook em primeiro plano (§13; porta padrão
+  8742, só loopback, precisa de `GUBERN_VAULT_KEY_FILE`).
 
 `--as` identifica o dono no console local; não é autenticação. A CLI local é o console do dono e
 os agentes não têm acesso a ela, porque o runtime roda no sandbox só com o worktree da tarefa.
