@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, mkdir, readFile, rm, writeFile, chmod, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile, chmod, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   assertRunnerWorkspaceSafe,
   buildSandboxArguments,
@@ -114,6 +114,38 @@ test('nproc baseline on the real /proc counts at least the current process tasks
   if (process.platform !== 'linux' || process.getuid?.() === 0) return t.skip('Linux non-root only');
   const count = await getCurrentRealUidProcessCount();
   assert.ok(Number.isSafeInteger(count) && count >= 1);
+});
+
+test('nproc baseline skips a process that vanished between listing and reading its status', async (t) => {
+  const proc = await mkdtemp(join(tmpdir(), 'gubern-fake-proc-vanish-'));
+  t.after(async () => rm(proc, { recursive: true, force: true }));
+  // Processo morto entre o readdir e a leitura: status vira ENOENT/ESRCH e
+  // sai da contagem sem derrubar o baseline dos processos vivos do UID.
+  await mkdir(join(proc, '111', 'task'), { recursive: true });
+  await symlink(join(proc, 'does-not-exist'), join(proc, '111', 'status'));
+  await mkdir(join(proc, '222', 'task'), { recursive: true });
+  await writeFile(join(proc, '222', 'status'), 'Uid:\t1000\t1000\t1000\t1000\n');
+  await writeFile(join(proc, '222', 'task', '1'), '');
+  await writeFile(join(proc, '222', 'task', '2'), '');
+  assert.equal(await getCurrentRealUidProcessCount(proc, 1000), 2);
+});
+
+test('nproc baseline tolerates short-lived processes dying during the /proc scan (C7-28)', async (t) => {
+  if (process.platform !== 'linux' || process.getuid?.() === 0) return t.skip('Linux non-root only');
+  // Regressão do flake B11 (corrida 2 da C7-28): ESRCH cru vazava do probe
+  // quando um processo do UID morria no meio da varredura. Sob churn real,
+  // a contagem nunca lança e sempre inclui o processo corrente.
+  const exits: Array<Promise<void>> = [];
+  try {
+    for (let index = 0; index < 60; index += 1) {
+      const child = spawn('/bin/true', [], { stdio: 'ignore' });
+      exits.push(new Promise<void>((resolve) => child.once('close', () => resolve())));
+      const count = await getCurrentRealUidProcessCount();
+      assert.ok(Number.isSafeInteger(count) && count >= 1);
+    }
+  } finally {
+    await Promise.all(exits);
+  }
 });
 
 test('sandbox arguments disable network, keep system files read-only and bind only the managed worktree writable', () => {

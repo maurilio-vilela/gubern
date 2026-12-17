@@ -344,7 +344,11 @@ export async function getCurrentRealUidProcessCount(
       }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') continue;
+      // Processo que morreu entre o readdir e a leitura some do /proc
+      // (ENOENT) ou responde ESRCH ao read — não consome mais o limite,
+      // então sai da contagem como o ENOENT já fazia. Prova: corrida 2 da
+      // caça a flakes C7-28, B11 morreu com ESRCH cru no probe.
+      if (code === 'ENOENT' || code === 'ESRCH') continue;
       if (code === 'EACCES') {
         const owner = await stat(processRoot).catch(() => undefined);
         if (owner?.uid === uid || owner === undefined) {
