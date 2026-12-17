@@ -90,10 +90,15 @@ function assertLedgerRecordEntries(records: unknown, requireEvent: boolean): ass
   }
 }
 
-// Erro do SO (com código, p.ex. ENOTDIR com caminho absoluto) vira erro estável PT sem caminho;
-// erros estáveis existentes do módulo passam intactos.
+// Erro do SO (com código, p.ex. ENOTDIR com caminho absoluto) vira erro estável PT sem caminho,
+// preservando só o código na propriedade (contrato dos embrulhos dos consumidores, p.ex.
+// routine-registry); erros estáveis existentes do módulo passam intactos.
 function wrapLedgerOsError(error: unknown, message: string): Error {
-  if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string') return new Error(message);
+  if (error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string') {
+    const wrapped = new Error(message) as Error & { code?: string };
+    wrapped.code = (error as NodeJS.ErrnoException).code;
+    return wrapped;
+  }
   return error instanceof Error ? error : new Error(message);
 }
 
