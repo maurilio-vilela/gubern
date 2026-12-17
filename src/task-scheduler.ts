@@ -376,6 +376,15 @@ async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<vo
 // de lock vazio/desconhecido estável por >250 ms, PID vivo/próprio ou
 // qualquer erro. O conteúdo é só dica volátil de contenção: a escrita do
 // plano segue atômica com fsync de arquivo e diretório.
+// C7-17: o lock nunca nasce vazio — o detentor grava o payload num temporário
+// `<lock>.tmp.<uuid>` e o publica com `link` (atômico, falha com EEXIST se o
+// lock já existe); a janela entre `wx` e gravar o dono desaparece, então um
+// lock vazio só pode ser resíduo de escritor antigo ou de processo morto na
+// publicação. O contendente rouba o lock vazio somente quando a identidade
+// (dev/ino/tamanho/mtime) permanece estável por toda a grace de 250 ms e numa
+// reconferência de 30 ms, com rename verificado — o mesmo protocolo do dono
+// morto. Lock vazio instável, com permissões amplas, symlink ou conteúdo
+// não-vazio malformado segue fail-closed sem mutação.
 const TASK_LOCK_TIMEOUT_MS = 2_000;
 const TASK_LOCK_UNKNOWN_GRACE_MS = 250;
 const TASK_LOCK_STABLE_MS = 30;
@@ -390,6 +399,7 @@ interface TaskLockOwner {
 
 interface InspectedTaskLock {
   readonly owner: TaskLockOwner | null;
+  readonly empty: boolean;
   readonly identity: string;
   readonly dev: number;
   readonly ino: number;
@@ -428,24 +438,28 @@ async function inspectTaskLock(lockPath: string): Promise<InspectedTaskLock | nu
   const identity = before.dev + ':' + before.ino + ':' + before.size + ':' + before.mtimeMs;
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1
     || (before.mode & 0o077) !== 0 || before.size > TASK_LOCK_MAX_BYTES) {
-    return { owner: null, identity, dev: before.dev, ino: before.ino };
+    return { owner: null, empty: false, identity, dev: before.dev, ino: before.ino };
   }
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(lockPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
     const opened = await handle.stat();
     if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.nlink !== 1) {
-      return { owner: null, identity, dev: before.dev, ino: before.ino };
+      return { owner: null, empty: false, identity, dev: before.dev, ino: before.ino };
     }
     const content = await handle.readFile('utf8');
     const after = await handle.stat();
     if (!after.isFile() || after.dev !== before.dev || after.ino !== before.ino || after.nlink !== 1
       || Buffer.byteLength(content, 'utf8') > TASK_LOCK_MAX_BYTES) {
-      return { owner: null, identity, dev: before.dev, ino: before.ino };
+      return { owner: null, empty: false, identity, dev: before.dev, ino: before.ino };
     }
-    return { owner: parseTaskLockOwner(content), identity, dev: before.dev, ino: before.ino };
+    return {
+      owner: parseTaskLockOwner(content),
+      empty: content === '',
+      identity, dev: before.dev, ino: before.ino,
+    };
   } catch {
-    return { owner: null, identity, dev: before.dev, ino: before.ino };
+    return { owner: null, empty: false, identity, dev: before.dev, ino: before.ino };
   } finally {
     if (handle) await handle.close().catch(() => undefined);
   }
@@ -490,6 +504,30 @@ async function stealStaleTaskLock(lockPath: string): Promise<boolean> {
   return true;
 }
 
+// C7-17: rouba um lock vazio estável (identidade inalterada na reconferência)
+// pelo mesmo rename verificado do dono morto. Como os escritores atuais
+// publicam o payload completo via `link`, um lock vazio estável nunca é um
+// detentor vivo no meio da publicação — é resíduo determinístico.
+async function stealEmptyTaskLock(lockPath: string, first: InspectedTaskLock): Promise<boolean> {
+  if (!first.empty) return false;
+  await delay(TASK_LOCK_STABLE_MS);
+  const second = await inspectTaskLock(lockPath);
+  if (!second?.empty || second.identity !== first.identity) return false;
+  const stalePath = lockPath + '.stale.' + randomUUID();
+  try { await rename(lockPath, stalePath); }
+  catch { return false; }
+  let moved;
+  try { moved = await lstat(stalePath); }
+  catch { return false; }
+  if (moved.dev !== first.dev || moved.ino !== first.ino) {
+    try { await link(stalePath, lockPath); await rm(stalePath, { force: true }); }
+    catch { /* best effort: restauração impossível não libera este escritor */ }
+    return false;
+  }
+  await rm(stalePath, { force: true }).catch(() => undefined);
+  return true;
+}
+
 async function acquireTaskLock(lockPath: string): Promise<AcquiredTaskLock> {
   const payload = JSON.stringify({
     pid: process.pid, token: randomUUID(), acquired_at: new Date().toISOString(),
@@ -498,10 +536,24 @@ async function acquireTaskLock(lockPath: string): Promise<AcquiredTaskLock> {
   let unknownIdentity = '';
   let unknownSince = 0;
   for (;;) {
-    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    // C7-17: o lock é publicado completo via link(tmp, lock) — nunca existe um
+    // lock vazio de um detentor vivo (ver stealEmptyTaskLock).
+    const tmpPath = lockPath + '.tmp.' + randomUUID();
+    let tmpDev = -1;
+    let tmpIno = -1;
     try {
-      handle = await open(lockPath, 'wx', 0o600);
+      const tmpHandle = await open(tmpPath, 'wx', 0o600);
+      try {
+        await tmpHandle.writeFile(payload, 'utf8');
+        const tmpStat = await tmpHandle.stat();
+        tmpDev = tmpStat.dev;
+        tmpIno = tmpStat.ino;
+      } finally {
+        await tmpHandle.close().catch(() => undefined);
+      }
+      await link(tmpPath, lockPath);
     } catch (error) {
+      await rm(tmpPath, { force: true }).catch(() => undefined);
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
         wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
       }
@@ -520,27 +572,38 @@ async function acquireTaskLock(lockPath: string): Promise<AcquiredTaskLock> {
           unknownIdentity = identity;
           unknownSince = now;
         }
-        if (now - unknownSince >= TASK_LOCK_UNKNOWN_GRACE_MS || now >= deadline) {
+        if (inspected?.empty && now - unknownSince >= TASK_LOCK_UNKNOWN_GRACE_MS) {
+          if (await stealEmptyTaskLock(lockPath, inspected)) {
+            unknownIdentity = '';
+            continue;
+          }
+          if (Date.now() >= deadline) throw new Error(TASK_LOCK_BUSY);
+        } else if (now - unknownSince >= TASK_LOCK_UNKNOWN_GRACE_MS || now >= deadline) {
           throw new Error(TASK_LOCK_BUSY);
         }
       }
       await delay(Math.min(10, Math.max(1, deadline - Date.now())));
       continue;
     }
-    const opened = await handle.stat();
+    await rm(tmpPath, { force: true }).catch(() => undefined);
+    let handle: Awaited<ReturnType<typeof open>>;
     try {
-      await handle.writeFile(payload, 'utf8');
+      handle = await open(lockPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
     } catch (error) {
-      await handle.close().catch(() => undefined);
+      wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
+    }
+    const opened = await handle!.stat();
+    if (opened.dev !== tmpDev || opened.ino !== tmpIno || !opened.isFile()) {
+      await handle!.close().catch(() => undefined);
       try {
         const current = await lstat(lockPath);
-        if (current.dev === opened.dev && current.ino === opened.ino) {
+        if (current.dev === tmpDev && current.ino === tmpIno) {
           await rm(lockPath, { force: true });
         }
       } catch { /* lock já removido/substituído: nunca apagar o lock alheio */ }
-      wrapOsError(error, 'Não foi possível abrir a trava da tarefa.');
+      throw new Error('Não foi possível abrir a trava da tarefa.');
     }
-    return { handle, dev: opened.dev, ino: opened.ino };
+    return { handle: handle!, dev: opened.dev, ino: opened.ino };
   }
 }
 

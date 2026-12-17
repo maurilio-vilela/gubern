@@ -1483,69 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 118-AUTO — C6-05: relatório de custo de runtime determinístico e fail-closed sem coerção (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura pré-existente verificada (não refeita):** `test/runtime-cost-report.test.ts`
-  (5 testes — agregação por workspace/moeda com rótulo `unverified`, ausências honestas,
-  filtro de workspace, vazio/sem mutação e fail-closed básico); `test/cli.test.ts`
-  exercita o leitor `runtime cost` (texto/JSON, filtro, flags estranhas, moeda corrompida
-  persistida); `test/runtime-session-chaos.test.ts` já fecha o leitor sob sessões
-  persistidas corrompidas; `test/cli-ergonomics-observability.test.ts` compara o custo do
-  `status` rico com o comando irmão. O carregador de sessões (`src/runtime-session.ts`) já
-  confere `typeof` em custo/moeda — a lacuna era só a superfície direta do construtor.
-- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) coerção silenciosa dos
-  campos de padrão — `workspace_id` ausente/`null`/numérico/objeto com `toString` e
-  `currency` objeto passavam porque o regex coage a string (`"undefined"` e `"null"`
-  casam o padrão de workspace), produzindo relatório com tipos corrompidos;
-  `workspaceId` do filtro `null`/numérico/objeto idem (escopo vazio com `complete: true`
-  fabricado); (2) coleção não-array lançava `TypeError` cru (`sessions is not iterable`),
-  string virava sessões-caractere e entrada `null`/buraco lançava `TypeError` cru;
-  (3) somas fora da faixa — tokens somando acima de `MAX_SAFE_INTEGER` viravam imprecisos
-  e `estimated_cost` `1e308 + 1e308` virava `Infinity` no total; (4) soma monetária
-  dependente da ordem de entrada (`[1e16, 1, 1]` ≠ `[1, 1, 1e16]` em ponto flutuante),
-  apesar de o teste nominal afirmar igualdade sob reversão para valores exatos.
-  Já eram corretos e foram só pinados: campos inteiros/custo com tipo errado (sem coerção
-  numérica), `-0` aceito como zero reportado (paridade com o carregador), validação de
-  sessões fora do escopo do filtro, ausência de vazamento de texto estranho ao relatório.
-- **Entrega:** correção mínima fail-closed em `src/runtime-cost-report.ts` — coleção
-  não-array, opções não-objeto e entradas não-objeto lançam `Error` estável em português
-  (nunca `TypeError` cru nem descarte silencioso); `workspace_id`, `currency` e filtro
-  conferidos como string antes do regex (mesma semântica do carregador, sem novo poder);
-  totais inteiros conferidos a cada soma (`Number.isSafeInteger`) e soma monetária
-  conferida finita a cada parcela, ambas com a mensagem estável do campo; soma monetária
-  por moeda em ordem canônica ascendente dos valores (determinística sob permutação, sem
-  arredondamento e sem preço inventado — continua `unverified`/`worker_reported`/
-  `official_billing: false`). Suíte nova `test/runtime-cost-report-chaos.test.ts`
-  (9 testes): coleções/opções/entradas estruturalmente impossíveis; matriz de coerção de
-  workspace/filtro/moeda; tipos impossíveis de todos os campos de uso; overflow de totais
-  inteiros e monetários com a fronteira segura exata válida; invariância por permutação
-  com oráculo independente; zeros/`-0`; validação fora do escopo e não-vazamento;
-  entrada congelada, inundação de 1200 sessões e mutação da saída sem envenenar reruns.
-  Pré-fix, 7 dos 9 testes novos falhavam (sonda + suíte vermelha antes do `src/`).
-- **Validações:** focados `runtime-cost-report` + nova 14/14 e vizinha
-  `runtime-session-chaos` 43/43; `npm run check`: 1883 paralelos verdes e, na rodada
-  serial, 38/40 — S12 (`runtime-backoff-supervisor`) e E12 (`runtime-effect-identity`)
-  falharam por contenção de probe bwrap/prlimit do host sob carga, verdes isolados na
-  rerun (S12 1/1; E12 3/3), flake já documentado nas frentes anteriores;
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o relatório
-  segue uma projeção pura, somente leitura e metadata-only sobre sessões já carregadas,
-  sem consultar preço, rede ou dispatch e sem tocar autorização. A única mudança de
-  comportamento é (a) entradas que o carregador já rejeita antes da agregação no caminho
-  persistido passarem a falhar fechadas também na superfície direta, em vez de produzir
-  relatório corrompido ou `TypeError` cru; (b) totais fora da faixa segura e somas
-  monetárias que transbordam passarem a falhar fechadas em vez de `Infinity`/imprecisão;
-  e (c) o total monetário por moeda deixar de depender da ordem de entrada. Nenhum
-  chamador atual afetado (a CLI consome só registros validados pelo carregador).
-  Objetos hostis com getters que lançam não são representáveis no JSON persistido que
-  alimenta o caminho real. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
-  (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013, GUB-008 fora do
-  arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-06 — `src/operational-alerts.ts` (entradas
-  extremas/malformadas, limiares nas bordas, determinismo; verificar antes
-  `git grep -l operational-alerts test/`). `docs/34` com ~227 KB < 300 KB: a rotação
-  C6-25 não dispara nesta passagem.
-
 ## Frente 119-AUTO — C6-06: alertas operacionais fail-closed e determinísticos também nos empates (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura pré-existente verificada (não refeita):** `test/operational-alerts.test.ts`
@@ -3107,3 +3044,45 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C7-17 — resíduo registrado no handoff: "SIGKILL entre o
   `wx` e a gravação do dono deixa lock vazio" — localizar o registro, reproduzir e tratar o
   lock vazio de forma determinística e fail-closed (Bloco 7B).
+
+## Frente 154-AUTO — C7-17: lock vazio da fila de tarefas tratado deterministicamente (nunca nasce vazio; vazio estável recuperado fail-closed) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Resíduo localizado (registrado na Frente 153-AUTO):** a C7-16 deixou pinado que um lock
+  vazio (SIGKILL entre o `wx` e a gravação do dono `{pid,token,acquired_at}`) seguia
+  fail-closed para sempre — indistinguível de um escritor lento, bloqueava transição e
+  revisão da tarefa eternamente. O mesmo desenho `wx`→write existe no lock do ledger e em
+  outros escritores; o escopo desta frente é o lock de tarefa, onde o resíduo estava
+  registrado.
+- **Entrega:** em `src/task-scheduler.ts` (nenhum byte de plano muda para entradas válidas),
+  o lock passa a ser publicado completo via `link(tmp_<uuid>, lock)` (atômico, `EEXIST` se
+  ocupado) — nunca existe lock vazio de um detentor vivo dos escritores atuais, e o tmp é
+  removido em sucesso e em contenção. `inspectTaskLock` marca `empty` só para arquivo
+  regular 0600, nlink 1, conteúdo exatamente vazio. O contendente rouba o lock vazio somente
+  quando a identidade (dev/ino/tamanho/mtime) fica estável por toda a grace de 250 ms e numa
+  reconferência de 30 ms, com rename verificado e restauração por `link` em corrida (mesmo
+  protocolo do dono morto da C7-16). Vazio instável, com permissões amplas, symlink ou
+  conteúdo não-vazio malformado (incl. só-espaços) segue fail-closed sem mutação; o handle
+  adquirido é conferido por dev/ino contra o tmp publicado antes de devolver. ADR-0009
+  atualizado. Suíte `test/task-lock-recovery.test.ts` atualizada (10 testes: recuperação do
+  vazio na transição e na revisão sem resíduo tmp/stale, vazio 0644 fail-closed, dois
+  contendentes com exatamente um avanço; variante de só-espaços entra no conjunto
+  malformado). Pré-fix: os 2 testes novos de recuperação vermelhos (reversão do `src/`).
+- **Validações:** focada 10/10; vizinhos 161/161 (task-scheduler-direct-chaos, task-envelope,
+  task-plan-chaos, recovery-inspection, recovery-locks-chaos); `npm run check` exit 0 na
+  reexecução (serial 40/40; a 1ª corrida falhou em runtime-backoff-supervisor sob carga —
+  14/14 isolado, flake de probe conhecido); blueprint verde; `git diff --check` limpo.
+  Rotação mínima verbatim da Frente 118-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; um crash na
+  janela de publicação não trava mais a tarefa para sempre, e nenhum caminho de roubo abre
+  para lock instável, permissivo, symlink ou conteúdo malformado — contenção segue
+  fail-closed com a mesma mensagem estável. Resíduo honesto fora de escopo: a mesma janela
+  `wx`→write existe no lock do Event Ledger (e em outros escritores); tratar fica para frente
+  própria com evidência. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado).
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-18 — resíduo registrado no handoff: "escrita
+  in-place que pousa inteiramente depois…" — localizar o registro completo
+  (`grep -n 'in-place' docs/34-agent-handoff.md`), avaliar e corrigir se local e sem gate;
+  senão documentar (Bloco 7B).

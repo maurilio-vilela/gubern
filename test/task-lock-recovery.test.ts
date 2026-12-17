@@ -19,8 +19,10 @@ import { inspectRecoveryState } from '../src/recovery-inspection.js';
 // escritor vivo e toda transição/revisão seguinte falhava para sempre.
 // Agora o detentor grava {pid, token, acquired_at} (padrão da Frente 98 no
 // ledger) e o contendente rouba somente com PID comprovadamente morto
-// (ESRCH), reconferido estável; PID vivo/próprio, lock vazio/corrompido/
-// symlink permanecem fail-closed sem mutação.
+// (ESRCH), reconferido estável; PID vivo/próprio, lock corrompido e symlink
+// permanecem fail-closed sem mutação. C7-17: o lock passou a nascer completo
+// via link(tmp,payload) — lock vazio estável (resíduo da janela wx→dono) é
+// recuperado deterministicamente pelo mesmo rename verificado.
 
 const ID = 'task_11111111-1111-4111-8111-111111111111';
 const OTHER = 'task_22222222-2222-4222-8222-222222222222';
@@ -110,11 +112,11 @@ test('C7-16: PID vivo e PID próprio mantêm fail-closed sem tocar o lock nem o 
   }
 });
 
-test('C7-16: lock vazio, corrompido ou com dono malformado falha fechado sem roubo nem mutação', { timeout: 30_000 }, async (t) => {
+test('C7-16: lock corrompido ou com dono malformado falha fechado sem roubo nem mutação', { timeout: 30_000 }, async (t) => {
   const deadPid = await exitedChildPid();
   const variants: readonly string[] = [
-    '',
     'not-json\n',
+    ' \n',
     JSON.stringify({ pid: deadPid }) + '\n',
     JSON.stringify({ pid: String(deadPid), token: randomUUID(), acquired_at: '2026-12-15T10:00:00.000Z' }) + '\n',
     JSON.stringify({ pid: deadPid, token: 'forjado', acquired_at: '2026-12-15T10:00:00.000Z' }) + '\n',
@@ -133,6 +135,49 @@ test('C7-16: lock vazio, corrompido ou com dono malformado falha fechado sem rou
     const onDisk = JSON.parse(await readFile(join(dir, 'plans', ID + '.json'), 'utf8')) as TaskPlan;
     assert.equal(onDisk.status, 'draft', 'variante ' + index + ': plano intacto');
   }
+});
+
+test('C7-17: lock vazio estável (crash entre wx e gravação do dono) é recuperado na transição e na revisão', { timeout: 30_000 }, async (t) => {
+  const dir = await stateDir(t);
+  await seedPlan(dir);
+  await writeFile(lockPathOf(dir, ID), '', { mode: 0o600 });
+  const result = await transitionTask(dir, ID, 'ready');
+  assert.equal(result.current.status, 'ready');
+  assert.equal(result.replay, 'none');
+  assert.deepEqual(await readdir(join(dir, 'plans')), [ID + '.json'], 'sem resíduo de lock/tmp/stale');
+
+  const dir2 = await stateDir(t);
+  await seedPlan(dir2);
+  await writeFile(lockPathOf(dir2, ID), '', { mode: 0o600 });
+  const revised = await reviseDraftTaskPlan(dir2, ID, { objective: 'Objetivo revisado' });
+  assert.equal(revised.current.objective, 'Objetivo revisado');
+  assert.deepEqual(await readdir(join(dir2, 'plans')), [ID + '.json'], 'sem resíduo na revisão');
+});
+
+test('C7-17: lock vazio com permissões amplas segue fail-closed sem roubo nem mutação', { timeout: 30_000 }, async (t) => {
+  const dir = await stateDir(t);
+  await seedPlan(dir);
+  const lockPath = lockPathOf(dir, ID);
+  await writeFile(lockPath, '', { mode: 0o644 });
+  await assert.rejects(transitionTask(dir, ID, 'ready'), BUSY);
+  assert.equal(await readFile(lockPath, 'utf8'), '');
+  const onDisk = JSON.parse(await readFile(join(dir, 'plans', ID + '.json'), 'utf8')) as TaskPlan;
+  assert.equal(onDisk.status, 'draft', 'plano intacto');
+});
+
+test('C7-17: dois contendentes disputando o lock vazio — exatamente uma recuperação, avanço único', { timeout: 30_000 }, async (t) => {
+  const dir = await stateDir(t);
+  await seedPlan(dir);
+  await writeFile(lockPathOf(dir, ID), '', { mode: 0o600 });
+  const results = await Promise.allSettled([
+    transitionTask(dir, ID, 'ready'),
+    transitionTask(dir, ID, 'ready'),
+  ]);
+  assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'fulfilled']);
+  const values = results.map((r) => (r.status === 'fulfilled' ? r.value : null));
+  assert.equal(values.filter((v) => v?.replay === 'none').length, 1);
+  assert.equal(values.filter((v) => v?.replay === 'idempotent').length, 1);
+  assert.deepEqual(await readdir(join(dir, 'plans')), [ID + '.json'], 'sem resíduo');
 });
 
 test('C7-16: lock como symlink falha fechado e nunca segue nem remove o alvo', { timeout: 30_000 }, async (t) => {

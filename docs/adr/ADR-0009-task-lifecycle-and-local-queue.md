@@ -31,5 +31,9 @@ são adicionados ao Event Ledger local.
 - Persistência do plano e Event Ledger ainda não formam uma transação ACID única.
 - Lock residual após crash: recuperação automática determinística (C7-16) — o detentor grava
   `{pid, token, acquired_at}` e o contendente rouba o lock somente com PID comprovadamente morto
-  (ESRCH), inode/conteúdo reconferidos estáveis; PID vivo, lock vazio/corrompido ou qualquer erro
-  seguem fail-closed sem mutação (padrão da Frente 98 no Event Ledger).
+  (ESRCH), inode/conteúdo reconferidos estáveis; PID vivo, lock corrompido ou qualquer erro
+  seguem fail-closed sem mutação (padrão da Frente 98 no Event Ledger). O lock é publicado
+  completo via `link(tmp, lock)`, logo nunca nasce vazio (C7-17): um lock vazio estável por
+  toda a grace de 250 ms (identidade inalterada na reconferência) é resíduo da antiga janela
+  `wx`→dono e é recuperado pelo mesmo rename verificado; vazio instável, com permissões amplas
+  ou symlink segue fail-closed.
