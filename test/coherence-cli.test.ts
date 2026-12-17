@@ -63,6 +63,7 @@ test('coherence reads real state read-only, in text and json, filtered by worksp
   assert.equal(json.total_findings, 0);
   assert.equal(json.plans_checked, 1);
   assert.equal(json.state_present, true);
+  assert.equal(json.agent_surface.agents_checked, 0);
   assert.ok(json.ledger.events_checked >= 1);
   assert.equal(await snapshot(join(root, '.gubern')), before, 'nothing written to the state');
 });

@@ -85,7 +85,7 @@ const HELP = [
   '  init                    Initialize GUBERN in the current directory',
   '  doctor                  Validate Node.js, configuration and workspace registry',
   '  status                  Show composed read-only local status (workspaces, tasks, recovery, ledger, alerts, cost)',
-  '  coherence               Diagnose cross-coherence of local plans, Context Bridge links, budget reservations and ledger (read-only; never repairs)',
+  '  coherence               Diagnose cross-coherence of local plans, Context Bridge links, budget reservations, ledger, agents, routines, memory and delegation (read-only; never repairs)',
   '  workspace list          List configured workspaces and local availability',
   '  workspace inspect <id>  Discover allowlisted context files (read-only source scan; discovery snapshot/event written to local state)',
   '  workspace context <id>  Read selected allowlisted files with provenance and strict size limits',
@@ -1458,11 +1458,17 @@ async function coherenceCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const output = jsonOutputOption(args, 'coherence');
   const project = await loadProject(io.cwd, option(args, 'config'));
   await assertStateInsideProjectReadOnly(project);
-  if (workspaceId !== undefined) {
-    const workspaces = await loadWorkspaces(project);
-    if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
-      throw new GubernError('Workspace não consta no registry configurado.');
-    }
+  // C4-5: os ids do registry alimentam a checagem rotina→workspace; registry
+  // ausente só desliga essa checagem (com --workspace, a recusa abaixo segue).
+  let knownWorkspaceIds: readonly string[] | undefined;
+  try {
+    knownWorkspaceIds = (await loadWorkspaces(project)).map((workspace) => workspace.id);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || workspaceId !== undefined) throw error;
+  }
+  if (workspaceId !== undefined && knownWorkspaceIds !== undefined
+    && !knownWorkspaceIds.some((id) => id === workspaceId)) {
+    throw new GubernError('Workspace não consta no registry configurado.');
   }
   let statePresent = true;
   try { await lstat(project.stateDirectory); }
@@ -1492,6 +1498,7 @@ async function coherenceCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     evaluatedAt: new Date().toISOString(),
     statePresent,
     ...(workspaceId !== undefined ? { workspaceId } : {}),
+    ...(knownWorkspaceIds !== undefined ? { knownWorkspaceIds } : {}),
   });
   if (output === 'json') {
     io.stdout(JSON.stringify(report, null, 2) + '\n');
@@ -1507,6 +1514,13 @@ async function coherenceCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     + ', consumos ' + report.route_budget.consumptions_checked
     + ', estornos ' + report.route_budget.refunds_checked
     + '; eventos ' + report.ledger.events_checked
+    + '; agentes ' + report.agent_surface.agents_checked
+    + ', atribuições ' + report.agent_surface.assignments_checked
+    + ', delegações ' + report.agent_surface.delegations_checked
+    + ', propostas ' + report.agent_surface.delegation_proposals_checked
+    + ', rotinas ' + report.agent_surface.routines_checked
+    + ', memórias ' + report.agent_surface.memory_writes_checked
+    + ', conversas do CEO ' + report.agent_surface.ceo_conversations_checked
     + '; estado local ' + (report.state_present ? 'presente' : 'ausente') + ').\n');
   for (const finding of report.findings) {
     const parts: string[] = [finding.code];

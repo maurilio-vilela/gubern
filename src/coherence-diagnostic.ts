@@ -18,6 +18,13 @@ import {
   ROUTE_RESERVATION_EVENT_TYPE,
 } from './route-budget-reservation.js';
 import type { TaskPlan } from './task-scheduler.js';
+import { AGENT_REGISTERED_EVENT, AGENT_RETIRED_EVENT } from './agent-roster.js';
+import { AGENT_TASK_ASSIGNED_EVENT } from './agent-assignment.js';
+import { AGENT_DELEGATED_EVENT } from './agent-delegation.js';
+import { DELEGATION_PROPOSED_EVENT } from './delegation-proposals.js';
+import { ROUTINE_CREATED_EVENT } from './routine-registry.js';
+import { MEMORY_WRITTEN_EVENT } from './agent-memory.js';
+import { CEO_ASKED_EVENT } from './ceo-conversation.js';
 
 // Diagnóstico local somente leitura de coerência cruzada (GUB-004/GUB-015/
 // GUB-017, Frente 102 — C3-5): cruza somente os artefatos locais já
@@ -58,7 +65,26 @@ export type CoherenceFindingCode =
   | 'route_record_missing_reservation'
   | 'route_record_reservation_mismatch'
   | 'route_record_missing_ledger_event'
-  | 'route_budget_event_without_record';
+  | 'route_budget_event_without_record'
+  | 'agent_assignment_missing_agent'
+  | 'agent_assignment_retired_agent'
+  | 'agent_assignment_missing_plan'
+  | 'agent_assignment_workspace_mismatch'
+  | 'delegation_missing_agent'
+  | 'delegation_workspace_mismatch'
+  | 'delegation_missing_parent_plan'
+  | 'delegation_missing_child_plan'
+  | 'delegation_proposal_missing_agent'
+  | 'delegation_proposal_workspace_mismatch'
+  | 'delegation_proposal_missing_parent_plan'
+  | 'routine_creator_missing_agent'
+  | 'routine_creator_retired_agent'
+  | 'routine_creator_workspace_mismatch'
+  | 'routine_missing_workspace'
+  | 'agent_memory_missing_agent'
+  | 'agent_memory_workspace_mismatch'
+  | 'ceo_conversation_missing_agent'
+  | 'ceo_conversation_workspace_mismatch';
 
 export type CoherenceFindingSource =
   | 'plan'
@@ -69,7 +95,14 @@ export type CoherenceFindingSource =
   | 'route_release'
   | 'route_consumption'
   | 'route_refund'
-  | 'ledger';
+  | 'ledger'
+  | 'agent_roster'
+  | 'agent_assignment'
+  | 'delegation'
+  | 'delegation_proposal'
+  | 'routine_registry'
+  | 'agent_memory'
+  | 'ceo_conversation';
 
 export type CoherenceRouteRecordType = 'release' | 'consumption' | 'refund';
 
@@ -83,6 +116,11 @@ export interface CoherenceFinding {
   readonly reservation_id?: string;
   readonly record_type?: CoherenceRouteRecordType;
   readonly event_type?: string;
+  readonly agent_id?: string;
+  readonly routine_id?: string;
+  readonly proposal_id?: string;
+  readonly note_id?: string;
+  readonly conversation_id?: string;
   readonly sources: readonly CoherenceFindingSource[];
 }
 
@@ -106,6 +144,15 @@ export interface CoherenceReport {
     readonly events_checked: number;
     readonly head_hash: string | null;
   };
+  readonly agent_surface: {
+    readonly agents_checked: number;
+    readonly assignments_checked: number;
+    readonly delegations_checked: number;
+    readonly delegation_proposals_checked: number;
+    readonly routines_checked: number;
+    readonly memory_writes_checked: number;
+    readonly ceo_conversations_checked: number;
+  };
   readonly total_findings: number;
   readonly counts_by_code: Readonly<Record<string, number>>;
   readonly counts_by_workspace: Readonly<Record<string, number>>;
@@ -127,6 +174,8 @@ export interface CoherenceInput {
   readonly evaluatedAt: string;
   readonly statePresent: boolean;
   readonly workspaceId?: string;
+  /** Ids do registry de workspaces, quando conhecidos; ausência desliga a checagem rotina→workspace. */
+  readonly knownWorkspaceIds?: readonly string[] | undefined;
 }
 
 type RouteRecordLike =
@@ -160,6 +209,11 @@ function compareFindings(left: CoherenceFinding, right: CoherenceFinding): numbe
     (finding) => finding.reservation_id ?? '',
     (finding) => finding.record_type ?? '',
     (finding) => finding.event_type ?? '',
+    (finding) => finding.agent_id ?? '',
+    (finding) => finding.routine_id ?? '',
+    (finding) => finding.proposal_id ?? '',
+    (finding) => finding.note_id ?? '',
+    (finding) => finding.conversation_id ?? '',
   ];
   for (const key of keys) {
     const a = key(left);
@@ -447,6 +501,229 @@ export function evaluateCrossCoherence(input: CoherenceInput): CoherenceReport {
     });
   }
 
+  // --- Superfícies de agentes/rotinas/memória/delegação (C4-5, GUB-017):
+  // replay leve do quadro de agentes somente a partir dos eventos já
+  // verificados do ledger (primeiro registro vale; aposentadoria posterior a
+  // marca) e conferência das referências persistidas dessas superfícies
+  // contra o quadro, os planos e os workspaces conhecidos. Nenhum texto de
+  // memória, conversa, proposta ou rotina entra na saída — só identificadores.
+  const agentSurface = {
+    agents_checked: 0,
+    assignments_checked: 0,
+    delegations_checked: 0,
+    delegation_proposals_checked: 0,
+    routines_checked: 0,
+    memory_writes_checked: 0,
+    ceo_conversations_checked: 0,
+  };
+  const knownAgents = new Map<string, { workspace_id: string; status: 'active' | 'retired' }>();
+  for (const record of input.records) {
+    if (record.event.event_type === AGENT_REGISTERED_EVENT) {
+      const agentId = payloadString(record, 'agent_id');
+      const workspaceId = payloadString(record, 'workspace_id');
+      if (agentId !== undefined && workspaceId !== undefined && !knownAgents.has(agentId)) {
+        knownAgents.set(agentId, { workspace_id: workspaceId, status: 'active' });
+        agentSurface.agents_checked += 1;
+      }
+    } else if (record.event.event_type === AGENT_RETIRED_EVENT) {
+      const agentId = payloadString(record, 'agent_id');
+      const known = agentId === undefined ? undefined : knownAgents.get(agentId);
+      if (known !== undefined) known.status = 'retired';
+    }
+  }
+  const knownWorkspaceIds = input.knownWorkspaceIds === undefined ? null : new Set(input.knownWorkspaceIds);
+  const reportedSurfaceKeys = new Set<string>();
+  const reportSurface = (key: string, finding: CoherenceFinding): void => {
+    if (reportedSurfaceKeys.has(key)) return;
+    reportedSurfaceKeys.add(key);
+    findings.push(finding);
+  };
+
+  // Atribuições de tarefa a agente: agente, plano e workspace têm de fechar.
+  for (const record of input.records) {
+    if (record.event.event_type !== AGENT_TASK_ASSIGNED_EVENT) continue;
+    agentSurface.assignments_checked += 1;
+    const taskId = payloadString(record, 'task_id');
+    const agentId = payloadString(record, 'agent_id');
+    const eventWorkspace = eventString(record, 'workspace_id');
+    const base: Pick<CoherenceFinding, 'workspace_id' | 'task_id' | 'agent_id'> = {
+      ...(eventWorkspace !== undefined ? { workspace_id: eventWorkspace } : {}),
+      ...(taskId !== undefined ? { task_id: taskId } : {}),
+      ...(agentId !== undefined ? { agent_id: agentId } : {}),
+    };
+    const dedupe = 'assigned:' + String(taskId ?? '') + '|' + String(agentId ?? '');
+    const agent = agentId === undefined ? undefined : knownAgents.get(agentId);
+    if (agent === undefined) {
+      reportSurface(dedupe + ':missing', { code: 'agent_assignment_missing_agent', ...base, sources: ['agent_assignment', 'agent_roster'] });
+    } else {
+      if (agent.status === 'retired') {
+        reportSurface(dedupe + ':retired', { code: 'agent_assignment_retired_agent', ...base, sources: ['agent_assignment', 'agent_roster'] });
+      }
+      const payloadWorkspace = payloadString(record, 'workspace');
+      const plan = taskId === undefined ? undefined : plansByTaskId.get(taskId);
+      if ((payloadWorkspace !== undefined && payloadWorkspace !== agent.workspace_id)
+        || (eventWorkspace !== undefined && eventWorkspace !== agent.workspace_id)
+        || (plan !== undefined && plan.workspace_id !== agent.workspace_id)) {
+        reportSurface(dedupe + ':workspace', { code: 'agent_assignment_workspace_mismatch', ...base, sources: ['agent_assignment', 'agent_roster'] });
+      }
+    }
+    if (taskId === undefined || !plansByTaskId.has(taskId)) {
+      reportSurface(dedupe + ':plan', { code: 'agent_assignment_missing_plan', ...base, sources: ['agent_assignment', 'plan'] });
+    }
+  }
+
+  // Delegações executadas e propostas de delegação: de/para têm de existir
+  // no quadro daquele workspace; tarefa mãe/filha têm de existir como planos.
+  const checkDelegationAgents = (
+    fromAgent: string | undefined,
+    toAgent: string | undefined,
+    workspaceId: string | undefined,
+    makeFinding: (code: CoherenceFindingCode, agentId: string | undefined) => CoherenceFinding,
+    dedupePrefix: string,
+  ): void => {
+    for (const side of [fromAgent, toAgent]) {
+      if (side === undefined) continue;
+      const agent = knownAgents.get(side);
+      if (agent === undefined) {
+        reportSurface(dedupePrefix + ':missing:' + side, makeFinding(
+          dedupePrefix.startsWith('proposal') ? 'delegation_proposal_missing_agent' : 'delegation_missing_agent', side));
+      } else if (workspaceId !== undefined && agent.workspace_id !== workspaceId) {
+        reportSurface(dedupePrefix + ':workspace:' + side, makeFinding(
+          dedupePrefix.startsWith('proposal') ? 'delegation_proposal_workspace_mismatch' : 'delegation_workspace_mismatch', side));
+      }
+    }
+  };
+
+  for (const record of input.records) {
+    if (record.event.event_type !== AGENT_DELEGATED_EVENT) continue;
+    agentSurface.delegations_checked += 1;
+    const parentTaskId = payloadString(record, 'parent_task_id');
+    const childTaskId = payloadString(record, 'child_task_id');
+    const fromAgent = payloadString(record, 'from_agent');
+    const toAgent = payloadString(record, 'to_agent');
+    const workspaceId = payloadString(record, 'workspace') ?? eventString(record, 'workspace_id');
+    const base: Pick<CoherenceFinding, 'workspace_id' | 'task_id'> = {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+      ...(childTaskId !== undefined ? { task_id: childTaskId } : {}),
+    };
+    const dedupe = 'delegated:' + String(childTaskId ?? '') + '|' + String(parentTaskId ?? '');
+    checkDelegationAgents(fromAgent, toAgent, workspaceId,
+      (code, agentId) => ({ code, ...base, ...(agentId !== undefined ? { agent_id: agentId } : {}), sources: ['delegation', 'agent_roster'] }),
+      dedupe);
+    if (parentTaskId === undefined || !plansByTaskId.has(parentTaskId)) {
+      reportSurface(dedupe + ':parent', {
+        code: 'delegation_missing_parent_plan', ...base,
+        ...(parentTaskId !== undefined ? { task_id: parentTaskId } : {}), sources: ['delegation', 'plan'],
+      });
+    }
+    if (childTaskId === undefined || !plansByTaskId.has(childTaskId)) {
+      reportSurface(dedupe + ':child', {
+        code: 'delegation_missing_child_plan', ...base, sources: ['delegation', 'plan'],
+      });
+    }
+  }
+
+  for (const record of input.records) {
+    if (record.event.event_type !== DELEGATION_PROPOSED_EVENT) continue;
+    agentSurface.delegation_proposals_checked += 1;
+    const proposalId = payloadString(record, 'proposal');
+    const parentTaskId = payloadString(record, 'parent_task_id');
+    const fromAgent = payloadString(record, 'from_agent');
+    const toAgent = payloadString(record, 'to_agent');
+    const workspaceId = eventString(record, 'workspace_id');
+    const base: Pick<CoherenceFinding, 'workspace_id' | 'task_id' | 'proposal_id'> = {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+      ...(parentTaskId !== undefined ? { task_id: parentTaskId } : {}),
+      ...(proposalId !== undefined ? { proposal_id: proposalId } : {}),
+    };
+    const dedupe = 'proposal:' + String(proposalId ?? '');
+    checkDelegationAgents(fromAgent, toAgent, workspaceId,
+      (code, agentId) => ({ code, ...base, ...(agentId !== undefined ? { agent_id: agentId } : {}), sources: ['delegation_proposal', 'agent_roster'] }),
+      dedupe);
+    if (parentTaskId === undefined || !plansByTaskId.has(parentTaskId)) {
+      reportSurface(dedupe + ':parent', { code: 'delegation_proposal_missing_parent_plan', ...base, sources: ['delegation_proposal', 'plan'] });
+    }
+  }
+
+  // Rotinas: criador agente tem de existir (ativo, do mesmo workspace) e o
+  // workspace da rotina tem de constar no registry, quando conhecido.
+  for (const record of input.records) {
+    if (record.event.event_type !== ROUTINE_CREATED_EVENT) continue;
+    agentSurface.routines_checked += 1;
+    const routineId = payloadString(record, 'routine_id');
+    const workspaceId = payloadString(record, 'workspace_id') ?? eventString(record, 'workspace_id');
+    const creatorType = payloadString(record, 'created_by_type');
+    const creator = payloadString(record, 'created_by');
+    const base: Pick<CoherenceFinding, 'workspace_id' | 'routine_id'> = {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+      ...(routineId !== undefined ? { routine_id: routineId } : {}),
+    };
+    const dedupe = 'routine:' + String(routineId ?? '');
+    if (creatorType === 'agent' && creator !== undefined) {
+      const agent = knownAgents.get(creator);
+      if (agent === undefined) {
+        reportSurface(dedupe + ':creator', { code: 'routine_creator_missing_agent', ...base, agent_id: creator, sources: ['routine_registry', 'agent_roster'] });
+      } else {
+        if (agent.status === 'retired') {
+          reportSurface(dedupe + ':creator-retired', { code: 'routine_creator_retired_agent', ...base, agent_id: creator, sources: ['routine_registry', 'agent_roster'] });
+        }
+        if (workspaceId !== undefined && agent.workspace_id !== workspaceId) {
+          reportSurface(dedupe + ':creator-workspace', { code: 'routine_creator_workspace_mismatch', ...base, agent_id: creator, sources: ['routine_registry', 'agent_roster'] });
+        }
+      }
+    }
+    if (knownWorkspaceIds !== null && workspaceId !== undefined && !knownWorkspaceIds.has(workspaceId)) {
+      reportSurface(dedupe + ':workspace', { code: 'routine_missing_workspace', ...base, sources: ['routine_registry'] });
+    }
+  }
+
+  // Memória de agente: escrita pelo ator agente exige agente conhecido do
+  // mesmo workspace. (Escrita histórica de agente depois aposentado é
+  // legítima: só a inexistência e a divergência de workspace são achados.)
+  for (const record of input.records) {
+    if (record.event.event_type !== MEMORY_WRITTEN_EVENT) continue;
+    agentSurface.memory_writes_checked += 1;
+    if (record.event.actor.type !== 'agent') continue;
+    const agentId = record.event.actor.id;
+    const noteId = payloadString(record, 'note_id');
+    const workspaceId = payloadString(record, 'workspace') ?? eventString(record, 'workspace_id');
+    const base: Pick<CoherenceFinding, 'workspace_id' | 'agent_id' | 'note_id'> = {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+      agent_id: agentId,
+      ...(noteId !== undefined ? { note_id: noteId } : {}),
+    };
+    const dedupe = 'memory:' + String(noteId ?? agentId);
+    const agent = knownAgents.get(agentId);
+    if (agent === undefined) {
+      reportSurface(dedupe + ':missing', { code: 'agent_memory_missing_agent', ...base, sources: ['agent_memory', 'agent_roster'] });
+    } else if (workspaceId !== undefined && agent.workspace_id !== workspaceId) {
+      reportSurface(dedupe + ':workspace', { code: 'agent_memory_workspace_mismatch', ...base, sources: ['agent_memory', 'agent_roster'] });
+    }
+  }
+
+  // Conversas do CEO: o agente da conversa tem de existir no mesmo workspace.
+  const ceoConversationIds = new Set<string>();
+  for (const record of input.records) {
+    if (record.event.event_type !== CEO_ASKED_EVENT) continue;
+    const conversationId = payloadString(record, 'conversation');
+    const agentId = payloadString(record, 'agent_id');
+    const workspaceId = eventString(record, 'workspace_id');
+    if (conversationId !== undefined) ceoConversationIds.add(conversationId);
+    const base: Pick<CoherenceFinding, 'workspace_id' | 'agent_id' | 'conversation_id'> = {
+      ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
+      ...(agentId !== undefined ? { agent_id: agentId } : {}),
+      ...(conversationId !== undefined ? { conversation_id: conversationId } : {}),
+    };
+    const dedupe = 'ceo:' + String(conversationId ?? '') + '|' + String(agentId ?? '');
+    const agent = agentId === undefined ? undefined : knownAgents.get(agentId);
+    if (agentId !== undefined && agent === undefined) {
+      reportSurface(dedupe + ':missing', { code: 'ceo_conversation_missing_agent', ...base, sources: ['ceo_conversation', 'agent_roster'] });
+    } else if (agent !== undefined && workspaceId !== undefined && agent.workspace_id !== workspaceId) {
+      reportSurface(dedupe + ':workspace', { code: 'ceo_conversation_workspace_mismatch', ...base, sources: ['ceo_conversation', 'agent_roster'] });
+    }
+  }
+  agentSurface.ceo_conversations_checked = ceoConversationIds.size;
+
   findings.sort(compareFindings);
   const workspaceFilter = input.workspaceId ?? null;
   const reported = workspaceFilter === null
@@ -475,6 +752,7 @@ export function evaluateCrossCoherence(input: CoherenceInput): CoherenceReport {
       events_checked: input.records.length,
       head_hash: input.records.at(-1)?.record_hash ?? null,
     },
+    agent_surface: { ...agentSurface },
     total_findings: reported.length,
     counts_by_code: countBy(reported.map((finding) => finding.code)),
     counts_by_workspace: countBy(
