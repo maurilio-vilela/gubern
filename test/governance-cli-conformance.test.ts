@@ -210,6 +210,7 @@ test('HELP lists every governance subcommand and coherence', async (t) => {
     'ceo ask', 'ceo list', 'ceo thread',
     'routine list', 'routine create', 'routine approve', 'routine pause', 'routine resume', 'routine tick', 'routine serve',
     'delegation list', 'delegation show', 'delegation approve', 'delegation reject',
+    'vault init-key', 'vault list', 'vault generate', 'vault remove',
     'coherence',
   ]) {
     const pattern = new RegExp('(^|\\n)\\s*' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\s|<)');
@@ -219,6 +220,12 @@ test('HELP lists every governance subcommand and coherence', async (t) => {
   assert.match(help.stdout, /gubern agent register --file/);
   assert.match(help.stdout, /gubern memory write --domain/);
   assert.match(help.stdout, /gubern ceo ask --workspace/);
+  // Conformidade C6-17: exemplos dos comandos acrescentados depois da Frente 91
+  // que a fixture do help-exit-conformance consegue executar na ordem.
+  assert.match(help.stdout, /gubern agent assign <task-id> help-ceo --as <owner-id>/);
+  assert.match(help.stdout, /gubern memory show --agent help-ceo --as <owner-id>/);
+  assert.match(help.stdout, /gubern ceo list --as <owner-id>/);
+  assert.match(help.stdout, /gubern delegation list --as <owner-id>/);
 });
 
 const CTO = ['agent_id: cto', 'role: manager', 'sponsor_id: owner-user', 'domain: gubern_owner', 'workspace_id: gubern',

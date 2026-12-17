@@ -93,6 +93,32 @@ gubern skill validate [--output json]
 gubern skill verify firmvs golang-pro
 gubern connector list [--output json]
 gubern connector validate [--output json]
+gubern coherence [--workspace <id>] [--output json]
+gubern agent list [--output json]
+gubern agent register --file <definition.yaml> --as <owner-id>
+gubern agent retire <id> --as <owner-id>
+gubern agent assign <task-id> <agent-id> --as <owner-id>
+gubern memory write --domain <d> --workspace <ws> --kind <k> --title <t> --file <f> --as <owner-id>
+gubern memory show --agent <id> --as <owner-id> [--output json]
+gubern memory remove <note-id> --as <owner-id>
+gubern ceo ask --workspace <ws> --file <message> [--conversation <id>] --as <owner-id>
+gubern ceo list --as <owner-id> [--output json]
+gubern ceo thread <id> --as <owner-id> [--output json]
+gubern delegation list --as <owner-id> [--output json]
+gubern delegation show <id> --as <owner-id> [--output json]
+gubern delegation approve <id> --as <owner-id>
+gubern delegation reject <id> --as <owner-id>
+gubern vault init-key <absolute-path-outside-project>
+gubern vault list [--output json]
+gubern vault generate <ref> --workspace <ws> --domain <d> --as <owner-id>
+gubern vault remove <ref> --as <owner-id>
+gubern routine list [--output json]
+gubern routine create --file <definition.yaml> --as <owner-id>
+gubern routine approve <id> --as <owner-id>
+gubern routine pause <id> --as <owner-id>
+gubern routine resume <id> --as <owner-id>
+gubern routine tick [--output json]
+gubern routine serve [--port <n>]
 gubern route list [--output json]
 gubern route validate [--output json]
 gubern route resolve routine-engineering [--task <task-id>] [--output json]

@@ -241,9 +241,11 @@ const PROPOSAL = JSON.stringify({
 
 // Definição de CEO dos exemplos de governança do HELP (C4-4): registrada pelo exemplo
 // `agent register` e patrocinada por owner-user, habilita `memory write`/`ceo ask` seguintes.
+// Moeda BRL (C6-17): a tarefa da fixture é criada sem --currency (padrão BRL) e o
+// exemplo `agent assign` exige moeda igual à do teto do agente.
 const HELP_AGENT_DEFINITION = [
   'agent_id: help-ceo', 'role: ceo', 'sponsor_id: owner-user', 'domain: gubern_owner', 'workspace_id: firmvs',
-  'department_id: board', 'max_risk_level: L3', 'max_task_cost: 10', 'currency: USD', 'max_turns: 60', 'persona: Direto.', '',
+  'department_id: board', 'max_risk_level: L3', 'max_task_cost: 10', 'currency: BRL', 'max_turns: 60', 'persona: Direto.', '',
 ].join('\n');
 
 interface Fixture {
@@ -492,7 +494,7 @@ test('HELP: descrições de opções conferem com os handlers (sem drift de text
   assert.equal(await runCli(['--help'], run.io), 0);
   const help = run.output().stdout;
   assert.match(help, /--profile <id>\s+Fixed local profile \(runner run\/runtime run\/runtime retry\/runtime auto-retry only\)/);
-  assert.match(help, /--file <path>\s+File in the latest allowlisted inventory \(repeatable; workspace context\) or decomposition proposal \(plan decompose\)/);
+  assert.match(help, /--file <path>\s+File in the latest allowlisted inventory \(repeatable; workspace context\), decomposition proposal \(plan decompose\), or definition\/message\/note inside the project \(agent register, routine create, memory write, ceo ask\)/);
   assert.match(help, /--task <task-id>\s+Filter runtime\/runner\/gate\/review histories by task ID; target task for route commands/);
   assert.match(help, /workspace inspect <id>\s+Discover allowlisted context files \(read-only source scan; discovery snapshot\/event written to local state\)/);
 });
