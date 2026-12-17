@@ -5,6 +5,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { runCli } from '../src/cli.js';
+import { DelegationProposals } from '../src/delegation-proposals.js';
 
 const CONFIG = ['version: 1', 'workspace_registry: config/workspaces.yaml', 'state_dir: .gubern', 'default_workspace: null', ''].join('\n');
 const REGISTRY = JSON.stringify({
@@ -218,4 +219,105 @@ test('HELP lists every governance subcommand and coherence', async (t) => {
   assert.match(help.stdout, /gubern agent register --file/);
   assert.match(help.stdout, /gubern memory write --domain/);
   assert.match(help.stdout, /gubern ceo ask --workspace/);
+});
+
+const CTO = ['agent_id: cto', 'role: manager', 'sponsor_id: owner-user', 'domain: gubern_owner', 'workspace_id: gubern',
+  'department_id: engineering', 'reports_to: ceo', 'max_risk_level: L1', 'max_task_cost: 3', 'currency: USD', 'max_turns: 30',
+  'persona: Pragmático.', ''].join('\n');
+
+/** Plano mínimo válido direto em .gubern/plans (o leitor confere o envelope inteiro). */
+async function seedPlan(root: string, taskId: string, overrides: Record<string, unknown> = {}): Promise<void> {
+  const plans = join(root, '.gubern', 'plans');
+  await mkdir(plans, { recursive: true });
+  const plan = {
+    task_id: taskId, workspace_id: 'gubern', status: 'queued', dependencies: [],
+    objective: 'Objetivo semeado para atribuição.', context_refs: [], constraints: [],
+    acceptance_criteria: ['Feito'], risk_level: 'L1',
+    budget: { max_estimated_cost: 5, currency: 'USD', max_runtime_seconds: 600 },
+    created_at: '2026-12-17T12:00:00.000Z', ...overrides,
+  };
+  await writeFile(join(plans, taskId + '.json'), JSON.stringify(plan, null, 2) + '\n', { mode: 0o600 });
+}
+
+test('writers reject malformed definitions, unknown fields, disabled workspace in file and invalid bodies on a fresh project without creating state (C5-2)', async (t) => {
+  const root = await project(t);
+  await writeFile(join(root, 'bad-agent.yaml'), 'agent_id: [unclosed\n  role: ceo\n');
+  await writeFile(join(root, 'unknown-agent.yaml'), CEO + 'bogus_field: 1\n');
+  await writeFile(join(root, 'disabled-agent.yaml'), CEO.replace('workspace_id: gubern', 'workspace_id: off'));
+  await writeFile(join(root, 'bad-role.yaml'), CEO.replace('role: ceo', 'role: wizard'));
+  await writeFile(join(root, 'bad-routine.yaml'), 'routine_id: [unclosed\n');
+  await writeFile(join(root, 'unknown-routine.yaml'), ROUTINE + 'bogus_field: 1\n');
+  await writeFile(join(root, 'disabled-routine.yaml'), ROUTINE.replace('workspace_id: gubern', 'workspace_id: off'));
+  await writeFile(join(root, 'no-template.yaml'), ['routine_id: daily-brief', 'workspace_id: gubern', "schedule: '0 9 * * *'", 'time_zone: America/Sao_Paulo', ''].join('\n'));
+  await writeFile(join(root, 'no-objective.yaml'), ROUTINE.replace('  objective: Resumo diário das tarefas\n', ''));
+  await writeFile(join(root, 'empty.md'), '');
+
+  // Definições YAML: parse, campos desconhecidos, workspace desabilitado no arquivo e forma inválida.
+  await assertInvalid(root, ['agent', 'register', '--file', 'bad-agent.yaml', '--as', 'owner-user'], /Implicit keys of flow sequence|Flow sequence|did not find expected|YAMLParseError/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'unknown-agent.yaml', '--as', 'owner-user'], /campo desconhecido: bogus_field/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'disabled-agent.yaml', '--as', 'owner-user'], /Workspace inexistente ou desabilitado no registro do projeto: off/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'bad-role.yaml', '--as', 'owner-user'], /Papel inválido/);
+  await assertInvalid(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'other-owner'], /Registro de agente recusado: not_sponsor/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'bad-routine.yaml', '--as', 'owner-user'], /Implicit keys of flow sequence|Flow sequence|did not find expected|YAMLParseError/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'unknown-routine.yaml', '--as', 'owner-user'], /campo desconhecido: bogus_field/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'disabled-routine.yaml', '--as', 'owner-user'], /Workspace inexistente ou desabilitado no registro do projeto: off/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'no-template.yaml', '--as', 'owner-user'], /Rotina sem template/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'no-objective.yaml', '--as', 'owner-user'], /campo obrigatório ausente: objective/);
+  // Corpos de nota/mensagem: tipo/título/texto inválidos são checagens puras anteriores ao estado.
+  const memoryWrite = ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--title', 'x', '--as', 'owner-user'];
+  await assertInvalid(root, [...memoryWrite, '--kind', 'bogus', '--file', 'note.md'], /Tipo de nota inválido/);
+  await assertInvalid(root, [...memoryWrite, '--kind', 'fact', '--file', 'empty.md'], /Texto da nota inválido/);
+  await writeFile(join(root, 'secret.md'), 'password: hunter22\n');
+  await assertInvalid(root, [...memoryWrite, '--kind', 'fact', '--file', 'secret.md'], /parece conter credencial/);
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'empty.md', '--as', 'owner-user'], /Mensagem inválida \(1 a/);
+  await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'secret.md', '--as', 'owner-user'], /Mensagem recusada: parece conter credencial/);
+});
+
+test('seeded writers reject duplicate ids, wrong routine state, decided proposals and second-order assignment refusals with identical tree (C5-2)', async (t) => {
+  const root = await project(t);
+  await writeFile(join(root, 'cto.yaml'), CTO);
+  assert.equal((await cli(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'owner-user'])).code, 0);
+  assert.equal((await cli(root, ['agent', 'register', '--file', 'cto.yaml', '--as', 'owner-user'])).code, 0);
+  assert.equal((await cli(root, ['routine', 'create', '--file', 'routine.yaml', '--as', 'owner-user'])).code, 0);
+  assert.equal((await cli(root, ['memory', 'write', '--domain', 'gubern_owner', '--workspace', 'gubern', '--kind', 'rule', '--title', 'Janela', '--file', 'note.md', '--as', 'owner-user'])).code, 0);
+  assert.equal((await cli(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'msg.md', '--as', 'owner-user'])).code, 0);
+
+  // Ids duplicados: a mesma mensagem do handler, sem mutar a árvore.
+  await assertInvalid(root, ['agent', 'register', '--file', 'ceo.yaml', '--as', 'owner-user'], /Registro de agente recusado: duplicate_id/);
+  await assertInvalid(root, ['routine', 'create', '--file', 'routine.yaml', '--as', 'owner-user'], /Rotina já existe: daily-brief/);
+
+  // Rotina em estado errado para a operação.
+  await assertInvalid(root, ['routine', 'resume', 'daily-brief', '--as', 'owner-user'], /Retomada inválida/);
+  await assertInvalid(root, ['routine', 'approve', 'daily-brief', '--as', 'other-owner'], /Rotina não aguarda aprovação/);
+  assert.equal((await cli(root, ['routine', 'pause', 'daily-brief', '--as', 'owner-user'])).code, 0);
+  await assertInvalid(root, ['routine', 'pause', 'daily-brief', '--as', 'owner-user'], /Pausa inválida/);
+  assert.equal((await cli(root, ['routine', 'resume', 'daily-brief', '--as', 'owner-user'])).code, 0);
+
+  // Atribuição: caminho saudável, já atribuída, teto excedido e estado não atribuível.
+  const taskA = 'task_11111111-1111-4111-8111-111111111111';
+  const taskB = 'task_22222222-2222-4222-8222-222222222222';
+  const taskC = 'task_33333333-3333-4333-8333-333333333333';
+  await seedPlan(root, taskA);
+  await seedPlan(root, taskB, { budget: { max_estimated_cost: 999, currency: 'USD', max_runtime_seconds: 600 } });
+  await seedPlan(root, taskC, { status: 'running' });
+  assert.equal((await cli(root, ['agent', 'assign', taskA, 'ceo', '--as', 'owner-user'])).code, 0);
+  await assertInvalid(root, ['agent', 'assign', taskA, 'ceo', '--as', 'owner-user'], /A tarefa já foi atribuída; a atribuição é definitiva/);
+  await assertInvalid(root, ['agent', 'assign', taskB, 'ceo', '--as', 'owner-user'], /Atribuição recusada: budget_above_agent_ceiling/);
+  await assertInvalid(root, ['agent', 'assign', taskC, 'ceo', '--as', 'owner-user'], /Só tarefas em draft, ready ou queued podem ser atribuídas/);
+
+  // Proposta já decidida: o patrocinador recebe a recusa de estado; outro dono, a de patrocínio (ordem do handler).
+  const proposals = await DelegationProposals.open(join(root, '.gubern'));
+  const outcomes = await proposals.intake({
+    parent_task_id: taskA, workspace_id: 'gubern', from_agent: 'ceo', mode: 'approval',
+    proposals: [{ request_id: 'triage', to_agent: 'cto', objective: 'Triar os bugs.', acceptance_criteria: ['Lista pronta'], constraints: [], risk_level: 'L1', max_estimated_cost: 2, max_runtime_seconds: 600 }],
+  });
+  assert.equal(outcomes[0]!.status, 'pending', JSON.stringify(outcomes));
+  const proposalId = outcomes[0]!.proposal_id;
+  assert.equal((await cli(root, ['delegation', 'reject', proposalId, '--as', 'owner-user'])).code, 0);
+  await assertInvalid(root, ['delegation', 'approve', proposalId, '--as', 'owner-user'], /A proposta já foi decidida \(rejected\)/);
+  await assertInvalid(root, ['delegation', 'reject', proposalId, '--as', 'other-owner'], /Somente o dono patrocinador do agente decide a proposta/);
+
+  // Agente já aposentado: a mesma recusa de inexistência, sem mutar a árvore.
+  assert.equal((await cli(root, ['agent', 'retire', 'cto', '--as', 'owner-user'])).code, 0);
+  await assertInvalid(root, ['agent', 'retire', 'cto', '--as', 'owner-user'], /Aposentadoria recusada: unknown_or_retired/);
 });

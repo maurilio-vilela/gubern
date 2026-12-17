@@ -69,7 +69,7 @@ function str(p: Readonly<Record<string, LedgerPayloadValue>>, key: string): stri
   return v;
 }
 
-function assertMessage(text: string): void {
+export function assertMessage(text: string): void {
   if (typeof text !== 'string' || !text.trim() || text.length > MAX_MESSAGE_CHARS || text.includes('\u0000')) {
     throw new Error('Mensagem inválida (1 a ' + MAX_MESSAGE_CHARS + ' caracteres).');
   }
