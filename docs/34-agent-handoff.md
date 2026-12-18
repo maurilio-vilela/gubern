@@ -3067,3 +3067,39 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   foi tocado. Gates humanos preservados (`PENDENTE DE APROVAÇÃO HUMANA`).
 - **Próxima frente desta sessão:** ADR-0048 (execução automática das filhas de delegação
   aprovadas §1–§7, com runtime/worker FAKE dos testes).
+## Frente 178-AUTO — C8-04: journal corrompido/adulterado em quarentena fail-closed (ADR-0049 §4/§8.4) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
+
+- **Entrega (`src/local-record-transaction.ts`, `src/task-transition-transaction.ts`; suíte nova `test/transaction-journal-quarantine.test.ts`, 10 testes):**
+  inspeção somente leitura `inspectTaskTransitionIntents` nomeia por arquivo — sem inventar
+  `task_id` nem expor conteúdo — intenções válidas, `corrupt_files` (JSON ilegível,
+  esquema/`tx_id` adulterados, nome fora do padrão, modo permissivo, symlink, tamanho
+  excessivo) e `quarantined_files` (evidência `<nome>.json.quarantined`, nunca relida como
+  intenção); diretório hostil segue fail-closed para a inspeção inteira e resíduo `.tmp` é
+  ignorado. `quarantineCorruptTaskTransitionIntent(s)`: marcação por renomeação no mesmo
+  diretório **preservando os bytes originais** (link+unlink para arquivo regular,
+  rename para symlink/outro tipo sem seguir o alvo; fsync de diretório), idempotente para
+  arquivo já quarentenado e fail-closed sem sobrescrita quando já existe quarentena com o
+  mesmo nome-base — nunca aplica, apaga nem reescreve evidência; o comando de reparo §8.4
+  segue fora de escopo. Integração: `recoverTaskTransitionIntent` devolve
+  `{action: 'quarantined', task_id: null, filename}` para journal ilegível (tx_id inválido
+  do chamador continua recusado antes de qualquer marcação — regressão pinada da C8-03
+  corrigida na frente) e `recoverPendingTaskTransitionIntents` quarentena os corrompidos e
+  reconcilia os `prepared` válidos no mesmo lote; a abertura de
+  `transitionTaskTransactional` recusa com erro estável PT (`...corrompida em quarentena:
+  <arquivo>`) enquanto houver corrompido ou já quarentenado — como o `task_id` de arquivo
+  adulterado não é confiável, a pendência não é atribuída a tarefa nenhuma e bloqueia a
+  escrita transacional até reparo humano, sem tocar plano/ledger; sob os locks a escritora
+  marca a quarentena antes de recusar. `load`/`list` estritos inalterados (fail-closed).
+  Nota de implementação no ADR-0049 §4. Caminhos vigentes (`transitionTask`/CLI) inalterados.
+- **Validações:** suíte nova 10/10; vizinhas local-record-transaction +
+  task-transition-transaction + task-transition-recovery 43/43 com a nova; `npm run check`
+  completo verde; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho vigente muda de
+  comportamento sem a chamada explícita às APIs transacionais/de recuperação; a quarentena
+  só nomeia e preserva evidência local sob o estado, sem rede, credencial, efeito externo
+  ou mudança de autorização. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016,
+  promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053
+  fora desta sprint).
+- **Próxima frente exata desta fila:** C8-05 — ADR-0049 suíte de caos: crash simulado em
+  cada janela do protocolo §3 + concorrência entre processos, idempotência preservada.

@@ -124,6 +124,20 @@ persistidos, nunca sobre relógio isolado:
   "nada aplicado" resolvida como **abort** (a proposta desta seção, §8 item 1) e a
   última linha como quarentena marcada sem aplicar/desfazer efeito. Journal que nem
   parseia falha fechado na leitura sem marcação inventada; marcá-lo é a C8-04.
+- **Implementação (C8-04, 2026-12-17):** journal corrompido/adulterado (JSON ilegível,
+  esquema/tx_id divergentes, nome fora do padrão, modo permissivo, symlink, tamanho
+  excessivo) é quarentenado sem aplicação, deleção ou reescrita: o arquivo é renomeado
+  para `<nome>.json.quarantined` no mesmo diretório preservando os bytes originais
+  (link+unlink para arquivo regular, rename para symlink/outro tipo; nunca sobrescreve
+  quarentena existente) e a pendência fica visível nomeada em
+  `inspectTaskTransitionIntents` (somente leitura) e nos desfechos de recuperação com
+  `task_id: null` — campo de arquivo adulterado não é confiável, logo a pendência não é
+  atribuída a tarefa nenhuma e bloqueia a escrita transacional com erro estável até o
+  reparo humano (§8.4, fora de escopo). A marcação ocorre em
+  `quarantineCorruptTaskTransitionIntent(s)`, em `recoverTaskTransitionIntent`/
+  `recoverPendingTaskTransitionIntents` (o lote reconcilia os válidos no mesmo passo) e,
+  sob os locks, na abertura da escritora transacional. `load`/`list` estritos seguem
+  fail-closed como antes.
 
 ### 5. Retenção e limpeza do journal
 

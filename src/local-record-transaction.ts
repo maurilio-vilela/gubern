@@ -12,9 +12,11 @@ import { TASK_ENVELOPE_STATUSES, type TaskStatus } from './task-scheduler.js';
 // fsync de diretório, ADR-0022) e lido com validação pura e estrita do
 // esquema fechado v1. O journal é metadata-only: ids, par de estados,
 // timestamps e hashes do plano — nunca o objetivo ou o contexto da tarefa.
-// Protocolo ordenado (§3, C8-02), recuperação determinística (§4, C8-03) e
-// quarentena de journal corrompido (§4/§8.4, C8-04) vivem nos consumidores
-// seguintes; aqui só o registro e suas transições duráveis de estado.
+// Protocolo ordenado (§3, C8-02) e recuperação determinística (§4, C8-03)
+// vivem no consumidor transacional; a quarentena de journal corrompido
+// (§4/§8.4, C8-04) mora aqui ao lado do registro: inspeção tolerante por
+// arquivo e marcação por renomeação preservando os bytes — nunca aplicação,
+// deleção nem reescrita de evidência.
 
 export const TRANSACTION_INTENT_STATES = ['prepared', 'committed', 'aborted', 'quarantined'] as const;
 export type TransactionIntentState = (typeof TRANSACTION_INTENT_STATES)[number];
@@ -428,6 +430,51 @@ export async function loadTaskTransitionIntent(
 }
 
 const TX_FILE_PATTERN = /^tx_[0-9a-f]{64}\.json$/;
+const QUARANTINED_SUFFIX = '.json.quarantined';
+
+/** Nome de arquivo de journal corrompido/adulterado (C8-04): nunca carrega
+ * `task_id` confiável — campo adulterado não atribui a pendência a tarefa. */
+export interface CorruptTransactionFile {
+  readonly filename: string;
+  readonly tx_id: string | null;
+}
+
+/**
+ * Resultado da inspeção somente leitura (C8-04, ADR-0049 §4): intenções
+ * válidas, arquivos corrompidos aguardando quarentena e arquivos já
+ * quarentenados (evidência preservada, nunca relida como intenção).
+ */
+export interface TaskTransitionIntentInspection {
+  readonly intents: readonly TaskTransitionIntent[];
+  readonly corrupt_files: readonly CorruptTransactionFile[];
+  readonly quarantined_files: readonly CorruptTransactionFile[];
+}
+
+function corruptEntry(filename: string): CorruptTransactionFile {
+  const match = filename.match(/^((?:tx_[0-9a-f]{64}))\.json(?:\.quarantined)?$/);
+  return Object.freeze({ filename, tx_id: match?.[1] ?? null });
+}
+
+/** Lista os nomes do diretório de journals validando-o como a leitura
+ * estrita; diretório ausente devolve `null` (listar nunca cria estado). */
+async function listTransactionsDirectory(state: string): Promise<string[] | null> {
+  const directory = join(state, 'transactions');
+  let info;
+  try {
+    info = await lstat(directory);
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') return null;
+    wrapOsError(error, 'Não foi possível listar as intenções de transação.');
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório de intenções de transação inválido ou com permissões amplas.');
+  }
+  try {
+    return (await readdir(directory)).sort();
+  } catch (error) {
+    wrapOsError(error, 'Não foi possível listar as intenções de transação.');
+  }
+}
 
 /**
  * Lista todas as intenções registradas (somente leitura; C8-03, ADR-0049
@@ -440,25 +487,11 @@ export async function listTaskTransitionIntents(
   stateDirectory: string,
 ): Promise<readonly TaskTransitionIntent[]> {
   const state = readStateDirectory(stateDirectory);
+  const names = await listTransactionsDirectory(state);
+  if (names === null) return [];
   const directory = join(state, 'transactions');
-  let info;
-  try {
-    info = await lstat(directory);
-  } catch (error) {
-    if (osCode(error) === 'ENOENT') return [];
-    wrapOsError(error, 'Não foi possível listar as intenções de transação.');
-  }
-  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    throw new Error('Diretório de intenções de transação inválido ou com permissões amplas.');
-  }
-  let names: string[];
-  try {
-    names = await readdir(directory);
-  } catch (error) {
-    wrapOsError(error, 'Não foi possível listar as intenções de transação.');
-  }
   const intents: TaskTransitionIntent[] = [];
-  for (const name of names.sort()) {
+  for (const name of names) {
     if (TX_FILE_PATTERN.test(name)) {
       intents.push(await readIntentFile(join(directory, name), name.slice(0, -'.json'.length)));
     } else if (name.endsWith('.json')) {
@@ -466,6 +499,148 @@ export async function listTaskTransitionIntents(
     }
   }
   return intents;
+}
+
+/**
+ * Inspeção tolerante por arquivo (C8-04, somente leitura): o que a listagem
+ * estrita recusa como um todo aparece aqui nomeado em `corrupt_files` —
+ * JSON ilegível, esquema/tx_id adulterados, nome fora do padrão, modo
+ * permissivo, symlink ou tamanho excessivo — sem inventar `task_id` (campo
+ * de arquivo adulterado não é confiável) e sem expor o conteúdo. Arquivos
+ * `<nome>.json.quarantined` são evidência já quarentenada: listados em
+ * `quarantined_files`, nunca relidos. Diretório hostil segue fail-closed
+ * para a inspeção inteira; resíduo `.tmp` de publicação é ignorado.
+ */
+export async function inspectTaskTransitionIntents(
+  stateDirectory: string,
+): Promise<TaskTransitionIntentInspection> {
+  const state = readStateDirectory(stateDirectory);
+  const names = await listTransactionsDirectory(state);
+  const intents: TaskTransitionIntent[] = [];
+  const corrupt: CorruptTransactionFile[] = [];
+  const quarantined: CorruptTransactionFile[] = [];
+  if (names !== null) {
+    const directory = join(state, 'transactions');
+    for (const name of names) {
+      if (name.endsWith(QUARANTINED_SUFFIX)) {
+        quarantined.push(corruptEntry(name));
+      } else if (TX_FILE_PATTERN.test(name)) {
+        try {
+          intents.push(await readIntentFile(join(directory, name), name.slice(0, -'.json'.length)));
+        } catch {
+          corrupt.push(corruptEntry(name));
+        }
+      } else if (name.endsWith('.json')) {
+        corrupt.push(corruptEntry(name));
+      }
+    }
+  }
+  return Object.freeze({
+    intents: Object.freeze(intents),
+    corrupt_files: Object.freeze(corrupt),
+    quarantined_files: Object.freeze(quarantined),
+  });
+}
+
+function readQuarantineFilename(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 128
+    || value.includes('/') || value.includes('\\') || value.includes('\0')
+    || value === '.' || value === '..'
+    || !(value.endsWith('.json') || value.endsWith(QUARANTINED_SUFFIX))) {
+    throw new Error('Intenção de transação inválida: campo arquivo.');
+  }
+  return value;
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') return false;
+    wrapOsError(error, 'Não foi possível verificar a quarentena da intenção de transação.');
+  }
+}
+
+/**
+ * Marca um arquivo de journal corrompido/adulterado como quarentenado
+ * (C8-04, ADR-0049 §4): renomeia `<nome>.json` para `<nome>.json.quarantined`
+ * no mesmo diretório **preservando os bytes originais** (nunca apaga,
+ * reescreve nem aplica efeito a partir dele) e sincroniza o diretório.
+ * Idempotente: arquivo já quarentenado devolve o mesmo nome. Nunca
+ * sobrescreve uma quarentena existente — evidência divergente com o mesmo
+ * nome-base é erro estável fail-closed com as duas preservadas. O reparo
+ * (§8.4) segue fora de escopo: daqui em diante nada destrava sozinho.
+ */
+export async function quarantineCorruptTaskTransitionIntent(
+  stateDirectory: string,
+  filename: unknown,
+): Promise<string> {
+  const name = readQuarantineFilename(filename);
+  const state = readStateDirectory(stateDirectory);
+  if (name.endsWith(QUARANTINED_SUFFIX)) {
+    if (await pathExists(join(state, 'transactions', name))) return name;
+    throw notFoundError();
+  }
+  const directory = await ensureTransactionsDirectory(state);
+  const source = join(directory, name);
+  const targetName = name + '.quarantined';
+  const target = join(directory, targetName);
+  let info;
+  try {
+    info = await lstat(source);
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') {
+      if (await pathExists(target)) return targetName;
+      throw notFoundError();
+    }
+    wrapOsError(error, 'Não foi possível colocar a intenção de transação em quarentena.');
+  }
+  if (await pathExists(target)) {
+    throw new Error('Quarentena já existe para a intenção de transação: ' + name + '.');
+  }
+  try {
+    if (info.isFile() && !info.isSymbolicLink()) {
+      // Publicação sem sobrescrita (link+unlink): corrida com outra
+      // quarentena do mesmo arquivo perde sem apagar a evidência vencida.
+      try {
+        await link(source, target);
+      } catch (error) {
+        if (osCode(error) === 'EEXIST') {
+          if (await pathExists(target)) {
+            throw new Error('Quarentena já existe para a intenção de transação: ' + name + '.');
+          }
+        }
+        throw error;
+      }
+      await rm(source);
+    } else {
+      // Symlink/outro tipo: rename preserva o próprio objeto, sem seguir alvo.
+      await rename(source, target);
+    }
+    await syncDirectory(directory);
+  } catch (error) {
+    if (error instanceof Error && osCode(error) === undefined) throw error;
+    wrapOsError(error, 'Não foi possível colocar a intenção de transação em quarentena.');
+  }
+  return targetName;
+}
+
+/**
+ * Quarentena todos os journals corrompidos atualmente no estado (C8-04),
+ * em ordem de nome; devolve os nomes quarentenados nesta chamada. Sem
+ * diretório de journals é lista vazia, sem criar estado.
+ */
+export async function quarantineCorruptTaskTransitionIntents(
+  stateDirectory: string,
+): Promise<readonly CorruptTransactionFile[]> {
+  const inspection = await inspectTaskTransitionIntents(stateDirectory);
+  const marked: CorruptTransactionFile[] = [];
+  for (const file of inspection.corrupt_files) {
+    const targetName = await quarantineCorruptTaskTransitionIntent(stateDirectory, file.filename);
+    marked.push(Object.freeze({ filename: targetName, tx_id: file.tx_id }));
+  }
+  return Object.freeze(marked);
 }
 
 async function rewriteIntentState(
