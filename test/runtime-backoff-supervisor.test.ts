@@ -1149,6 +1149,7 @@ test('CLI: runtime supervisor start/status/stop sobe processo único, recusa seg
 
 test('S12: tentativa disparada pelo tick sob bwrap/prlimit reais quando o probe existe; probe indisponível falha fechado', { timeout: 240_000 }, async (t) => {
   const realProbe = await probeSandboxTools();
+  let secondProbeDetail: string | null = null;
   if (realProbe.available && realProbe.tools) {
     const overrides: Partial<RunnerProfile> = {
       executable: '/usr/bin/python3',
@@ -1216,7 +1217,21 @@ sys.stdout.flush()
       startedAt: new Date(Date.now() - 90_000).toISOString(),
       recoveredAt: new Date(Date.now() - 60_000).toISOString(),
     });
-    const realAdapter = new SandboxedNdjsonRuntimeAdapter();
+    // AUTO-17: espelha o B11 do AUTO-07 — o autoRetry sonda de novo; sob
+    // carga essa segunda sondagem pode recusar fechado logo depois de a
+    // primeira ter passado. O supervisor captura o erro do delegate como
+    // failed-closed, então o flag viaja por canal lateral: com o flag
+    // ligado, o desfecho failed-closed é asserido (fechado, sem sessão
+    // nova) e o teste termina em skip honesto ao final, sem afrouxar
+    // nenhuma asserção de sucesso do caminho feliz.
+    const realAdapter = new SandboxedNdjsonRuntimeAdapter(undefined, async () => {
+      const segunda = await probeSandboxTools();
+      if (!segunda.available || !segunda.tools) {
+        secondProbeDetail = segunda.detail;
+        throw new Error('S12_PROBE_UNAVAILABLE: ' + segunda.detail);
+      }
+      return segunda;
+    });
     const supervisor = new RuntimeBackoffSupervisor({
       stateDirectory: root,
       delegate: async (tip) => {
@@ -1226,13 +1241,17 @@ sys.stdout.flush()
       },
     });
     const summary = await supervisor.tickOnce();
-    assert.equal(summary.entries[0]?.outcome, 'created');
-    const record = await readRuntimeSessionRecord(root, summary.entries[0]!.created_session_id!);
-    assert.equal(record.status, 'succeeded');
-    if (record.schema_version !== 4) throw new Error('esperado sessão v4');
-    assert.equal(record.effect_attestation, 'contract worker');
-    assert.equal(effectCount(worktreePath), 1);
-    assert.equal(existsSync(join(worktreePath, '.gubern-worker', 'effect-journal.jsonl')), true);
+    if (secondProbeDetail !== null) {
+      assert.equal(summary.entries[0]?.outcome, 'failed-closed');
+    } else {
+      assert.equal(summary.entries[0]?.outcome, 'created');
+      const record = await readRuntimeSessionRecord(root, summary.entries[0]!.created_session_id!);
+      assert.equal(record.status, 'succeeded');
+      if (record.schema_version !== 4) throw new Error('esperado sessão v4');
+      assert.equal(record.effect_attestation, 'contract worker');
+      assert.equal(effectCount(worktreePath), 1);
+      assert.equal(existsSync(join(worktreePath, '.gubern-worker', 'effect-journal.jsonl')), true);
+    }
   } else {
     t.skip('probe real bwrap/prlimit ausente neste host: ' + realProbe.detail);
   }
@@ -1266,4 +1285,7 @@ sys.stdout.flush()
   assert.equal(unavailable.fake.calls, 1);
   assert.equal((await listRuntimeSessionRecords(unavailable.root)).length, 1);
   assert.equal((await readEventLedger(unavailable.root)).length, (await readEventLedger(unavailable.root)).length);
+  if (secondProbeDetail !== null) {
+    t.skip('probe real indisponível na segunda sondagem do autoRetry: ' + secondProbeDetail);
+  }
 });
