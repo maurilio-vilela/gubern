@@ -55,3 +55,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0051 — Índice incremental do `sync()` de grants duráveis (GUB-012)](ADR-0051-grants-sync-incremental-index.md)
 - [ADR-0052 — Lock de processo do Control Plane (GUB-016)](ADR-0052-control-plane-process-lock.md)
 - [ADR-0053 — Identidade do produtor e correção de relógio no Context Bridge (GUB-012/GUB-013)](ADR-0053-bridge-producer-identity-clock.md)
+- [ADR-0054 — Checkpoint persistido com âncora verificável para o `sync()` de grants duráveis (ADR-0051 Fase 2, GUB-012)](ADR-0054-grants-sync-persisted-checkpoint.md)
