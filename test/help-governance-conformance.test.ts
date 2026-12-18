@@ -93,7 +93,7 @@ const COMMANDS_UNDER_CONFORMITY = [
   'ceo ask', 'ceo list', 'ceo thread',
   'memory write', 'memory show', 'memory remove',
   'agent assign',
-  'vault init-key', 'vault list', 'vault generate', 'vault remove',
+  'vault init-key', 'vault list', 'vault generate', 'vault remove', 'vault rotate',
 ] as const;
 
 test('HELP lista cada comando da conformidade C6-17 e cada um despacha ao próprio handler', async (t) => {

@@ -210,7 +210,7 @@ test('HELP lists every governance subcommand and coherence', async (t) => {
     'ceo ask', 'ceo list', 'ceo thread',
     'routine list', 'routine create', 'routine approve', 'routine pause', 'routine resume', 'routine tick', 'routine serve',
     'delegation list', 'delegation show', 'delegation approve', 'delegation reject',
-    'vault init-key', 'vault list', 'vault generate', 'vault remove',
+    'vault init-key', 'vault list', 'vault generate', 'vault remove', 'vault rotate',
     'coherence',
   ]) {
     const pattern = new RegExp('(^|\\n)\\s*' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\s|<)');

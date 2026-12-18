@@ -382,88 +382,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   aberta. Reavaliar esta regra quando a janela de 5h for
   restabelecida.
 
-### Registro da Frente 92 (matriz de conformidade de opções/`--output` e códigos de saída dos comandos escritores locais)
-
-- Branch: `feat/gub-017-writer-option-conformance`; worktree:
-  `.Codex/worktrees/feat-gub-017-writer-option-conformance`, a partir da
-  `main` integrada então vigente (`f605d68`, Frente 91). Nenhum
-  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
-  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
-  e este handoff somente no fechamento sob rebase + merge lock;
-  `src/cli.ts` reivindicado no claim da Trilha A.
-- Inventário handler a handler e sondas sobre a CLI compilada antes de
-  qualquer escrita: hipóteses registradas nas Frentes 90/91 confirmadas
-  ou refutadas com evidência — (i) `makePlan` NÃO tinha whitelist fechada:
-  `plan ... --status draft --limit 5 --output json` criava plano+evento
-  sob exit 0 ignorando as opções; (ii) `runtime retry|auto-retry`
-  validavam `--profile`/confirmações ANTES de ler a sessão (ordem
-  fail-closed confirmada), mas DEPOIS de `ensureStateInsideProject`;
-  (iii) bridge/route writers já recusavam `--output` inválido/opção
-  estranha antes de projeto/autorização (controles pinados).
-- Fail-opens demonstrados e corrigidos no ponto mínimo (`src/cli.ts`):
-  (a) `task ready|queue|cancel`, `worktree create|remove` e `init` não
-  tinham validação alguma de opções — `--output yaml` (ou qualquer opção
-  global alheia) era ignorado enquanto transição/worktree/scaffold+
-  evento eram gravados sob exit 0; agora conjunto fechado (`--config`
-  em task/worktree; `--directory` e zero posicionais em `init`),
-  validado antes de preparar o estado. (b) `plan` create ganhou a
-  whitelist fechada dos seus 11 campos e as validações puras
-  (risco/critérios/orçamento/currency) moveram para antes de
-  `ensureStateInsideProject` (`validateNewDependencies` segue depois
-  da preparação, pois lista o estado). (c) `gate check`, `runner run`,
-  `runtime run|recover|retry|auto-retry` e `runtime supervisor
-  start|stop|run` preparavam o estado (mkdir de `.gubern/`) antes de
-  validar opções/confirmações/`--profile`/`--interval-ms` — a
-  preparação desceu para dentro de cada ramo escritor, após as
-  validações; `runtime supervisor status` segue somente leitura sem
-  preparar. (d) `review run`: a checagem por contagem foi substituída
-  pela whitelist `--config|--reviewer|--report` e
-  `--reviewer`/`--report`/formato do Report ID passaram a ser
-  validados antes da preparação do estado.
-- Suíte nova `test/writer-option-conformance.test.ts` (4 testes):
-  projeto fresco sem `.gubern/` (29 vetores: nenhum cria estado),
-  `init` sem escrita sob vetor inválido (+ controle válido),
-  fixture íntegra com plano semeado e repositório Git (20 vetores com
-  snapshot byte-idêntico, entidade ainda `draft`, precedências
-  opção/confirmação antes de sessão inexistente e `--output` antes do
-  par negado do bridge) e controles válidos (envelope JSON do `plan`
-  com as mesmas 12 chaves, textos de `task ready`/`worktree create`/
-  `remove` inalterados sob exit 0). Nenhum teste novo sobe sandbox
-  real; dispatch segue somente pelos fakes/hosts das suítes existentes.
-- Validações: suíte nova isolada 4/4; `npm run check` verde com 1461
-  testes na fase paralela + 40 na serial (1501 no total, 0 falhas,
-  0 skips; baseline pré-frente 1497); `bash ./scripts/validate-blueprint.sh`
-  e `git diff --check` verdes no worktree dedicado;
-  `package-lock.json` do `npm install` local removido sem commit.
-- Impacto de segurança/autorização e multi-workspace: correções
-  fail-closed de ordem de validação e conjuntos fechados de opções —
-  nenhum grant, credencial, rede, provider, `.gubern/` real ou host
-  externo foi lido ou gravado; nenhuma autorização nova foi concedida
-  ou consultada antes das recusas (bridge/route seguem com a ordem
-  anterior pinada como controle); nenhum acesso cross-workspace novo.
-- Orquestração: sessão autônoma da Trilha A — leitura direta do handoff
-  (Frente 92 já exatamente definida), estado git/PRs e coord; inventário
-  handler a handler delegado ao `explore` free
-  (`deepseek-v4.1-flash-free`) em sessão nova; sondas executadas pelo
-  agente principal sobre a CLI compilada (fixtures temporárias) antes
-  de qualquer escrita; implementação sequencial no worktree dedicado
-  (correções somente em `src/cli.ts`, suíte nova, ponteiros
-  `docs/11`/`25` e este registro), auditoria do diff e gates pelo
-  agente principal. Nenhum segredo foi lido ou delegado.
-- Riscos residuais: vetor de entidade inexistente após a preparação do
-  estado segue criando `.gubern/` em escritores cujo corpo prepara o
-  estado antes de ler a entidade (ex.: `report <task>` inexistente) —
-  fora da definição de vetor inválido desta frente (opções/`--output`/
-  campo obrigatório), pinado como comportamento existente;
-  `validateNewDependencies` do `plan` create segue após a preparação;
-  auditoria best-effort de `recordLocalEvent` compartilhada por todo o
-  CLI (registrada desde a Frente 91); leitores `plan decompose --file`
-  e fontes de `workspace inspect|context` seguem sem caos dedicado
-  (sem fail-open demonstrado); probe de sandbox do `runner doctor`
-  segue flaky sob carga paralela (classe documentada); condições de
-  corrida e artefato coerentemente re-forjado seguem os resíduos das
-  Frentes 72–91; frentes gated seguem pendentes de aprovação própria.
-
 ### Registro da Frente 93 (ergonomia e observabilidade da CLI local: `status` composto e `--output json` no connector, GUB-017)
 
 - Branch: `feat/gub-017-cli-ergonomics-observability`; worktree:
@@ -3026,3 +2944,36 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   e demais gates).
 - **Próxima frente desta sessão:** ADR-0050 Fase 2 — comando de CLI `gubern vault rotate` com
   confirmação explícita no próprio comando e `--output json`.
+
+## Frente 177 — ADR-0050 Fase 2: comando CLI `gubern vault rotate` e estabilização da micro-corrida `nlink` do lock do CP (GUB-012/GUB-016) — 2026-12-17
+
+- **Aprovação do operador:** implementação aprovada pelo operador em 2026-12-17 (gate GUB-012,
+  ADR-0050 Fase 2 — comando CLI com confirmação explícita e `--output json`; somente cofres e
+  chaves temporários nos testes).
+- **Entrega (`src/cli.ts`, `src/cli-governance.ts`, `test/vault-rotate-cli.test.ts`,
+  `test/help-all-commands-conformance.test.ts`, `test/help-governance-conformance.test.ts`,
+  `test/governance-cli-conformance.test.ts`):**
+  - Novo subcomando `gubern vault rotate <new-key-path> --as <owner-id> --confirm-rotate yes
+    [--key-id <id>] [--output json]`: exige `--confirm-rotate yes` e `--as` explícitos, valida
+    opções e `--output` antes de abrir o cofre, suporta retomada idempotente via `--key-id`,
+    nunca imprime material de chave nem valor de segredo, preserva o arquivo da chave antiga e
+    emite instrução explícita (`next_step` / `old_key_retained: true` no JSON) de atualizar
+    `GUBERN_VAULT_KEY_FILE` antes do descarte seguro pelo operador.
+  - HELP (`src/cli.ts`) e matrizes de conformidade de todos os comandos (`help-all-commands`,
+    `help-governance`, `governance-cli`) atualizados com `vault rotate`, `--confirm-rotate` e
+    `--key-id`.
+  - Estabilização em `src/control-plane-lock.ts` e `test/control-plane-lock.test.ts`: reconferência
+    curta na micro-janela transitória `link(tmp, lock) → rm(tmp)` (`nlink === 2` transitório vira
+    `lock_held`; hardlink persistente continua `lock_tampered` sem mutação) e `setInterval` no
+    teste de lock vazio instável para determinismo sob carga.
+  - Documentos atualizados: `docs/adr/ADR-0050-vault-master-key-rotation.md`,
+    `docs/adr/ADR-0046-encrypted-file-vault.md` e rotação mínima verbatim da Frente 92 para
+    `docs/34-agent-handoff-archive.md`.
+- **Validações:** suíte nova `test/vault-rotate-cli.test.ts` + conformidades CLI/HELP +
+  `control-plane-lock` 41/41; `npm run check`, `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado.
+- **Impacto de segurança/autorização e multi-workspace:** nenhuma chave real, `.env`, rede ou
+  grant tocados; rotação exige confirmação explícita no comando e só opera sobre o cofre local.
+  Gates humanos preservados na tabela (`PENDENTE DE APROVAÇÃO HUMANA`).
+- **Próxima frente desta sessão:** ADR-0051 Fase 0 (medição do custo real do `sync()` completo
+  para decisão por evidência sobre as Fases 1–2).

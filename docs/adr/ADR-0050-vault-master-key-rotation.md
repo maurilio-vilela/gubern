@@ -9,9 +9,11 @@
   com lock exclusivo e recuperação por janela de crash, migração v1→v2 só na primeira rotação, e
   superfície de CLI na Fase 2), sem tocar autorização, grants ou qualquer efeito externo. Gate
   **GUB-012**: implementação aprovada pelo operador em 2026-12-17.
-- **Implementação:** Fase 1 (biblioteca em `src/file-secret-vault.ts`, `test/vault-key-rotation.test.ts`)
-  implementada em 2026-12-17 com aprovação do operador; Fase 2 (comando de CLI da rotação com
-  confirmação explícita e `--output json`) entra na frente seguinte desta sessão.
+- **Implementação:** Fases 1 e 2 implementadas em 2026-12-17 com aprovação explícita do operador
+  (gate GUB-012): biblioteca `version: 2`/protocolo em `src/file-secret-vault.ts`
+  (`test/vault-key-rotation.test.ts`) e comando `gubern vault rotate <path> --as <owner-id>
+  --confirm-rotate yes [--key-id <id>] [--output json]` em `src/cli.ts`/`src/cli-governance.ts`
+  (`test/vault-rotate-cli.test.ts`).
 
 ## Contexto
 
@@ -165,8 +167,12 @@ documentado, não escondido.
   só na primeira rotação, recuperação idempotente por janela de crash, lock exclusivo de rotação e
   auditoria metadata-only (`vault.key_rotation_started`/`vault.key_rotated`), provada em
   `test/vault-key-rotation.test.ts` com chaves temporárias fora do projeto.
-- **Fase 2 (aprovada pelo operador em 2026-12-17, próxima frente):** superfície operator-facing da
-  rotação na CLI com confirmação explícita e `--output json`.
+- **Fase 2 (implementada em 2026-12-17, aprovação do operador):** comando `gubern vault rotate
+  <new-key-path> --as <owner-id> --confirm-rotate yes [--key-id <id>] [--output json]` em
+  `src/cli.ts`/`src/cli-governance.ts`, com confirmação explícita no próprio comando, suporte a
+  retomada idempotente via `--key-id`, instrução de atualização de `GUBERN_VAULT_KEY_FILE` e
+  descarte seguro da chave antiga pelo operador (nunca removida pelo programa), provado em
+  `test/vault-rotate-cli.test.ts` sobre cofre e chaves temporárias.
 
 ### 8. Questões abertas para a aprovação humana
 
@@ -235,7 +241,8 @@ documentado, não escondido.
 
 - `docs/adr/ADR-0046-encrypted-file-vault.md`: ponteiro para este ADR na consequência da
   rotação (a decisão de ADR-0046 não muda).
-- `src/file-secret-vault.ts` e `test/vault-key-rotation.test.ts`: Fase 1 entregue (implementação
-  aprovada pelo operador em 2026-12-17, gate GUB-012).
+- `src/file-secret-vault.ts`, `src/cli.ts`, `src/cli-governance.ts`, `test/vault-key-rotation.test.ts`
+  e `test/vault-rotate-cli.test.ts`: Fases 1 e 2 entregues (implementação aprovada pelo operador em
+  2026-12-17, gate GUB-012).
 - `docs/adr/README.md` e `scripts/validate-blueprint.sh`: índice e lista de arquivos
   esperados deste ADR, nesta frente.

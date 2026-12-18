@@ -38,4 +38,4 @@ backend precisa funcionar igual na máquina local e no VPS e não deve trazer de
 - Perder a chave mestra torna os segredos irrecuperáveis. O dono precisa guardar cópia fora da máquina.
 - Quem tem a chave e o arquivo do cofre lê todos os segredos daquele estado. A proteção é a de um
   arquivo 0600 do usuário: adequada ao console local de um dono, não a multiusuário na mesma conta.
-- Rotação da chave mestra (recifrar tudo): Fase 1 (biblioteca `version: 2`, protocolo ordenado e recuperação por janela de crash em `src/file-secret-vault.ts`) implementada pelo ADR-0050 com aprovação do operador em 2026-12-17 (gate GUB-012); Fase 2 (CLI) na frente seguinte.
+- Rotação da chave mestra (recifrar tudo): Fases 1 e 2 (biblioteca `version: 2`, protocolo ordenado, recuperação por janela de crash e comando CLI `gubern vault rotate` com confirmação explícita e `--output json`) implementadas pelo ADR-0050 com aprovação do operador em 2026-12-17 (gate GUB-012).

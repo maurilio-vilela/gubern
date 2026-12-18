@@ -410,7 +410,38 @@ export async function vaultCommand(args: GovernanceArgs, ctx: GovernanceContext)
     ctx.stdout('Segredo removido: ' + target + '. A remoção fica no ledger.\n');
     return;
   }
-  throw new Error('Uso inválido. Execute gubern vault init-key <caminho-absoluto>|list|generate <ref> --workspace <ws> --domain <d> --as <dono>|remove <ref> --as <dono>.');
+  if (operation === 'rotate' && target !== undefined) {
+    onlyOptions(args, ['config', 'as', 'confirm-rotate', 'key-id', 'output'], 'vault rotate');
+    const isJson = jsonOutput(args);
+    const actor = owner(args);
+    if (single(args, 'confirm-rotate') !== 'yes') {
+      throw new Error('Rotação da chave mestra exige --confirm-rotate yes após criar a nova chave fora do projeto.');
+    }
+    const newKeyId = single(args, 'key-id');
+    const vault = await open();
+    try {
+      const result = await vault.rotateMasterKey({
+        newKeyPath: target,
+        ownerId: actor,
+        ...(newKeyId !== undefined ? { newKeyId } : {}),
+      });
+      const nextStep = 'Atualize ' + VAULT_KEY_ENV + ' para a nova chave antes de descartar a chave antiga com segurança; o arquivo antigo não foi removido.';
+      if (isJson) {
+        ctx.stdout(JSON.stringify({ ...result, old_key_retained: true, next_step: nextStep }, null, 2) + '\n');
+        return;
+      }
+      ctx.stdout(
+        'Chave mestra do cofre rotacionada (version ' + result.version + ').\n'
+        + 'Chave anterior (retired): ' + result.previous_key_id + '\n'
+        + 'Chave nova (active): ' + result.new_key_id + '\n'
+        + 'Entradas: ' + result.reencrypted_entries + ' recifradas, ' + result.skipped_entries
+        + ' puladas, ' + result.total_entries + ' no total' + (result.resumed ? ' (retomada).' : '.') + '\n'
+        + nextStep + '\n',
+      );
+    } finally { vault.dispose(); }
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern vault init-key <caminho-absoluto>|list|generate <ref> --workspace <ws> --domain <d> --as <dono>|remove <ref> --as <dono>|rotate <caminho-nova-chave> --as <dono> --confirm-rotate yes [--key-id <id>] [--output json].');
 }
 
 /**

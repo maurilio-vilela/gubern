@@ -143,6 +143,7 @@ const HELP = [
   '  vault list              List vault entries, metadata only (read-only; needs GUBERN_VAULT_KEY_FILE)',
   '  vault generate <ref>    Generate a random secret, store it encrypted and show it once (--workspace <ws> --domain <d> --as required)',
   '  vault remove <ref>      Remove a vault entry (--as)',
+  '  vault rotate <path>     Re-encrypt vault entries to a new master key (--as --confirm-rotate yes required; [--key-id <id>] [--output json])',
   '  routine list            List governed routines, status and runs (read-only)',
   '  routine create          Create an owner routine from a definition file (--file <path> and --as required)',
   '  routine approve <id>    Approve a routine proposed by an agent (--as)',
@@ -206,6 +207,8 @@ const HELP = [
   '  --status <status>       Filter those histories, plan list and task list by exact domain status',
   '  --confirm-process-stopped <yes> Confirm the previous runtime process stopped (runtime recover/retry)',
   '  --confirm-unknown-effects <yes> Accept repetition of unknown prior effects (runtime retry only)',
+  '  --confirm-rotate <yes>  Confirm vault master-key rotation after creating the new key outside the project (vault rotate only)',
+  '  --key-id <id>           Public key identifier for vault master-key rotation or resumption (vault rotate only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
   '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness, alerts and status)',
   '  --event-type <type>     Filter ledger list by exact event type (e.g. task.plan.created)',
@@ -366,7 +369,7 @@ const ALLOWED_OPTIONS = new Set([
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
   'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds', 'as',
-  'domain', 'kind', 'agent', 'port', 'conversation',
+  'domain', 'kind', 'agent', 'port', 'conversation', 'confirm-rotate', 'key-id',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still

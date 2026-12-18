@@ -56,7 +56,7 @@ const EXPECTED_PHRASES: readonly string[] = [
   'connector validate', 'agent list', 'agent register', 'agent retire', 'agent assign',
   'memory write', 'memory show', 'memory remove', 'ceo ask', 'ceo list', 'ceo thread',
   'delegation list', 'delegation show', 'delegation approve', 'delegation reject', 'vault init-key',
-  'vault list', 'vault generate', 'vault remove', 'routine list', 'routine create',
+  'vault list', 'vault generate', 'vault remove', 'vault rotate', 'routine list', 'routine create',
   'routine approve', 'routine pause', 'routine resume', 'routine tick', 'routine serve',
   'route list', 'route validate', 'route resolve', 'route reserve', 'route release',
   'route consume', 'route refund', 'route budget', 'bridge capabilities', 'bridge metrics',
@@ -97,6 +97,7 @@ const NO_EXAMPLE_EVIDENCE: Record<string, string> = {
   'vault list': 'help-governance-conformance.test.ts',
   'vault generate': 'help-governance-conformance.test.ts',
   'vault remove': 'help-governance-conformance.test.ts',
+  'vault rotate': 'vault-rotate-cli.test.ts',
   'routine create': 'governance-cli-conformance.test.ts',
   'routine approve': 'governance-cli-conformance.test.ts',
   'routine pause': 'governance-cli-conformance.test.ts',
@@ -169,6 +170,7 @@ const REQUIRED_TOKENS: Record<string, readonly string[]> = {
   'memory show': ['--agent', '--as'],
   'ceo ask': ['--workspace', '--file', '--as'],
   'vault generate': ['--workspace', '--domain', '--as'],
+  'vault rotate': ['--as', '--confirm-rotate'],
   'bridge brief': ['--workspace'],
   'bridge request': ['--workspace', '--title'],
   'bridge requests': ['--workspace'],
@@ -418,6 +420,7 @@ const BASE_ARGS: Record<string, readonly string[]> = {
   'vault init-key': [], 'vault list': [],
   'vault generate': ['ref-x', '--workspace', 'firmvs', '--domain', 'tenant', '--as', 'owner-user'],
   'vault remove': ['ref-x', '--as', 'owner-user'],
+  'vault rotate': ['--as', 'owner-user', '--confirm-rotate', 'yes'],
   'routine list': [], 'routine create': ['--file', 'routine-definition.yaml', '--as', 'owner-user'],
   'routine approve': ['routine-x', '--as', 'owner-user'],
   'routine pause': ['routine-x', '--as', 'owner-user'],
@@ -463,9 +466,11 @@ test('HELP: as 106 frases (menos help) despacham ao handler próprio — opção
     if (phrase === 'help') continue;
     const extra = phrase === 'ledger trace' ? ['--status', 'draft'] : ['--correlation', 'probe31'];
     const base = [...phrase.split(' '), ...(BASE_ARGS[phrase] ?? [])];
-    // init-key recebe o caminho absoluto fora do projeto só aqui: a
-    // recusa de opção estrangeira acontece antes de criar a chave.
-    const args = phrase === 'vault init-key' ? [...base, vaultKeyPath, ...extra] : [...base, ...extra];
+    // init-key e rotate recebem o caminho absoluto fora do projeto só aqui: a
+    // recusa de opção estrangeira acontece antes de criar/rotacionar a chave.
+    const args = phrase === 'vault init-key' || phrase === 'vault rotate'
+      ? [...phrase.split(' '), vaultKeyPath, ...(BASE_ARGS[phrase] ?? []), ...extra]
+      : [...base, ...extra];
     const run = capture(fixture.root, fixture.env);
     const code = await runCli(args, run.io);
     const { stdout, stderr } = run.output();
@@ -494,8 +499,8 @@ test('HELP: --output yaml recusa fechado nas 105 frases despacháveis (exceto va
   for (const phrase of EXPECTED_PHRASES) {
     if (phrase === 'help' || phrase === 'vault list') continue;
     const base = [...phrase.split(' '), ...(BASE_ARGS[phrase] ?? [])];
-    const args = phrase === 'vault init-key'
-      ? [...base, vaultKeyPath, '--output', 'yaml']
+    const args = phrase === 'vault init-key' || phrase === 'vault rotate'
+      ? [...phrase.split(' '), vaultKeyPath, ...(BASE_ARGS[phrase] ?? []), '--output', 'yaml']
       : [...base, '--output', 'yaml'];
     const run = capture(fixture.root, fixture.env);
     const code = await runCli(args, run.io);
