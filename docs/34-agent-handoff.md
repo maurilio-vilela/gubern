@@ -967,64 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 156-AUTO — C7-19: varredura transversal de erro cru na CLI — código do SO, SyntaxError/stack e caminho absoluto nunca chegam ao usuário (cofre fora, gate GUB-012) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
-
-- **Sonda pré-fix (45 comandos × cenários: estado JSON corrompido, lixo
-  binário, ledger como diretório, diretório de estado 000, config ausente/
-  ilegível/YAML inválido, `--file` ausente):** estado corrompido em conteúdo
-  já era tratado sem vazamento; os vazamentos reais eram (1) `readYaml` da
-  CLI embutindo caminho absoluto + mensagem crua do SO/parser — o erro de
-  YAML ainda ecoava trecho do arquivo; (2) erros crus do SO propagados ao
-  catch central (`workspace inspect` mkdir, `connector list|validate`
-  lstat, `runner profiles|runs` lstat); (3) `--file` ausente em
-  agent/routine/memory/ceo vazando `ENOENT ... lstat '/absoluto'`; (4) o
-  detalhe do probe do sandbox embutindo o comando/caminhos do erro cru.
-- **Entrega (sem tocar no cofre, gate GUB-012):** `src/cli.ts` — `readYaml`
-  com mensagens estáveis PT só com o basename (nunca caminho absoluto,
-  código do SO ou trecho do arquivo); `validateConfig`/`validateRegistry`
-  nomeiam só o basename; sanitizador central `publicErrorMessage` no catch
-  de `runCli` e em todos os avisos `Aviso:` de stderr (código do SO,
-  `SyntaxError/TypeError/RangeError/YAMLParseError`, framing de stack ou
-  caminho absoluto viram um erro genérico honesto; mensagem PT estável
-  passa intacta). `src/cli-governance.ts` — `assertProjectFile`/
-  `readProjectFile` embrulham lstat/read em
-  `Não foi possível ler o arquivo informado.` e `readDefinitionFile`
-  embrulha o parse em `Arquivo de definição inválido.` (erros estáveis de
-  localização, ex. "dentro do projeto", preservados). `src/sandbox-runner.ts`
-  — o detalhe de indisponibilidade do sandbox não embute mais a mensagem
-  crua do probe (o probe continua falhando fechado; a 1ª corrida do check
-  pegou exatamente esse caso nos pins de `runner doctor`, corrigido na
-  fonte, não no sanitizador). Pins atualizados em
-  `test/governance-cli-conformance.test.ts` (`/ENOENT/` →
-  `/Não foi possível ler o arquivo informado/`; detalhe cru do parser YAML
-  → `/Arquivo de definição inválido/`): são a antiga exposição crua agora
-  proibida pela C7-19, não afrouxamento.
-- **Validações:** suíte nova `test/cli-raw-error-sweep.test.ts` (9 testes;
-  6 vermelhos pré-fix por reversão do `src/` — os 3 cenários de conteúdo
-  corrompido já eram limpos); sonda independente pós-fix com 0 vazamentos;
-  focados 9/9; vizinhos 225/225 (governance, cli-governance, help, cli,
-  workspace-config) e sandbox/runtime-restart 22/22; `npm run check` exit 0
-  (2282 paralelos + 40 seriais, 0 falhas) na corrida final;
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-  Rotação mínima verbatim da Frente 120-AUTO ao archive (teto de 256 KiB;
-  docs/34 em ~256 KB após a entrada).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder
-  novo; o operador perde o caminho absoluto e o código cru nas mensagens,
-  mas nenhum caminho de decisão muda — toda recusa segue recusa, só que
-  dita em português estável. Nenhum comportamento para entradas válidas
-  muda. Nenhum `claimed_path` da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado); `node_modules` local
-  do worktree foi symlink apenas para build/teste e removido sem commit.
-  O cofre (`vault`) ficou fora por gate: o resíduo já conhecido da frente
-  própria de taxonomia de erro do cofre segue `PENDENTE DE APROVAÇÃO
-  HUMANA` (GUB-012), sem aprová-lo nem removê-lo.
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo,
-  GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-20 — `docs/23-quality-gates.md`
-  (~linha 55, "ainda não existe registry de…"): conferir o que falta;
-  implementar se for local e sem gate, senão registrar (Bloco 7B).
-
 ## Frente 157-AUTO — C7-20: docs/23 sincronizada — o registry de reviewers independentes já existe (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
 
 - **Resíduo conferido (`docs/23-quality-gates.md:55`):** a frase "ainda não
@@ -2262,3 +2204,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 3/3 em três execuções; união exercitante 12/12 com cobertura medida; `npm run check` completo exit 0 (paralelos + seriais 40/40, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 155-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre a projeção organizacional local somente leitura; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a ordem canônica determinística do frescor, a ausência honesta da seção sem escopo quando não há fontes sem workspace e a recusa fechada de projeção forjada no renderer. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do `v2`, implementação dos ADR-0048..0053 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-23 — `src/cli.ts` somente testes por invocação direta sem subprocesso (91,48% na medição da Frente 196-AUTO; `src/cli.ts` liberado pela Trilha B em 2026-12-17 05:20; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
+
+## Frente 206-AUTO — AUTO-23: ramos de despacho/erro de `cli.ts` pinados por invocação direta, SOMENTE TESTES (GUB-017, C8-INV nº 3) — 2026-12-18
+- **Verificação primeiro:** evidência do item AUTO-23 em `.Codex/coord/fila-auto.md` (inventário nº 3) e re-medição antes de escrever na união direta (`runCli` em 42 suítes + suítes via fixture `agent-project`: agent-assignment, ceo-conversation, delegation-*): `cli.js` em **90,17%** de linhas (1321 testes verdes). Claims `claim-human`/`claim-sprint`/`claim-sprint-auto` relidos idle antes de editar/push/merge (`src/cli.ts` liberado pela Trilha B em 2026-12-17 05:20); **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega:** suíte nova `test/cli-cov.test.ts` (14 testes) — guardas de opção/argumento de todos os subcomandos `bridge` (brief/request/requests/request-review/request-plan/request-comment/request-comments/request-decision/request-plan-link/capabilities/metrics + uso final) antes de qualquer estado; usos e guardas dos comandos de topo (ledger, connector, route, task, worktree, gate, review, skill, report, integration, runtime supervisor com `--interval-ms` inválido/faixa e status parado, `supervisor stop` sem estado); filtros de histórico (`parseHistoryFilters`: opção não aceita, status, limite); `briefing`/`org-view`/`status`/`coherence` (stale-after, workspace inválido/não registrado); `route release/reserve` (perfil, `--task`, TTL); projeções texto pinadas (briefing com fonte sem escopo + `runner_run_stale` task/age + `delegation_dispatch_blocked` reason; org-view `fonte sem-workspace`; coerência com reserva órfã workspace/task/reservation/event; doctor `path-not-found`; `workspace inspect` raiz ausente/arquivo/sucesso + catch com diretório de descoberta 0500 virando o genérico estável sem vazar caminho/código; `recovery plan` sem estado; `skill list` tabela); `gate checks --limit 1` (rodapé "Exibindo 1 de 2"); guardas de arquivo de plano (não encontrado, permissões amplas, JSON corrompido sem `TypeError` cru, catch de salvar com `plans/` 0500); guardas pré-execução dos executores (não-queued em runtime/gate/review/runner, bloqueado por dependência nos três + texto "Aguardando dependências", perfil runner/reviewer não autorizado, gate→perfil inexistente, worktree gerenciado ausente); mismatch (worktree substituído por arquivo) e resolve-para-fora (pai symlink) em runner/runtime/gate/report; streaming via adapter falso (text_delta/tool/result com `files_changed`/`checks`), propostas malformadas virando aviso sem mudar o desfecho, resposta do CEO gravada + catch com conversa somente leitura, notas de memória do agente entrando no prompt; `init` com `config/` 0500 falhando fechado; `route reserve` texto com TTL + `route consume` texto + reserva adulterada recusada em consume/refund/release. Cobertura do módulo **90,17% -> 92,87%** de linhas na união direta pós-suíte (1335 testes verdes na medição).
+- **Resíduos honestos (documentados no cabeçalho da suíte, com prova):** JS 593-594 (configuração mudou durante a leitura) e 684-685 (raiz do state_dir) — corridas sem sincronia observável; 939-940 (doctor com >30 pendentes); corpos de execução `runner run`/`gate check`/`review run` (2071-2377, 2472-2500, 2648-2794) — executam sandbox real, fora da disciplina "sem subprocesso" desta frente (guardas pré-execução pinadas); 3265-3266 (build da reserva, inalcançável após a resolução recusada); 4429-4446/4477-4480 (persistência do request-plan) e 4079-4081 (texto do request com TTL) — fluxo bridge completo; 5177-5252 (`waitForSupervisorReady`/auto-retry do supervisor — spawn a partir do argv[1] lançaria o processo de teste); 5696-5739 (status do supervisor vivo, só "não em execução" pinado); 6817-6818 (guarda de script, inalcançável sem subprocesso); partes `producer=`/`request=`/`record=` dos achados de coerência (1859-1876 parcial). Nota honesta de medição: na união, algumas faixas executadas pela suíte nova seguem listadas como não cobertas (ex.: tabela do `skill list`, JS 2937-2946, coberta ao rodar a suíte isolada — 14,05%→linhas fora do não-coberto) — artefato do merge de cobertura entre processos do runner, não lacuna de teste; os pins são azuis nas duas execuções.
+- **Validações:** suíte nova 14/14 em duas execuções; vizinhos da CLI 129/129; `npm run check` completo em duas corridas com 2614 paralelos + 40 seriais verdes e uma única falha de flake sob carga por corrida em módulo intocado pelo diff (1ª: `runtime-adapter-cov` spawn_error vs protocol_error, verde isolado 26/26; 2ª: `control-plane-lock-cov` AUTO-08 lock_held, verde isolado) — nota honesta: nenhuma corrida local completa saiu exit 0, ambas são dos flakes conhecidos sob carga em módulos fora desta frente (mesmo padrão da Frente 204-AUTO); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 156-AUTO ao archive (teto de 256 KiB; docs/34 em 255013 bytes antes deste registro).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o despacho da CLI; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho absoluto nem código cru do SO, recusas antes de escritas, projeções texto honestas). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do `v2`, implementação dos ADR-0048..0053 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** C8-INV nº 4 — inventário AUTO nº 4 com evidência em `.Codex/coord/fila-auto.md` (re-medição de cobertura pós-AUTO-14..23 + resíduos desta frente).
