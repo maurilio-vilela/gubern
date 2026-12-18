@@ -967,106 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 166-AUTO — C7-29: inventário de cobertura por arquivo de `src/` (Bloco 7D) — 2026-12-17
-
-- **Método:** `npm run build` + `node --experimental-test-coverage --test`,
-  replicando as duas fases de `scripts/run-tests.mjs` (140 arquivos em paralelo;
-  os 3 de sandbox real em série com `--test-concurrency=1`), sem dependência
-  nova. A rodada de cobertura executou a suíte completa verde (2284 + 40
-  testes, 0 falhas). O relatório do Node mede o JS compilado em `dist/`; abaixo,
-  cada percentual de linhas é o do `.js` homônimo em `dist/src/` apresentado
-  pelo nome do `.ts` em `src/`. A combinação entre as fases é a união das
-  linhas executadas (interseção dos conjuntos de linhas não cobertas reportados
-  por fase; denominador estimado a partir da fase com mais linhas não cobertas —
-  erro de ±1 linha por arredondamento do relatório). Nenhum arquivo de `src/`
-  ficou ausente das duas fases; o agregado `all files` da fase 1 (só arquivos
-  de `src/`), 94,56% de linhas.
-- **15 arquivos de `src/` com menor cobertura de linhas (união das fases):**
-
-  1. `src/worktree-manager.ts` — 87,75%
-  2. `src/execution-report.ts` — 91,10%
-  3. `src/runtime-session.ts` — 91,23%
-  4. `src/cli.ts` — 91,39%
-  5. `src/runtime-adapter.ts` — 92,81%
-  6. `src/recovery-inspection.ts` — 92,83%
-  7. `src/workspace-discovery.ts` — 93,16%
-  8. `src/gate-registry.ts` — 93,29%
-  9. `src/context-bridge-work-request.ts` — 93,55%
-  10. `src/durable-connector-grants.ts` — 93,98%
-  11. `src/sandbox-runner.ts` — 94,26%
-  12. `src/event-ledger.ts` — 95,04%
-  13. `src/route-budget-reservation.ts` — 95,06%
-  14. `src/task-scheduler.ts` — 95,12%
-  15. `src/skill-integrity.ts` — 95,49%
-
-- **Leitura honesta:** não há arquivo de `src/` com cobertura baixa — o menor
-  está em 87,75% e o agregado em 94,56% de linhas. Esta lista é evidência de
-  ordenação para o inventário C7-INV (menores primeiro), não alegação de lacuna
-  de comportamento em nenhum arquivo. Três dos 15 estão sob gate e qualquer
-  cobertura adicional deles segue a régua própria (somente testes/desenho):
-  `src/cli.ts`, `src/runtime-adapter.ts` (GUB-008) e
-  `src/durable-connector-grants.ts` (GUB-012/GUB-013). Nenhum `src/` ou teste
-  foi tocado nesta frente.
-- **Validações:** rodada com cobertura verde (2284 + 40, 0 falhas);
-  `npm run check` final exit 0 (2284 paralelos + 40 seriais, 0 falhas);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
-  medição e registro. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
-  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013
-  CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação
-  dos ADR-0048..0053).
-- **Próxima frente exata desta fila:** C7-30 — conformidade de toda a
-  documentação de comandos: cada comando citado em `README.md`,
-  `CONTRIBUTING.md` e `docs/13-cli-bootstrap.md` existe no HELP e roda como
-  descrito num projeto temporário (Bloco 7D).
-
-## Frente 167-AUTO — C7-30: conformidade de toda a documentação de comandos (README/CONTRIBUTING/docs/13 ↔ HELP/CLI num projeto temporário) (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
-
-- **Cobertura prévia verificada (não refeita):** `contract-conformance`
-  (vocabulário do README ⊆ HELP ou planejados `audit`/`run`/`wave status`,
-  HELP top-level == despachados, exit codes, `--output json` selecionados),
-  `help-exit-conformance` (Examples do HELP executados) e
-  `help-governance-conformance` (governança no HELP/README). Lacunas provadas
-  por sonda: (1) menções `gubern ...` de CONTRIBUTING\docs/13 nunca conferidas
-  contra o HELP; (2) o bloco de vocabulário do README omitia 10 comandos
-  implementados — `workspace inspect`, `workspace context`, `task cancel`,
-  `integration evaluate`, `route consume`, `route refund`, `route budget`,
-  `runtime auto-retry`, `runtime supervisor start/stop` (citei em prosa, mas
-  fora do bloco); (3) claims de efeito do docs/13 nunca executados como fluxo;
-  (4) bullets present-tense do docs/13 falsos hoje ("Não há shell runner,
-  runtime adapter, Git write ou dispatch" e "ainda não lê arquivos internos
-  do workspace").
-- **Entrega (só texto de docs + suíte; nenhum `src/` tocado):** README ganha
-  as 10 linhas no bloco de vocabulário (assinaturas do HELP); docs/13 ganha
-  nota de escopo do slice inicial (GUB-001) na tabela e os dois bullets
-  reescritos como limites daquele slice, com ponteiros para runner/runtime/
-  worktree e `workspace inspect/context` entregues depois. Suíte nova
-  `test/command-docs-conformance.test.ts` (5 testes, 3 vermelhos pré-fix):
-  cada menção `gubern ...` dos três docs existe no HELP ou é planejado
-  declarado; vocabulário do README == HELP implementado (bidirecional, sem
-  omissão silenciosa); scripts `npm run` citados ∈ `package.json`, bin do
-  `npm link`, `validate-blueprint.sh` existe e a fase serial do CONTRIBUTING
-  == `run-tests.mjs` (3 nomes); docs/13 sem as negações present-tense falsas;
-  fluxo do docs/13 executado num projeto temporário (`init` cria e não
-  sobrescreve `gubern.yaml`, `doctor`/`workspace list`/`validate` exit 0,
-  `plan --output json` == arquivo persistido draft, `plan show` == arquivo,
-  `plan list` array, históricos `runtime list`/`runner runs`/`gate checks`/
-  `review history`/`recovery plan` exit 0).
-- **Validações:** focados+vizinhos 23/23 (nova suíte + contract/help-exit/
-  help-governance); `npm run check` exit 0 (2289+40, 0 falhas);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
-  texto de documentação e testes sobre CLI pública com fixture temporária.
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
-  ADR-0048..0053).
-- **Próxima frente exata desta fila:** C7-31 — conformidade de HELP de TODOS
-  os comandos (C6-17 cobriu só os novos): exemplos executáveis, exit codes e
-  `--output json` coerentes (Bloco 7D). CSV: docs/34 abaixo do teto de
-  262144 bytes após esta frente; rotação integral C6-25/C7-32 não dispara
-  (< 300 KB).
-
 ## Frente 168-AUTO — C7-31: conformidade de HELP de TODOS os comandos (exemplos executáveis, exit codes e --output json) (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
 
 - **Cobertura prévia verificada (não refeita):** `help-exit`
@@ -1983,3 +1883,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 10/10 em execuções repetidas; vizinhos 91/91 (`chaos`, `lock-wx-window`, `supervisor-state-chaos`); `npm run check` com 2665/2666 paralelos + 40/40 seriais — única falha o flake sob carga da suíte AUTO-24 (`sandbox-runner-cov`, módulo intocado pelo diff; verde isolado 18/18); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 165-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma escrita parcial, lock alheio preservado, parada nunca sinalizada ao próprio processo). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-29 — `src/route-budget-reservation.ts` (re-sondar os ramos restantes após a C7-08; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 213-AUTO — AUTO-29: ramos não cobertos de `route-budget-reservation.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas suítes exercitantes (`route-budget-reservation`, `-direct-chaos`, `route-budget-chaos`, `route-budget-refund`, `route-budget-refund-chaos`, `route-budget-ttl-chaos`, `coherence-diagnostic`(+chaos), `cli-cov`, `help-all-commands-conformance`; 144 testes verdes) mediu `src/route-budget-reservation.ts` em 94,48% de linhas no JS compilado (união da Frente 207-AUTO: 95,06%), com as faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega (suíte nova `test/route-budget-reservation-cov.test.ts`, 10 testes):** `buildRouteBudgetReservation` recusa teto forjado (source alheia, custo null/negativo/Infinity/string, moeda null/minúscula/curta, runtime null/0/fracionário, chamadas 0/fracionárias, teto não-objeto) e `candidate_count` inválido (0/-1/fracionário/string/null) numa resolução já `resolved_unverified` forjada por clonagem, sem passar pelo resolver (JS 213-217); `buildRouteBudgetRelease` recusa entrada/reserva não-objeto, `released_at` inválido/não-string e anterior à reserva, sem mutar a entrada (JS 489-496); `releaseRouteBudget` recusa registro não-objeto e baixa com timestamp anterior à reserva persistida (JS 584-585, 609-610); as quatro listagens recusam diretório de estado impossível (`''`/null/número com erro estável) e embrulham `<arquivo>/sub` em "inacessível" (JS 567-570, 1178-1181 e correspondentes), com diretório inexistente devolvendo `[]`; `reservationsDirectory` via `reserveRouteBudget` recusa estado-arquivo e `route-reservations`-arquivo em "inacessível" (JS 406-407) e subdiretório 0755 e symlink em "inválido ou com permissões amplas", sem escrever fora do estado (JS 410-411); `buildRouteBudgetConsumption` recusa moeda divergente do teto e consumo/estorno de outra reserva nas cadeias (JS 803-804, 809-810); `buildRouteBudgetRefund` recusa consumo e estorno de outra reserva (JS 1126-1127, 1131-1132); `consumeRouteBudget` recusa consumo forjado (id recomputado) acima do teto declarado sem escrever arquivo (JS 937-938); publicação concorrente idêntica (3× consumo, 2× estorno, 3× baixa) deixa exatamente um registro, um único `created:true` na baixa e nenhum `.tmp` residual (JS 954-957, 1275-1278, ramo `EEXIST` da baixa); publicação com o diretório 0500 falha fechada nos quatro escritores sem arquivo parcial nem `.tmp` (JS 970-974 e correspondentes). Cobertura na união direta: 94,48% → 99,86% de linhas.
+- **Achados [ABERTA] em `inbox-human.md` (pinados como comportamento atual, sem afrouxar):** (1) a publicação 0500 propaga o `EACCES` cru do SO com o caminho absoluto do temporário nos quatro escritores; (2) `listRouteBudget*` com o estado apontando para um arquivo propaga o `ENOTDIR` cru com caminho absoluto de `readPrivateJsonRecords`, embora `<arquivo>/sub` seja embrulhado. Ambos falham fechados; a CLI sanitiza a exibição (C7-19), a superfície direta não — embrulhar exige frente própria com correção em `src/`.
+- **Resíduo honesto (não pinado de propósito, documentado no cabeçalho da suíte):** a guarda "resolve para fora do estado local" de `reservationsDirectory` (JS 413-414, única faixa de linha restante) — inalcançável sem corrida entre `lstat` e `realpath`, pois o symlink direto é recusado antes na guarda de permissões; um ramo de `stableOsError` sem `code` que nenhum erro real do SO alcança; e o fechamento do handle no catch de publicação quando a falha ocorre depois do `open` (só a falha do `open` é reproduzível deterministicamente).
+- **Validações:** suíte nova 10/10 em execuções repetidas; vizinhos 108/108; `npm run check` com 2674/2676 paralelos + 39/40 seriais (1 skip honesto de probe) — as 2 falhas são os flakes sob carga conhecidos AUTO-08 (`control-plane-lock-cov` vazio removido na graça) e AUTO-18 (`runtime-adapter-cov` spawn_error), módulos intocados pelo diff, verdes isolados 45/45 na reexecução; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 166-AUTO e 167-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT nos caminhos pinados como estáveis, nenhuma escrita parcial, exatamente um vencedor nas corridas) e nomeiam honestamente os dois vazamentos de erro cru da superfície direta como decisão humana pendente. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-30 — `src/skill-integrity.ts` (95,49%) + `src/context-bridge-access.ts` (95,65%) somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
