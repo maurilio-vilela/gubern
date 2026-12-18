@@ -2977,3 +2977,49 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   Gates humanos preservados na tabela (`PENDENTE DE APROVAÇÃO HUMANA`).
 - **Próxima frente desta sessão:** ADR-0051 Fase 0 (medição do custo real do `sync()` completo
   para decisão por evidência sobre as Fases 1–2).
+## Frente 177-AUTO — C8-03: recuperação determinística do par plano+ledger (ADR-0049 §4) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
+
+- **Entrega (`src/task-transition-transaction.ts`, `src/local-record-transaction.ts`; `transitionTask`/CLI inalterados):**
+  reconciliação do §4 por janela de crash, decidida só por hashes/estados persistidos
+  sob os locks tarefa→ledger (ordem do §3): plano==`before_hash` sem evento **aborta**
+  (linha 2 da tabela; questão §8.1 resolvida pela proposta do ADR); plano==before com
+  evento coerente faz **roll-forward** re-derivando a imagem depois deterministicamente
+  (`status`/`updated_at`/`last_transition`), conferindo `after_hash` antes de gravar e
+  marcando `committed`; plano==`after_hash` sem evento anexa o evento com a mesma
+  idempotency key e commita; plano==after com evento coerente só commita. Qualquer outra
+  combinação (plano fora dos dois hashes, evento divergente/duplicado, `after_hash`
+  forjado que não confere com a re-derivação, metadado inconsistente) marca
+  `quarantined` sem aplicar nem desfazer efeito e trava novas transições da tarefa por
+  este caminho com erro estável PT. APIs novas: `recoverTaskTransitionIntent`,
+  `recoverPendingTaskTransitionIntents` (lote completo mesmo com quarentena no meio),
+  `listTaskTransitionIntents` (somente leitura, não cria o diretório) e
+  `abort/quarantineTaskTransitionIntent` (mesmo regime atômico do commit, via
+  `rewriteIntentState` equivalente). A abertura de `transitionTaskTransactional`
+  reconcilia as pendências da tarefa **antes da própria validação** (sem journals é
+  no-op somente leitura — recusas puras da C8-02 intactas) e de novo sob os locks
+  (pendência surgida entre abertura e aquisição); o replay da ADR-0025 retoma a mesma
+  reconciliação. Ledger ilegível propaga o erro estável sem marcar nada; journal que nem
+  parseia falha fechado na leitura — a marcação de quarentena dele é a C8-04. Suíte nova
+  `test/task-transition-recovery.test.ts` (15 testes: as cinco linhas da tabela,
+  coerência de evento nos dois lados, hash forjado, terminais `already_*`, entradas
+  impossíveis, lote com quarentena, listagem sem criar estado, retomada no replay,
+  abort-e-segue com novo instante, bloqueio por quarentena, concorrência com um efeito).
+  Limitação honesta: repetir a operação abortada com o **mesmo** instante gera o mesmo
+  `tx_id` e colide com o journal `aborted` preservado (conflito estável fail-closed);
+  com instante novo — o retry real — segue normalmente (pinado em teste).
+- **Validações:** focada+vizinhas 33/33; `npm run check` completo verde na
+  reexecução sobre a mesma árvore (2359 paralelos + 40 seriais, 0 falhas —
+  a 1ª corrida falhou só no E12, flake de probe bwrap/prlimit sob carga do
+  host, verde isolado e na reexecução; nenhum `src/` de sandbox tocado);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho vigente muda
+  de comportamento sem a chamada explícita à API transacional; a recuperação só
+  persiste os metadados/efeitos que o protocolo já previa, sob o estado local, sem
+  rede, credencial, efeito externo ou mudança de autorização (pares permitidos e
+  recusas puras seguem ADR-0009/0025). Gates humanos preservados `PENDENTE DE
+  APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008
+  fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052
+  e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** C8-04 — ADR-0049 §4/§8.4: journal
+  corrompido/adulterado em quarentena fail-closed com erro estável (listagem/
+  marcação sem inventar estado; comando de reparo fica fora), testes primeiro.

@@ -1,9 +1,19 @@
-import { appendLedgerEventLocked, withLedgerLock } from './event-ledger.js';
 import {
+  appendLedgerEventLocked,
+  readEventLedger,
+  withLedgerLock,
+  type LedgerEvent,
+} from './event-ledger.js';
+import {
+  abortTaskTransitionIntent,
   buildTaskTransitionIntent,
   commitTaskTransitionIntent,
   hashTaskPlanContent,
+  listTaskTransitionIntents,
+  loadTaskTransitionIntent,
   publishTaskTransitionIntent,
+  quarantineTaskTransitionIntent,
+  type TaskTransitionIntent,
 } from './local-record-transaction.js';
 import {
   assertTaskTransitionAllowed,
@@ -30,10 +40,10 @@ import {
 //   7. commit durável do journal — sucesso só é reportado depois dele;
 //   8. liberação dos locks em ordem inversa (aninhamento dos `with*`).
 // Falha entre os efeitos não é desfeita aqui: o journal fica `prepared` para
-// a reconciliação determinística da C8-03 (§4) — nada é inventado nem
-// apagado. Replay com a tarefa já no estado alvo segue a semântica vigente
-// da ADR-0025 (sem journal, sem escrita): reenviada a intenção por este
-// caminho, a convergência passa a ser a reconciliação da C8-03.
+// a reconciliação determinística (§4, C8-03, abaixo) — nada é inventado nem
+// apagado. A abertura desta escritora reconcilia as pendências da tarefa
+// antes da própria validação e o replay da ADR-0025 retoma essa mesma
+// reconciliação, em vez de só devolver o estado alvo com o journal aberto.
 
 export interface TaskTransitionOptions {
   /** Instante da transição (`at`/`updated_at`); padrão: agora. */
@@ -91,13 +101,212 @@ async function assertTransitionPure(
   );
 }
 
+// C8-03 (ADR-0049 §4): recuperação determinística por janela de crash. Só
+// hashes e estados persistidos decidem — nunca o relógio isolado — e a
+// imagem "depois" é re-derivada deterministicamente do plano em
+// `before_hash` (a transição só muda status/updated_at/last_transition),
+// conferida contra `after_hash` antes de qualquer escrita. Qualquer
+// combinação fora da tabela (§4, última linha) vai a quarentena: marca o
+// journal, não aplica nem desfaz efeito nenhum e trava a tarefa para
+// escritas seguintes por este caminho até reparo explícito futuro (§8.4).
+// Journal que nem parseia (corrompido/adulterado no disco) falha fechado na
+// leitura, sem marcação inventada — a quarentena dele é a C8-04.
+
+export type TaskTransitionRecoveryAction =
+  | 'committed' | 'aborted' | 'quarantined'
+  | 'already_committed' | 'already_aborted' | 'already_quarantined';
+
+export interface TaskTransitionRecoveryOutcome {
+  readonly tx_id: string;
+  readonly task_id: string;
+  readonly action: TaskTransitionRecoveryAction;
+}
+
+function transitionEventCoherent(
+  event: LedgerEvent,
+  intent: TaskTransitionIntent,
+  dependencyCount: number,
+): boolean {
+  const payload = event.payload;
+  return event.event_type === 'task.lifecycle.transitioned'
+    && event.workspace_id === intent.workspace_id
+    && event.correlation_id === intent.task_id
+    && event.occurred_at === intent.at
+    && Object.keys(payload).length === 3
+    && payload.previous_status === intent.from
+    && payload.next_status === intent.to
+    && payload.dependency_count === dependencyCount;
+}
+
+function rederiveAfterPlan(plan: TaskPlan, intent: TaskTransitionIntent): TaskPlan | null {
+  if (plan.status !== intent.from) return null;
+  try {
+    return validateTaskEnvelope({
+      ...plan,
+      status: intent.to,
+      updated_at: intent.at,
+      last_transition: { from: intent.from, to: intent.to, at: intent.at },
+    }, intent.task_id);
+  } catch {
+    return null;
+  }
+}
+
+function appendTransitionEventLocked(
+  stateDirectory: string,
+  intent: TaskTransitionIntent,
+  dependencyCount: number,
+): Promise<{ readonly duplicate: boolean }> {
+  return appendLedgerEventLocked(stateDirectory, {
+    event_type: 'task.lifecycle.transitioned',
+    workspace_id: intent.workspace_id,
+    occurred_at: intent.at,
+    correlation_id: intent.task_id,
+    idempotency_key: intent.idempotency_key,
+    payload: {
+      previous_status: intent.from,
+      next_status: intent.to,
+      dependency_count: dependencyCount,
+    },
+  });
+}
+
+/**
+ * Reconcilia uma intenção presumindo os locks tarefa→ledger já detidos pelo
+ * chamador (ordem global do §3): relê o journal, classifica plano e evento
+ * por hash/idempotency key e aplica exatamente a linha correspondente da
+ * tabela do §4. Ledger ilegível propaga o erro estável dele sem marcar
+ * nada — estado desconhecido por falha de leitura não vira quarentena
+ * inventada; journal ilegível idem (C8-04 trata a marcação dele).
+ */
+async function reconcileIntentLocked(
+  stateDirectory: string,
+  txId: string,
+): Promise<TaskTransitionRecoveryOutcome> {
+  const intent = await loadTaskTransitionIntent(stateDirectory, txId);
+  if (intent.state !== 'prepared') {
+    return {
+      tx_id: intent.tx_id,
+      task_id: intent.task_id,
+      action: ('already_' + intent.state) as TaskTransitionRecoveryAction,
+    };
+  }
+  const quarantined = async (): Promise<TaskTransitionRecoveryOutcome> => {
+    await quarantineTaskTransitionIntent(stateDirectory, txId);
+    return { tx_id: intent.tx_id, task_id: intent.task_id, action: 'quarantined' };
+  };
+
+  let current: TaskPlan;
+  try {
+    current = await getTaskPlan(stateDirectory, intent.task_id);
+  } catch {
+    return quarantined();
+  }
+  if (current.workspace_id !== intent.workspace_id) return quarantined();
+  let currentHash: string;
+  try {
+    currentHash = hashTaskPlanContent(current);
+  } catch {
+    return quarantined();
+  }
+  const events = (await readEventLedger(stateDirectory))
+    .filter((record) => record.event.idempotency_key === intent.idempotency_key)
+    .map((record) => record.event);
+
+  if (currentHash === intent.before_hash) {
+    if (current.status !== intent.from) return quarantined();
+    if (events.length === 0) {
+      await abortTaskTransitionIntent(stateDirectory, txId);
+      return { tx_id: intent.tx_id, task_id: intent.task_id, action: 'aborted' };
+    }
+    if (events.length !== 1) return quarantined();
+    const derived = rederiveAfterPlan(current, intent);
+    if (derived === null || hashTaskPlanContent(derived) !== intent.after_hash) {
+      return quarantined();
+    }
+    if (!transitionEventCoherent(events[0]!, intent, derived.dependencies.length)) {
+      return quarantined();
+    }
+    await saveExistingTaskPlan(stateDirectory, derived);
+    const written = await getTaskPlan(stateDirectory, intent.task_id);
+    if (hashTaskPlanContent(written) !== intent.after_hash) return quarantined();
+    await commitTaskTransitionIntent(stateDirectory, txId);
+    return { tx_id: intent.tx_id, task_id: intent.task_id, action: 'committed' };
+  }
+
+  if (currentHash === intent.after_hash) {
+    const meta = current.last_transition;
+    if (current.status !== intent.to || current.updated_at !== intent.at
+      || meta === undefined || meta.from !== intent.from || meta.to !== intent.to
+      || meta.at !== intent.at) {
+      return quarantined();
+    }
+    if (events.length === 0) {
+      await appendTransitionEventLocked(stateDirectory, intent, current.dependencies.length);
+      await commitTaskTransitionIntent(stateDirectory, txId);
+      return { tx_id: intent.tx_id, task_id: intent.task_id, action: 'committed' };
+    }
+    if (events.length === 1
+      && transitionEventCoherent(events[0]!, intent, current.dependencies.length)) {
+      await commitTaskTransitionIntent(stateDirectory, txId);
+      return { tx_id: intent.tx_id, task_id: intent.task_id, action: 'committed' };
+    }
+    return quarantined();
+  }
+
+  return quarantined();
+}
+
+/**
+ * Recupera uma intenção (§4) adquirindo os locks em ordem fixa tarefa→
+ * ledger — a mesma do protocolo §3, nunca a inversa. Intenção já terminal é
+ * devolvida como `already_*` sem nenhum efeito; `prepared` incompatível com
+ * o estado persistido é marcada `quarantined` e devolvida como tal (quem
+ * chama decide se isso é erro — a abertura da transição recusa).
+ */
+export async function recoverTaskTransitionIntent(
+  stateDirectory: string,
+  txId: string,
+): Promise<TaskTransitionRecoveryOutcome> {
+  const intent = await loadTaskTransitionIntent(stateDirectory, txId);
+  return withTaskPlanLock(stateDirectory, intent.task_id, () =>
+    withLedgerLock(stateDirectory, () => reconcileIntentLocked(stateDirectory, txId)));
+}
+
+/**
+ * Reconcilia todas as intenções `prepared` do estado, em ordem de `tx_id`;
+ * uma quarentena não interrompe as demais. Sem diretório de journals é
+ * lista vazia, sem criar estado. Journal corrompido na listagem falha
+ * fechado antes de qualquer reconciliação (C8-04 marca esses casos).
+ */
+export async function recoverPendingTaskTransitionIntents(
+  stateDirectory: string,
+): Promise<readonly TaskTransitionRecoveryOutcome[]> {
+  const intents = await listTaskTransitionIntents(stateDirectory);
+  const outcomes: TaskTransitionRecoveryOutcome[] = [];
+  for (const intent of intents) {
+    if (intent.state !== 'prepared') continue;
+    outcomes.push(await recoverTaskTransitionIntent(stateDirectory, intent.tx_id));
+  }
+  return outcomes;
+}
+
+function quarantinedIntentError(txId: string): Error {
+  return new Error(
+    'Transição recusada: intenção de transação em quarentena para esta tarefa: ' + txId + '.',
+  );
+}
+
 /**
  * Transiciona uma tarefa com o journal de intenção do ADR-0049: valida puro,
  * trava tarefa→ledger, revalida, persiste a intenção `prepared`, aplica
  * plano e evento e só então confirma o journal. Qualquer recusa ou falha
  * propaga erro estável PT — sucesso nunca é reportado antes do commit
  * durável (§3 passo 7), e falha após a intenção deixa o journal `prepared`
- * intacto para a recuperação da C8-03.
+ * intacto para a recuperação do §4. Na abertura, antes da própria validação,
+ * pendências da tarefa são reconciliadas (§4) e uma intenção em quarentena
+ * recusa a transição com erro estável, sem tocar plano nem ledger além da
+ * marcação já feita pela reconciliação.
  */
 export async function transitionTaskTransactional(
   stateDirectory: string,
@@ -111,16 +320,61 @@ export async function transitionTaskTransactional(
   }
   // Passo 1 — validação pura: só leituras; recusa aqui não toca o disco.
   const first = await getTaskPlan(stateDirectory, taskId);
-  if (first.status === nextStatus) return replayResult(first);
-  await assertTransitionPure(stateDirectory, first, nextStatus);
+
+  // Abertura (§4): reconciliar pendências da tarefa antes da própria
+  // validação — sem journals é no-op somente leitura (nenhum diretório é
+  // criado); quarentena, nova ou preexistente, recusa fail-closed.
+  let opening = first;
+  {
+    const intents = await listTaskTransitionIntents(stateDirectory);
+    const quarantinedIntent = intents.find(
+      (intent) => intent.task_id === taskId && intent.state === 'quarantined',
+    );
+    if (quarantinedIntent) throw quarantinedIntentError(quarantinedIntent.tx_id);
+    const pending = intents.filter(
+      (intent) => intent.task_id === taskId && intent.state === 'prepared',
+    );
+    if (pending.length > 0) {
+      for (const intent of pending) {
+        const outcome = await recoverTaskTransitionIntent(stateDirectory, intent.tx_id);
+        if (outcome.action === 'quarantined') throw quarantinedIntentError(outcome.tx_id);
+      }
+      opening = await getTaskPlan(stateDirectory, taskId);
+    }
+  }
+  if (opening.status === nextStatus) return replayResult(opening);
+  await assertTransitionPure(stateDirectory, opening, nextStatus);
 
   // Passo 2 — locks em ordem fixa (tarefa → ledger); passo 8 é o inverso,
   // garantido pelo aninhamento dos `with*` mesmo sob erro.
   return withTaskPlanLock(stateDirectory, taskId, () =>
     withLedgerLock(stateDirectory, async () => {
       // Passo 3 — revalidação sob os locks sobre o estado corrente.
-      const previous = await getTaskPlan(stateDirectory, taskId);
+      let previous = await getTaskPlan(stateDirectory, taskId);
       if (previous.status === nextStatus) return replayResult(previous);
+      // Pendência surgida entre a abertura e a aquisição dos locks (escritor
+      // morto entre a intenção e os efeitos): reconciliar com os locks já
+      // detidos, nunca sobrepor uma segunda intenção a uma `prepared`.
+      {
+        const intents = await listTaskTransitionIntents(stateDirectory);
+        const quarantinedIntent = intents.find(
+          (intent) => intent.task_id === taskId && intent.state === 'quarantined',
+        );
+        if (quarantinedIntent) throw quarantinedIntentError(quarantinedIntent.tx_id);
+        const pending = intents.filter(
+          (intent) => intent.task_id === taskId && intent.state === 'prepared',
+        );
+        if (pending.length > 0) {
+          for (const intent of pending) {
+            const outcome = await reconcileIntentLocked(stateDirectory, intent.tx_id);
+            if (outcome.action === 'quarantined') {
+              throw quarantinedIntentError(outcome.tx_id);
+            }
+          }
+          previous = await getTaskPlan(stateDirectory, taskId);
+          if (previous.status === nextStatus) return replayResult(previous);
+        }
+      }
       await assertTransitionPure(stateDirectory, previous, nextStatus);
 
       const at = now.toISOString();

@@ -117,6 +117,13 @@ persistidos, nunca sobre relógio isolado:
 - Intenção adulterada (hash do journal não confere, campos fora do esquema fechado, ids com
   coerção) nunca é roll-forward: cai em quarentena. Adulterar o journal para forjar um passado
   não pode produzir estado novo.
+- **Implementação (C8-03, 2026-12-17):** a tabela acima está implementada para o par
+  plano+ledger atrás da API transacional da C8-02 — reconciliação sob os locks
+  tarefa→ledger na abertura da escritora transacional e nas recuperações explícitas
+  (`recoverTaskTransitionIntent`/`recoverPendingTaskTransitionIntents`), com a linha
+  "nada aplicado" resolvida como **abort** (a proposta desta seção, §8 item 1) e a
+  última linha como quarentena marcada sem aplicar/desfazer efeito. Journal que nem
+  parseia falha fechado na leitura sem marcação inventada; marcá-lo é a C8-04.
 
 ### 5. Retenção e limpeza do journal
 
