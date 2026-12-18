@@ -11017,3 +11017,47 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C7-16 — lock residual após crash da fila de tarefas
   (ADR-0009: "recuperação automática fica para etapa futura"): conferir se já existe; se não,
   recuperação determinística do lock órfão como a Frente 98 fez no ledger (Bloco 7B).
+
+## Frente 153-AUTO — C7-16: lock residual da fila de tarefas recuperado deterministicamente (ADR-0009) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/task-envelope.test.ts`,
+  `test/task-plan-chaos.test.ts` e `test/task-scheduler-direct-chaos.test.ts` (C7-09) exercitam
+  envelope/transições bem-tipadas e a superfície direta, mas nenhum exercício de lock residual:
+  `transitionTask`/`reviseDraftTaskPlan` abriam `.lock` vazio com `wx` e recusavam qualquer
+  `EEXIST` — um crash deixava o lock órfão indistinguível de escritor vivo para sempre
+  (ADR-0009: "recuperação automática fica para etapa futura"). O padrão da Frente 98 no ledger
+  já provava a solução; não existia para a fila de tarefas.
+- **Sonda/suíte pré-fix (4 vermelhos):** lock órfão com dono de PID morto bloqueava transição e
+  revisão; duas transições concorrentes idênticas faziam a segunda falhar por contenção em vez
+  de replay idempotente; a inspeção de recuperação classificava o lock de tarefa com dono
+  canônico como `invalid`.
+- **Entrega:** helper único de lock por tarefa em `src/task-scheduler.ts` (nenhum byte de plano
+  muda para entradas válidas): detentor grava `{pid, token, acquired_at}` logo após o `wx`;
+  contendente aguarda escritor vivo até 2 s (polls de 10 ms), rouba somente com PID
+  comprovadamente morto (ESRCH — EPERM/PID reutilizado tratam como vivo), inode/conteúdo
+  reconferidos estáveis e rename verificado com restauração por `link`; lock
+  vazio/corrompido/forjado/symlink/designação divergente falha fechado após grace de 250 ms sem
+  mutação; liberação só remove se dev/ino conferem (nunca apaga lock alheio). As duas escritoras
+  compartilham o helper. `src/recovery-inspection.ts` passa a classificar o lock de tarefa com
+  dono canônico como `available` (pid, `started_at` projetado de `acquired_at`, task_id do nome);
+  vazio segue `empty`, demais formas `invalid` sem campos. ADR-0009 atualizado. Suíte nova
+  `test/task-lock-recovery.test.ts` (7 testes: órfão morto recuperado nas duas escritoras, vivo/
+  próprio fail-closed intocado, 9 variantes malformadas sem roubo, symlink sem seguir o alvo,
+  concorrência idêntica serializada com um avanço + um replay, diagnóstico available/empty).
+  Resíduo honesto e já pinado: lock vazio (crash entre o `wx` e a gravação do dono) segue
+  fail-closed sem roubo — é o escopo da C7-17.
+- **Validações:** focados 168/168 (nova + task-scheduler-direct-chaos + task-envelope +
+  task-plan-chaos + recovery-inspection + recovery-locks-chaos); `npm run check` exit 0
+  (serial 40/40); blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da
+  Frente 117-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; um crash durante
+  transição/revisão não trava mais a tarefa para sempre, e nenhum caminho de roubo abre para
+  PID vivo, próprio, reutilizado ou dono incerto — contenção segue fail-closed com a mesma
+  mensagem estável. Nenhuma regra de transição, envelope ou grafo mudou para entradas válidas.
+  Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado).
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-17 — resíduo registrado no handoff: "SIGKILL entre o
+  `wx` e a gravação do dono deixa lock vazio" — localizar o registro, reproduzir e tratar o
+  lock vazio de forma determinística e fail-closed (Bloco 7B).
