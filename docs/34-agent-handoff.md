@@ -967,76 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 163-AUTO — C7-26: lock de processo do control plane desenhado no ADR-0052 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
-
-- **Resíduo conferido (`docs/adr/ADR-0042`, Consequências; `docs/55` §13):** "O CP é o único
-  escritor; a serialização é por processo. Dois processos de CP sobre o mesmo estado não são
-  suportados (o lock de processo fica para a Fatia 3, junto com o servidor)" / "arquivo + processo
-  único limita a um CP". Hoje nada impõe a premissa: dois processos divergem em silêncio (fence
-  duplicado entre instâncias registrado na C6-22, journal intercalado, epochs concorrentes).
-- **Entrega (somente documentação):** ADR-0052 novo com status **Proposto** — lock único por
-  diretório de estado (`.gubern/control-plane/control-plane.lock`, `0600`), publicado completo via
-  `link(tmp, lock)` com payload `{pid, token, acquired_at}` (nunca nasce vazio, padrão C7-17),
-  adquirido antes de qualquer escrita na subida; contenção = recusa estável sem escrever; roubo de
-  órfão só com `ESRCH` comprovado nas duas inspeções + reconferência dev/ino/conteúdo + `rename`
-  verificado (régua das Frentes 98/C7-16/C7-17, sem mecanismo novo); PID vivo bloqueia sempre
-  (PID reciclado custa disponibilidade, nunca corretude); liberação só com posse conferida
-  (dev/ino + token); crash deixa resíduo nomeado resolvido determinísticamente na subida seguinte.
-  Semântica de leases/journal/epoch/worker intocada (§5). Rollout em fases (aquisição/recusa →
-  roubo → servidor da Fatia 3 sob gate) e 4 questões abertas (esperar vs recusar, `flock` do kernel
-  vs arquivo com dono, CP travado sem roubo por relógio, escopo por diretório vs workspace).
-  Implementação `PENDENTE DE APROVAÇÃO HUMANA` (gate GUB-016); ponteiros em ADR-0042 e docs/55 §13,
-  índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh` (ninguém reivindicava o
-  script; claims idle conferidos). Nenhum `src/` ou teste tocado.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que só tornaria
-  explícita a premissa de escritor único que leases/journal/relay já supõem — nenhuma superfície
-  nova, nenhuma porta, nenhum worker afetado. Nenhum `claimed_path` da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas editado nesta frente por estar livre, como nas
-  C7-23/C7-24/C7-25). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
-  provado, GUB-012 grants/sync/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo,
-  GUB-016 servidor/lock de processo, promoção do `v2`, implementação dos ADR-0048, ADR-0049,
-  ADR-0050, ADR-0051 e ADR-0052).
-- **Próxima frente exata desta fila:** C7-27 — identidade do produtor e correção de relógio no
-  Context Bridge (ADR-0019): desenho somente documentação, ADR **Proposto**, zero código (Bloco 7C).
-
-## Frente 164-AUTO — C7-27: identidade do produtor e correção de relógio desenhadas no ADR-0053 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
-
-- **Resíduo conferido (ADR-0019, Consequências; docs/31 §Limites; docs/32 §Limites):**
-  "A classificação não é prova de saúde, autenticidade ou sincronização; depende da
-  identidade/autorização do produtor e da correção do relógio, ainda não implementadas."
-  Hoje `workspace_id`/`source_system` são autodeclarados por formato (regex de
-  identificador) em `src/context-bridge.ts` e na proveniência `source_*` de
-  `src/event-ledger.ts`; `published_at`/`source_observed_at` são relógios alheios aceitos
-  como declarados, avaliados contra o relógio local sem tolerância nomeada na bridge.
-- **Entrega (somente documentação):** ADR-0053 novo com status **Proposto** — três papéis
-  nomeados (sujeito `workspace_id` ≠ autor `producer_id` ≠ fonte `source_system`),
-  identidade verificável por assinatura sobre o pacote + registro de produtores como
-  relação de grant (idioma de ADR-0040; chave válida sem registro vigente =
-  `producer_unverified`, revogado lê `producer_revoked` sem reescrever artefato), e
-  relógio por par de observações declarado × local com desvio em segundos sempre exibido,
-  tolerância explícita do consumidor (sem SLA universal, régua de ADR-0019) e classes
-  `clock_ok`/`future-dated`/`clock_unverified` exibidas juntas às `producer_*` — nenhuma
-  célula autoriza acesso. Rollout em fases (0 observação; 1 `producer_id` declarado sem
-  verificação; 2 assinatura+registro sob GUB-012/013; 3 consumo remoto fora deste ADR) e
-  5 questões abertas. Implementação `PENDENTE DE APROVAÇÃO HUMANA`; ponteiros em ADR-0019,
-  docs/31 e docs/32, índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh`
-  (claims idle conferidos; script editado por estar livre, como nas C7-23..C7-26). Nenhum
-  `src/` ou teste tocado.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
-  `git diff --check` limpo. Rotação mínima verbatim da Frente 124-AUTO ao archive
-  (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que tornaria
-  visíveis autoria e desvio de relógio sem conceder acesso — autorização continua no
-  gateway/grants (GUB-012/GUB-013), a que este ADR não dá nenhuma via. Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012
-  grants/identidade/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016,
-  promoção do `v2`, implementação dos ADR-0048..ADR-0053).
-- **Próxima frente exata desta fila:** C7-28 — caça a flakes: `npm run check` 5 vezes
-  seguidas registrando tempos; cada falha intermitente vira correção determinística
-  (Bloco 7D). CSV: 260578 bytes iniciais < 300 KB, rotação integral C6-25/C7-32 não dispara.
-
 ## Frente 165-AUTO — C7-28: caça a flakes (5× `npm run check`) — B11/ESRCH do probe corrigido deterministicamente (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
 
 - **Corridas (worktree da frente, `npm run check` = typecheck + suíte completa):**
@@ -2072,3 +2002,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 16/16 em três execuções; vizinhos pinados (`runtime-session`, `runtime-session-chaos`, `runtime-session-direct-chaos`, `runtime-recovery`, `runtime-restart`, `runtime-effect-identity`, `runtime-real-bridge`) 103/103; união direta 133/134 com a única falha no flake conhecido AUTO-18 (`runtime-adapter-cov` spawn_error vs protocol_error sob carga, módulo intocado pelo diff; verde isolado 26/26 em três execuções); `npm run check` exit 0 (2650 paralelos + 39 seriais, 1 skip honesto de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 162-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma escrita parcial, lock alheio preservado, nenhum evento terminal emitido sob persistência incerta). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-27 — `src/worktree-manager.ts` (re-sondar os ramos restantes após AUTO-04/AUTO-06; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 211-AUTO — AUTO-27: ramos não cobertos de `worktree-manager.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas 4 suítes diretas (`worktree-manager`, `worktree-manager-chaos`, `worktree-metadata-chaos`, `lock-wx-window`; 75 testes verdes) mediu `src/worktree-manager.ts` em 94,52% de linhas no JS compilado, com as faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega (6 testes novos em `test/worktree-manager-cov.test.ts`):** metadados duplicados plantados entre a pré-checagem e a gravação recusam na segunda guarda do escritor sem sobrescrever o arquivo plantado e revertem o worktree apagando também a branch criada nesta chamada (JS 99-100); worktree que resolve para fora do estado local por symlink trocado durante o `worktree add` é revertido com a branch apagada (JS 301-304, lado revertido) e, com a branch divergente do commit base, é retido com a retenção nomeada na mensagem (JS 301-304, lado retido); `inspectWorkspaceRepository` fora de repositório reporta o objeto-falso sem lançar, com branch válida e inválida (JS 350-351); toplevel inexistente resolvido pelo Git reporta não-repositório sem tocar o estado (JS 354-355); `removeManagedWorktree` com `runner-locks` 0500 falha na publicação do lock de remoção e preserva worktree e metadado, convergindo após restaurar 0700 (JS 511-513). A janela entre pré-checagem e gravação é exercitada com shim local de `git` em `PATH` delegando fielmente ao git real — nenhum provider, rede ou credencial real. Cobertura na união direta: 94,52% → 96,44% de linhas (75 → 81 testes).
+- **Resíduo honesto (não pinado de propósito, documentado no cabeçalho da suíte):** identidade trocada na releitura dos metadados (JS 150-151 e seu rethrow não-SO 159-162), rethrow não-SO da aquisição do lock (JS 514-516), esgotamento das tentativas do loop do lock (JS 529-530), inspeção `missing` do lock vazio (JS 557-558) e os retornos `false` do roubo do lock vazio estável (JS 582-583, 589-590, 592-598) — substituições concorrentes entre duas chamadas de fs sem gancho de sincronia, mesmo padrão dos resíduos dos AUTO-25/AUTO-26.
+- **Validações:** suíte nova 6/6; união direta 81/81; `npm run check` local com 2655/2656 na paralela e 40/40 (38 pass + 2 skips honestos de probe) na serial nas duas rodadas completas — única falha no flake conhecido AUTO-18 ("mutation lock tampered during finish…", `test/runtime-adapter-cov.test.ts`, módulo intocado pelo diff; verde isolado 26/26 em duas execuções); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 163–164-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, rollback sem apagar trabalho alheio, branch divergente sempre retida e nomeada). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-28 — `src/runtime-backoff-supervisor.ts` somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).

@@ -11396,3 +11396,71 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C7-26 — lock de processo do control plane (ADR-0042,
   "fica para a Fatia 3"): desenho somente documentação, ADR **Proposto**, gate GUB-016, zero
   código (Bloco 7C).
+## Frente 163-AUTO — C7-26: lock de processo do control plane desenhado no ADR-0052 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
+
+- **Resíduo conferido (`docs/adr/ADR-0042`, Consequências; `docs/55` §13):** "O CP é o único
+  escritor; a serialização é por processo. Dois processos de CP sobre o mesmo estado não são
+  suportados (o lock de processo fica para a Fatia 3, junto com o servidor)" / "arquivo + processo
+  único limita a um CP". Hoje nada impõe a premissa: dois processos divergem em silêncio (fence
+  duplicado entre instâncias registrado na C6-22, journal intercalado, epochs concorrentes).
+- **Entrega (somente documentação):** ADR-0052 novo com status **Proposto** — lock único por
+  diretório de estado (`.gubern/control-plane/control-plane.lock`, `0600`), publicado completo via
+  `link(tmp, lock)` com payload `{pid, token, acquired_at}` (nunca nasce vazio, padrão C7-17),
+  adquirido antes de qualquer escrita na subida; contenção = recusa estável sem escrever; roubo de
+  órfão só com `ESRCH` comprovado nas duas inspeções + reconferência dev/ino/conteúdo + `rename`
+  verificado (régua das Frentes 98/C7-16/C7-17, sem mecanismo novo); PID vivo bloqueia sempre
+  (PID reciclado custa disponibilidade, nunca corretude); liberação só com posse conferida
+  (dev/ino + token); crash deixa resíduo nomeado resolvido determinísticamente na subida seguinte.
+  Semântica de leases/journal/epoch/worker intocada (§5). Rollout em fases (aquisição/recusa →
+  roubo → servidor da Fatia 3 sob gate) e 4 questões abertas (esperar vs recusar, `flock` do kernel
+  vs arquivo com dono, CP travado sem roubo por relógio, escopo por diretório vs workspace).
+  Implementação `PENDENTE DE APROVAÇÃO HUMANA` (gate GUB-016); ponteiros em ADR-0042 e docs/55 §13,
+  índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh` (ninguém reivindicava o
+  script; claims idle conferidos). Nenhum `src/` ou teste tocado.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que só tornaria
+  explícita a premissa de escritor único que leases/journal/relay já supõem — nenhuma superfície
+  nova, nenhuma porta, nenhum worker afetado. Nenhum `claimed_path` da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas editado nesta frente por estar livre, como nas
+  C7-23/C7-24/C7-25). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
+  provado, GUB-012 grants/sync/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo,
+  GUB-016 servidor/lock de processo, promoção do `v2`, implementação dos ADR-0048, ADR-0049,
+  ADR-0050, ADR-0051 e ADR-0052).
+- **Próxima frente exata desta fila:** C7-27 — identidade do produtor e correção de relógio no
+  Context Bridge (ADR-0019): desenho somente documentação, ADR **Proposto**, zero código (Bloco 7C).
+## Frente 164-AUTO — C7-27: identidade do produtor e correção de relógio desenhadas no ADR-0053 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
+
+- **Resíduo conferido (ADR-0019, Consequências; docs/31 §Limites; docs/32 §Limites):**
+  "A classificação não é prova de saúde, autenticidade ou sincronização; depende da
+  identidade/autorização do produtor e da correção do relógio, ainda não implementadas."
+  Hoje `workspace_id`/`source_system` são autodeclarados por formato (regex de
+  identificador) em `src/context-bridge.ts` e na proveniência `source_*` de
+  `src/event-ledger.ts`; `published_at`/`source_observed_at` são relógios alheios aceitos
+  como declarados, avaliados contra o relógio local sem tolerância nomeada na bridge.
+- **Entrega (somente documentação):** ADR-0053 novo com status **Proposto** — três papéis
+  nomeados (sujeito `workspace_id` ≠ autor `producer_id` ≠ fonte `source_system`),
+  identidade verificável por assinatura sobre o pacote + registro de produtores como
+  relação de grant (idioma de ADR-0040; chave válida sem registro vigente =
+  `producer_unverified`, revogado lê `producer_revoked` sem reescrever artefato), e
+  relógio por par de observações declarado × local com desvio em segundos sempre exibido,
+  tolerância explícita do consumidor (sem SLA universal, régua de ADR-0019) e classes
+  `clock_ok`/`future-dated`/`clock_unverified` exibidas juntas às `producer_*` — nenhuma
+  célula autoriza acesso. Rollout em fases (0 observação; 1 `producer_id` declarado sem
+  verificação; 2 assinatura+registro sob GUB-012/013; 3 consumo remoto fora deste ADR) e
+  5 questões abertas. Implementação `PENDENTE DE APROVAÇÃO HUMANA`; ponteiros em ADR-0019,
+  docs/31 e docs/32, índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh`
+  (claims idle conferidos; script editado por estar livre, como nas C7-23..C7-26). Nenhum
+  `src/` ou teste tocado.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 124-AUTO ao archive
+  (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que tornaria
+  visíveis autoria e desvio de relógio sem conceder acesso — autorização continua no
+  gateway/grants (GUB-012/GUB-013), a que este ADR não dá nenhuma via. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012
+  grants/identidade/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016,
+  promoção do `v2`, implementação dos ADR-0048..ADR-0053).
+- **Próxima frente exata desta fila:** C7-28 — caça a flakes: `npm run check` 5 vezes
+  seguidas registrando tempos; cada falha intermitente vira correção determinística
+  (Bloco 7D). CSV: 260578 bytes iniciais < 300 KB, rotação integral C6-25/C7-32 não dispara.
