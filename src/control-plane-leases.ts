@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
+import type { ControlPlaneProcessLock } from './control-plane-lock.js';
 
 /**
  * GUB-016 Fatia 2 — leases fenceados do Control Plane (ADR-0041, docs/55 §6).
@@ -84,6 +85,8 @@ export type LeaseResult =
 
 export interface LeaseStoreOptions {
   readonly now?: () => number;
+  /** Pré-condição da Fase 3 (ADR-0052): lock de processo ativo para este diretório de estado. */
+  readonly processLock?: ControlPlaneProcessLock;
 }
 
 function invalid(): never {
@@ -146,14 +149,19 @@ function parseFile(text: string, workspaceId: string, taskId: string): TaskLease
 export class ControlPlaneLeaseStore {
   readonly #directory: string;
   readonly #now: () => number;
+  readonly #processLock: ControlPlaneProcessLock | undefined;
   readonly #queues = new Map<string, Promise<unknown>>();
 
   private constructor(directory: string, options: LeaseStoreOptions) {
     this.#directory = directory;
     this.#now = options.now ?? (() => Date.now());
+    this.#processLock = options.processLock;
   }
 
   public static async open(stateDirectory: string, options: LeaseStoreOptions = {}): Promise<ControlPlaneLeaseStore> {
+    if (options.processLock) {
+      await options.processLock.assertHeldFor(stateDirectory);
+    }
     const root = await realpath(stateDirectory);
     const directory = join(root, LEASE_DIR);
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -356,11 +364,15 @@ export class ControlPlaneLeaseStore {
     const key = `${workspaceId}--${taskId}`;
     const previous = this.#queues.get(key) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(async () => {
+      this.#processLock?.assertHeld();
       const existing = await this.read(workspaceId, taskId);
       const file: TaskLeaseFile = existing
         ?? { schema_version: 1, workspace_id: workspaceId, task_id: taskId, last_fence: 0, current: null };
       const [next, value] = await step(file);
-      if (next !== file) await this.write(next);
+      if (next !== file) {
+        this.#processLock?.assertHeld();
+        await this.write(next);
+      }
       return value;
     });
     const tail = run.catch(() => undefined);
