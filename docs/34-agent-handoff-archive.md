@@ -10257,3 +10257,67 @@ exatamente uma vez entre o handoff e este arquivo.
   inexistente seguem o resíduo nomeado nas Frentes 92/93 (definido
   como Frente 95); frentes gated seguem pendentes de aprovação
   própria.
+
+## Frente 133-AUTO — C6-20: grants de conector e assinatura Ed25519 além da nominal, somente testes (GUB-012/013, Camada 6 Bloco B) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/connector-grants.test.ts` (emissão
+  vinculada ao hash, segredo em claro, janelas, idempotência, revogação, expiração, gateway,
+  auditoria), `test/durable-connector-grants.test.ts` (persistência, replay sem assinatura,
+  ledger reescrito/corrompido, chave revogada) e `test/approver-signature.test.ts` (troca de
+  campo quebra a assinatura, registro básico) — nada refeito. Sonda pré-suíte sobre a superfície
+  direta dos três módulos antes de pinar qualquer vetor.
+- **Entrega (somente testes, nenhum `src/` tocado):** suíte nova
+  `test/connector-grant-chaos.test.ts` (14 testes) pinando o que já nega fail-closed: bordas
+  temporais exatas (TTL de 30 dias concede/no +1 ms nega, `expires_at` == agora nega,
+  `not_before` == agora ativa, futuro fica `pending`, aprovação expirando == agora →
+  `approval_expired`, janela de 60 min exata passa e +1 ms vira `approval_invalid`, hash de
+  aprovação em maiúsculas nega); campos malformados com razões estáveis sem armazenar (issuer
+  512 concede/513 nega, 65 escopos, escopo maiúsculo, domínio numérico, mês inexistente,
+  segredo em `resource`, credenciais em URL no `issuer`); reemissão de grant revogado/expirado
+  devolve o registro existente sem ressuscitar e com hash diverso conflita mesmo revogado;
+  memória terminal da revogação (segunda revogação preserva o primeiro motivo/autor, motivo em
+  caixa alta negado), guardas de `revokeConnection`/`onInvalidate`/`gatewayGrants` com Error PT;
+  `sweepExpired` dispara uma única vez na expiração exata e nunca para revogado; `checkIssue`
+  não armazena mas audita; teto de 4096 grants (`capacity_exceeded`); assinatura cruzada entre
+  chaves, replay para outra aprovação, chave extra dentro da aprovação e `approved_by` numérico
+  negam; registro com 64 aprovadores concede/65 nega, esparso e chave pública com espaço negam,
+  dois pares de chave do mesmo aprovador são aceitos; replay durável rejeita emissão com issuer
+  adulterado (`issuance_hash_mismatch`, original intacto), revogação de grant inexistente
+  (`grant_not_found`), revogação com hash errado e com motivo em caixa alta (`malformed`),
+  aceita reemissão duplicada idêntica sem nova rejeição, rejeita replay com aprovação expirada
+  na gravação (`approval_window`) deixando o gateway sem grant e negando a autorização;
+  entradas malformadas de `issue`/`revoke` duráveis não escrevem no ledger, segunda revogação
+  durável é `already_revoked` sem novo evento e `sync()` concorrente aplica uma única vez com
+  uma única invalidação.
+- **Achados `[ABERTA]` (Bloco B — NÃO corrigidos em `src/`, registrados em
+  `.Codex/coord/inbox-human.md` para decisão humana):** (1) escopos esparsos e `domain` objeto
+  com `toString()` fazem `issue()` escapar com Error PT "Payload contém valor não
+  serializável." sem devolver resultado deny nem registrar auditoria (nada é armazenado);
+  (2) timestamp com mês inexistente escapa como `RangeError` cru de `grantIssuanceHash` direto
+  e de `parseApproverRegistry` (`revoked_at`) — via `issue()` nega como `invalid_issuance`;
+  (3) `verifyGrantApprovalSignature` com registro `null` escapa `TypeError` cru, e com `at`
+  inválido ou `revoked_at` forjado não-canônico ignora a revogação da chave (só alcançável com
+  registro/relógio forjados pela superfície direta; o registro via parser é conferido);
+  (4) `signGrantApproval` coage `keyId` não-string (`123`/`null` casam o regex via `String()`),
+  chave `null` escapa `TypeError` cru e assinatura base64 sem padding verifica (mesmos bytes).
+  Observação de fronteira pinada sem decisão: `restoreIssued` limpa os campos de revogação e
+  não revalida hash/assinatura — é API de chamador confiável e a camada durável verifica antes.
+- **Validações:** focadas nova + vizinhas 46/46; `npm run check` com 2029 paralelos verdes e
+  seriais 38/40 (B11 de probe `bwrap`/`prlimit` falhou sob carga na corrida completa e passou
+  isolado na rerun 1/1 — flake de probe já documentado); blueprint verde; `git diff --check`
+  limpo. (A rotação mínima abaixo foi feita depois da corrida completa; a suíte focada do
+  handoff é reexecutada no fechamento.)
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes
+  sobre o código já mergeado, sem rede, provider ou credencial real e nenhum byte de `src/`
+  alterado. Os achados `[ABERTA]` são robustez da superfície direta (entradas que só existem sem
+  passar pelo parser/ledger), sem concessão de capacidade nova provada. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação do ADR-0048).
+- **Rotação do handoff:** registro desta frente excederia o teto de 256 KiB do teste de
+  rotação; a Frente 101 foi movida verbatim para `docs/34-agent-handoff-archive.md` (bytes
+  totais conservados; a rotação integral da C6-25 segue na fila quando o arquivo passar de
+  300 KB).
+- **Próxima frente exata desta fila:** C6-21 — `src/approval-flow.ts` (GUB-012/013 Fatia 3,
+  Bloco B: SOMENTE TESTES; estado persistido da aprovação interativa adulterado/duplicado/fora
+  de ordem; fail-open demonstrado registra `[ABERTA]` e não se corrige em `src/`).

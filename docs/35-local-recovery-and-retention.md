@@ -67,6 +67,15 @@ arquivamento/remoção pelo operador, com cópia de segurança e verificação d
 auditoria. Não há política automática de expurgo implementada. Se o limite for atingido,
 preserve o diretório e planeje arquivamento offline antes de remover qualquer evidência.
 
+A única remoção de evidência implementada é a dos journals de intenção de transação
+concluídos (ADR-0049 §5, C8-06): a poda é uma **chamada explícita** do operador com
+`retention_seconds` informado (sem padrão universal, sem agendamento/daemon), remove somente
+intenções `committed`/`aborted` cujos dois recursos conferem pelos hashes registrados após a
+janela decorrida, retém nomeado todo o resto (`prepared`, `quarantined`, corrompidos, plano
+ilegível ou divergente) e audita cada remoção no Event Ledger antes de apagar o arquivo.
+Não é expurgo por idade: sem a chamada explícita, os journals ficam retidos indefinidamente
+como qualquer outra evidência local.
+
 ## Alertas operacionais locais (`alerts`, GUB-017 Frente 55)
 
 `gubern alerts --stale-after <s> [--config <path>] [--output json]` compõe os
