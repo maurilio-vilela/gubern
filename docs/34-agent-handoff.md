@@ -967,64 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 171-AUTO — AUTO-02: saveNewTaskPlan atômico entre processos via link (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
-
-- **Entrega (`src/task-scheduler.ts`):** `saveNewTaskPlan` publicava o plano
-  novo com checagem `lstat` seguida de `rename` sobre o destino — dois
-  processos viam "ausente" e o segundo sobrescrevia o plano do primeiro em
-  silêncio (a serialização era só por instância). Agora a publicação é
-  exclusiva via `link(temporary, target)`: EEXIST atômico entre processos,
-  perdedor recebe o erro estável PT `Plano já existe e não será sobrescrito: <id>.`
-  e o temporário é removido; vencedor mantém arquivo e diretório com fsync.
-  O `lstat` prévio foi removido (a exclusividade é o link, sem TOCTOU).
-  Escritas de transição/revisão seguem com `rename` (sobrescrita legítima).
-  Suíte nova `test/task-plan-publish-race.test.ts` (3 testes; cross-process
-  com 4 filhos concorrentes e symlink de destino vermelhos pré-fix).
-- **Validações:** focada+vizinhos 81/81; `npm run check` exit 0 (2304+40);
-  blueprint verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; o plano
-  publicado continua revalidado por `validateTaskEnvelope` antes da escrita.
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
-  ADR-0048..0053).
-- **Próxima frente exata desta fila:** AUTO-03 — `src/sandbox-runner.ts`:
-  embrulhar o `readdir(procRoot)` da sonda de contagem de processos em erro
-  estável PT (:328), marcando `- [x]` em `.Codex/coord/fila-auto.md`.
-
-## Frente 172-AUTO — AUTO-03: readdir da raiz do /proc embrulhado em erro estável PT no baseline de processos (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
-
-- **Entrega (`src/sandbox-runner.ts`):** em `getCurrentRealUidProcessCount`,
-  o `readdir(procRoot)` da varredura de baseline (`RLIMIT_NPROC`) escapava
-  cru (`ENOENT`/`ENOTDIR`/`EACCES` com caminho absoluto) para os chamadores
-  (`probeSandboxTools` e o caminho de execução); agora qualquer erro do SO
-  na raiz vira o erro estável PT "Não foi possível enumerar os processos do
-  sistema para calcular o baseline; limite de processos não pode ser
-  aplicado com segurança.", sem código nem caminho. O `throw error` final
-  por-processo recebeu a mesma régua: códigos crus restantes (p.ex.
-  `ENOTDIR` de `task/` como arquivo, provado por sonda pré-fix) viram o
-  erro estável PT já usado no ramo `EACCES` do próprio UID; erros do
-  próprio módulo sem código (UID não identificado, contagem inválida)
-  passam intactos. Sonda pré-fix provou os três vazamentos (raiz
-  inexistente, raiz-arquivo e `task` regular); teste novo em
-  `test/sandbox-runner.test.ts` (1 teste, vermelho pré-fix) pina mensagem
-  estável, ausência de código/caminho e falha fechada nos três cenários.
-  Comportamento para `/proc` saudável inalterado (sonda B11 e suíte
-  existente verdes).
-- **Validações:** focada `sandbox-runner` 20/20; `npm run check` completo
-  exit 0; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check`
-  limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; só a
-  taxonomia do erro do probe de baseline, que segue fail-closed. Gates
-  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
-  provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora
-  do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
-- **Próxima frente exata desta fila:** AUTO-04 — `src/worktree-manager.ts`:
-  re-sondar os ramos não cobertos da menor cobertura de `src/` (87,75% na
-  C7-29), cobrindo só lacunas reais de comportamento (régua
-  verificação-primeiro; sem lacuna, anotar e passar), marcando `- [x]` em
-  `.Codex/coord/fila-auto.md`.
-
 ## Frente 173-AUTO — AUTO-04: ramos não cobertos do worktree-manager pinados diretamente (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
 
 - **Entrega (somente testes; nenhum `src/` tocado):** re-sonda
@@ -1787,3 +1729,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 3/3; união direta 22/22; `npm run check` exit 0 (2688 paralelos + 40 seriais, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo; suíte de rotação do handoff verde dentro do `check`. Rotação mínima verbatim da Frente 170-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma mutação sob JSON inválido, `TypeError` cru nunca exposto). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-33 — `test/control-plane-lock-cov.test.ts` + `test/runtime-adapter-cov.test.ts` somente testes (flakes de timing sob carga das suítes `-cov`; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 217-AUTO — AUTO-33: flakes de timing sob carga das suítes `-cov` eliminados por sincronia observável, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** os mecanismos dos três flakes foram provados por leitura do código e por sonda antes de editar. (1) `control-plane-lock-cov` (AUTO-08): os testes de janela mutavam o lock após `delay(400/500)` fixo contado da criação da promessa; sob carga em `npm run check` a partida do `acquire` (realpath/mkdir/tmp+fsync/link/1ª inspeção) estica além do ponto fixo e a mutação caía antes da 1ª inspeção (o link-retry da recuperação sucedia) ou depois da reconferência (o roubo sucedia) — `lock_held` vs `lock_tampered`/sucesso registrados nas Frentes 204/206/209/213-AUTO. (2) `runtime-adapter-cov` (AUTO-18), teste do host padrão: ferramentas falsas `/usr/bin/true` — a escrita do stdin compete com a saída imediata do `true`; sonda desta frente com 300 spawns idênticos ao runner mediu 107 `spawn_error` (EPIPE no stdin) × 193 `completed` sem frame (→ `protocol_error`), ou seja, o desfecho esperado era uma corrida de escalonamento. (3) `runtime-adapter-cov`, teste do lock de mutação adulterado: a sondagem por `existsSync` via o arquivo vazio criado pelo `open(wx)` antes de o dono escrever o JSON; o tamper podia ser sobrescrito pela escrita legítima posterior (primeira abordagem com fd async serial perdeu o ciclo por polling lento demais para a vida do fd — corrigida antes do fechamento). Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhuma asserção, timeout, deadline ou opção temporal de teste afrouxada.
+- **Entrega (`test/control-plane-lock-cov.test.ts`):** os quatro testes de janela agora sincronizam pela própria 1ª inspeção — ciclo abertura→fechamento do fd do lock em `/proc/self/fd` (bursts síncronos de 2 ms alternados com yield: o fd não fecha enquanto o loop sonda, e a ausência pós-fechamento cai na janela de graça/reconferência antes da próxima sondagem do acquire) para as duas remoções e para a alteração do lock vazio (nesta, fechar antes de mutar garante o ramo da reconferência, não o da 1ª inspeção); mutar durante a inspeção foi provado errado em sessão (o unlink deixa `nlink 0` no fd aberto e a inspeção classifica `lock_tampered` em vez de `lock_held` — comportamento pinado pela correção). O órfão substituído sincroniza pela 1ª chamada da sonda `isProcessDead` injetada (disparada após a 1ª inspeção completa, antes da reconferência; a escrita do substituto no ato da sonda diverge pelo token na reconferência). Sem `/proc`, os helpers caem para os delays anteriores (400/500 ms) como reserva honesta. **`test/runtime-adapter-cov.test.ts`:** o teste do host padrão aponta as ferramentas falsas para caminhos inexistentes (`missing-bwrap`/`missing-prlimit` na raiz temporária) — o spawn falha `ENOENT` deterministicamente no mesmo ramo `spawn_error` pinado; o teste do lock de mutação adulterado sonda o conteúdo parseável do lock (operação `finish`) em vez da mera existência, sob o mesmo deadline de 10 s. A janela de ~2 s do lock do ledger que ancora o teste segue intacta.
+- **Validações:** suítes focadas 45/45 em três execuções e em 12 execuções sob carga (6 cópias paralelas × 2 rodadas, 0 falhas); `npm run check` com 2687/2688 paralelos + 40/40 seriais na 1ª corrida — única falha no flake sob carga da suíte AUTO-24 (`sandbox-runner-cov`, módulo intocado pelo diff; verde isolado 18/18 em três execuções) — e exit 0 (2688+40) na reexecução; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo; suíte de rotação do handoff verde dentro do `check`. Rotação mínima verbatim das Frentes 171-AUTO e 172-AUTO ao archive (docs/34 em 262108 bytes após este registro; teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Nenhum fail-open provado; nenhuma mensagem nova em `inbox-human.md` nesta frente. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** nenhuma — AUTO-33 era o último item do inventário nº 4; com ele concluído, a reposição C8-INV está encerrada (inventários nº 2, 3 e 4 executados integralmente) e a Camada 8 (C8-00..C8-06, C8-25..C8-45, C8-INV) está completa. Itens futuros exigem nova definição do operador.
