@@ -9693,3 +9693,128 @@ exatamente uma vez entre o handoff e este arquivo.
   vetores além de X1–X12 — grant malformado, capacidade desconhecida, ids com caixa/unicode/
   espaço, combinações de tenant; fail-open demonstrado NÃO se corrige em `src/`, registra-se
   `[ABERTA]` no handoff e em `.Codex/coord/inbox-human.md`).
+
+### Registro da Frente 90 (inventário de encerramento da Camada 2f + abertura da Camada 2g: conformidade de opções/códigos de saída dos comandos somente leitura)
+
+- Branch: `feat/gub-017-command-output-conformance`; worktree:
+  `.Codex/worktrees/feat-gub-017-command-output-conformance`, a partir da
+  `main` integrada então vigente (`2b6bdcd`, Frente 89). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
+  e este handoff somente no fechamento sob rebase + merge lock.
+- (1) Inventário de encerramento da Camada 2 item f — mapa completo
+  arquivo persistido → leitor → suíte de caos dedicada, confirmado por
+  leitura de `src/` (explore free) e sondas sobre a CLI compilada:
+  `gubern.yaml` (`loadProject`/`readYaml`, `src/cli.ts`) e
+  `config/workspaces.yaml` (`loadWorkspaces`) →
+  `test/workspace-config-chaos.test.ts` (Frente 87);
+  `.gubern/events/ledger.ndjson` (`readEventLedger`, `src/event-ledger.ts`)
+  → `test/event-ledger-chaos.test.ts` (83);
+  `.gubern/plans/<task>.json` (`src/task-scheduler.ts`) →
+  `test/task-plan-chaos.test.ts` (77);
+  locks de plano/runner/runtime (`.gubern/plans/.<task>.lock`,
+  `runner-locks/`, `runtime-locks/`; varredura de
+  `src/recovery-inspection.ts`) → `test/recovery-locks-chaos.test.ts` (84);
+  `.gubern/runner-profiles.yaml` (`loadRunnerProfiles`), `gates.yaml`,
+  `reviewers.yaml`, `skills.yaml` → `test/catalogs-chaos.test.ts` (86);
+  `.gubern/connectors.yaml`, `.gubern/bridge-access.yaml`,
+  `config/model-routing.yaml` → `test/remaining-catalogs-chaos.test.ts` (88);
+  `.gubern/runs/*.json` → `test/runner-runs-chaos.test.ts` (81);
+  `.gubern/gate-checks/*.json` + `reviews/*.json` →
+  `test/gate-review-chaos.test.ts` (79);
+  `.gubern/reports/*.json` → `test/execution-report-chaos.test.ts` (80);
+  `.gubern/runtime-sessions/*.json` → `test/runtime-session-chaos.test.ts`
+  (78); `.gubern/worktree-metadata/*.json` →
+  `test/worktree-metadata-chaos.test.ts` (82);
+  `.gubern/route-reservations/*` → `test/route-budget-chaos.test.ts` (76);
+  quatro diretórios de work requests do Context Bridge (`src/local-records.ts`)
+  → `test/context-bridge-chaos.test.ts` (72);
+  status+lock do supervisor → `test/supervisor-state-chaos.test.ts` (85);
+  artefatos publicados do produtor → `test/published-artifacts-chaos.test.ts`
+  (89). Nenhuma lacuna nesse escopo (artefatos persistidos de estado e
+  configuração do plano de controle). Exclusões reconfirmadas com evidência
+  de grep em `src/`: snapshots `discovery/` write-only (somente
+  mkdir/open/write/rename + evento em `inspectWorkspace`; nenhum leitor),
+  log do supervisor write-only (`SUPERVISOR_LOG_FILE` só em append; o
+  leitor de status lê apenas status+lock, pinado na Frente 85),
+  `config/autonomy-policy.yaml` e `config/skills-registry.yaml` sem loader
+  (zero matches em `src/`; só blueprint/docs) e `events/ledger.ndjson.lock`
+  write-only (criado `'wx'`, sem caminho de leitura).
+  Leitores fora da enumeração (não são artefato persistido do control
+  plane: lêem conteúdo de workspace ou arquivo de entrada do operador, sem
+  suíte de caos dedicada): árvore de skill instalada
+  (`computeSkillDigest`, `skill verify`), arquivo-proposta de
+  `plan decompose --file` e fontes varridas por `workspace inspect|context`.
+  Registrados como fronteira/resíduo abaixo, não como lacuna silenciosa.
+- (2) Abertura da Camada 2 item g — matriz determinística
+  (`test/command-output-conformance.test.ts`, 8 testes) sobre fixture rica
+  semeada e fixture fresca sem `.gubern/`, cobrindo comando a comando todos
+  os somente leitura com `--output` (28 comandos com `--output json`,
+  `workspace validate`, trio bridge + leitores de work request, comandos
+  que rejeitam `--output` em qualquer forma e os de mensagem genérica).
+  Hipótese do handoff CONFIRMADA por sonda e corrigida: `bridge
+  capabilities|metrics` nunca liam `--output` — `--output yaml` retornava
+  exit 0, emitia stdout e acrescentava o evento de auditoria da leitura.
+  Os demais desvios demonstrados nas sondas, corrigidos no ponto mínimo em
+  `src/cli.ts`: (b) `workspace inspect|context` sem whitelist de opções —
+  `--output` (e qualquer opção do vocabulário global) era ignorado enquanto
+  o comando gravava snapshot/evento; agora `inspect` aceita somente
+  `--config` e `context` somente `--config`/`--file`, antes de qualquer
+  escrita. (c) `connector list|validate` e `skill verify` chamavam
+  `ensureStateInsideProject` (`mkdir`) antes de validar operação/opções —
+  vetor inválido criava `.gubern/` e só então falhava; a validação foi
+  movida para antes da preparação de estado, preservando o caminho válido.
+  (a) `bridge capabilities|metrics` ganharam o mesmo padrão de `bridge
+  brief`: whitelist `--config`/`--workspace`/`--output` e `--output`
+  somente `json`, antes de carregar estado/autorizar/registrar. Cada vetor
+  inválido prova exit não-zero, `stdout` vazio, diagnóstico exato em
+  `stderr` e árvore byte-idêntica (hash/modo/`nlink`/tamanho); caminhos
+  íntegros provam exit 0 e, para `bridge capabilities|metrics`, saída
+  padrão byte-idêntica à de `--output json`. Nenhuma saída válida mudou.
+- Controles pinados como resíduos honestos (não corrigidos, por não haver
+  efeito fail-closed demonstrável): comandos que rejeitam `--output` em
+  qualquer forma inclusive `json` (`plan list|show`, `task show`,
+  `review show`, `report show`, `runtime status`, `connector
+  list|validate`, `skill verify`) — sempre JSON/texto próprio sem a flag,
+  recusam fechado; `ledger summary|freshness|list` aceitam `--output json`
+  como no-op válido (saída já era JSON) com valores inválidos recusados.
+  `runner doctor` íntegro depende do probe real bwrap/prlimit (classe de
+  flake S12/E12/B11, `docs/43` §14.3): a suíte exige o vetor inválido
+  sempre e aceita, no caminho íntegro, exit 0 com JSON ou o skip honesto
+  do probe com `stdout` vazio — primeira rodada completa falhou só nesse
+  probe sob carga paralela (diagnóstico `Sandbox indisponível…`), sem
+  relação com a correção; a rodada seguinte foi verde integral.
+- Validações: suíte nova isolada 8/8; `npm run check` verde com 1444 testes
+  na fase paralela + 40 na serial (1484 no total, 0 falhas, 0 skips;
+  baseline pré-frente 1476); `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado; `package-lock.json` do
+  `npm install` local removido sem commit. Nenhum teste novo sobe
+  sandbox/git reais além do probe já existente do `runner doctor` (fase
+  paralela de `scripts/run-tests.mjs` por descoberta automática, sem
+  registro).
+- Impacto de segurança/autorização e multi-workspace: somente
+  endurecimento fail-closed de validação de opções — nenhum grant,
+  credencial, rede, provider, `.gubern/` real ou host externo foi lido ou
+  gravado; os leitores do Context Bridge seguem exigindo grants exatos por
+  workspace/permissão, agora sem registrar evento sob `--output` inválido;
+  `workspace inspect|context` não gravam snapshot/evento sob opção não
+  prevista. Nenhum acesso cross-workspace novo.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do handoff
+  (Frente 90 já exatamente definida), estado git/PRs e coord; inventário
+  arquivo→leitor→suíte e comando→opções→validação delegado ao `explore`
+  free (`deepseek-v4.1-flash-free`) em sessão nova; sondas executadas pelo
+  agente principal sobre a CLI compilada (fixtures temporárias) antes de
+  qualquer escrita; implementação sequencial no worktree dedicado
+  (correções em `src/cli.ts`, suíte nova, ponteiros `docs/11`/`25` e este
+  registro), auditoria do diff e gates pelo agente principal. Nenhum
+  segredo foi lido ou delegado.
+- Riscos residuais: divergência de ergonomia dos comandos que rejeitam
+  `--output` em qualquer forma (fail-closed, registrada acima); leitores
+  fora da enumeração 2f sem suíte de caos dedicada (árvore de skill,
+  arquivo-proposta de `plan decompose`, fontes de `workspace inspect|context`
+  — candidatos nomeados na Frente 91); matriz de `--output`/opções dos
+  comandos escritores não coberta nesta frente (validação existe por
+  handler, matriz própria posterior); probe de sandbox do `runner doctor`
+  segue flaky sob carga paralela (classe documentada); condições de
+  corrida e artefato coerentemente re-forjado seguem os resíduos das
+  Frentes 72–89; frentes gated seguem pendentes de aprovação própria.

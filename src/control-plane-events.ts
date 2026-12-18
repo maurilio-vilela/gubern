@@ -3,6 +3,7 @@ import { mkdir, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { authorizationPayloadHash } from './authorization-gateway.js';
 import { syncDirectory } from './durable-fs.js';
+import type { ControlPlaneProcessLock } from './control-plane-lock.js';
 
 /**
  * GUB-016 Fatia 2 — eventos do Control Plane (docs/55 §7, ADR-0042).
@@ -71,19 +72,29 @@ export function lateEventsSummary(frames: readonly StreamFrame[]): { readonly co
   return { count: frames.length, sha256: hash.digest('hex') };
 }
 
+export interface EventJournalOptions {
+  /** Pré-condição da Fase 3 (ADR-0052): lock de processo ativo para este diretório de estado. */
+  readonly processLock?: ControlPlaneProcessLock;
+}
+
 export class EventJournal {
   readonly #directory: string;
+  readonly #processLock: ControlPlaneProcessLock | undefined;
   readonly #queues = new Map<string, Promise<unknown>>();
 
-  private constructor(directory: string) {
+  private constructor(directory: string, options: EventJournalOptions) {
     this.#directory = directory;
+    this.#processLock = options.processLock;
   }
 
-  public static async open(stateDirectory: string): Promise<EventJournal> {
+  public static async open(stateDirectory: string, options: EventJournalOptions = {}): Promise<EventJournal> {
+    if (options.processLock) {
+      await options.processLock.assertHeldFor(stateDirectory);
+    }
     const root = await realpath(stateDirectory);
     const directory = join(root, EVENTS_DIR);
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    return new EventJournal(directory);
+    return new EventJournal(directory, options);
   }
 
   /** Grava o prefixo contíguo do lote; quem chama já conferiu o fence do lease. */
@@ -95,6 +106,7 @@ export class EventJournal {
       }
     }
     return this.serialize(sessionId, async () => {
+      this.#processLock?.assertHeld();
       const existing = await this.load(sessionId);
       let last = existing.length;
       let appended = 0;

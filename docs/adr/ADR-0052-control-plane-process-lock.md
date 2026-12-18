@@ -2,18 +2,21 @@
 
 - **Status:** Aceita
 - **Data:** 2026-12-17
-- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00); implementação aprovada pelo operador em 2026-12-17 (Fases 1–2 e pré-condição da Fase 3 no código existente; servidor HTTP da Fatia 3 fora desta aprovação).
 - **Contexto:** completa ADR-0042 (GUB-016 Fatia 2a), que registra em Consequências: "O CP é o
   único escritor; a serialização é por processo. Dois processos de CP sobre o mesmo estado não
   são suportados (o lock de processo fica para a Fatia 3, junto com o servidor)." `docs/55` §13
-  repete o limite: "arquivo + processo único limita a um CP". Este ADR desenha — sem
-  implementar — o lock que transforma esse limite declarado em recusa explícita na subida: um
-  segundo processo sobre o mesmo diretório de estado falha fechado antes de escrever qualquer
-  lease ou journal, em vez de divergir em silêncio. Gate **GUB-016**: o control plane é módulo
-  sob gate humano e o servidor é a Fatia 3; nenhum código muda por este ADR.
-- **Implementação:** decisão aceita pelo operador em 2026-12-17; **implementação adiada para sessão supervisionada futura** (recorte da Camada 8). O aceite é a pré-condição registrada; a implementação só faz
-  sentido junto do servidor da Fatia 3 (gate GUB-016). O comportamento vigente (ADR-0042:
-  serialização por processo, um único escritor assumido) permanece em vigor até lá.
+  repete o limite: "arquivo + processo único limita a um CP". Este ADR define o lock que transforma
+  esse limite declarado em recusa explícita na subida: um segundo processo sobre o mesmo diretório
+  de estado falha fechado antes de escrever qualquer lease ou journal, em vez de divergir em
+  silêncio. Gate **GUB-016**: a implementação das Fases 1–2 e da pré-condição no núcleo foi
+  aprovada pelo operador em 2026-12-17; o servidor HTTP da Fatia 3 segue pendente de aprovação
+  humana própria (nenhuma porta é aberta).
+- **Implementação:** Fases 1 e 2 e pré-condição da Fase 3 implementadas (aprovação do operador em
+  2026-12-17) em `src/control-plane-lock.ts` (`ControlPlaneProcessLock`, `openControlPlaneCore`),
+  com guarda opcional `processLock` em `src/control-plane-leases.ts` e `src/control-plane-events.ts`,
+  cobertas por `test/control-plane-lock.test.ts`. O servidor HTTP da Fatia 3 (abertura de porta em
+  loopback) segue **PENDENTE DE APROVAÇÃO HUMANA** (gate GUB-016).
 
 ## Contexto
 
@@ -149,15 +152,17 @@ instável/permissivo/symlink, fail-closed (§8 da implementação futura decide 
 
 ## Rollout em fases
 
-- **Fase 1 — aquisição e recusa:** lock publicado completo na subida do CP, recusa estável para o
-  segundo processo, liberação conferida por posse. Suíte provando: duas instâncias/processos,
-  um sobe e o outro recusa sem escrever; concorrência idêntica resolve um vencedor.
-- **Fase 2 — roubo determinístico:** órfão com PID morto (`ESRCH` + reconferência), lock vazio
-  estável, adulterações fail-closed — reutilizando a régua e, onde couber, o código dos locks
-  já pinados (Frente 98, C7-16/C7-17), com as suítes daquelas frentes como regressão.
-- **Fase 3 — servidor da Fatia 3:** o servidor HTTP do CP (loopback) só sobe com o lock adquirido;
-  é nesta fase que o lock deixa de proteger um núcleo em processo e passa a proteger o serviço.
-  O desenho desta fase (rotas, spool) é o `docs/55` §Fatias; esta decisão só fixa a pré-condição.
+- **Fase 1 — aquisição e recusa (implementada em 2026-12-17):** lock publicado completo na subida
+  do CP (`ControlPlaneProcessLock`), recusa estável para o segundo processo/instância e liberação
+  conferida por posse (`dev`/`ino`/`token`). Suíte `test/control-plane-lock.test.ts` provando duas
+  instâncias/processos reais e corrida de 6 processos com 1 vencedor.
+- **Fase 2 — roubo determinístico (implementada em 2026-12-17):** órfão com PID morto (`ESRCH` +
+  dupla inspeção + `rename` verificado), lock vazio estável após graça + reconferência e
+  adulterações fail-closed sem mutação, seguindo a régua das Frentes 98/C7-16/C7-17.
+- **Fase 3 — servidor da Fatia 3 (pré-condição implementada; servidor HTTP pendente de aprovação):**
+  a pré-condição de lock ativo já existe no código (`openControlPlaneCore` e opção `processLock`
+  em `ControlPlaneLeaseStore.open` e `EventJournal.open`); o servidor HTTP do CP (abertura de
+  porta) segue fora desta aprovação (gate GUB-016).
 
 ## Questões abertas
 
@@ -229,8 +234,8 @@ instável/permissivo/symlink, fail-closed (§8 da implementação futura decide 
   para este desenho (a decisão de ADR-0042 não muda).
 - `docs/55-remote-control-plane-design.md`: ponteiro no risco "Escala" (§13) para este desenho,
   condicionado à Fatia 3.
-- `src/control-plane-leases.ts`, `src/control-plane-events.ts` e `src/control-plane-frames.ts`:
-  nenhuma mudança neste aceite; as fases são a implementação futura, em sessão supervisionada,
-  junto do servidor da Fatia 3 (gate GUB-016).
+- `src/control-plane-lock.ts`, `src/control-plane-leases.ts`, `src/control-plane-events.ts` e
+  `test/control-plane-lock.test.ts`: Fases 1–2 e pré-condição da Fase 3 entregues (implementação
+  aprovada pelo operador em 2026-12-17, sem abertura de porta).
 - `docs/adr/README.md` e `scripts/validate-blueprint.sh`: índice e lista de arquivos esperados
   deste ADR, nesta frente.
