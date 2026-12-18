@@ -967,48 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 154-AUTO — C7-17: lock vazio da fila de tarefas tratado deterministicamente (nunca nasce vazio; vazio estável recuperado fail-closed) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
-
-- **Resíduo localizado (registrado na Frente 153-AUTO):** a C7-16 deixou pinado que um lock
-  vazio (SIGKILL entre o `wx` e a gravação do dono `{pid,token,acquired_at}`) seguia
-  fail-closed para sempre — indistinguível de um escritor lento, bloqueava transição e
-  revisão da tarefa eternamente. O mesmo desenho `wx`→write existe no lock do ledger e em
-  outros escritores; o escopo desta frente é o lock de tarefa, onde o resíduo estava
-  registrado.
-- **Entrega:** em `src/task-scheduler.ts` (nenhum byte de plano muda para entradas válidas),
-  o lock passa a ser publicado completo via `link(tmp_<uuid>, lock)` (atômico, `EEXIST` se
-  ocupado) — nunca existe lock vazio de um detentor vivo dos escritores atuais, e o tmp é
-  removido em sucesso e em contenção. `inspectTaskLock` marca `empty` só para arquivo
-  regular 0600, nlink 1, conteúdo exatamente vazio. O contendente rouba o lock vazio somente
-  quando a identidade (dev/ino/tamanho/mtime) fica estável por toda a grace de 250 ms e numa
-  reconferência de 30 ms, com rename verificado e restauração por `link` em corrida (mesmo
-  protocolo do dono morto da C7-16). Vazio instável, com permissões amplas, symlink ou
-  conteúdo não-vazio malformado (incl. só-espaços) segue fail-closed sem mutação; o handle
-  adquirido é conferido por dev/ino contra o tmp publicado antes de devolver. ADR-0009
-  atualizado. Suíte `test/task-lock-recovery.test.ts` atualizada (10 testes: recuperação do
-  vazio na transição e na revisão sem resíduo tmp/stale, vazio 0644 fail-closed, dois
-  contendentes com exatamente um avanço; variante de só-espaços entra no conjunto
-  malformado). Pré-fix: os 2 testes novos de recuperação vermelhos (reversão do `src/`).
-- **Validações:** focada 10/10; vizinhos 161/161 (task-scheduler-direct-chaos, task-envelope,
-  task-plan-chaos, recovery-inspection, recovery-locks-chaos); `npm run check` exit 0 na
-  reexecução (serial 40/40; a 1ª corrida falhou em runtime-backoff-supervisor sob carga —
-  14/14 isolado, flake de probe conhecido); blueprint verde; `git diff --check` limpo.
-  Rotação mínima verbatim da Frente 118-AUTO ao archive (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; um crash na
-  janela de publicação não trava mais a tarefa para sempre, e nenhum caminho de roubo abre
-  para lock instável, permissivo, symlink ou conteúdo malformado — contenção segue
-  fail-closed com a mesma mensagem estável. Resíduo honesto fora de escopo: a mesma janela
-  `wx`→write existe no lock do Event Ledger (e em outros escritores); tratar fica para frente
-  própria com evidência. Nenhum claimed_path da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado).
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
-  GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
-  implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-18 — resíduo registrado no handoff: "escrita
-  in-place que pousa inteiramente depois…" — localizar o registro completo
-  (`grep -n 'in-place' docs/34-agent-handoff.md`), avaliar e corrigir se local e sem gate;
-  senão documentar (Bloco 7B).
-
 ## Frente 155-AUTO — C7-18: escrita in-place concorrente no discovery — dupla leitura reconferida (bytes misturados nunca inventariados; instante vazio coerente documentado) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
 
 - **Resíduo localizado (Registro da Frente 96):** escrita in-place que pousa
@@ -2348,3 +2306,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** nova 11/11 ×3; vizinhos 43/43 (file-secret-vault + secret-vault + vault-key-rotation + vault-rotate-cli + vault-webhook-chaos + cov); `npm run check` completo e `bash ./scripts/validate-blueprint.sh` nesta frente; `git diff --check` limpo. Cobertura do módulo **93,69% → 99,14%** de linhas na união das suítes exercitantes pós-suíte.
 - **Próxima frente exata desta fila:** AUTO-21 — `src/recovery-inspection.ts` + `src/gate-registry.ts` somente testes (92,83%/93,29% na medição da Frente 196-AUTO; verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
 - **Gates humanos preservados:** PENDENTE DE APROVAÇÃO HUMANA (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do v2, implementação dos ADR-0048..0053 fora do escopo da sprint).
+
+## Frente 204-AUTO — AUTO-21: ramos não cobertos de `recovery-inspection.ts` e `gate-registry.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 3) — 2026-12-18
+- **Verificação primeiro:** evidência do item AUTO-21 em `.Codex/coord/fila-auto.md` (inventário nº 3) e re-medição antes de escrever nas suítes exercitantes sobre esta árvore (recovery-inspection + recovery-locks-chaos + gate-registry + gate-registry-chaos + gate-review-chaos): `recovery-inspection.js` em **92,83%** de linhas (faixas 36-37, 47-48, 60-61, 65-68, 186-187, 211-212, 239-243) e `gate-registry.js` em **92,01%** (43-44, 127-128, 145-146, 172-173, 180-181, 187-192, 206-214). Claims relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado — cada gatilho foi sondado antes da suíte (lock 0000, diretórios 0400, registry 0000, YAML malformado, estado inexistente/through-file, gate-checks 0755/symlink/arquivo/0500, rename sobre diretório, parser direto) e todos devolveram erro estável PT sem caminho nem código cru do SO.
+- **Entrega:** suítes novas `test/recovery-inspection-cov.test.ts` (3 testes — lock de execução 0000 recusado no open após controle positivo `available`, diretório de locks 0400 recusado no lstat do nome, estado 0400 fechando a inspeção sem erro cru, sem escrita) e `test/gate-registry-cov.test.ts` (8 testes — parser direto recusando identidade/`required` inválidos no índice exato sem coerção, `gates.yaml` 0000 recusado no open e 0600 recarregando, YAML malformado nomeado sem trecho do arquivo, save com estado inexistente/através de arquivo sem criar nada, `gate-checks` 0755 ou symlink recusados antes de escrever, `gate-checks` como arquivo embrulhando a falha do mkdir, temporário em diretório 0500 sem resíduo, rename sobre alvo-diretório com temporário limpo). Cobertura na união exercitante pós-suítes: `gate-registry` **92,01% -> 100%** de linhas (branches 97,60%) e `recovery-inspection` **92,83% -> 96,60%** de linhas (branches 93,87%).
+- **Resíduos honestos (documentados nos cabeçalhos das suítes, com prova):** em `recovery-inspection` restam só JS 36-37 (lstat do lock em `readLockFile`, imediatamente após o lstat do scan já pinado com o mesmo texto), 186-187 (realpath do diretório de locks) e 239-243 (realpath do estado) — todos exigem apagar/trocar a entrada entre dois lstats/realpaths consecutivos bem-sucedidos, corrida sem ponto de sincronia observável (piná-los exigiria loop de mutação concorrente, flake da lição do AUTO-07; os lstats iniciais equivalentes já estão pinados). Em `gate-registry` resta só o sub-ramo verdadeiro do `if (handle)` no catch de escrita (branches): falha de write/sync com o handle do temporário ainda aberto não tem gatilho determinístico — o open falha antes (0500, pinado) e o rename falha já com o handle fechado (pinado), e em ambos o catch limpa o temporário e embrulha em erro estável.
+- **Validações:** suítes novas 11/11 em três execuções; união exercitante 173/173 com cobertura medida; `npm run check` completo em duas corridas com 2597 paralelos + 40 seriais verdes e uma única falha de flake sob carga por corrida em módulo intocado pelo diff (1ª: AUTO-08 `control-plane-lock-cov` lock_tampered vs lock_held, verde isolado 1/1 e arquivo inteiro 19/19 em três execuções; 2ª: `runtime-adapter-cov` spawn_error vs protocol_error, verde isolado 26/26) — nota honesta: nenhuma corrida local completa saiu exit 0, ambas as falhas são dos flakes conhecidos sob carga em módulos fora desta frente; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 154-AUTO ao archive (teto de 256 KiB; docs/34 em 255283 bytes antes deste registro).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre a inspeção de recuperação e o registry de gates; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho absoluto nem código do SO, recusas antes de qualquer escrita, nenhuma escrita parcial nem resíduo de temporário). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do `v2`, implementação dos ADR-0048..0053 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-22 — `src/organization-view.ts` somente testes (95,34% na medição da Frente 196-AUTO; ordenação de frescor `compareFreshness` JS 108-117 e seção "fontes sem workspace" do renderer JS 477-489; régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
