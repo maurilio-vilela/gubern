@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { appendFile, lstat, open, realpath, rename, rm } from 'node:fs/promises';
+import { appendFile, link, lstat, open, realpath, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
 import { verifyEventLedger, type LedgerVerification } from './event-ledger.js';
@@ -598,6 +598,70 @@ export class RuntimeBackoffSupervisor {
   }
 }
 
+// AUTO-05 (mesmo protocolo do AUTO-01 no Event Ledger e da C7-17 na fila de
+// tarefas): o lock nunca nasce vazio — o detentor grava o payload num
+// temporário `<lock>.tmp.<uuid>` e o publica com `link` (atômico, EEXIST se
+// já existe); um lock vazio só pode ser resíduo do escritor antigo morto
+// entre o `wx` e a gravação do dono, e o contendente o rouba somente quando
+// a identidade permanece estável por toda a grace de 250 ms e numa
+// reconferência de 30 ms (rename verificado). Antes, o lock vazio caía no
+// "ilegível ou inválido" eterno. Vazio instável, permissivo, symlink ou
+// malformado não-vazio segue fail-closed sem mutação.
+const SUPERVISOR_LOCK_EMPTY_GRACE_MS = 250;
+const SUPERVISOR_LOCK_STABLE_MS = 30;
+
+function delaySupervisorLock(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+type EmptySupervisorLockInspection =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'occupied' }
+  | { readonly kind: 'empty'; readonly identity: string; readonly dev: number; readonly ino: number };
+
+async function inspectEmptySupervisorLock(lockPath: string): Promise<EmptySupervisorLockInspection> {
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await lstat(lockPath);
+  } catch {
+    return { kind: 'missing' };
+  }
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size !== 0
+    || (info.mode & 0o077) !== 0) {
+    return { kind: 'occupied' };
+  }
+  return {
+    kind: 'empty',
+    identity: info.dev + ':' + info.ino + ':' + info.size + ':' + info.mtimeMs,
+    dev: info.dev,
+    ino: info.ino,
+  };
+}
+
+// AUTO-05: rouba um lock vazio estável pelo rename verificado (espelha
+// stealEmptyLedgerLock do AUTO-01).
+async function stealEmptySupervisorLock(
+  lockPath: string,
+  first: Extract<EmptySupervisorLockInspection, { kind: 'empty' }>,
+): Promise<boolean> {
+  await delaySupervisorLock(SUPERVISOR_LOCK_STABLE_MS);
+  const second = await inspectEmptySupervisorLock(lockPath);
+  if (second.kind !== 'empty' || second.identity !== first.identity) return false;
+  const stalePath = lockPath + '.stale.' + randomUUID();
+  try { await rename(lockPath, stalePath); }
+  catch { return false; }
+  let moved: Awaited<ReturnType<typeof lstat>>;
+  try { moved = await lstat(stalePath); }
+  catch { return false; }
+  if (moved.dev !== first.dev || moved.ino !== first.ino) {
+    try { await link(stalePath, lockPath); await rm(stalePath, { force: true }); }
+    catch { /* best effort: restauração impossível segue contendendo */ }
+    return false;
+  }
+  await rm(stalePath, { force: true }).catch(() => undefined);
+  return true;
+}
+
 /**
  * Adquire o lock de vida do supervisor (instância única por estado). Lock de
  * pid vivo falha fechado; lock obsoleto de pid morto comprovado (ESRCH) é
@@ -619,51 +683,88 @@ export async function acquireSupervisorLifeLock(
   }
   const lockPath = join(stateRoot, SUPERVISOR_LOCK_FILE);
   for (let attempt = 1; attempt <= SUPERVISOR_STALE_LOCK_ATTEMPTS; attempt += 1) {
-    let handle: Awaited<ReturnType<typeof open>>;
+    // AUTO-05: payload completo em temporário publicado via link (nunca
+    // nasce vazio); EEXIST do link é a contenção classificada abaixo.
+    const lock: SupervisorLifeLock = { pid, started_at: new Date().toISOString() };
+    const tmpPath = lockPath + '.tmp.' + randomUUID();
+    let tmpHandle: Awaited<ReturnType<typeof open>> | undefined;
+    let contention = false;
     try {
-      handle = await open(lockPath, 'wx', 0o600);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      try {
+        tmpHandle = await open(tmpPath, 'wx', 0o600);
+      } catch {
         throw new Error('Lock de vida do supervisor não pôde ser adquirido.');
       }
-      let owner: SupervisorLifeLock;
       try {
-        owner = await readSupervisorLifeLock(stateRoot);
+        await tmpHandle.writeFile(JSON.stringify(lock) + '\n', 'utf8');
+        await tmpHandle.sync();
       } catch {
-        throw new Error('Lock do supervisor ilegível ou inválido; falha fechada sem remover o lock.');
+        await tmpHandle.close().catch(() => undefined);
+        await rm(tmpPath, { force: true }).catch(() => undefined);
+        throw new Error('Lock de vida do supervisor não pôde ser gravado.');
       }
-      if (pidAlive(owner.pid)) {
-        throw new Error('Já existe um supervisor em execução para este estado (pid ' + owner.pid
-          + '); segunda instância falhou fechado.');
+      await tmpHandle.close();
+      tmpHandle = undefined;
+      try {
+        await link(tmpPath, lockPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+          throw new Error('Lock de vida do supervisor não pôde ser adquirido.');
+        }
+        contention = true;
       }
-      await rm(lockPath);
+      await rm(tmpPath, { force: true }).catch(() => undefined);
+    } catch (error) {
+      if (tmpHandle) await tmpHandle.close().catch(() => undefined);
+      await rm(tmpPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    if (!contention) {
       await syncDirectory(stateRoot);
-      continue;
+      let released = false;
+      return async (): Promise<void> => {
+        if (released) return;
+        released = true;
+        try {
+          const owner = await readSupervisorLifeLock(stateRoot);
+          if (owner.pid !== pid) return;
+        } catch {
+          return;
+        }
+        await rm(lockPath).catch(() => undefined);
+        await syncDirectory(stateRoot).catch(() => undefined);
+      };
     }
-    const lock: SupervisorLifeLock = { pid, started_at: new Date().toISOString() };
+    // Contenção: dono válido vivo recusa; morto comprovado é substituído;
+    // ilegível só é recuperável se for o resíduo vazio estável do escritor
+    // antigo (AUTO-05); qualquer outro caso segue fail-closed sem remover.
+    let owner: SupervisorLifeLock;
     try {
-      await handle.writeFile(JSON.stringify(lock) + '\n', 'utf8');
-      await handle.sync();
+      owner = await readSupervisorLifeLock(stateRoot);
     } catch {
-      await handle.close().catch(() => undefined);
-      await rm(lockPath, { force: true }).catch(() => undefined);
-      throw new Error('Lock de vida do supervisor não pôde ser gravado.');
-    }
-    await handle.close();
-    await syncDirectory(stateRoot);
-    let released = false;
-    return async (): Promise<void> => {
-      if (released) return;
-      released = true;
-      try {
-        const owner = await readSupervisorLifeLock(stateRoot);
-        if (owner.pid !== pid) return;
-      } catch {
-        return;
+      const inspected = await inspectEmptySupervisorLock(lockPath);
+      if (inspected.kind === 'missing') continue;
+      if (inspected.kind === 'empty') {
+        await delaySupervisorLock(SUPERVISOR_LOCK_EMPTY_GRACE_MS);
+        const again = await inspectEmptySupervisorLock(lockPath);
+        if (again.kind === 'empty' && again.identity === inspected.identity
+          && await stealEmptySupervisorLock(lockPath, again)) {
+          continue;
+        }
+        // Sumiu, trocou de identidade ou virou ocupado durante a grace: a
+        // próxima tentativa republica ou classifica o dono atual, sempre
+        // dentro do teto de tentativas; esgotado, falha fechado abaixo.
+        continue;
       }
-      await rm(lockPath).catch(() => undefined);
-      await syncDirectory(stateRoot).catch(() => undefined);
-    };
+      throw new Error('Lock do supervisor ilegível ou inválido; falha fechada sem remover o lock.');
+    }
+    if (pidAlive(owner.pid)) {
+      throw new Error('Já existe um supervisor em execução para este estado (pid ' + owner.pid
+        + '); segunda instância falhou fechado.');
+    }
+    await rm(lockPath);
+    await syncDirectory(stateRoot);
+    continue;
   }
   throw new Error('Não foi possível adquirir o lock de vida do supervisor; falha fechada após tentativas com lock obsoleto.');
 }

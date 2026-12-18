@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
-import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { access, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -844,6 +844,96 @@ export async function listRunnerRunRecords(stateDirectory: string): Promise<read
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
 }
 
+// AUTO-05 (mesmo protocolo do AUTO-01 no Event Ledger e da C7-17 na fila de
+// tarefas): o lock nunca nasce vazio — o detentor grava o payload num
+// temporário `<lock>.tmp.<uuid>` e o publica com `link` (atômico, EEXIST se
+// já existe); um lock vazio só pode ser resíduo do escritor antigo morto
+// entre o `wx` e a gravação do dono, e o contendente o rouba somente quando
+// a identidade permanece estável por toda a grace de 250 ms e numa
+// reconferência de 30 ms (rename verificado). Vazio instável, permissivo,
+// symlink ou malformado não-vazio segue fail-closed sem mutação.
+const RUNNER_LOCK_EMPTY_GRACE_MS = 250;
+const RUNNER_LOCK_STABLE_MS = 30;
+const RUNNER_LOCK_MAX_ATTEMPTS = 4;
+const RUNNER_LOCK_BUSY = 'Já existe uma execução runner para esta tarefa. Aguarde ou inspecione o lock residual.';
+
+function delayRunnerLock(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+type EmptyRunnerLockInspection =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'occupied' }
+  | { readonly kind: 'empty'; readonly identity: string; readonly dev: number; readonly ino: number };
+
+async function inspectEmptyRunnerLock(lockPath: string): Promise<EmptyRunnerLockInspection> {
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await lstat(lockPath);
+  } catch {
+    return { kind: 'missing' };
+  }
+  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size !== 0
+    || (info.mode & 0o077) !== 0) {
+    return { kind: 'occupied' };
+  }
+  return {
+    kind: 'empty',
+    identity: info.dev + ':' + info.ino + ':' + info.size + ':' + info.mtimeMs,
+    dev: info.dev,
+    ino: info.ino,
+  };
+}
+
+// AUTO-05: rouba um lock vazio estável pelo rename verificado (espelha
+// stealEmptyLedgerLock do AUTO-01).
+async function stealEmptyRunnerLock(
+  lockPath: string,
+  first: Extract<EmptyRunnerLockInspection, { kind: 'empty' }>,
+): Promise<boolean> {
+  await delayRunnerLock(RUNNER_LOCK_STABLE_MS);
+  const second = await inspectEmptyRunnerLock(lockPath);
+  if (second.kind !== 'empty' || second.identity !== first.identity) return false;
+  const stalePath = lockPath + '.stale.' + randomUUID();
+  try { await rename(lockPath, stalePath); }
+  catch { return false; }
+  let moved: Awaited<ReturnType<typeof lstat>>;
+  try { moved = await lstat(stalePath); }
+  catch { return false; }
+  if (moved.dev !== first.dev || moved.ino !== first.ino) {
+    try { await link(stalePath, lockPath); await rm(stalePath, { force: true }); }
+    catch { /* best effort: restauração impossível não adquire este lock */ }
+    return false;
+  }
+  await rm(stalePath, { force: true }).catch(() => undefined);
+  return true;
+}
+
+// AUTO-05: publica o payload completo via link(tmp, lock); `EEXIST` do link é
+// a contenção. Em qualquer falha o temporário é removido e o lock alheio
+// nunca é tocado.
+async function publishRunnerLock(lockPath: string, payload: string): Promise<{
+  readonly handle: Awaited<ReturnType<typeof open>>;
+  readonly dev: number;
+  readonly ino: number;
+}> {
+  const tmpPath = lockPath + '.tmp.' + randomUUID();
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(tmpPath, 'wx', 0o600);
+    await handle.writeFile(payload, 'utf8');
+    await handle.sync();
+    const tmpStat = await handle.stat();
+    await link(tmpPath, lockPath);
+    await rm(tmpPath, { force: true }).catch(() => undefined);
+    return { handle, dev: tmpStat.dev, ino: tmpStat.ino };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(tmpPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function acquireRunnerLock(
   stateDirectory: string,
   workspaceId: string,
@@ -863,35 +953,44 @@ export async function acquireRunnerLock(
   const realDirectory = await realpath(directory);
   if (!isWithinRoot(stateRoot, realDirectory)) throw new Error('Diretório de locks resolve para fora do estado local.');
   const lockPath = join(realDirectory, workspaceId + '-' + taskId + '.lock');
-  let handle: Awaited<ReturnType<typeof open>>;
-  try {
-    handle = await open(lockPath, 'wx', 0o600);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error('Já existe uma execução runner para esta tarefa. Aguarde ou inspecione o lock residual.');
+  const payload = JSON.stringify({
+    workspace_id: workspaceId,
+    task_id: taskId,
+    pid: process.pid,
+    started_at: new Date().toISOString(),
+  }) + '\n';
+  for (let attempt = 1; attempt <= RUNNER_LOCK_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const acquired = await publishRunnerLock(lockPath, payload);
+      let released = false;
+      return async (): Promise<void> => {
+        if (released) return;
+        released = true;
+        await acquired.handle.close().catch(() => undefined);
+        try {
+          const current = await lstat(lockPath);
+          if (current.dev === acquired.dev && current.ino === acquired.ino) {
+            await rm(lockPath, { force: true });
+          }
+        } catch { /* lock já removido ou substituído: nunca apagar o lock alheio */ }
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
-    throw error;
+    const inspected = await inspectEmptyRunnerLock(lockPath);
+    if (inspected.kind === 'missing') continue;
+    if (inspected.kind !== 'empty') throw new Error(RUNNER_LOCK_BUSY);
+    await delayRunnerLock(RUNNER_LOCK_EMPTY_GRACE_MS);
+    const again = await inspectEmptyRunnerLock(lockPath);
+    if (again.kind === 'empty' && again.identity === inspected.identity
+      && await stealEmptyRunnerLock(lockPath, again)) {
+      continue;
+    }
+    if (again.kind === 'occupied') throw new Error(RUNNER_LOCK_BUSY);
+    // Sumiu (liberado na janela) ou trocou de identidade: retenta publicar
+    // dentro do teto de tentativas; esgotado, falha fechado abaixo.
   }
-  try {
-    await handle.writeFile(JSON.stringify({
-      workspace_id: workspaceId,
-      task_id: taskId,
-      pid: process.pid,
-      started_at: new Date().toISOString(),
-    }) + '\n', 'utf8');
-    await handle.sync();
-  } catch (error) {
-    await handle.close().catch(() => undefined);
-    await rm(lockPath, { force: true }).catch(() => undefined);
-    throw error;
-  }
-  let released = false;
-  return async (): Promise<void> => {
-    if (released) return;
-    released = true;
-    await handle.close().catch(() => undefined);
-    await rm(lockPath, { force: true });
-  };
+  throw new Error(RUNNER_LOCK_BUSY);
 }
 
 export function createRunnerRunId(): string {

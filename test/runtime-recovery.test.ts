@@ -1035,7 +1035,13 @@ test('N8: locks residuais bloqueiam o retry sem remoção; inspeção exibe o lo
     const ledgerBefore = (await readEventLedger(executionRoot)).map((record) => eventShape(record.event));
     await mkdir(join(executionRoot, 'runner-locks'), { recursive: true, mode: 0o700 });
     const lockPath = runnerLockPath(executionRoot);
-    await writeFile(lockPath, '', { mode: 0o600 });
+    // Desde a AUTO-05 um lock vazio estável é recuperado (resíduo do escritor
+    // antigo morto entre wx e gravação); o escritor ativo é simulado com o
+    // payload fiel do acquireRunnerLock.
+    const residualPayload = JSON.stringify({
+      workspace_id: 'firmvs', task_id: TASK_ID, pid: process.pid, started_at: previous.record.started_at,
+    }) + '\n';
+    await writeFile(lockPath, residualPayload, { mode: 0o600 });
     const host = countingSuccessHost();
     let probes = 0;
     const adapter = new SandboxedNdjsonRuntimeAdapter(host, async () => { probes += 1; return availableProbe(); });
@@ -1045,7 +1051,7 @@ test('N8: locks residuais bloqueiam o retry sem remoção; inspeção exibe o lo
     assert.equal((await listRuntimeSessionRecords(executionRoot)).length, 1);
     assert.deepEqual((await readEventLedger(executionRoot)).map((record) => eventShape(record.event)), ledgerBefore);
     assert.equal(await readFile(previous.path, 'utf8'), previous.bytes);
-    assert.equal(await readFile(lockPath, 'utf8'), '');
+    assert.equal(await readFile(lockPath, 'utf8'), residualPayload);
   }
 
   // (b) Lock de mutação residual válido da anterior + inspectRecoveryState somente leitura.
