@@ -966,40 +966,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 142-AUTO — C7-05: execution-report fail-closed na superfície direta, sem erro cru do SO nem coerção de `kind`/identidades (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/execution-report-chaos.test.ts`
-  (Frente 80 via CLI: persistido corrompido/trocado, symlink/permissões/hardlink, vínculo
-  `report_id`×arquivo, integration evaluate) e o `report create` nominal em `cli.test.ts`.
-  Lacuna real provada por sonda pré-fix na superfície direta: `executionReportFingerprint(null)`
-  hasheava `"null"`, snapshot/`undefined` vazavam `TypeError` cru (circular idem); `list/save/read`
-  com diretório `null`/número vazavam `TypeError` cru e estado ausente vazava `ENOENT` com caminho
-  absoluto; `read` com JSON corrompido vazava `SyntaxError` cru; `collect(null)`/worktree
-  impossível vazava `TypeError`/`ENOENT` cru, `base_commit` em array era coagido pelo regex até o
-  git, e o erro do git vazava comando/stderr com caminho; `kind` em array passava por `String()`
-  no parser e podia ser persistido coagido.
-- **Entrega:** hardening mínimo fail-closed em `src/execution-report.ts`: `kind` exige string exata
-  (`typeof` antes do conjunto fechado) e `files` é varrido por índice (esparso recusado); helper
-  `wrapOsError` converte erro cru do SO em erro estável PT sem caminho absoluto em
-  collect/describe/save/read/list, preservando só o código `ENOENT` (contrato do CLI
-  "não encontrado" e o `[]` de listagem sem estado); `collectExecutionReport` valida a entrada
-  antes de qualquer efeito (task/workspace/branch/base/worktree sem coerção), embrulha a falha do
-  git em `Comando Git falhou; relatório bloqueado.` e devolve o relatório pelo parser fechado;
-  `read` embrulha `JSON.parse` em `Relatório inválido.`; fingerprints recusam não-objeto/circular
-  com erro estável PT. Suíte nova `test/execution-report-direct-chaos.test.ts` (7 testes, 6
-  vermelhos pré-fix; o de esparso já fechava e foi pinado). Nenhum byte muda para entradas válidas.
-- **Validações:** focados 57/57 (nova + `execution-report-chaos` + `review-adapter`);
-  `npm run check` exit 0 (2170 paralelos + 40 seriais, 0 falhas); blueprint verde;
-  `git diff --check` limpo. Rotação mínima verbatim da Frente 106-AUTO ao archive (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas da
-  superfície direta passam a recusar fechadas em vez de coercionar `kind`/identidades, hashear
-  `null` ou vazar caminhos/erros crus do SO e do git. Nenhum claimed_path da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-06 — `src/review-adapter.ts` (Bloco 7A: re-sonda de
-  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
-
 ## Frente 143-AUTO — C7-06: review-adapter fail-closed na superfície direta, sem vazamento por projeção, coerção de identidade/severity/status nem avanço duplo (GUB-017, Camada 7 Bloco 7A)
 
 - **Cobertura prévia conferida (não refeita):** `test/review-adapter.test.ts` (nominal:
@@ -2685,3 +2651,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 12/12 (com repetição verde); cobertura re-medida 98,62% (23 testes nas 3 suítes, 0 falhas); vizinhas `delegation-auto-dispatch` + `delegation-assignment-chaos` + `agent-delegation` 17/17; `npm run check` completo verde (2481 paralelos + 40 seriais, exit 0); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 140-AUTO e 141-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o módulo de despacho; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (forjas rejeitadas no replay com razões estáveis, tetos e autoridade rechecados no instante do despacho, idempotência sem reexecução). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-10 — `src/local-record-transaction.ts` (92,46% na medição da Frente 186-AUTO; núcleo do ADR-0049, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
+
+## Frente 192-AUTO — AUTO-10: ramos não cobertos de `local-record-transaction.ts` pinados diretamente, somente testes (GUB-017, C8-INV nº 2) — 2026-12-18
+
+- **Verificação primeiro:** medição prévia com as 6 suítes do módulo (`local-record-transaction`, `transaction-chaos`, `transaction-journal-quarantine`, `transaction-retention`, `task-transition-transaction`, `task-transition-recovery`; 65 testes verdes) confirmou os 92,46% de linhas da Frente 186-AUTO, com as 20 faixas não cobertas mapeadas linha a linha no JS compilado antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint-auto` relidos idle antes de editar/push/merge; o módulo é o núcleo do ADR-0049 (Aceito e implementado nas Frentes 176–180-AUTO, sem gate) — régua verificação-primeiro; **nenhum `src/` tocado** porque nenhum fail-open foi provado (a suíte nova nasceu verde sobre o comportamento vigente).
+- **Entrega (suíte nova `test/local-record-transaction-cov.test.ts`, 13 testes):** `hashTaskPlanContent` recusa protótipo não-plano (Date, instância de classe, `Object.create({...})`), chave simbólica própria (no topo e aninhada) e `toJSON` não-enumerável que lança — todos com o erro estável PT sem vazar a mensagem do getter — e aceita objeto de protótipo nulo com o mesmo hash do plano equivalente; acima do teto de 1 MiB recusa com a mensagem própria de limite. `listTaskTransitionIntents` devolve as válidas em ordem de nome ignorando resíduo `.tmp` e arquivo já quarentenado; erros do SO da listagem (`lstat` EACCES com o estado 000; `readdir` EACCES com o diretório 000) viram o embrulho estável sem caminho nem código. `quarantineCorruptTaskTransitionIntent` recusa nome hostil/impossível (vazio, `.`/`..`, traversal, separadores, sem extensão, NUL, >128, não-string) com `campo arquivo` antes de tocar o disco; nome já quarentenado mas ausente devolve ENOENT estável sem criar o diretório; fonte ausente com alvo presente devolve o alvo com bytes intactos e sem alvo é não-encontrada; EACCES ao verificar a quarentena e ao ler a fonte, e o `link` sob diretório 0500, viram os embrulhos estáveis próprios com a fonte preservada. `rewriteIntentState` recusa intenção não preparada por verbo (confirmação/aborto/quarentena) preservando os bytes, e falha de IO ao reescrever sob diretório 0500 embrulha com a mensagem do verbo sem deixar `.tmp` nem mudar o journal. `removeTaskTransitionIntentIfUnchanged` de journal ausente devolve `true` sem criar estado e o `rm` sob diretório 0500 falha embrulhado preservando o arquivo. Cobertura do módulo nas 7 suítes: 92,46% → 99,16% de linhas.
+- **Resíduo honesto (não pinado de propósito):** restam somente as três guardas de corrida da leitura estrita em `readIntentFile` — divergência do `stat` pós-`open` (JS 306-307), `bytesRead` acima do teto (311-312) e divergência do `stat` pós-leitura (316-317). Todas exigem mutação do arquivo entre duas operações sem gancho determinístico de injeção; piná-las por loop de escrita concorrente seria flake (lição do AUTO-07). São defesas em profundidade sobre leituras já validadas por `lstat` (modo/nlink/tamanho) antes da abertura.
+- **Validações:** suíte nova 13/13 (três repetições verdes); vizinhas 78/78 nas 7 suítes do módulo; `npm run check` completo verde na reexecução (2494 paralelos + 40 seriais, exit 0; a 1ª corrida teve 39/40 seriais só no S12 de `runtime-backoff-supervisor` — flake de probe sob carga já documentado no AUTO-07, módulo intocado pelo diff, verde isolado 14/14); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 142-AUTO ao archive (teto de 256 KiB; docs/34 em 260588 bytes).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o journal de transações; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho/código do SO, quarentena sem sobrescrita, remoção só do esperado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** AUTO-11 — `src/task-transition-transaction.ts` (93,20% na medição da Frente 186-AUTO; núcleo do ADR-0049, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
