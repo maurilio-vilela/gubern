@@ -9865,3 +9865,117 @@ exatamente uma vez entre o handoff e este arquivo.
   `src/durable-connector-grants.ts` + `src/approver-signature.ts` (GUB-012/013, Bloco B: SOMENTE
   TESTES; replay, forja, expiração, ledger adulterado, assinatura Ed25519 inválida; fail-open
   demonstrado registra `[ABERTA]` e não se corrige em `src/`).
+
+### Registro da Frente 91 (conformidade HELP/docs↔CLI e códigos de saída remanescentes dos somente leitura + caos offline da árvore de skill instalada)
+
+- Branch: `feat/gub-017-help-exit-conformance`; worktree:
+  `.Codex/worktrees/feat-gub-017-help-exit-conformance`, a partir da
+  `main` integrada então vigente (`c6cbe22`, Frente 90). Nenhum
+  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
+  e este handoff somente no fechamento sob rebase + merge lock;
+  `src/cli.ts` reivindicado no claim da Trilha A.
+- (1) Conformidade HELP↔handlers (`test/help-exit-conformance.test.ts`,
+  4 testes): os exemplos do bloco `Example:` do HELP são extraídos do
+  próprio texto em tempo de execução, os opcionais entre colchetes são
+  expandidos para a flag real e cada linha executável roda, na ordem,
+  contra fixture íntegra temporária (quatro workspaces com grants exatos
+  do Context Bridge, artefatos do produtor, proposta de decomposição,
+  sessão v2 `running` semeada pela API de store, repositório Git real do
+  workspace `firmvs`), provando exit 0 com as opções anunciadas aceitas —
+  inclusive a cadeia escritora completa do bridge
+  (`request`→`review`→`plan`→`comment`→leitores), `worktree create`,
+  `report`, `runtime recover`, criação/`decompose --apply`/`revise` de
+  planos. Duas exceções nomeadas e contadas no teste: `runtime
+  retry|auto-retry` despacham worker e exigem host/fake injetado no
+  processo (a aceitação de `--profile`/confirmações segue provada pelas
+  suítes dedicadas `runtime-restart`/`runtime-effect-identity`; a matriz
+  de opções dos escritores é a Frente 92) e `runner doctor` vale como
+  controle gated pelo probe real (exit 0 ou o skip honesto
+  `Sandbox indisponível` com `stdout` vazio, padrão da Frente 90).
+  Drift de texto demonstrado e corrigido no HELP (`src/cli.ts`), sem
+  mudar nenhuma saída válida: `--profile` omitia `runtime auto-retry`;
+  `--file` omitia `plan decompose`; `--task` omitia os comandos `route`
+  (alvo, não só filtro de histórico); `workspace inspect` se declarava
+  `(read-only source scan)` sem mencionar o snapshot/evento de
+  descoberta que grava no estado local. Teste dedicado fixa as quatro
+  descrições contra os handlers.
+- (2) Códigos de saída remanescentes dos somente leitura (mesma suíte):
+  matriz de entidade bem-formada mas inexistente (`plan show`,
+  `task show`, `review show`, `plan risk`, `integration evaluate`) e de
+  pré-condições ausentes (`workspace validate` desconhecido e software
+  sem Git, `workspace inspect|context` de workspace desconhecido,
+  `route resolve` perfil não catalogado e `--task` sem plano,
+  `route budget` sem `--task` e sem reserva) provando exit 1, `stdout`
+  vazio, diagnóstico em `stderr` e árvore byte-idêntica. Controle honesto
+  pinado: `integration evaluate` sem evidência imprime o veredito JSON
+  em `stdout` e só então sai com exit 1, sem escrever — semântica
+  existente preservada. Nenhum fail-open novo encontrado neste item.
+- (3) Caos offline da árvore de skill (`test/skill-tree-chaos.test.ts`,
+  9 testes): symlink de arquivo/diretório interno e da raiz, árvore
+  ausente, troca por arquivo, `SKILL.md` ausente, caminhos sensíveis
+  (`.env`, `.envrc`, nome com `secret`, diretório `.ssh`), `.git`,
+  hard link, FIFO, profundidade excessiva e skill/workspace não
+  registrados fecham `skill verify` com exit 1, `stdout` vazio, estado
+  byte-idêntico e nenhum evento `skill.integrity.checked` novo.
+  Fail-opens demonstrados por sonda sobre a CLI compilada e corrigidos
+  no ponto mínimo: (a) `skill verify` chamava
+  `ensureStateInsideProject` (mkdir) antes de carregar o registry — em
+  projeto fresco sem `.gubern/`, o vetor criava o estado e só então
+  falhava; o handler não prepara mais estado (o caminho válido, confere
+  ou diverge, já o faz via `recordLocalEvent`); (b) `.envrc` escapava de
+  `sensitivePath` e entrava no digest enquanto `.env` é bloqueado —
+  `.envrc` entrou em `BLOCKED_BASENAMES` (`src/skill-integrity.ts`).
+  Controles pinados como estão: digest divergente registra o evento
+  com `matches: false` e emite as linhas em `stdout` antes do exit 1
+  (nenhuma divergência passa); diretórios vazios e modos de arquivo
+  fora do digest; auditoria best-effort de `recordLocalEvent` (o
+  `verify` íntegro pode retornar 0 com aviso se o append ao ledger
+  falhar — lacuna de observabilidade do mecanismo compartilhado,
+  registrada como resíduo, não corrigida só neste handler).
+- Ajuste de tolerância na suíte da Frente 90
+  (`test/command-output-conformance.test.ts`): o caminho íntegro do
+  `runner doctor` sonda o probe real duas vezes (padrão e
+  `--output json`); sob a carga paralela atual a segunda sonda falhou
+  fechada em duas rodadas completas (classe S12/B11). A mesma
+  tolerância honesta do probe (exit 0 com JSON parseável ou
+  `Sandbox indisponível` com `stdout` vazio) passou a valer para as
+  duas sondas; o vetor inválido continua exigido sempre, antes do
+  probe. Nenhuma afirmação de conformidade foi afrouxada.
+- Validações: suítes novas isoladas 13/13; `npm run check` verde com
+  1457 testes na fase paralela + 40 na serial (1497 no total, 0 falhas,
+  0 skips; baseline pré-frente 1484) após as duas rodadas do flake do
+  probe descritas acima; `bash ./scripts/validate-blueprint.sh` e
+  `git diff --check` verdes no worktree dedicado; `package-lock.json`
+  do `npm install` local removido sem commit. Nenhum teste novo sobe
+  sandbox real além do probe já tratado (`runner doctor`); o Git real
+  dos exemplos (`workspace validate`, `worktree create`) segue o padrão
+  já exercitado em paralelo por `test/cli.test.ts`, sem registro na
+  lista serial de `scripts/run-tests.mjs`.
+- Impacto de segurança/autorização e multi-workspace: correções
+  fail-closed de ordem de validação e de bloqueio de caminho sensível,
+  mais texto do HELP — nenhum grant, credencial, rede, provider,
+  `.gubern/` real ou host externo foi lido ou gravado; `skill verify`
+  continua metadata-only e sem instalar/executar skills, agora sem
+  criar estado sob erro; nenhum acesso cross-workspace novo.
+- Orquestração: sessão autônoma da Trilha A — leitura direta do handoff
+  (Frente 91 já exatamente definida), estado git/PRs e coord; inventário
+  HELP→handlers, caminhos de erro e `computeSkillDigest` delegado ao
+  `explore` free (`deepseek-v4.1-flash-free`) em sessão nova; sondas
+  executadas pelo agente principal sobre a CLI compilada (fixtures
+  temporárias) antes de qualquer escrita; implementação sequencial no
+  worktree dedicado (correções em `src/cli.ts`/`src/skill-integrity.ts`,
+  duas suítes novas, tolerância na suíte da Frente 90, ponteiros
+  `docs/11`/`25` e este registro), auditoria do diff e gates pelo agente
+  principal. Nenhum segredo foi lido ou delegado.
+- Riscos residuais: exemplos `runtime retry|auto-retry` do HELP não
+  executados nesta frente (exigem host injetado; cobertura dedicada
+  existente e matriz de escritores na Frente 92); auditoria
+  best-effort de `recordLocalEvent` compartilhada por todo o CLI;
+  digest sem diretórios vazios/modos; leitores fora da enumeração 2f
+  ainda sem caos dedicado (`plan decompose --file` como entrada,
+  fontes de `workspace inspect|context`) sem fail-open demonstrado no
+  inventário estático; probe de sandbox do `runner doctor` segue
+  flaky sob carga paralela (classe documentada); condições de corrida
+  e artefato coerentemente re-forjado seguem os resíduos das Frentes
+  72–90; frentes gated seguem pendentes de aprovação própria.
