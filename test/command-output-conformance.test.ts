@@ -435,8 +435,30 @@ test('bridge capabilities|metrics: --output inválido recusa antes de autorizar/
     const operation = base[1];
     const padrão = await assertHealthy(fixture, base);
     const json = await assertHealthy(fixture, [...base, '--output', 'json']);
-    assert.equal(json, padrão, `bridge ${operation}: padrão e --output json divergem byte a byte`);
-    const parsed = JSON.parse(padrão) as Record<string, unknown>;
+    // ADR-0053 Fase 0: a projeção carrega evaluated_at/desvio do relógio local,
+    // que mudam entre chamadas — a identidade padrão×json é semântica, não
+    // byte-a-byte; o desvio pode diferir de no máximo 1s na fronteira.
+    const stripClock = (raw: string): Record<string, unknown> => {
+      const value = JSON.parse(raw) as Record<string, unknown>;
+      const clock = value.clock_evaluation as Record<string, unknown>;
+      assert.equal(value.producer_classification, 'producer_unverified');
+      assert.equal(clock.clock_tolerance_seconds, null);
+      delete clock.evaluated_at;
+      return value;
+    };
+    const parsedPadrão = stripClock(padrão);
+    const parsedJson = stripClock(json);
+    const deviationOf = (value: Record<string, unknown>): number =>
+      ((value.clock_evaluation as Record<string, Record<string, unknown>>).published_at?.deviation_seconds) as number;
+    assert.ok(Math.abs(deviationOf(parsedPadrão) - deviationOf(parsedJson)) <= 1,
+      `bridge ${operation}: desvios divergem além de 1s`);
+    for (const value of [parsedPadrão, parsedJson]) {
+      const clock = value.clock_evaluation as Record<string, Record<string, unknown>>;
+      delete (clock.published_at as Record<string, unknown>).deviation_seconds;
+      delete (clock.source_updated_at as Record<string, unknown>).deviation_seconds;
+    }
+    assert.deepEqual(parsedJson, parsedPadrão, `bridge ${operation}: padrão e --output json divergem`);
+    const parsed = parsedPadrão;
     assert.equal(parsed.consumer_workspace_id, 'firmvs');
     assert.equal(parsed.producer_workspace_id, 'dialogix');
     // Vetor da hipótese da Frente 90: antes da correção, `--output yaml`
@@ -447,7 +469,7 @@ test('bridge capabilities|metrics: --output inválido recusa antes de autorizar/
     await assertInvalid(
       fixture,
       [...base, '--status', 'x'],
-      new RegExp(`^Erro: bridge ${operation} aceita somente --config, --workspace e --output json\\.`),
+      new RegExp(`^Erro: bridge ${operation} aceita somente --config, --workspace, --clock-tolerance-seconds e --output json\\.`),
     );
   }
   // `bridge brief` já validava (controle): texto padrão e JSON íntegros,
@@ -456,6 +478,7 @@ test('bridge capabilities|metrics: --output inválido recusa antes de autorizar/
   assert.ok(briefText.includes('Context Bridge brief: consumer=firmvs producer=dialogix'));
   const briefJson = await assertHealthy(fixture, ['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--output', 'json']);
   assert.equal((JSON.parse(briefJson) as Record<string, unknown>).reported_data_verification, 'unverified');
+  assert.equal((JSON.parse(briefJson) as Record<string, unknown>).producer_classification, 'producer_unverified');
   await assertInvalid(fixture, ['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--output', 'yaml'], /^Erro: bridge brief aceita somente --output json\./);
   // Leitores de work request (somente leitura): `--output` inválido recusa
   // antes de qualquer leitura; o caminho íntegro é coberto pela Frente 72.
