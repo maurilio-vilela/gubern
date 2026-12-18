@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { link, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
 import { TASK_ENVELOPE_STATUSES, type TaskStatus } from './task-scheduler.js';
@@ -11,8 +12,9 @@ import { TASK_ENVELOPE_STATUSES, type TaskStatus } from './task-scheduler.js';
 // fsync de diretório, ADR-0022) e lido com validação pura e estrita do
 // esquema fechado v1. O journal é metadata-only: ids, par de estados,
 // timestamps e hashes do plano — nunca o objetivo ou o contexto da tarefa.
-// Protocolo ordenado (§3), recuperação determinística (§4) e quarentena
-// (§4/§8.4) são frentes seguintes (C8-02..C8-04); aqui só o registro.
+// Protocolo ordenado (§3, C8-02), recuperação determinística (§4, C8-03) e
+// quarentena de journal corrompido (§4/§8.4, C8-04) vivem nos consumidores
+// seguintes; aqui só o registro e suas transições duráveis de estado.
 
 export const TRANSACTION_INTENT_STATES = ['prepared', 'committed', 'aborted', 'quarantined'] as const;
 export type TransactionIntentState = (typeof TRANSACTION_INTENT_STATES)[number];
@@ -381,7 +383,24 @@ export async function publishTaskTransitionIntent(
     } catch (error) {
       if (osCode(error) !== 'EEXIST') throw error;
       await rm(temporary, { force: true }).catch(() => undefined);
-      const existing = await readIntentFile(target, parsed.tx_id);
+      // Corrida com o vencedor ainda na janela link→unlink do temporário:
+      // o alvo existe completo, mas com nlink=2 até o vencedor remover o
+      // temporário dele — a leitura estrita o recusa como arquivo inválido.
+      // Esperar a janela passar (limitado) não afrouxa nada: hardlink
+      // forjado persiste depois da janela e segue recusado igual.
+      let existing: TaskTransitionIntent | undefined;
+      for (let attempt = 0; attempt < 50 && existing === undefined; attempt += 1) {
+        try {
+          existing = await readIntentFile(target, parsed.tx_id);
+        } catch (readError) {
+          const message = readError instanceof Error ? readError.message : '';
+          const transient = message.includes('campo arquivo')
+            || message.includes('arquivo mudou durante a leitura');
+          if (!transient || attempt === 49) throw readError;
+          await delay(10);
+        }
+      }
+      if (existing === undefined) throw new Error('Intenção de transação inválida: campo arquivo.');
       if (JSON.stringify(existing) === JSON.stringify(parsed)) return existing;
       throw new Error('Transação já registrada com conteúdo divergente: ' + parsed.tx_id + '.');
     }
@@ -408,6 +427,84 @@ export async function loadTaskTransitionIntent(
   return readIntentFile(join(state, 'transactions', txId + '.json'), txId);
 }
 
+const TX_FILE_PATTERN = /^tx_[0-9a-f]{64}\.json$/;
+
+/**
+ * Lista todas as intenções registradas (somente leitura; C8-03, ADR-0049
+ * §4): diretório ausente é lista vazia — listar nunca cria estado. Cada
+ * arquivo `<tx_id>.json` é validado estritamente; um `.json` fora do padrão
+ * ou um registro corrompido falha fechado, nunca é ignorado em silêncio.
+ * Resíduo temporário de publicação (`.tmp`) não é intenção e é ignorado.
+ */
+export async function listTaskTransitionIntents(
+  stateDirectory: string,
+): Promise<readonly TaskTransitionIntent[]> {
+  const state = readStateDirectory(stateDirectory);
+  const directory = join(state, 'transactions');
+  let info;
+  try {
+    info = await lstat(directory);
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') return [];
+    wrapOsError(error, 'Não foi possível listar as intenções de transação.');
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório de intenções de transação inválido ou com permissões amplas.');
+  }
+  let names: string[];
+  try {
+    names = await readdir(directory);
+  } catch (error) {
+    wrapOsError(error, 'Não foi possível listar as intenções de transação.');
+  }
+  const intents: TaskTransitionIntent[] = [];
+  for (const name of names.sort()) {
+    if (TX_FILE_PATTERN.test(name)) {
+      intents.push(await readIntentFile(join(directory, name), name.slice(0, -'.json'.length)));
+    } else if (name.endsWith('.json')) {
+      invalid('arquivo');
+    }
+  }
+  return intents;
+}
+
+async function rewriteIntentState(
+  stateDirectory: string,
+  txId: string,
+  targetState: 'committed' | 'aborted' | 'quarantined',
+  verb: string,
+  osMessage: string,
+): Promise<TaskTransitionIntent> {
+  if (typeof txId !== 'string' || !TX_ID_PATTERN.test(txId)) invalid('tx_id');
+  const state = readStateDirectory(stateDirectory);
+  const current = await readIntentFile(join(state, 'transactions', txId + '.json'), txId);
+  if (current.state === targetState) return current;
+  if (current.state !== 'prepared') {
+    throw new Error('Intenção de transação não está preparada para ' + verb + ': ' + txId + '.');
+  }
+  const rewritten = parseTaskTransitionIntent({ ...current, state: targetState });
+  const directory = await ensureTransactionsDirectory(state);
+  const target = join(directory, txId + '.json');
+  const temporary = join(directory, '.' + txId + '.' + randomUUID() + '.tmp');
+  const serialized = JSON.stringify(rewritten, null, 2) + '\n';
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(serialized, 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temporary, target);
+    await syncDirectory(directory);
+    return rewritten;
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    if (error instanceof Error && osCode(error) === undefined) throw error;
+    wrapOsError(error, osMessage);
+  }
+}
+
 /**
  * Commit durável da intenção (ADR-0049 §3 passo 7): regrava o registro com
  * `state: committed` atomicamente — temporário 0600 + fsync + rename +
@@ -420,32 +517,42 @@ export async function commitTaskTransitionIntent(
   stateDirectory: string,
   txId: string,
 ): Promise<TaskTransitionIntent> {
-  if (typeof txId !== 'string' || !TX_ID_PATTERN.test(txId)) invalid('tx_id');
-  const state = readStateDirectory(stateDirectory);
-  const current = await readIntentFile(join(state, 'transactions', txId + '.json'), txId);
-  if (current.state === 'committed') return current;
-  if (current.state !== 'prepared') {
-    throw new Error('Intenção de transação não está preparada para confirmação: ' + txId + '.');
-  }
-  const committed = parseTaskTransitionIntent({ ...current, state: 'committed' });
-  const directory = await ensureTransactionsDirectory(state);
-  const target = join(directory, txId + '.json');
-  const temporary = join(directory, '.' + txId + '.' + randomUUID() + '.tmp');
-  const serialized = JSON.stringify(committed, null, 2) + '\n';
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    handle = await open(temporary, 'wx', 0o600);
-    await handle.writeFile(serialized, 'utf8');
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-    await rename(temporary, target);
-    await syncDirectory(directory);
-    return committed;
-  } catch (error) {
-    if (handle) await handle.close().catch(() => undefined);
-    await rm(temporary, { force: true }).catch(() => undefined);
-    if (error instanceof Error && osCode(error) === undefined) throw error;
-    wrapOsError(error, 'Não foi possível confirmar a intenção de transação.');
-  }
+  return rewriteIntentState(
+    stateDirectory, txId, 'committed', 'confirmação',
+    'Não foi possível confirmar a intenção de transação.',
+  );
+}
+
+/**
+ * Abort durável da intenção (ADR-0049 §4, linha "plano == before_hash e
+ * evento ausente"): mesmo regime atômico do commit — idempotente para
+ * intenção já aborted e fail-closed para qualquer estado que não
+ * `prepared`. Nenhum efeito é aplicado ou desfeito aqui; quem decide abortar
+ * é a reconciliação, que prova antes que nada pousou.
+ */
+export async function abortTaskTransitionIntent(
+  stateDirectory: string,
+  txId: string,
+): Promise<TaskTransitionIntent> {
+  return rewriteIntentState(
+    stateDirectory, txId, 'aborted', 'aborto',
+    'Não foi possível abortar a intenção de transação.',
+  );
+}
+
+/**
+ * Quarentena durável da intenção (ADR-0049 §4, última linha): mesmo regime
+ * atômico do commit — idempotente para intenção já quarantined e
+ * fail-closed para qualquer estado que não `prepared`. A quarentena nunca
+ * apaga nem reescreve o restante do registro: ela só marca para inspeção e
+ * trava, o reparo segue fora (§8.4/C8-04).
+ */
+export async function quarantineTaskTransitionIntent(
+  stateDirectory: string,
+  txId: string,
+): Promise<TaskTransitionIntent> {
+  return rewriteIntentState(
+    stateDirectory, txId, 'quarantined', 'quarentena',
+    'Não foi possível colocar a intenção de transação em quarentena.',
+  );
 }
