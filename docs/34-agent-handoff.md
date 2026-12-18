@@ -1483,69 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 126-AUTO — C6-13: registries de revisão e avaliação de integração fail-closed (sem fail-open por status forjado)
-
-- **Cobertura prévia conferida antes de escrever:** `test/review-registry.test.ts`
-  (nominal do parser/filtro + loader básico 0600/ENOENT) e
-  `test/integration-evaluation.test.ts` (8 testes nominais: veredito limpo,
-  gate obrigatório/opcional, inconsistências clássicas, faltantes, achados
-  bloqueantes, cross-workspace, relatório revisado/superseded, seleção do
-  mais novo com desempate); `test/gate-review-chaos.test.ts` cobre a camada
-  persistida de gates/revisões — nada disso refeito. A lacuna era a
-  superfície direta das funções exportadas com objetos forjados em memória.
-- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) **fail-open**:
-  gate com `status: 'bogus'`/`'PASSED'` (e até `['passed']`) julgava
-  `no_impeding_evidence` — status fora do conjunto dos produtores
-  (`running|passed|failed`, `gate-registry.ts`) não era inconsistente;
-  (2) `TypeError` cru para input/plano `null`, coleções não-lista, entradas
-  `null`, `gates`/`findings` não-lista ou com item `null` nos dois módulos;
-  (3) `reviewers` esparso no parser voltava com buraco (serializa `null`) e
-  esparso no filtro era descartado em silêncio; (4) `workspace_id` não-string
-  do filtro (`123`, `['firmvs']`, objeto com `toString()`) era coagido pelo
-  regex e aceito e devolvia `[]` em vez do erro estável existente;
-  (5) instantes forjados (`started_at: 123`, `finished_at: 999`) comparavam e
-  saíam no resultado como mentira de tipo; (6) ids de gates falhos e achados
-  bloqueantes duplicados saíam duplicados; (7) loader vazava `TypeError` cru
-  para diretório não-string e erro cru do SO com caminho absoluto (`ENOTDIR`)
-  para arquivo usado como diretório de estado. Já corretos e apenas pinados:
-  status de revisão desconhecido → `review_not_completed`, evidência de outra
-  tarefa ignorada antes do julgamento, teto de 128 reviewers.
-- **Entrega:** correção mínima fail-closed — `src/review-registry.ts` (laço
-  por índice no parser e no filtro, buraco/entrada não-objeto = erro estável;
-  `workspace_id` string exata antes do padrão; loader rejeita diretório
-  não-string/vazio e embrulha `realpath`/`lstat`/`realpath`/`open`/`stat`/
-  `readFile` em erro estável PT sem caminho absoluto via `loaderError`,
-  preservando só o `ENOENT` do diretório de estado e a mensagem de
-  "não encontrado") e `src/integration-evaluation.ts` (plano conferido como
-  registro com 4 campos string exatos; coleções varridas por índice só com
-  registros da tarefa; instantes/id/status projetados conferidos como
-  strings na evidência da tarefa; itens de gate e achados conferidos —
-  `gate_id`/`finding_id` string, `required`/`blocking` booleanos exatos;
-  status de gate fora de `passed|failed` quando não-`running` entra em
-  `gate_check_inconsistent` ⇒ `blocked`; listas de ids deduplicadas).
-  Suíte nova `test/review-integration-chaos.test.ts` (10 testes; pré-fix,
-  9/10 falhavam — sonda + suíte vermelha antes do `src/` — e 1 pinava
-  comportamento já correto). Nenhum byte muda para registros válidos:
-  chamadores reais (CLI `review list`, avaliação de integração sobre
-  registros persistidos validados pelos loaders) passam pelos mesmos
-  caminhos; o `verdict` segue só bloqueando/reportando — nunca autoriza.
-- **Validações:** focadas nova + `review-registry` + `integration-evaluation`
-  + `gate-review-chaos`: 79/79; `npm run check` exit 0 (1969 paralelos +
-  40 seriais, 0 falhas, 0 skips); `bash ./scripts/validate-blueprint.sh`
-  verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo;
-  avaliação segue pura, somente leitura e com `integration_authorized: false`
-  sempre. As mudanças fecham um fail-open real (status de gate desconhecido
-  julgando ausência de evidência impeditiva) e vias diretas de forja em
-  memória (coerção, esparsos, instantes/ids não-string, duplicação) que só
-  existiam para quem chama as funções sem passar pelos loaders validadores.
-  Sem mudança de formato de arquivo, de wire ou de semântica para registros
-  válidos. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
-  (P8 fora do arranjo provado, GUB-012, integração CLI/vault do GUB-013,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-14 — `src/workspace-context.ts`
-  (testes diretos; hoje só indiretos — verificar as Frentes 94/96 antes).
-
 ## Frente 127-AUTO — C6-14: contexto de workspace com superfície direta fail-closed, sem erro cru do SO nem coerção aceita (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura prévia conferida antes de escrever:** nenhum teste importava
@@ -3150,3 +3087,70 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `--output json` coerentes (Bloco 7D). CSV: docs/34 abaixo do teto de
   262144 bytes após esta frente; rotação integral C6-25/C7-32 não dispara
   (< 300 KB).
+
+## Frente 168-AUTO — C7-31: conformidade de HELP de TODOS os comandos (exemplos executáveis, exit codes e --output json) (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
+
+- **Cobertura prévia verificada (não refeita):** `help-exit`
+  (Examples existentes executados, `runtime retry|auto-retry` pulados
+  nomeados, `runner doctor` tolerado pelo probe), `command-output`
+  (readers com `--output json` + rejeitadas), `contract` (top-level do
+  HELP == despachados, exit 1 selecionados), `help-governance`
+  (governança + vault), `writer-option`/`writer-missing` (escritores) e
+  `governance-cli` C6-17/C5-2.
+- **Lacunas provadas por sonda de texto+execução:** (1) cinco opções
+  aceitas pelo parser fora da seção de opções do HELP (`--directory`,
+  `--report`, `--reviewer`, `--output`, `--amount`) e `--workspace`
+  descrito só para `plan`, embora exigido por bridge, `memory write`,
+  `ceo ask` e `vault generate`; (2) obrigatórios sem anotação na linha
+  do comando nem em Example — `runner run`/`runtime run` (`--profile`),
+  `review run` (`--reviewer`/`--report`), `route
+  resolve|reserve|release|consume|refund|budget` (`--task`;
+  consume/refund também `--amount`/`--currency`), `workspace context`
+  (`--file`) e `routine create` (`--file`); (3) nenhum inventário
+  fechado frase a frase (o contract só conferia o top-level) nem matriz
+  de despacho/`--output yaml` para todas as frases; (4) leitores que
+  aceitam `--output json` sem anunciá-lo (`bridge capabilities|metrics`,
+  `memory show`, `ceo list`, `delegation list`).
+- **Entrega (só texto do HELP em `src/cli.ts`; nenhum handler tocado):**
+  cinco linhas de opção com escopo fiel ao handler, `--workspace` com
+  escopo corrigido (plan: fallback de `default_workspace`; bridge/
+  memory write/ceo ask/vault generate: required; filtro opcional onde a
+  linha do comando diz), anotações de obrigatórios nas 11 frases acima,
+  `[--output json]` anunciado nos 5 Examples (executados expandidos
+  pelo `help-exit`) e nota **Exit codes** (0 sucesso; 1 recusa/falha com
+  diagnóstico em stderr sem stdout — exceto comandos de execução que já
+  imprimiram o resultado, como `runner run`/`gate check`/`review run`,
+  e o `integration evaluate`, que imprime o veredito antes do exit 1).
+  Suíte nova `test/help-all-commands-conformance.test.ts` (6 testes):
+  inventário fechado de 106 frases == HELP e opções documentadas ==
+  `ALLOWED_OPTIONS` (39); matriz de obrigatórios anotados;
+  Example-ou-exceção nomeada (39 frases sem Example, cada uma com suíte
+  existente que menciona seus tokens); publicidade de `[--output json]`
+  == inventário de 54 frases e disjunta das 41 que rejeitam `--output`;
+  matriz de despacho nas 105 frases despacháveis (opção estrangeira →
+  exit 1, stdout vazio, diagnóstico da própria frase, nunca
+  `Comando desconhecido`; exceção honesta `route validate`, cujo
+  handler responde com o uso combinado do `route` — o ramo próprio é
+  provado pela matriz `--output`, específica); matriz `--output yaml`
+  nas 105 (nenhum handler aceita `yaml` silenciosamente — sonda pré-fix
+  idêntica à suíte). `vault list` à parte, com chave temporária fora do
+  projeto: `yaml` recusa `--output aceita somente json.` e `json`
+  projeta `{entries, read_only}` (só CLI pública; nenhum `src/` do
+  cofre tocado).
+- **Validações:** focada 6/6 (3 vermelhos pré-fix: opções, anotações,
+  publicidade); vizinhos 37/37 + 33/33;
+  `npm run check` exit 0; `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum;
+  somente texto de HELP e testes sobre a CLI pública com fixture
+  temporária. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro,
+  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do
+  `v2`, implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** C7-32 — rotação integral só se
+  `docs/34` passar de 300 KB ao abrir a frente (hoje ~256 KB, não
+  dispara; conferir o tamanho e declarar verificado); não disparando,
+  **C7-INV** — inventário em `.Codex/coord/fila-auto.md` de até 10 itens
+  novos com evidência (menores coberturas da C7-29, flakes novos,
+  resíduos honestos, promessas não-gated), seguido dos itens AUTO um
+  por iteração (Bloco 7E).
