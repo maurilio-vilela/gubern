@@ -11220,3 +11220,32 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C7-20 — `docs/23-quality-gates.md`
   (~linha 55, "ainda não existe registry de…"): conferir o que falta;
   implementar se for local e sem gate, senão registrar (Bloco 7B).
+## Frente 157-AUTO — C7-20: docs/23 sincronizada — o registry de reviewers independentes já existe (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Resíduo conferido (`docs/23-quality-gates.md:55`):** a frase "ainda não
+  existe registry de reviewers independentes" era falsa: o registry existe
+  e é exercitado por suítes (`src/review-registry.ts`, `review
+  list/run/show/history` na CLI, `reviewers.yaml` criado pelo `init` com
+  `0600`, validação fechada ≤128 reviewers/128 KiB/ids únicos — cobertura
+  nominal em `test/review-registry.test.ts` e caos em
+  `test/gate-review-chaos.test.ts`). Nada faltava implementar porque nada
+  faltava no código: só a documentação estava desatualizada.
+- **Entrega (somente `docs/23-quality-gates.md`):** a frase removida e o
+  parágrafo substituído pela descrição fiel do registry real (criação pelo
+  `init`, subconjunto fechado, limites, comandos `review list/run/show/
+  history`, independência exigida no `run`, ponteiro para a docs/47) — sem
+  alegar além do que as suítes provam. Nenhum `src/` ou teste tocado.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde ("GUBERN
+  documentation structure OK"); `npm run check` exit 0 (serial 40/40 na
+  corrida final); `git diff --check` limpo. `node_modules` local do
+  worktree foi symlink apenas para o check e removido sem commit.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; só
+  documentação. Nenhum `claimed_path` da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do
+  arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-21 —
+  `docs/adr/ADR-0013-local-worktree-change-reports.md` (~linha 34, "não
+  implementada"): conferir o que falta; implementar se for local e sem
+  gate, senão registrar (Bloco 7B).

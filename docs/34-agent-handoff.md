@@ -967,35 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 157-AUTO — C7-20: docs/23 sincronizada — o registry de reviewers independentes já existe (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
-
-- **Resíduo conferido (`docs/23-quality-gates.md:55`):** a frase "ainda não
-  existe registry de reviewers independentes" era falsa: o registry existe
-  e é exercitado por suítes (`src/review-registry.ts`, `review
-  list/run/show/history` na CLI, `reviewers.yaml` criado pelo `init` com
-  `0600`, validação fechada ≤128 reviewers/128 KiB/ids únicos — cobertura
-  nominal em `test/review-registry.test.ts` e caos em
-  `test/gate-review-chaos.test.ts`). Nada faltava implementar porque nada
-  faltava no código: só a documentação estava desatualizada.
-- **Entrega (somente `docs/23-quality-gates.md`):** a frase removida e o
-  parágrafo substituído pela descrição fiel do registry real (criação pelo
-  `init`, subconjunto fechado, limites, comandos `review list/run/show/
-  history`, independência exigida no `run`, ponteiro para a docs/47) — sem
-  alegar além do que as suítes provam. Nenhum `src/` ou teste tocado.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde ("GUBERN
-  documentation structure OK"); `npm run check` exit 0 (serial 40/40 na
-  corrida final); `git diff --check` limpo. `node_modules` local do
-  worktree foi symlink apenas para o check e removido sem commit.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; só
-  documentação. Nenhum `claimed_path` da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
-  GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do
-  arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-21 —
-  `docs/adr/ADR-0013-local-worktree-change-reports.md` (~linha 34, "não
-  implementada"): conferir o que falta; implementar se for local e sem
-  gate, senão registrar (Bloco 7B).
 ## Frente 158-AUTO — C7-21: ADR-0013 sincronizado — a leitura de conteúdo para review já existe como etapa separada (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
 
 - **Resíduo conferido (`docs/adr/ADR-0013-local-worktree-change-reports.md:32-34`):** o bullet de Consequências dizia que "a leitura do conteúdo para review é uma etapa separada e ainda não implementada" — falso hoje. Evidência: `gubern review run` (src/cli.ts) monta o worktree gerenciado somente-leitura em `/workspace` (`workspace_access: 'read-only'`; `--ro-bind` em `src/sandbox-runner.ts`, pinado em `test/sandbox-runner.test.ts` "reviewer sandbox mounts the task worktree read-only"), falha fechado sem sandbox disponível (probe) e o pedido `gubern.review.v1` (`src/review-adapter.ts`) referencia caminhos/tamanhos/hashes sem copiar conteúdo; `docs/10` marca [x] o protocolo de revisão de conteúdo. A decisão do ADR (relatório metadata-only, sem conteúdo persistido centralmente) não muda.
@@ -2212,3 +2183,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 14/14 em duas execuções; vizinhos da CLI 129/129; `npm run check` completo em duas corridas com 2614 paralelos + 40 seriais verdes e uma única falha de flake sob carga por corrida em módulo intocado pelo diff (1ª: `runtime-adapter-cov` spawn_error vs protocol_error, verde isolado 26/26; 2ª: `control-plane-lock-cov` AUTO-08 lock_held, verde isolado) — nota honesta: nenhuma corrida local completa saiu exit 0, ambas são dos flakes conhecidos sob carga em módulos fora desta frente (mesmo padrão da Frente 204-AUTO); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 156-AUTO ao archive (teto de 256 KiB; docs/34 em 255013 bytes antes deste registro).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o despacho da CLI; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho absoluto nem código cru do SO, recusas antes de escritas, projeções texto honestas). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do `v2`, implementação dos ADR-0048..0053 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** C8-INV nº 4 — inventário AUTO nº 4 com evidência em `.Codex/coord/fila-auto.md` (re-medição de cobertura pós-AUTO-14..23 + resíduos desta frente).
+
+## Frente 207-AUTO — C8-INV nº 4: inventário AUTO nº 4 com evidência (GUB-017) — 2026-12-18
+- **Verificação primeiro:** próximo passo exato da Frente 206-AUTO de `docs/34` e inventário nº 3 fechado em `.Codex/coord/fila-auto.md` (AUTO-14..23 entregues, PRs #267–#276). Claims `claim-human`/`claim-sprint` relidos idle e `claim-sprint-auto` ativado nesta frente; **nenhum `src/` ou `test/` tocado**.
+- **Medição:** cobertura re-medida com `--experimental-test-coverage` nas duas fases de `scripts/run-tests.mjs` sobre esta árvore em 2026-12-18: fase paralela 2615/2615 testes verdes (96,24% de linhas), fase serial 40/40 verde — ambas exit 0, sem flake nesta rodada; percentual de união = interseção dos não-cobertos das fases, denominador estimado (mesmo método das Frentes 166/186/196-AUTO). Amostras das faixas dos candidatos conferidas no `.js` compilado antes de listar.
+- **Entrega:** inventário nº 4 em `.Codex/coord/fila-auto.md` (AUTO-24..33, 10 itens com evidência): `sandbox-runner` (93,33%), `event-ledger` (94,02%), `runtime-session` (94,09%), `worktree-manager` (94,81%), `runtime-backoff-supervisor` (95,00% na união), `route-budget-reservation` (95,06%), `skill-integrity`+`context-bridge-access` (95,49%/95,65%), `review-adapter` (95,58%), `task-scheduler` (96,28%) e os flakes de timing das suítes `-cov` AUTO-08/AUTO-18. Excluídos com justificativa registrada no inventário: `control-plane-lock.js` (88,51%; resíduo de corrida sem gancho documentado na Frente 190-AUTO) e `cli.js` (AUTO-23/Frente 206-AUTO). Rotação mínima verbatim da Frente 157-AUTO ao archive (teto de 256 KiB).
+- **Validações:** medição de cobertura verde nas duas fases (2615+40); `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` na frente (ver texto da PR).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente inventário e handoff; nenhum comportamento, autorização ou contrato muda. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além do recorte local, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-24 — `src/sandbox-runner.ts` somente testes (93,33% na medição da Frente 207-AUTO; módulo GUB-008 sob gate, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
