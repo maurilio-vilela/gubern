@@ -967,41 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 170-AUTO — AUTO-01: lock vazio do Event Ledger recuperado deterministicamente (publicação via link, roubo estável após grace) (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
-
-- **Entrega (`src/event-ledger.ts`):** o detentor do lock do ledger agora
-  publica o payload completo `{pid, token, acquired_at}` gravando um
-  temporário `<lock>.tmp.<uuid>` (mode 0600) e o linkando atomicamente para
-  `ledger.ndjson.lock` — nunca nasce vazio — e confere o handle aberto por
-  dev/ino (mesma régua da C7-17 na fila de tarefas). O lock vazio legado
-  (SIGKILL entre o `wx` e a gravação do dono, antes incapaz de ser roubado e
-  bloqueando todo append para sempre) tem a identidade estável conferida por
-  toda a grace de 250 ms e numa reconferência de 30 ms e é removido por
-  rename verificado, com restauração best-effort via `link` se a corrida
-  mover um lock novo. Vazio instável, com permissões amplas, symlink e
-  malformado não-vazio seguem fail-closed sem mutação; dono morto (ESRCH)
-  e escritor vivo seguem a régua da Frente 98. Suíte nova
-  `test/event-ledger-empty-lock.test.ts` (6 testes, 2 vermelhos pré-fix:
-  recuperação do vazio estável e disputa de dois contendentes com exatamente
-  um append); o pin antigo "lock vazio fail-closed" de
-  `test/event-ledger.test.ts` passou a cobrir só corruptos não-vazios, e os
-  helpers R3 de `runtime-recovery`, `runtime-effect-identity` e
-  `runtime-real-bridge` (que simulavam escritor ativo com lock vazio)
-  passaram a usar dono vivo canônico `{pid: process.pid, ...}`.
-- **Validações:** focados ledger 89/89 (nova suíte 6/6) + vizinhos
-  runtime-recovery/effect-identity/real-bridge/restart 52/52 + locks de
-  recuperação 154/154; `npm run check` completo e
-  `bash ./scripts/validate-blueprint.sh` no fechamento (ver registro de CI).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; o conteúdo
-  do lock segue dica volátil de contenção, nunca confiança para dados do
-  ledger. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora
-  do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
-  ADR-0048..0053).
-- **Próxima frente exata desta fila:** AUTO-02 — `src/task-scheduler.ts`:
-  `saveNewTaskPlan` atômico entre processos via `link` (EEXIST atômico) em
-  vez de `lstat`+`rename`, marcando `- [x]` em `.Codex/coord/fila-auto.md`.
-
 ## Frente 171-AUTO — AUTO-02: saveNewTaskPlan atômico entre processos via link (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
 
 - **Entrega (`src/task-scheduler.ts`):** `saveNewTaskPlan` publicava o plano
@@ -1812,3 +1777,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 7/7; união exercitante 92/92; `npm run check` exit 0 de primeira (2685 paralelos + 38/40 seriais, 2 skips honestos de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 169-AUTO ao archive (docs/34 em 259931 bytes).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma escrita parcial, nenhum `.tmp` residual, registro `running` intacto sob falha). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-32 — `src/task-scheduler.ts` somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 216-AUTO — AUTO-32: ramos não cobertos de `task-scheduler.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas suítes diretas (`task-scheduler-direct-chaos` + `task-lock-recovery`; 19 testes verdes) mediu `src/task-scheduler.ts` em 76,51% de linhas no JS compilado (união completa da Frente 207-AUTO: 96,28%), com as faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega (suíte nova `test/task-scheduler-cov.test.ts`, 3 testes):** `listTaskPlans` embrulha o erro cru do SO de um diretório `plans` 0000 na mensagem estável PT "Não foi possível listar os planos." — sem caminho absoluto nem código cru (JS 36 de `wrapOsError`, ramo com `code`); arquivo de plano com JSON inválido falha fechado com "Plano contém JSON inválido." sem mutar o arquivo (JS 215-216, catch do `JSON.parse`); `assertTaskTransitionAllowed` recusa estruturas impossíveis (plano null/undefined/string, `status` inválido ou não-string, `next_status` null/inválido/numérico) com "Plano inválido para transição de tarefa.", nunca `TypeError` cru (JS 865-866). Cobertura na união direta: 76,51% → 77,39% de linhas (19 → 22 testes).
+- **Resíduo honesto (não pinado de propósito, documentado no cabeçalho da suíte):** repasse do erro sem `code` em `wrapOsError` (JS 38 — todo chamador embrulha fs do POSIX, que sempre carrega `code` string); catch do `readFile` em `readPlanFile` (JS 209-210 — o `lstat` já aprovou o arquivo; falhar depois exige trocar/remover entre as duas chamadas); catches do `rename` e `lstat` do stale nos roubos de lock morto/vazio e restauração por divergência de identidade (JS 473-474, 480-481, 483-492, 519-520, 522-528); `open`/`stat` do lock recém-publicado (JS 601-602, 605-614 — substituir/remover entre o `link` e o `open`); guarda de identidade em `buildRevisedTaskPlan` (JS 816-817 — morta por construção: o plano revisado nasce do spread do envelope já validado e só campos editáveis são sobrescritos; defesa em profundidade inalcançável pela API pública). Substituições concorrentes entre duas chamadas de fs sem gancho de sincronia determinístico, mesmo padrão dos resíduos AUTO-25/26/27/29/30. Pin por corrida seria flake, não cobertura.
+- **Achados novos:** nenhum fail-open provado — todos os pins confirmam o comportamento fail-closed vigente; nenhuma mensagem nova em `inbox-human.md` nesta frente.
+- **Validações:** suíte nova 3/3; união direta 22/22; `npm run check` exit 0 (2688 paralelos + 40 seriais, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo; suíte de rotação do handoff verde dentro do `check`. Rotação mínima verbatim da Frente 170-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma mutação sob JSON inválido, `TypeError` cru nunca exposto). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-33 — `test/control-plane-lock-cov.test.ts` + `test/runtime-adapter-cov.test.ts` somente testes (flakes de timing sob carga das suítes `-cov`; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
