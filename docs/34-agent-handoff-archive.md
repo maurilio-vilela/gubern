@@ -10853,3 +10853,77 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Validações:** focada 8/8; vizinhos 182 no conjunto (direct-chaos + session-chaos + recovery + restart + adapter + effect-identity + automatic-retry + recovery-inspection + backoff-supervisor[+chaos]): 181 verdes, 1 skip honesto de probe; `npm run check` com 1 falha no flake conhecido de probe B11 (`runtime-real-bridge`, bwrap/prlimit sob carga da suíte completa) — verde isolado 11/11 na rerun, sem relação com o módulo; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 112-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidade/status forjados por coerção não aliasam mais sessões legítimas nem são recarregados como válidos, a superfície direta não vaza mais `TypeError` cru nem caminho absoluto do host, e escritores de auditoria não gravam mais eventos a partir de registro que o próprio parser recusaria. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-13 — `src/routine-registry.ts` + `src/routine-schedule.ts` (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 150-AUTO — C7-13: routine-registry + routine-schedule fail-closed na superfície direta, sem erro cru de Intl/Date, sem coerção de identidade, snapshots destacados e replay cross-workspace recusado (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/routine-schedule.test.ts` (cron estrito,
+  fusos IANA, DST, agenda impossível), `test/routine-registry-chaos.test.ts` (persistido:
+  truncamento, hash adulterado, duplicado, auto-aprovação, pausa inválida),
+  `test/routine-engine(-chaos).test.ts`, `test/routine-ticker(-chaos).test.ts`,
+  `test/routine-webhook(-server).test.ts`, `test/routine-guards(-chaos).test.ts` (C6-08/C6-09) e
+  `test/vault-webhook-chaos.test.ts` — todos com entradas bem-tipadas vindas do parser/CLI/Motor.
+  Lacunas reais provadas por sonda pré-fix na superfície direta: `wallClock` vazava `RangeError`
+  cru para instante inválido e fuso inválido e coercionava `null`→época e string de data;
+  `nextRun` vazava `TypeError` cru para agenda forjada (`null`, sem Sets, Sets como arrays) e
+  varria o horizonte em silêncio para Sets de strings; `runsBetween` fabricava disparos com
+  `toMs` `NaN`/string e aceitava `max` fracionário/string por coerção; `routineTaskId(null)`
+  vazava `TypeError` cru e `webhookRunKey` hasheava array/`null`/`123` como se fossem o id/nonce
+  legítimos (aliasing); `validateRoutineDefinition` vazava `TypeError` cru para
+  definição/template `null` e espalhava string de `context_refs` em caracteres;
+  `webhookRunRejection` vazava `TypeError` cru para estado forjado; `open` vazava `TypeError` cru
+  (`path`, `options.now`) e `ENOTDIR` cru com caminho absoluto, e relógio mentiroso vazava
+  `TypeError`/`RangeError`; atores em array passavam pelo `ID.test` coercitivo e vazavam
+  `TypeError` cru do ledger; `get`/`routines`/`create` devolviam o estado vivo mutável (status,
+  `runs`, Sets de cron saltaram pelo chamador); `recordFinished` com desfecho bogus, corrida
+  desconhecida e `recordSkipped` com motivo forjado "sucedia" sem aplicar (rejeição silenciosa no
+  replay), `recordFailurePause` aceitava run key forjada; replay aceitava criação com
+  `workspace_id` do payload divergente do evento e pausa com `actor` do payload divergente do
+  ator do evento; duas aprovações concorrentes "venciam", e o motor relia o objeto vivo para
+  saber o desfecho aplicado.
+- **Entrega:** hardening mínimo fail-closed em `src/routine-schedule.ts`,
+  `src/routine-registry.ts` e no consumidor `src/routine-engine.ts` (nenhum byte de ledger muda
+  para entradas válidas). Agenda: `assertScheduleShape` (Sets densos não-vazios com inteiros nas
+  faixas de cada campo — domingo 7 forjado recusa em vez de nunca casar — e booleanos de
+  restrição), `assertInstantMs` (inteiro seguro dentro do intervalo de `Date`) em
+  `wallClock`/`nextRun`/`runsBetween`, fuso validado antes do cache, mensagens de fuso sem ecoar
+  valor não-string, `runsBetween` recusando `max` não-inteiro/negativo (0 segue []), candidatura
+  além do último instante de `Date` devolve `null` sem `RangeError`. Registro: `typeof` string
+  exata em `routineTaskId`, `webhookRunKey` (sem aliasing por coerção), `require`, atores de
+  approve/pause/resume e listas por índice (sem buraco) no parser e na definição;
+  `validateRoutineDefinition` recusa definição/template/orçamento não-objeto, listas não-lista
+  (string não vira caracteres) e relógio não-inteiro com erro estável PT;
+  `webhookRunRejection` devolve `malformed` para estado estruturalmente impossível (nunca lança);
+  `open` valida diretório/opções/relógio e `#nowMs` embrulha qualquer desvio do relógio em
+  `Relógio inválido.` sem vazar a causa; erros do SO na leitura/escrita do ledger embrulhados em
+  PT sem caminho preservando só o `code`. Escritores: `recordFinished` valida desfecho fechado e
+  formato/existência da execução antes de escrever (a remota já terminada resolve: vale o
+  primeiro, semântica preservada); `recordSkipped` valida o motivo literal e o instante;
+  `recordFailurePause` exige run existente; `recordTriggered` valida instante seguro e digest
+  hex-64 antes de escrever; approve/pause/resume/skip/autopause conferem a rejeição da própria
+  sequência no replay e lançam erro estável quando recusados — concorrentes determinísticas:
+  exatamente um aprovador vence, creates idênticas seguem uma pela chave de idempotência.
+  Leituras devolvem snapshots destacados (`get`/`routines`/`create`/`recordFired`/
+  `recordTriggered`): mutar o retorno não pausa, inventa execução nem reescreve o cronograma
+  vivo; o motor passou a reler o estado fresco depois de reconciliar (incluindo o desfecho
+  efetivamente aplicado que reporta) em vez de depender de aliasing. Replay: evento de criação
+  com workspace do payload divergente do evento e qualquer evento `routine.*` com workspace
+  divergente da rotina recusam `workspace_mismatch`; campo `actor` presente em pausa/retomada
+  confere com o ator do evento (ausente segue compatível com o histórico). Suíte nova
+  `test/routine-registry-schedule-direct-chaos.test.ts` (10 testes, 10 vermelhos pré-fix com o
+  `src/` revertido).
+- **Validações:** focados 91/91 (nova + schedule + registry-chaos + engine/engine-chaos +
+  ticker/ticker-chaos + webhook/webhook-server + guards/guards-chaos + vault-webhook-chaos);
+  suíte nova pré-fix 10/10 vermelha com o `src/` revertido; `npm run check` exit 0 (2243+40);
+  blueprint verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 113-AUTO e
+  114-AUTO ao archive (teto de 256 KiB; `docs/34` em 261058 bytes).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidade e nonce
+  forjados por coerção não aliasam mais chaves legítimas de disparo/webhook, estado devolvido não
+  pode ser mutado para pausar rotina alheia nem inventar execução ocupada, escritores não
+  reportam mais sucesso por evento que o replay recusou, e evento forjado de outro workspace não
+  cria nem pausa rotina neste registro. O motor apenas relê o estado que já sincronizava — nenhuma
+  regra de disparo, guarda ou teto mudou. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-14 — `src/agent-roster.ts` + `src/agent-assignment.ts`
+  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
