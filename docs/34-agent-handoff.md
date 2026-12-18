@@ -967,50 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 153-AUTO — C7-16: lock residual da fila de tarefas recuperado deterministicamente (ADR-0009) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
-
-- **Cobertura prévia conferida antes de escrever:** `test/task-envelope.test.ts`,
-  `test/task-plan-chaos.test.ts` e `test/task-scheduler-direct-chaos.test.ts` (C7-09) exercitam
-  envelope/transições bem-tipadas e a superfície direta, mas nenhum exercício de lock residual:
-  `transitionTask`/`reviseDraftTaskPlan` abriam `.lock` vazio com `wx` e recusavam qualquer
-  `EEXIST` — um crash deixava o lock órfão indistinguível de escritor vivo para sempre
-  (ADR-0009: "recuperação automática fica para etapa futura"). O padrão da Frente 98 no ledger
-  já provava a solução; não existia para a fila de tarefas.
-- **Sonda/suíte pré-fix (4 vermelhos):** lock órfão com dono de PID morto bloqueava transição e
-  revisão; duas transições concorrentes idênticas faziam a segunda falhar por contenção em vez
-  de replay idempotente; a inspeção de recuperação classificava o lock de tarefa com dono
-  canônico como `invalid`.
-- **Entrega:** helper único de lock por tarefa em `src/task-scheduler.ts` (nenhum byte de plano
-  muda para entradas válidas): detentor grava `{pid, token, acquired_at}` logo após o `wx`;
-  contendente aguarda escritor vivo até 2 s (polls de 10 ms), rouba somente com PID
-  comprovadamente morto (ESRCH — EPERM/PID reutilizado tratam como vivo), inode/conteúdo
-  reconferidos estáveis e rename verificado com restauração por `link`; lock
-  vazio/corrompido/forjado/symlink/designação divergente falha fechado após grace de 250 ms sem
-  mutação; liberação só remove se dev/ino conferem (nunca apaga lock alheio). As duas escritoras
-  compartilham o helper. `src/recovery-inspection.ts` passa a classificar o lock de tarefa com
-  dono canônico como `available` (pid, `started_at` projetado de `acquired_at`, task_id do nome);
-  vazio segue `empty`, demais formas `invalid` sem campos. ADR-0009 atualizado. Suíte nova
-  `test/task-lock-recovery.test.ts` (7 testes: órfão morto recuperado nas duas escritoras, vivo/
-  próprio fail-closed intocado, 9 variantes malformadas sem roubo, symlink sem seguir o alvo,
-  concorrência idêntica serializada com um avanço + um replay, diagnóstico available/empty).
-  Resíduo honesto e já pinado: lock vazio (crash entre o `wx` e a gravação do dono) segue
-  fail-closed sem roubo — é o escopo da C7-17.
-- **Validações:** focados 168/168 (nova + task-scheduler-direct-chaos + task-envelope +
-  task-plan-chaos + recovery-inspection + recovery-locks-chaos); `npm run check` exit 0
-  (serial 40/40); blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da
-  Frente 117-AUTO ao archive (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; um crash durante
-  transição/revisão não trava mais a tarefa para sempre, e nenhum caminho de roubo abre para
-  PID vivo, próprio, reutilizado ou dono incerto — contenção segue fail-closed com a mesma
-  mensagem estável. Nenhuma regra de transição, envelope ou grafo mudou para entradas válidas.
-  Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado).
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
-  GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
-  implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-17 — resíduo registrado no handoff: "SIGKILL entre o
-  `wx` e a gravação do dono deixa lock vazio" — localizar o registro, reproduzir e tratar o
-  lock vazio de forma determinística e fail-closed (Bloco 7B).
-
 ## Frente 154-AUTO — C7-17: lock vazio da fila de tarefas tratado deterministicamente (nunca nasce vazio; vazio estável recuperado fail-closed) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
 
 - **Resíduo localizado (registrado na Frente 153-AUTO):** a C7-16 deixou pinado que um lock
@@ -2384,3 +2340,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** nova 13/13 ×3; vizinhos 54/54 + união exercitante 115/115; `npm run check` exit 0 (2576 paralelos + 40 seriais, 0 falhas); blueprint verde; `git diff --check` limpo. Cobertura do módulo **93,55% → 99,68%** de linhas na união das suítes exercitantes pós-suíte. Rotação mínima verbatim da Frente 152-AUTO ao archive (docs/34 em 258857 bytes).
 - **Próxima frente exata desta fila:** AUTO-20 — `src/file-secret-vault.ts` somente testes (93,69% na medição da Frente 196-AUTO; módulo GUB-012 sob gate, chaves só em diretório temporário; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
 - **Gates humanos preservados:** PENDENTE DE APROVAÇÃO HUMANA (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do v2, implementação dos ADR-0048..0053 fora do escopo da sprint).
+
+## Frente 203-AUTO — AUTO-20: ramos não cobertos de `file-secret-vault.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 3) — 2026-12-18
+- **Verificação primeiro:** evidência do item AUTO-20 em `.Codex/coord/fila-auto.md` (inventário nº 3) e re-medição antes de escrever nas suítes exercitantes sobre esta árvore: 34 testes, `file-secret-vault.js` em **93,69%** de linhas (faixas 73-74, 102, 134-135, 238-242, 268-272, 381-382, 440-445, 468-472, 490-494, 497, 531-532, 577-578, 607-608, 624-625, 629, 640-643). Claims `claim-human`/`claim-sprint-auto` relidos idle antes de editar/push/merge; módulo GUB-012 sob gate — régua somente testes, **nenhum `src/` tocado**, chaves só em diretório temporário, nenhum fail-open provado.
+- **Entrega:** suíte nova `test/file-secret-vault-cov.test.ts` (11 testes) — `loadVaultKey` com caminho inexistente vira erro estável PT sem caminho e `createVaultKey` sem diretório pai relança o erro cru do SO (ENOENT, contrato atual pinado); `open` com `keyId` inválido/não-string recusa antes de ler a chave; `remove` em arquivo v2 preservando version/keys com auditoria só de metadados; `rotateMasterKey` com `initialKeyId`/`currentKeyId` inválidos recusando sem tocar disco nem ledger; migração v1 com `newKeyId` explícito igual ao `initialKeyId` recusada; rotação v2 de chave única ativa com `currentKeyId` divergente e com chave aberta divergente (mensagens distintas); estado misto (2 ativas) com divergências de `currentKeyId`/chave aberta e retomada correta concluindo; arquivo v2 sem chave ativa recusando rotação sem alteração; `put` em v2 com `keyId` divergente recusando sem gravar nem auditar; `read` com `vault` como arquivo regular relançando ENOTDIR cru; variantes de arquivo inválido na leitura (meta de chave com status fora do conjunto, entrada v2 sem `created_by`, versão desconhecida) falhando fechadas e restaurando o arquivo íntegro.
+- **Resíduos honestos (documentados no cabeçalho da suíte, com prova):** JS 381-382 (inconsistência pós-recifra) morto por invariante — o passo 4 recifra no snapshot em memória toda entrada fora da nova chave e o gancho de teste só recebe contadores, então nenhuma entrada resta fora da nova chave ao fim do passo; corpo do while de colisão de `newKeyId` gerado (JS 443-444) sem controle do `randomBytes(8)` interno (colisão explícita pinada); JS 640-643 (catch de write/sync do tmp) sem gatilho determinístico após o open O_EXCL privado (diretório somente leitura falha antes, no open). Na contabilidade da união exercitante restam só 381-382 e 640-643.
+- **Validações:** nova 11/11 ×3; vizinhos 43/43 (file-secret-vault + secret-vault + vault-key-rotation + vault-rotate-cli + vault-webhook-chaos + cov); `npm run check` completo e `bash ./scripts/validate-blueprint.sh` nesta frente; `git diff --check` limpo. Cobertura do módulo **93,69% → 99,14%** de linhas na união das suítes exercitantes pós-suíte.
+- **Próxima frente exata desta fila:** AUTO-21 — `src/recovery-inspection.ts` + `src/gate-registry.ts` somente testes (92,83%/93,29% na medição da Frente 196-AUTO; verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
+- **Gates humanos preservados:** PENDENTE DE APROVAÇÃO HUMANA (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do v2, implementação dos ADR-0048..0053 fora do escopo da sprint).
