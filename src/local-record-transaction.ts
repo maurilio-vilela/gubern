@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { link, lstat, mkdir, open, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
 import { TASK_ENVELOPE_STATUSES, type TaskStatus } from './task-scheduler.js';
@@ -406,4 +406,46 @@ export async function loadTaskTransitionIntent(
   if (typeof txId !== 'string' || !TX_ID_PATTERN.test(txId)) invalid('tx_id');
   const state = readStateDirectory(stateDirectory);
   return readIntentFile(join(state, 'transactions', txId + '.json'), txId);
+}
+
+/**
+ * Commit durável da intenção (ADR-0049 §3 passo 7): regrava o registro com
+ * `state: committed` atomicamente — temporário 0600 + fsync + rename +
+ * fsync de diretório — conservando todos os demais campos validados. É
+ * idempotente (intenção já committed é devolvida como está) e fail-closed
+ * para qualquer outro estado: `aborted`/`quarantined` nunca voltam a
+ * `prepared`/`committed` por esta via.
+ */
+export async function commitTaskTransitionIntent(
+  stateDirectory: string,
+  txId: string,
+): Promise<TaskTransitionIntent> {
+  if (typeof txId !== 'string' || !TX_ID_PATTERN.test(txId)) invalid('tx_id');
+  const state = readStateDirectory(stateDirectory);
+  const current = await readIntentFile(join(state, 'transactions', txId + '.json'), txId);
+  if (current.state === 'committed') return current;
+  if (current.state !== 'prepared') {
+    throw new Error('Intenção de transação não está preparada para confirmação: ' + txId + '.');
+  }
+  const committed = parseTaskTransitionIntent({ ...current, state: 'committed' });
+  const directory = await ensureTransactionsDirectory(state);
+  const target = join(directory, txId + '.json');
+  const temporary = join(directory, '.' + txId + '.' + randomUUID() + '.tmp');
+  const serialized = JSON.stringify(committed, null, 2) + '\n';
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(serialized, 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(temporary, target);
+    await syncDirectory(directory);
+    return committed;
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    if (error instanceof Error && osCode(error) === undefined) throw error;
+    wrapOsError(error, 'Não foi possível confirmar a intenção de transação.');
+  }
 }

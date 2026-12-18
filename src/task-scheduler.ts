@@ -625,6 +625,38 @@ async function releaseTaskLock(lockPath: string, lock: AcquiredTaskLock): Promis
   } catch { /* lock já removido ou substituído: nunca apagar o lock alheio */ }
 }
 
+// C8-02 (ADR-0049 §3): primitivas do protocolo plano+ledger reutilizando o
+// mesmo lock por tarefa — quem coordena os dois recursos detém este lock e
+// só então adquire o lock do ledger (ordem global fixa, nunca a inversa).
+export async function withTaskPlanLock<T>(
+  stateDirectory: string,
+  taskId: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  validateTaskId(taskId);
+  if (typeof run !== 'function') throw new Error('Função de seção crítica da tarefa inválida.');
+  const directory = await getPlansDirectory(stateDirectory);
+  const lockPath = join(directory, '.' + taskId + '.lock');
+  const lock = await acquireTaskLock(lockPath);
+  try {
+    return await run();
+  } finally {
+    await releaseTaskLock(lockPath, lock);
+  }
+}
+
+/**
+ * Grava um plano existente (transição) com a mesma atomicidade de
+ * `savePlanAtomically` — temporário 0600 + fsync + rename + fsync de
+ * diretório — revalidando o envelope antes de tocar o disco. Diferente de
+ * `saveNewTaskPlan`, não é exclusivo: o destino já existe e será substituído.
+ */
+export async function saveExistingTaskPlan(stateDirectory: string, plan: TaskPlan): Promise<void> {
+  const validated = validateTaskEnvelope(plan);
+  const directory = await getPlansDirectory(stateDirectory);
+  await savePlanAtomically(directory, validated);
+}
+
 // Persists a brand-new envelope (Frente 56, GUB-004 materialization): the
 // envelope is revalidated here, the plans directory is created/validated by
 // the same gate as transitions, and an already-existing target file is never
@@ -857,6 +889,35 @@ export interface TransitionResult {
   readonly replay_from: TaskStatus;
 }
 
+/**
+ * Valida puramente um par de transição (permitida, e para `ready` a revisão
+ * completa + grafo íntegro quando `allPlans` é informado) — a mesma recusa de
+ * `transitionTask`, extraída para o protocolo transacional do ADR-0049 §3
+ * poder validar puro antes dos locks e revalidar sob eles sem duplicar a
+ * regra. Estrutura impossível falha com erro estável PT, nunca TypeError.
+ */
+export function assertTaskTransitionAllowed(
+  previous: TaskPlan,
+  nextStatus: TaskStatus,
+  allPlans?: readonly TaskPlan[],
+): void {
+  if (!isRecord(previous) || typeof previous.status !== 'string' || !STATUSES.has(previous.status as TaskStatus)
+    || typeof nextStatus !== 'string' || !STATUSES.has(nextStatus)) {
+    throw new Error('Plano inválido para transição de tarefa.');
+  }
+  if (!isAllowedTransition(previous.status, nextStatus)) {
+    throw new Error('Transição não permitida: ' + previous.status + ' → ' + nextStatus + '.');
+  }
+  if (nextStatus === 'ready') {
+    if (typeof previous.objective !== 'string' || !previous.objective.trim()
+      || !Array.isArray(previous.acceptance_criteria) || previous.acceptance_criteria.length === 0
+      || !['L0', 'L1', 'L2', 'L3', 'L4'].includes(String(previous.risk_level))) {
+      throw new Error('Plano incompleto: objetivo, risco e critérios de aceite são obrigatórios para revisão.');
+    }
+    if (allPlans !== undefined) validateDependencyGraph(allPlans);
+  }
+}
+
 export async function transitionTask(
   stateDirectory: string,
   taskId: string,
@@ -878,19 +939,11 @@ export async function transitionTask(
         ? { previous, current: previous, replay: 'idempotent', replay_from: meta.from }
         : { previous, current: previous, replay: 'legacy', replay_from: nextStatus };
     }
-    if (!isAllowedTransition(previous.status, nextStatus)) {
-      throw new Error('Transição não permitida: ' + previous.status + ' → ' + nextStatus + '.');
-    }
-
-    if (nextStatus === 'ready') {
-      if (typeof previous.objective !== 'string' || !previous.objective.trim()
-        || !Array.isArray(previous.acceptance_criteria) || previous.acceptance_criteria.length === 0
-        || !['L0', 'L1', 'L2', 'L3', 'L4'].includes(String(previous.risk_level))) {
-        throw new Error('Plano incompleto: objetivo, risco e critérios de aceite são obrigatórios para revisão.');
-      }
-      const plans = await listTaskPlans(stateDirectory);
-      validateDependencyGraph(plans);
-    }
+    assertTaskTransitionAllowed(
+      previous,
+      nextStatus,
+      nextStatus === 'ready' ? await listTaskPlans(stateDirectory) : undefined,
+    );
 
     const updatedAt = new Date().toISOString();
     const current = {

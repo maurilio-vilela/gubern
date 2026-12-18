@@ -744,10 +744,15 @@ async function releaseLedgerLock(lockPath: string, handle: Awaited<ReturnType<ty
   } catch { /* lock já removido ou substituído: nunca apagar o lock alheio */ }
 }
 
-export async function appendLedgerEvent(
+// C8-02 (ADR-0049 §3): a construção/validação do evento, a resolução do
+// diretório e o append sob lock foram separados para o protocolo plano+ledger
+// poder travar tarefa→ledger (ordem fixa) e anexar já com o lock do ledger
+// detido, sem adquirir o mesmo lock duas vezes. `appendLedgerEvent` mantém
+// exatamente o comportamento anterior (valida, resolve, trava, anexa).
+function buildLedgerEvent(
   stateDirectory: string,
   input: LedgerEventInput,
-): Promise<{ readonly record: LedgerRecord; readonly duplicate: boolean }> {
+): LedgerEvent {
   // C7-15: sem `typeof` antes dos regexes, um array passava por coerção (`RegExp.test`
   // converte) e era persistido — o leitor fechado recusava a própria escrita e o ledger
   // ficava ilegível para sempre. Toda identidade confere como string exata antes de gravar.
@@ -801,7 +806,12 @@ export async function appendLedgerEvent(
     ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
     payload: normalizePayload(input.payload),
   };
+  return event;
+}
 
+async function resolveLedgerEventsDirectory(
+  stateDirectory: string,
+): Promise<{ readonly stateRoot: string; readonly eventsDirectory: string }> {
   const stateRoot = await realpath(stateDirectory).catch((error: unknown) =>
     { throw wrapLedgerOsError(error, 'Diretório de estado do Event Ledger inacessível.'); });
   const eventsDirectory = join(stateRoot, 'events');
@@ -813,71 +823,123 @@ export async function appendLedgerEvent(
   const eventsReal = await realpath(eventsDirectory).catch((error: unknown) =>
     { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
   if (!isWithinRoot(stateRoot, eventsReal)) throw new Error('Diretório do Event Ledger resolve para fora do estado local.');
+  return { stateRoot, eventsDirectory: eventsReal };
+}
 
-  const lockPath = join(eventsReal, LEDGER_FILENAME + '.lock');
+/**
+ * Executa `run` com o lock do ledger detido (mesmo regime de
+ * `appendLedgerEvent`): quem coordena dois recursos adquire o lock da tarefa
+ * antes — ordem global fixa do ADR-0049 §3 — e anexa via
+ * `appendLedgerEventLocked`, sem readquirir este lock.
+ */
+export async function withLedgerLock<T>(
+  stateDirectory: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (typeof run !== 'function') throw new Error('Função de seção crítica do Event Ledger inválida.');
+  const { eventsDirectory } = await resolveLedgerEventsDirectory(stateDirectory);
+  const lockPath = join(eventsDirectory, LEDGER_FILENAME + '.lock');
   const lock = await acquireLedgerLock(lockPath);
-
   try {
-    const existing = await readEventLedger(stateRoot);
-    if (input.idempotency_key) {
-      const duplicate = existing.find((record) => record.event.idempotency_key === input.idempotency_key);
-      if (duplicate) {
-        const runtimeV2Key = /^runtime:v(?:2|3):(?:start|finish|recover):|^runtime:v4:(?:start|finish|recover|reconciled):/.test(input.idempotency_key);
-        const same = duplicate.event.event_type === event.event_type
-          && duplicate.event.workspace_id === event.workspace_id
-          && duplicate.event.source_system === event.source_system
-          && duplicate.event.source_event_id === event.source_event_id
-          && duplicate.event.source_observed_at === event.source_observed_at
-          && duplicate.event.connection_id === event.connection_id
-          && JSON.stringify(duplicate.event.payload) === JSON.stringify(event.payload)
-          && (!runtimeV2Key || (duplicate.event.occurred_at === event.occurred_at
-            && duplicate.event.correlation_id === event.correlation_id
-            && duplicate.event.actor.type === event.actor.type
-            && duplicate.event.actor.id === event.actor.id));
-        if (!same) throw new Error('Idempotency key já utilizada com conteúdo diferente.');
-        return { record: duplicate, duplicate: true };
-      }
-    }
+    return await run();
+  } finally {
+    await releaseLedgerLock(lockPath, lock.handle, lock.dev, lock.ino);
+  }
+}
 
-    const previousHash = existing.at(-1)?.record_hash ?? null;
-    const sequence = existing.length + 1;
-    const record: LedgerRecord = {
-      sequence,
-      previous_hash: previousHash,
-      event,
-      record_hash: hashRecord(sequence, previousHash, event),
-    };
-    const filePath = join(eventsReal, LEDGER_FILENAME);
-    let before;
-    try { before = await lstat(filePath); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw wrapLedgerOsError(error, 'Arquivo do Event Ledger inacessível.');
-      }
+/**
+ * Anexa o evento presumindo o lock do ledger já detido pelo chamador via
+ * `withLedgerLock` no mesmo `stateDirectory` (pré-condição do protocolo do
+ * ADR-0049 §3; não adquire o lock — fazê-lo seria auto-contenção). A
+ * validação do evento é idêntica à de `appendLedgerEvent`.
+ */
+export async function appendLedgerEventLocked(
+  stateDirectory: string,
+  input: LedgerEventInput,
+): Promise<{ readonly record: LedgerRecord; readonly duplicate: boolean }> {
+  const event = buildLedgerEvent(stateDirectory, input);
+  const resolved = await resolveLedgerEventsDirectory(stateDirectory);
+  return appendLedgerEventUnderLock(resolved.stateRoot, resolved.eventsDirectory, event);
+}
+
+async function appendLedgerEventUnderLock(
+  stateRoot: string,
+  eventsReal: string,
+  event: LedgerEvent,
+): Promise<{ readonly record: LedgerRecord; readonly duplicate: boolean }> {
+  const idempotencyKey = event.idempotency_key;
+  const existing = await readEventLedger(stateRoot);
+  if (idempotencyKey) {
+    const duplicate = existing.find((record) => record.event.idempotency_key === idempotencyKey);
+    if (duplicate) {
+      const runtimeV2Key = /^runtime:v(?:2|3):(?:start|finish|recover):|^runtime:v4:(?:start|finish|recover|reconciled):/.test(idempotencyKey);
+      const same = duplicate.event.event_type === event.event_type
+        && duplicate.event.workspace_id === event.workspace_id
+        && duplicate.event.source_system === event.source_system
+        && duplicate.event.source_event_id === event.source_event_id
+        && duplicate.event.source_observed_at === event.source_observed_at
+        && duplicate.event.connection_id === event.connection_id
+        && JSON.stringify(duplicate.event.payload) === JSON.stringify(event.payload)
+        && (!runtimeV2Key || (duplicate.event.occurred_at === event.occurred_at
+          && duplicate.event.correlation_id === event.correlation_id
+          && duplicate.event.actor.type === event.actor.type
+          && duplicate.event.actor.id === event.actor.id));
+      if (!same) throw new Error('Idempotency key já utilizada com conteúdo diferente.');
+      return { record: duplicate, duplicate: true };
     }
-    if (before && (!before.isFile() || before.isSymbolicLink() || (before.mode & 0o077) !== 0)) throw new Error('Arquivo do Event Ledger inválido ou com permissões amplas.');
-    if (before && before.size + Buffer.byteLength(JSON.stringify(record) + '\n') > MAX_LEDGER_BYTES) {
-      throw new Error('Event Ledger atingiu o limite de 16 MiB.');
-    }
-    let ledgerHandle: Awaited<ReturnType<typeof open>> | undefined;
-    try {
-      ledgerHandle = await open(filePath,
-        fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | (fsConstants.O_NOFOLLOW ?? 0),
-        0o600);
-      const opened = await ledgerHandle.stat();
-      if (!opened.isFile() || (before && (opened.dev !== before.dev || opened.ino !== before.ino))) {
-        throw new Error('Arquivo do Event Ledger mudou durante a gravação.');
-      }
-      await ledgerHandle.writeFile(JSON.stringify(record) + '\n', 'utf8');
-      await ledgerHandle.sync();
-    } catch (error) {
+  }
+
+  const previousHash = existing.at(-1)?.record_hash ?? null;
+  const sequence = existing.length + 1;
+  const record: LedgerRecord = {
+    sequence,
+    previous_hash: previousHash,
+    event,
+    record_hash: hashRecord(sequence, previousHash, event),
+  };
+  const filePath = join(eventsReal, LEDGER_FILENAME);
+  let before;
+  try { before = await lstat(filePath); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw wrapLedgerOsError(error, 'Arquivo do Event Ledger inacessível.');
-    } finally {
-      if (ledgerHandle) await ledgerHandle.close().catch(() => undefined);
     }
-    await syncDirectory(eventsReal).catch((error: unknown) =>
-      { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
-    return { record, duplicate: false };
+  }
+  if (before && (!before.isFile() || before.isSymbolicLink() || (before.mode & 0o077) !== 0)) throw new Error('Arquivo do Event Ledger inválido ou com permissões amplas.');
+  if (before && before.size + Buffer.byteLength(JSON.stringify(record) + '\n') > MAX_LEDGER_BYTES) {
+    throw new Error('Event Ledger atingiu o limite de 16 MiB.');
+  }
+  let ledgerHandle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    ledgerHandle = await open(filePath,
+      fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | (fsConstants.O_NOFOLLOW ?? 0),
+      0o600);
+    const opened = await ledgerHandle.stat();
+    if (!opened.isFile() || (before && (opened.dev !== before.dev || opened.ino !== before.ino))) {
+      throw new Error('Arquivo do Event Ledger mudou durante a gravação.');
+    }
+    await ledgerHandle.writeFile(JSON.stringify(record) + '\n', 'utf8');
+    await ledgerHandle.sync();
+  } catch (error) {
+    throw wrapLedgerOsError(error, 'Arquivo do Event Ledger inacessível.');
+  } finally {
+    if (ledgerHandle) await ledgerHandle.close().catch(() => undefined);
+  }
+  await syncDirectory(eventsReal).catch((error: unknown) =>
+    { throw wrapLedgerOsError(error, 'Diretório do Event Ledger inacessível.'); });
+  return { record, duplicate: false };
+}
+
+export async function appendLedgerEvent(
+  stateDirectory: string,
+  input: LedgerEventInput,
+): Promise<{ readonly record: LedgerRecord; readonly duplicate: boolean }> {
+  const event = buildLedgerEvent(stateDirectory, input);
+  const { stateRoot, eventsDirectory } = await resolveLedgerEventsDirectory(stateDirectory);
+  const lockPath = join(eventsDirectory, LEDGER_FILENAME + '.lock');
+  const lock = await acquireLedgerLock(lockPath);
+  try {
+    return await appendLedgerEventUnderLock(stateRoot, eventsDirectory, event);
   } finally {
     await releaseLedgerLock(lockPath, lock.handle, lock.dev, lock.ino);
   }
