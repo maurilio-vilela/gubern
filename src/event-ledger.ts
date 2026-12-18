@@ -4,6 +4,10 @@ import { link, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { syncDirectory } from './durable-fs.js';
+import {
+  classifyDeclaredClock, validateClockToleranceSeconds,
+  type ClockClassification, type ProducerClassification,
+} from './producer-clock.js';
 
 export type LedgerActorType = 'cli' | 'owner' | 'agent' | 'connector' | 'system';
 export type LedgerScalar = string | number | boolean | null;
@@ -73,6 +77,13 @@ export interface SourceFreshnessEntry {
   readonly observed_age_seconds: number;
   readonly received_age_seconds: number;
   readonly status: 'fresh' | 'stale' | 'future-dated';
+  // ADR-0053 Fase 0: par declarado × local da observação, sob tolerância
+  // explícita do avaliador (null = sem juízo: clock_unverified).
+  readonly evaluated_at: string;
+  readonly observed_deviation_seconds: number;
+  readonly clock_tolerance_seconds: number | null;
+  readonly clock_classification: ClockClassification;
+  readonly producer_classification: ProducerClassification;
 }
 
 // C7-15 (GUB-017): as superfícies puras recebem registros já verificados pelo loader, mas a
@@ -108,11 +119,13 @@ export function summarizeSourceFreshness(
   now: Date,
   staleAfterSeconds: number,
   workspaceId?: string,
+  clockToleranceSeconds?: number,
 ): readonly SourceFreshnessEntry[] {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime()) || !Number.isSafeInteger(staleAfterSeconds)
     || staleAfterSeconds < 1 || staleAfterSeconds > 31_536_000) {
     throw new Error('Referência temporal ou limite de frescor inválido.');
   }
+  const clockTolerance = validateClockToleranceSeconds(clockToleranceSeconds);
   if (workspaceId !== undefined && typeof workspaceId !== 'string') {
     throw new Error('Workspace do resumo de frescor inválido.');
   }
@@ -147,6 +160,8 @@ export function summarizeSourceFreshness(
     const receivedMs = Date.parse(event.source_received_at!);
     const observedAge = Math.floor((nowMs - observedMs) / 1000);
     const receivedAge = Math.floor((nowMs - receivedMs) / 1000);
+    const clock = classifyDeclaredClock(event.source_observed_at!, now,
+      clockTolerance === null ? undefined : clockTolerance);
     return {
       workspace_id: event.workspace_id ?? null,
       source_system: event.source_system!,
@@ -157,6 +172,11 @@ export function summarizeSourceFreshness(
       received_age_seconds: receivedAge,
       status: observedAge < 0 || receivedAge < 0 ? 'future-dated' as const
         : observedAge > staleAfterSeconds ? 'stale' as const : 'fresh' as const,
+      evaluated_at: clock.evaluated_at,
+      observed_deviation_seconds: clock.deviation_seconds,
+      clock_tolerance_seconds: clock.clock_tolerance_seconds,
+      clock_classification: clock.clock_classification,
+      producer_classification: 'producer_unverified' as const,
     };
   }).sort((a, b) => (a.workspace_id ?? '').localeCompare(b.workspace_id ?? '')
     || a.source_system.localeCompare(b.source_system) || a.connection_id.localeCompare(b.connection_id));

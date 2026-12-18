@@ -2,6 +2,10 @@ import { constants as fsConstants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { parse } from 'yaml';
+import {
+  classifyDeclaredClock,
+  type ClockClassification, type ProducerClassification,
+} from './producer-clock.js';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_METRICS = 128;
@@ -197,6 +201,47 @@ export function parsePublishedMetrics(value: unknown, expectedWorkspaceId?: stri
     source_updated_at: value.source_updated_at,
     classification: value.classification as PublishedMetrics['classification'],
     metrics: parseMetricsArray(value),
+  };
+}
+
+export interface DeclaredClockField {
+  readonly declared_at: string;
+  readonly deviation_seconds: number;
+  readonly clock_classification: ClockClassification;
+}
+
+export interface PublishedClockProjection {
+  readonly producer_classification: ProducerClassification;
+  readonly evaluated_at: string;
+  readonly clock_tolerance_seconds: number | null;
+  readonly published_at: DeclaredClockField;
+  readonly source_updated_at: DeclaredClockField;
+}
+
+// ADR-0053 Fase 0 (C8-25..C8-27): projeção somente leitura do par
+// declarado × local dos dois timestamps do pacote. Não muta nem reescreve o
+// artefato; sem tolerância do avaliador, a classe é clock_unverified.
+export function describePublishedClock(
+  published: { readonly published_at: string; readonly source_updated_at: string },
+  now: Date,
+  toleranceSeconds?: number,
+): PublishedClockProjection {
+  if (!isRecord(published)) {
+    throw new Error('Publicação inválida para projeção de relógio.');
+  }
+  const publishedClock = classifyDeclaredClock(published.published_at, now, toleranceSeconds);
+  const sourceClock = classifyDeclaredClock(published.source_updated_at, now, toleranceSeconds);
+  const field = (clock: typeof publishedClock): DeclaredClockField => ({
+    declared_at: clock.declared_at,
+    deviation_seconds: clock.deviation_seconds,
+    clock_classification: clock.clock_classification,
+  });
+  return {
+    producer_classification: 'producer_unverified',
+    evaluated_at: publishedClock.evaluated_at,
+    clock_tolerance_seconds: publishedClock.clock_tolerance_seconds,
+    published_at: field(publishedClock),
+    source_updated_at: field(sourceClock),
   };
 }
 

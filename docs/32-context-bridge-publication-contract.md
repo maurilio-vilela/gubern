@@ -34,7 +34,14 @@ proteções de arquivo; veja
   testes de negação cruzada descritos em [08 — Modelo de autoridade](08-authority-and-mcp-access.md).
 
 - A identidade do produtor é hoje autodeclarada por formato e o relógio do produtor não é
-  confrontado com o do consumidor; o desenho proposto dos dois pontos (identidade
-  verificável e desvio de relógio declarado, nunca corrigido em silêncio) está em
+  confrontado com o do consumidor; o desenho dos dois pontos (identidade verificável e
+  desvio de relógio declarado, nunca corrigido em silêncio) está em
   [ADR-0053](adr/ADR-0053-bridge-producer-identity-clock.md) (decisão aceita em 2026-12-17;
   Fases 0–1 autorizadas na Camada 8, Fases 2–3 adiadas para sessão supervisionada futura).
+  Desde a Fase 0 (C8-25..C8-27), as projeções somente leitura (`bridge brief`,
+  `bridge capabilities`, `bridge metrics`) exibem o par declarado × local de
+  `published_at` e `source_updated_at` — `evaluated_at`, desvio em segundos inteiros
+  por campo e classe `clock_ok`/`future-dated`/`clock_unverified` sob a tolerância
+  explícita do avaliador (`--clock-tolerance-seconds`, sem valor universal; ausente
+  significa `clock_unverified`) — e nomeiam `producer_unverified` para todo pacote
+  v1. O artefato publicado não muda: nenhum timestamp é reescrito pela projeção.

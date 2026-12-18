@@ -82,6 +82,11 @@ function source(overrides: Partial<SourceFreshnessEntry> = {}): SourceFreshnessE
     observed_age_seconds: 10800,
     received_age_seconds: 10800,
     status: 'stale',
+    evaluated_at: '2026-12-15T12:00:00.000Z',
+    observed_deviation_seconds: -10800,
+    clock_tolerance_seconds: null,
+    clock_classification: 'clock_unverified',
+    producer_classification: 'producer_unverified',
     ...overrides,
   };
 }

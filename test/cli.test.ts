@@ -1738,17 +1738,17 @@ test('alerts is read-only without creating state, composes local diagnostics and
 test('ledger freshness is read-only without creating state and fails closed on invalid options', async (t) => {
   const root = await setup(t);
 
-  type Freshness = { stale_after_seconds: number; sources: unknown[] };
+  type Freshness = { stale_after_seconds: number; clock_tolerance_seconds: number | null; sources: unknown[] };
   const parseFreshness = (stdout: string) => JSON.parse(stdout) as Freshness;
 
   // Sem estado, `ledger freshness` não cria .gubern somente para indicar o
   // frescor: ledger vazio válido, nenhum diretório de estado criado.
   const empty = capture(root);
   assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600'], empty.io), 0);
-  assert.deepEqual(parseFreshness(empty.output().stdout), { stale_after_seconds: 3600, sources: [] });
+  assert.deepEqual(parseFreshness(empty.output().stdout), { stale_after_seconds: 3600, clock_tolerance_seconds: null, sources: [] });
   const emptyWorkspace = capture(root);
   assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600', '--workspace', 'firmvs'], emptyWorkspace.io), 0);
-  assert.deepEqual(parseFreshness(emptyWorkspace.output().stdout), { stale_after_seconds: 3600, sources: [] });
+  assert.deepEqual(parseFreshness(emptyWorkspace.output().stdout), { stale_after_seconds: 3600, clock_tolerance_seconds: null, sources: [] });
   const explicitJson = capture(root);
   assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600', '--output', 'json'], explicitJson.io), 0);
   assert.equal(explicitJson.output().stdout, empty.output().stdout);
@@ -1760,8 +1760,10 @@ test('ledger freshness is read-only without creating state and fails closed on i
     [[], /--stale-after precisa ser um inteiro/],
     [['--stale-after', '0'], /--stale-after precisa ser um inteiro/],
     [['--stale-after', '31536001'], /--stale-after precisa ser um inteiro/],
-    [['--stale-after', '3600', '--event-type', 'task.plan.created'], /ledger freshness aceita somente --config, --stale-after, --workspace e --output json/],
-    [['--stale-after', '3600', '--limit', '1'], /ledger freshness aceita somente --config, --stale-after, --workspace e --output json/],
+    [['--stale-after', '3600', '--event-type', 'task.plan.created'], /ledger freshness aceita somente --config, --stale-after, --workspace, --clock-tolerance-seconds e --output json/],
+    [['--stale-after', '3600', '--limit', '1'], /ledger freshness aceita somente --config, --stale-after, --workspace, --clock-tolerance-seconds e --output json/],
+    [['--stale-after', '3600', '--clock-tolerance-seconds', '-1'], /--clock-tolerance-seconds precisa ser um inteiro/],
+    [['--stale-after', '3600', '--clock-tolerance-seconds', 'abc'], /--clock-tolerance-seconds precisa ser/],
     [['--stale-after', '3600', '--output', 'yaml'], /ledger freshness aceita somente --output json/],
     [['--stale-after', '3600', '--workspace', 'Firmvs!'], /--workspace inválido para ledger freshness/],
     [['--stale-after', '3600', '--workspace', 'unknown'], /não consta no registry/],
@@ -1787,10 +1789,10 @@ test('ledger freshness is read-only without creating state and fails closed on i
   const stateBefore = await readdir(join(root, '.gubern'));
   const fresh = capture(root);
   assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600'], fresh.io), 0);
-  assert.deepEqual(parseFreshness(fresh.output().stdout), { stale_after_seconds: 3600, sources: [] });
+  assert.deepEqual(parseFreshness(fresh.output().stdout), { stale_after_seconds: 3600, clock_tolerance_seconds: null, sources: [] });
   const freshWorkspace = capture(root);
   assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600', '--workspace', 'firmvs'], freshWorkspace.io), 0);
-  assert.deepEqual(parseFreshness(freshWorkspace.output().stdout), { stale_after_seconds: 3600, sources: [] });
+  assert.deepEqual(parseFreshness(freshWorkspace.output().stdout), { stale_after_seconds: 3600, clock_tolerance_seconds: null, sources: [] });
   const unknownWorkspace = capture(root);
   assert.equal(await runCli(['ledger', 'freshness', '--stale-after', '3600', '--workspace', 'unknown'], unknownWorkspace.io), 1);
   assert.match(unknownWorkspace.output().stderr, /não consta no registry/);
@@ -2203,7 +2205,7 @@ test('Context Bridge brief composes capabilities and metrics only with both exac
   assert.match(badOutput.output().stderr, /bridge brief aceita somente --output json/);
   const unknownOption = capture(root, env);
   assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--limit', '1'], unknownOption.io), 1);
-  assert.match(unknownOption.output().stderr, /bridge brief aceita somente --config, --workspace e --output json/);
+  assert.match(unknownOption.output().stderr, /bridge brief aceita somente --config, --workspace, --clock-tolerance-seconds e --output json/);
   const repeated = capture(root, env);
   assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);

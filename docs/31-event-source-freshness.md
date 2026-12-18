@@ -11,6 +11,18 @@ observado/recebido, idade de ambos e estado `fresh`, `stale` ou `future-dated`. 
 obrigatório e explícito (1 segundo a 1 ano); a classificação usa a idade do dado observado
 na origem. Com `--workspace`, o ID precisa existir no registry local.
 
+Desde a Fase 0 do ADR-0053 (C8-25..C8-27), cada fonte também projeta o par
+declarado × local: `evaluated_at` (relógio local da avaliação),
+`observed_deviation_seconds` (declarado − local, truncado para segundos inteiros),
+`clock_tolerance_seconds` e `clock_classification`. A tolerância é declarada pelo
+avaliador com `--clock-tolerance-seconds <segundos>` (0 a 1 ano, sem valor universal);
+sem ela, a classe é `clock_unverified` — o desvio é exibido, o juízo não é fingido.
+Com tolerância, declarado adiante além dela é `future-dated`; dentro, `clock_ok`
+(a idade passada continua governada pelo estado `fresh`/`stale` contra
+`--stale-after`). Nada é corrigido nem reescrito: o artefato e o ledger guardam o
+valor declarado original. Toda fonte projeta ainda `producer_classification:
+producer_unverified` — nada do que existe hoje é produtor verificado.
+
 ```bash
 gubern ledger freshness --stale-after 3600
 gubern ledger freshness --stale-after 300 --workspace firmvs

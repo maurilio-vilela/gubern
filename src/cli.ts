@@ -28,7 +28,8 @@ import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
 import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
 import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestComment, authorizeContextBridgeWorkRequestCommentRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestPlanRead, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, authorizeContextBridgeWorkRequestReviewRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
-import { readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
+import { describePublishedClock, readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
+import { MAX_CLOCK_TOLERANCE_SECONDS } from './producer-clock.js';
 import { assertContextBridgeWorkRequestNotExpiredAt, assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRequest, buildContextBridgeWorkRequestPlan, commentContextBridgeWorkRequest, CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS, CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE, contextBridgeWorkRequestExpiredAt, contextBridgeWorkRequestFingerprint, createContextBridgeWorkRequest, createContextBridgeWorkRequestPlan, listContextBridgeWorkRequestComments, listContextBridgeWorkRequestPlans, listContextBridgeWorkRequestReviews, listContextBridgeWorkRequests, reviewContextBridgeWorkRequest, selectAcceptedContextBridgeWorkRequest, selectContextBridgeWorkRequestCommentsForPair, selectContextBridgeWorkRequestDecisionForPair, selectContextBridgeWorkRequestPlanLinkForPair, selectContextBridgeWorkRequestsForPair, validateContextBridgeWorkRequestComment, validateContextBridgeWorkRequestDecision, validateContextBridgeWorkRequestTitle } from './context-bridge-work-request.js';
 import { inspectRecoveryState, type LocalLockDiagnostic, type RecoveryInspection } from './recovery-inspection.js';
 import { syncDirectory } from './durable-fs.js';
@@ -213,6 +214,7 @@ const HELP = [
   '  --key-id <id>           Public key identifier for vault master-key rotation or resumption (vault rotate only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
   '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness, alerts and status)',
+  '  --clock-tolerance-seconds <seconds> Declared-clock future tolerance declared by the evaluator (ledger freshness and bridge brief/capabilities/metrics only; absent means clock_unverified, no universal default)',
   '  --event-type <type>     Filter ledger list by exact event type (e.g. task.plan.created)',
   '  --correlation <id>      Trace ledger events by exact correlation ID (required by ledger trace)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
@@ -371,7 +373,7 @@ const ALLOWED_OPTIONS = new Set([
   'max-cost', 'currency', 'timeout', 'file', 'limit', 'stale-after', 'profile', 'report', 'reviewer',
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
   'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds', 'as',
-  'domain', 'kind', 'agent', 'port', 'conversation', 'confirm-rotate', 'key-id',
+  'domain', 'kind', 'agent', 'port', 'conversation', 'confirm-rotate', 'key-id', 'clock-tolerance-seconds',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -422,6 +424,18 @@ function parseNumber(value: string | undefined, fallback: number, name: string):
   const number = Number(value);
   if (!Number.isFinite(number)) throw new GubernError('--' + name + ' precisa ser numérico.');
   return number;
+}
+// ADR-0053 Fase 0: tolerância de relógio é escolha explícita do avaliador;
+// ausente = clock_unverified em toda projeção (sem default universal).
+function clockToleranceOption(args: ParsedArgs): number | undefined {
+  const raw = option(args, 'clock-tolerance-seconds');
+  if (raw === undefined) return undefined;
+  const value = parseNumber(raw, Number.NaN, 'clock-tolerance-seconds');
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CLOCK_TOLERANCE_SECONDS) {
+    throw new GubernError('--clock-tolerance-seconds precisa ser um inteiro entre 0 e '
+      + String(MAX_CLOCK_TOLERANCE_SECONDS) + ' segundos.');
+  }
+  return value;
 }
 interface HistoryFilters {
   readonly task_id?: string;
@@ -1113,9 +1127,10 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     return;
   }
   if (operation === 'freshness' && args.positionals.length === 1) {
-    if ([...args.options.keys()].some((key) => !['config', 'stale-after', 'workspace', 'output'].includes(key))) {
-      throw new GubernError('ledger freshness aceita somente --config, --stale-after, --workspace e --output json.');
+    if ([...args.options.keys()].some((key) => !['config', 'stale-after', 'workspace', 'output', 'clock-tolerance-seconds'].includes(key))) {
+      throw new GubernError('ledger freshness aceita somente --config, --stale-after, --workspace, --clock-tolerance-seconds e --output json.');
     }
+    const clockTolerance = clockToleranceOption(args);
     const output = option(args, 'output');
     if (output !== undefined && output !== 'json') {
       throw new GubernError('ledger freshness aceita somente --output json.');
@@ -1136,8 +1151,13 @@ async function ledgerCommand(args: ParsedArgs, io: CliIO): Promise<void> {
       }
     }
     const records = await readEventLedger(project.stateDirectory);
-    const sources = summarizeSourceFreshness(records, new Date(), threshold, workspaceId);
-    io.stdout(JSON.stringify({ stale_after_seconds: threshold, sources }, null, 2) + '\n');
+    const evaluatedAt = new Date();
+    const sources = summarizeSourceFreshness(records, evaluatedAt, threshold, workspaceId, clockTolerance);
+    io.stdout(JSON.stringify({
+      stale_after_seconds: threshold,
+      clock_tolerance_seconds: clockTolerance ?? null,
+      sources,
+    }, null, 2) + '\n');
     return;
   }
 
@@ -3457,9 +3477,10 @@ async function contextBridgeBriefCommand(args: ParsedArgs, io: CliIO): Promise<v
   if (args.positionals.length !== 2) {
     throw new GubernError('Uso inválido. Execute gubern bridge brief <producer> --workspace <consumer> [--output json].');
   }
-  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
-    throw new GubernError('bridge brief aceita somente --config, --workspace e --output json.');
+  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output', 'clock-tolerance-seconds'].includes(key))) {
+    throw new GubernError('bridge brief aceita somente --config, --workspace, --clock-tolerance-seconds e --output json.');
   }
+  const clockTolerance = clockToleranceOption(args);
   const output = option(args, 'output');
   if (output !== undefined && output !== 'json') {
     throw new GubernError('bridge brief aceita somente --output json.');
@@ -3510,11 +3531,21 @@ async function contextBridgeBriefCommand(args: ParsedArgs, io: CliIO): Promise<v
       metrics_publication_time: metrics.published_at,
     },
   });
+  const evaluatedAt = new Date();
+  const capabilitiesClock = describePublishedClock(capabilities, evaluatedAt, clockTolerance);
+  const metricsClock = describePublishedClock(metrics, evaluatedAt, clockTolerance);
   if (output === 'json') {
     io.stdout(JSON.stringify({
       consumer_workspace_id: consumer.id,
       producer_workspace_id: producer.id,
       reported_data_verification: 'unverified',
+      producer_classification: capabilitiesClock.producer_classification,
+      clock_evaluation: {
+        evaluated_at: capabilitiesClock.evaluated_at,
+        clock_tolerance_seconds: capabilitiesClock.clock_tolerance_seconds,
+        capabilities: capabilitiesClock,
+        metrics: metricsClock,
+      },
       capabilities: {
         published_at: capabilities.published_at,
         source_system: capabilities.source_system,
@@ -3549,6 +3580,10 @@ async function contextBridgeBriefCommand(args: ParsedArgs, io: CliIO): Promise<v
       ? ' period=' + metric.period_start + '/' + metric.period_end : '';
     io.stdout('  - ' + metric.id + ': ' + value + unit + ' (' + metric.status + ')' + period + '\n');
   }
+  io.stdout('Producer ' + capabilitiesClock.producer_classification + '; clock capabilities published_at deviation='
+    + String(capabilitiesClock.published_at.deviation_seconds) + 's (' + capabilitiesClock.published_at.clock_classification
+    + '), metrics published_at deviation=' + String(metricsClock.published_at.deviation_seconds) + 's ('
+    + metricsClock.published_at.clock_classification + '), evaluated_at=' + capabilitiesClock.evaluated_at + '.\n');
   io.stdout('Dados reportados pelo produtor, com status preservado; nenhuma verificação de custo/billing foi executada (unverified).\n');
 }
 
@@ -4379,9 +4414,10 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
       + ' gubern bridge request-decision <producer> --workspace <consumer> --request <request-id> [--output json] ou'
       + ' gubern bridge request-plan-link <producer> --workspace <consumer> --request <request-id> [--output json].');
   }
-  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output'].includes(key))) {
-    throw new GubernError(`bridge ${operation} aceita somente --config, --workspace e --output json.`);
+  if ([...args.options.keys()].some((key) => !['config', 'workspace', 'output', 'clock-tolerance-seconds'].includes(key))) {
+    throw new GubernError(`bridge ${operation} aceita somente --config, --workspace, --clock-tolerance-seconds e --output json.`);
   }
+  const clockTolerance = clockToleranceOption(args);
   const output = option(args, 'output');
   if (output !== undefined && output !== 'json') {
     throw new GubernError(`bridge ${operation} aceita somente --output json.`);
@@ -4417,9 +4453,12 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
         publication_time: published.published_at,
       },
     });
+    const clock = describePublishedClock(published, new Date(), clockTolerance);
     io.stdout(JSON.stringify({
       consumer_workspace_id: consumer.id,
       producer_workspace_id: producer.id,
+      producer_classification: clock.producer_classification,
+      clock_evaluation: clock,
       published_at: published.published_at,
       source_system: published.source_system,
       source_updated_at: published.source_updated_at,
@@ -4442,9 +4481,12 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
       publication_time: published.published_at,
     },
   });
+  const clock = describePublishedClock(published, new Date(), clockTolerance);
   io.stdout(JSON.stringify({
     consumer_workspace_id: consumer.id,
     producer_workspace_id: producer.id,
+    producer_classification: clock.producer_classification,
+    clock_evaluation: clock,
     published_at: published.published_at,
     source_system: published.source_system,
     source_updated_at: published.source_updated_at,
