@@ -5,9 +5,27 @@
 
 export type ClockClassification = 'clock_ok' | 'future-dated' | 'clock_unverified';
 
-// Fase 0: nada do que existe hoje é produtor verificado; a Fase 1 amplia o
-// conjunto com `producer_declared` (C8-28/C8-29) sem mudar este nome honesto.
-export type ProducerClassification = 'producer_unverified';
+// Fase 0 nomeou `producer_unverified` para tudo o que existe. Fase 1 (ADR-0053
+// §1/§4, C8-28/C8-29): um `producer_id` DEclarado projeta `producer_declared` —
+// atribuição nomeada, nunca verificação: `producer_verified` só existirá com
+// assinatura+registro (Fase 2, gate GUB-012/013) e não é emitido por este código.
+export type ProducerClassification = 'producer_unverified' | 'producer_declared';
+
+export const PRODUCER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const INVALID_PRODUCER_ID = 'Produtor declarado inválido.';
+
+/** Ausente é ausência honesta (undefined); presente confere como string exata. */
+export function validateProducerId(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !PRODUCER_ID_PATTERN.test(value)) {
+    throw new Error(INVALID_PRODUCER_ID);
+  }
+  return value;
+}
+
+export function producerClassificationFor(producerId: string | undefined): ProducerClassification {
+  return producerId === undefined ? 'producer_unverified' : 'producer_declared';
+}
 
 export const MAX_CLOCK_TOLERANCE_SECONDS = 31_536_000;
 

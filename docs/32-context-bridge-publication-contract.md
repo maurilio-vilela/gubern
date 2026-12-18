@@ -1,7 +1,9 @@
 # 32 — Contrato local de publicação do Context Bridge
 
 O primeiro contrato cobre um pacote de capabilities declaradas e métricas numéricas
-agregadas. Ele carrega `workspace_id`, origem, `published_at`, `source_updated_at`,
+agregadas. Ele carrega `workspace_id`, origem, `published_at`, `source_updated_at` e,
+desde a Fase 1 do ADR-0053 (C8-28), o `producer_id` opcional declarado pelo publicador
+(id de identificador, aditivo: pacotes v1 sem o campo seguem válidos),
 classificação, IDs de capability e métricas com valor/unidade/período/status observado,
 estimado ou indisponível. Horários devem estar em UTC (`Z`); os arrays e identificadores
 têm limites e campos desconhecidos são rejeitados.
@@ -43,5 +45,8 @@ proteções de arquivo; veja
   `published_at` e `source_updated_at` — `evaluated_at`, desvio em segundos inteiros
   por campo e classe `clock_ok`/`future-dated`/`clock_unverified` sob a tolerância
   explícita do avaliador (`--clock-tolerance-seconds`, sem valor universal; ausente
-  significa `clock_unverified`) — e nomeiam `producer_unverified` para todo pacote
-  v1. O artefato publicado não muda: nenhum timestamp é reescrito pela projeção.
+  significa `clock_unverified`) — nomeiam `producer_unverified` (com `producer_id: null`)
+  para todo pacote sem produtor declarado e `producer_declared` com o `producer_id` para
+  os que o declaram (Fase 1, C8-28): declarado é atribuição nomeada, nunca verificação,
+  e nenhuma das duas classes concede consumo ou autorização. O artefato publicado não
+  muda: nenhum timestamp é reescrito pela projeção.

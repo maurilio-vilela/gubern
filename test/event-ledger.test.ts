@@ -47,7 +47,7 @@ test('source provenance is stored outside payload and freshness uses latest rece
     received_age_seconds: Math.floor((now.getTime() - Date.parse(records[1]!.event.source_received_at!)) / 1000), status: 'fresh',
     evaluated_at: now.toISOString(),
     observed_deviation_seconds: Math.trunc(((observedTime - 60_000) - now.getTime()) / 1000),
-    clock_tolerance_seconds: null, clock_classification: 'clock_unverified', producer_classification: 'producer_unverified',
+    clock_tolerance_seconds: null, clock_classification: 'clock_unverified', producer_id: null, producer_classification: 'producer_unverified',
   }]);
   assert.deepEqual(summarizeSourceFreshness(records, now, 30)[0]?.status, 'stale');
   assert.deepEqual(summarizeSourceFreshness(records, now, 3600, 'dialogix'), []);

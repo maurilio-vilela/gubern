@@ -86,6 +86,7 @@ function source(overrides: Partial<SourceFreshnessEntry> = {}): SourceFreshnessE
     observed_deviation_seconds: -10800,
     clock_tolerance_seconds: null,
     clock_classification: 'clock_unverified',
+    producer_id: null,
     producer_classification: 'producer_unverified',
     ...overrides,
   };

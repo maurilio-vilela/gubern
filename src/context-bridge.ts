@@ -3,7 +3,7 @@ import { lstat, open, realpath } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { parse } from 'yaml';
 import {
-  classifyDeclaredClock,
+  classifyDeclaredClock, producerClassificationFor, validateProducerId,
   type ClockClassification, type ProducerClassification,
 } from './producer-clock.js';
 
@@ -17,6 +17,7 @@ export interface PublishedCapabilities {
   readonly workspace_id: string;
   readonly published_at: string;
   readonly source_system: string;
+  readonly producer_id?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
   readonly capabilities: readonly string[];
@@ -36,6 +37,7 @@ export interface PublishedProjectContext {
   readonly workspace_id: string;
   readonly published_at: string;
   readonly source_system: string;
+  readonly producer_id?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
   readonly capabilities: readonly string[];
@@ -47,6 +49,7 @@ export interface PublishedMetrics {
   readonly workspace_id: string;
   readonly published_at: string;
   readonly source_system: string;
+  readonly producer_id?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
   readonly metrics: readonly PublishedMetric[];
@@ -80,6 +83,7 @@ interface PublicationIdentity {
   readonly workspace_id: string;
   readonly published_at: string;
   readonly source_system: string;
+  readonly producer_id?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
 }
@@ -90,6 +94,7 @@ function assertPackageIdentity(
   if (value.version !== 1 || typeof value.workspace_id !== 'string' || !ID.test(value.workspace_id)
     || (expectedWorkspaceId !== undefined && value.workspace_id !== expectedWorkspaceId)
     || typeof value.source_system !== 'string' || !ID.test(value.source_system)
+    || ('producer_id' in value && (typeof value.producer_id !== 'string' || !ID.test(value.producer_id)))
     || !isTimestamp(value.published_at) || !isTimestamp(value.source_updated_at)
     || (value.classification !== 'public' && value.classification !== 'internal')) {
     throw new Error('Identidade, proveniência, horário ou classificação inválida no ' + subject + '.');
@@ -154,7 +159,7 @@ export function parsePublishedProjectContext(value: unknown): PublishedProjectCo
   if (!isRecord(value)) throw new Error('Pacote do Context Bridge precisa ser um objeto.');
   assertKeys(value,
     ['version', 'workspace_id', 'published_at', 'source_system', 'source_updated_at', 'classification', 'capabilities', 'metrics'],
-    [], 'Pacote do Context Bridge');
+    ['producer_id'], 'Pacote do Context Bridge');
   assertPackageIdentity(value, 'pacote do Context Bridge');
   assertCapabilities(value, 'Capabilities do Context Bridge');
   return {
@@ -162,6 +167,7 @@ export function parsePublishedProjectContext(value: unknown): PublishedProjectCo
     workspace_id: value.workspace_id,
     published_at: value.published_at,
     source_system: value.source_system,
+    ...(value.producer_id !== undefined ? { producer_id: value.producer_id as string } : {}),
     source_updated_at: value.source_updated_at,
     classification: value.classification as PublishedProjectContext['classification'],
     capabilities: [...value.capabilities] as string[],
@@ -173,7 +179,7 @@ export function parsePublishedCapabilities(value: unknown, expectedWorkspaceId?:
   if (!isRecord(value)) throw new Error('Pacote de capabilities precisa ser um objeto.');
   assertKeys(value,
     ['version', 'workspace_id', 'published_at', 'source_system', 'source_updated_at', 'classification', 'capabilities'],
-    [], 'Pacote de capabilities');
+    ['producer_id'], 'Pacote de capabilities');
   assertPackageIdentity(value, 'pacote de capabilities', expectedWorkspaceId);
   assertCapabilities(value, 'Capabilities');
   return {
@@ -181,6 +187,7 @@ export function parsePublishedCapabilities(value: unknown, expectedWorkspaceId?:
     workspace_id: value.workspace_id,
     published_at: value.published_at,
     source_system: value.source_system,
+    ...(value.producer_id !== undefined ? { producer_id: value.producer_id as string } : {}),
     source_updated_at: value.source_updated_at,
     classification: value.classification as PublishedCapabilities['classification'],
     capabilities: [...value.capabilities] as string[],
@@ -191,13 +198,14 @@ export function parsePublishedMetrics(value: unknown, expectedWorkspaceId?: stri
   if (!isRecord(value)) throw new Error('Pacote de métricas do Context Bridge precisa ser um objeto.');
   assertKeys(value,
     ['version', 'workspace_id', 'published_at', 'source_system', 'source_updated_at', 'classification', 'metrics'],
-    [], 'Pacote de métricas do Context Bridge');
+    ['producer_id'], 'Pacote de métricas do Context Bridge');
   assertPackageIdentity(value, 'pacote de métricas do Context Bridge', expectedWorkspaceId);
   return {
     version: 1,
     workspace_id: value.workspace_id,
     published_at: value.published_at,
     source_system: value.source_system,
+    ...(value.producer_id !== undefined ? { producer_id: value.producer_id as string } : {}),
     source_updated_at: value.source_updated_at,
     classification: value.classification as PublishedMetrics['classification'],
     metrics: parseMetricsArray(value),
@@ -211,6 +219,7 @@ export interface DeclaredClockField {
 }
 
 export interface PublishedClockProjection {
+  readonly producer_id: string | null;
   readonly producer_classification: ProducerClassification;
   readonly evaluated_at: string;
   readonly clock_tolerance_seconds: number | null;
@@ -222,13 +231,16 @@ export interface PublishedClockProjection {
 // declarado × local dos dois timestamps do pacote. Não muta nem reescreve o
 // artefato; sem tolerância do avaliador, a classe é clock_unverified.
 export function describePublishedClock(
-  published: { readonly published_at: string; readonly source_updated_at: string },
+  published: { readonly published_at: string; readonly source_updated_at: string; readonly producer_id?: unknown },
   now: Date,
   toleranceSeconds?: number,
 ): PublishedClockProjection {
   if (!isRecord(published)) {
     throw new Error('Publicação inválida para projeção de relógio.');
   }
+  // Fase 1 (C8-28): produtor declarado projetado como declarado (nunca
+  // verificado); valor presente fora do formato falha fechado na leitura.
+  const producerId = validateProducerId(published.producer_id);
   const publishedClock = classifyDeclaredClock(published.published_at, now, toleranceSeconds);
   const sourceClock = classifyDeclaredClock(published.source_updated_at, now, toleranceSeconds);
   const field = (clock: typeof publishedClock): DeclaredClockField => ({
@@ -237,7 +249,8 @@ export function describePublishedClock(
     clock_classification: clock.clock_classification,
   });
   return {
-    producer_classification: 'producer_unverified',
+    producer_id: producerId ?? null,
+    producer_classification: producerClassificationFor(producerId),
     evaluated_at: publishedClock.evaluated_at,
     clock_tolerance_seconds: publishedClock.clock_tolerance_seconds,
     published_at: field(publishedClock),

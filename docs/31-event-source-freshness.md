@@ -6,7 +6,8 @@ de origem, ID opaco do evento, ID da conexão e `source_observed_at`. O próprio
 encadeado, fora do payload genérico, e participam de sua hash.
 
 `gubern ledger freshness --stale-after <segundos>` seleciona o registro mais recentemente
-recebido por combinação de workspace, sistema de origem e conexão. A saída inclui horários
+recebido por combinação de workspace, produtor declarado (quando presente), sistema de
+origem e conexão. A saída inclui horários
 observado/recebido, idade de ambos e estado `fresh`, `stale` ou `future-dated`. O limite é
 obrigatório e explícito (1 segundo a 1 ano); a classificação usa a idade do dado observado
 na origem. Com `--workspace`, o ID precisa existir no registry local.
@@ -20,8 +21,13 @@ sem ela, a classe é `clock_unverified` — o desvio é exibido, o juízo não �
 Com tolerância, declarado adiante além dela é `future-dated`; dentro, `clock_ok`
 (a idade passada continua governada pelo estado `fresh`/`stale` contra
 `--stale-after`). Nada é corrigido nem reescrito: o artefato e o ledger guardam o
-valor declarado original. Toda fonte projeta ainda `producer_classification:
-producer_unverified` — nada do que existe hoje é produtor verificado.
+valor declarado original. Desde a Fase 1 do ADR-0053 (C8-29), um evento pode carregar
+`producer_id` declarado (campo opcional independente do grupo de fonte, coberto pela hash
+e pela idempotência): a fonte projeta `producer_id` e `producer_classification:
+producer_declared` quando ele está presente, e `producer_id: null` com
+`producer_classification: producer_unverified` quando está ausente. Declarado é
+atribuição nomeada, nunca verificação — nenhum produtor é `producer_verified` sem
+assinatura e registro (Fase 2, gate GUB-012), e nada aqui concede acesso.
 
 ```bash
 gubern ledger freshness --stale-after 3600

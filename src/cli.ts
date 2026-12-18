@@ -3539,6 +3539,7 @@ async function contextBridgeBriefCommand(args: ParsedArgs, io: CliIO): Promise<v
       consumer_workspace_id: consumer.id,
       producer_workspace_id: producer.id,
       reported_data_verification: 'unverified',
+      producer_id: capabilitiesClock.producer_id,
       producer_classification: capabilitiesClock.producer_classification,
       clock_evaluation: {
         evaluated_at: capabilitiesClock.evaluated_at,
@@ -3580,7 +3581,9 @@ async function contextBridgeBriefCommand(args: ParsedArgs, io: CliIO): Promise<v
       ? ' period=' + metric.period_start + '/' + metric.period_end : '';
     io.stdout('  - ' + metric.id + ': ' + value + unit + ' (' + metric.status + ')' + period + '\n');
   }
-  io.stdout('Producer ' + capabilitiesClock.producer_classification + '; clock capabilities published_at deviation='
+  const producerLabel = (clock: typeof capabilitiesClock): string => clock.producer_classification
+    + (clock.producer_id !== null ? ':' + clock.producer_id : '');
+  io.stdout('Producer capabilities=' + producerLabel(capabilitiesClock) + ' metrics=' + producerLabel(metricsClock) + '; clock capabilities published_at deviation='
     + String(capabilitiesClock.published_at.deviation_seconds) + 's (' + capabilitiesClock.published_at.clock_classification
     + '), metrics published_at deviation=' + String(metricsClock.published_at.deviation_seconds) + 's ('
     + metricsClock.published_at.clock_classification + '), evaluated_at=' + capabilitiesClock.evaluated_at + '.\n');
@@ -4457,6 +4460,7 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
     io.stdout(JSON.stringify({
       consumer_workspace_id: consumer.id,
       producer_workspace_id: producer.id,
+      producer_id: clock.producer_id,
       producer_classification: clock.producer_classification,
       clock_evaluation: clock,
       published_at: published.published_at,
@@ -4485,6 +4489,7 @@ async function contextBridgeCommand(args: ParsedArgs, io: CliIO): Promise<void> 
   io.stdout(JSON.stringify({
     consumer_workspace_id: consumer.id,
     producer_workspace_id: producer.id,
+    producer_id: clock.producer_id,
     producer_classification: clock.producer_classification,
     clock_evaluation: clock,
     published_at: published.published_at,
