@@ -10698,3 +10698,91 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C7-07 — `src/context-bridge.ts` +
   `src/context-bridge-work-request.ts` (Bloco 7A: re-sonda de entradas
   corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 144-AUTO — C7-07: context-bridge e work-requests fail-closed na superfície direta, sem coerção de enum, sem esparso silencioso, sem erro cru do SO nem leitura na janela do link (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/context-bridge.test.ts` (nominal +
+  leitura de publicação), `test/context-bridge-chaos.test.ts` (via CLI),
+  `test/context-bridge-work-request.test.ts` + `test/bridge-work-request-ttl(-chaos).test.ts`
+  (persistido/TTL), `test/context-bridge-access-chaos.test.ts` (C6-10, módulo irmão, não
+  refeito). Lacuna real provada por sonda pré-fix na superfície direta:
+  `classification`/`status` de métrica em array ou objeto com `toString` passavam por
+  `String()` e eram devolvidos com o tipo trocado; `metrics` esparsa era aceita (buracos
+  viraram `null`); `readPublished*` vazava `ENOENT` cru com caminho absoluto e `TypeError`
+  cru para raiz não-string; builders/fingerprints/seletores/criações com entrada `null`
+  vazavam `TypeError` cru (e fingerprint de campos ausentes hasheava `undefined` em
+  silêncio); `contextBridgeWorkRequestExpiredAt` com `expires_at` forjado em array era
+  coercionado por `Date.parse`; duas criações concorrentes idênticas falhavam porque o
+  perdedor lia o registro na janela entre o `link` e o `rm` do temporário (nlink=2).
+- **Entrega:** hardening mínimo fail-closed em `src/context-bridge.ts` (classification e
+  status de métrica como string exata sem `String()`; capabilities/metrics por índice
+  recusando buracos; `readPublishedArtifact` valida raiz/workspace como string não-vazia
+  e embrulha todo erro do SO em PT sem caminho absoluto preservando só o código `ENOENT`,
+  contrato da CLI) e em `src/context-bridge-work-request.ts` (guardas estruturais com
+  erro estável PT em builders, fingerprints — nenhum campo ausente é hasheado —, seletores
+  por índice recusando coleção impossível/esparsa/entrada não-objeto, `expiredAt` com
+  `expires_at` timestamp exato, diretório de estado validado e erros do SO embrulhados
+  preservando só `ENOENT`; criações serializadas por diretório+espécie via cadeia de
+  promessas no mesmo padrão da C7-06 — concorrentes idênticas produzem exatamente um
+  registro, uma vencedora e um replay limpo). Suíte nova
+  `test/context-bridge-direct-chaos.test.ts` (8 testes, 8 vermelhos pré-fix).
+- **Validações:** focada 8/8 (3 rodadas); vizinhos 284/284 (context-bridge, -chaos,
+  work-request, TTL, TTL-chaos, access-chaos, coherence, published-artifacts);
+  `npm run check` exit 0 (2189 paralelos + 40 seriais, 0 falhas); blueprint verde;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 107-AUTO ao archive
+  (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; enums de
+  publicação forjados não são mais coercionados a valores válidos, a superfície direta
+  não vaza mais erro cru com caminho absoluto nem aceita ausência como fingerprint, e a
+  criação concorrente não quebra mais na janela do link. Nenhum claimed_path da Trilha B
+  tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-08 — `src/route-budget-reservation.ts`
+  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru;
+  inclui o resíduo do histórico com intercalação temporal impossível).
+
+
+## Frente 145-AUTO — C7-08: route-budget-reservation fail-closed na superfície direta, sem coerção de identidade nos ids, sem TypeError cru e com recusa keyless do histórico temporalmente impossível (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/route-budget-reservation.test.ts` (19),
+  `test/route-budget-chaos.test.ts` (30), `test/route-budget-refund.test.ts` (9),
+  `test/route-budget-refund-chaos.test.ts` (15), `test/route-budget-ttl-chaos.test.ts` (8) —
+  todos via CLI/persistido com entradas bem-tipadas. Lacuna real provada por sonda pré-fix na
+  superfície direta: `RegExp.test` coercionava array/objeto/`undefined` nos ids (aliasing da
+  chave legítima por coerção); builders, fingerprint, `expiredAt` e stores vazavam `TypeError`
+  cru para input/resolução/reserva/coleções `null`, listas esparsas e diretório não-string; a
+  projeção aceitava consumo antes de `created_at`, timestamps decrescentes na cadeia e estorno
+  intercalado antes do consumo que reverte.
+- **Entrega:** hardening mínimo fail-closed em `src/route-budget-reservation.ts` (`typeof`
+  string antes dos regexes nos quatro ids e nos campos interpolados — sem aliasing por coerção;
+  guardas estruturais com erro estável PT em builders/fingerprint/`expiredAt`/stores/listagens —
+  nunca `TypeError` cru; cadeias parseadas por índice, esparso recusado em vez de descartado em
+  silêncio; diretório de estado validado e erros do SO embrulhados em PT sem caminho absoluto
+  preservando só o `ENOENT` do diretório de estado; `assertTemporalHistory` keyless — evento
+  anterior a `created_at`, timestamps decrescentes na cadeia e cumulativo estornado maior que o
+  consumido em qualquer instante recusam na projeção, nos escritores de consumo/estorno e na
+  baixa (`released_at < created_at`); instantes iguais seguem legítimos, com o consumo contando
+  antes do estorno no mesmo milissegundo; teto e expiração mantêm precedência de mensagem sobre
+  a checagem temporal nos builders). Suíte nova
+  `test/route-budget-reservation-direct-chaos.test.ts` (7 testes, 7 vermelhos pré-fix com o
+  `src/` revertido).
+- **Resíduo do histórico (item C7-08):** a intercalação temporal impossível **é recusável sem
+  chave** — os timestamps persistidos são conferidos entre si (`created_at` ≤ consumos,
+  cadeias monotônicas, cumulativo de estornos nunca acima do consumido em qualquer instante).
+  O que não se prova sem assinatura é a autoria de um histórico temporalmente coerente forjado;
+  isso continua dependendo da integridade do diretório de estado privado, ameaça fora do modelo
+  local — nenhum poder novo criado.
+- **Validações:** focados 124/124 (nova + as cinco suítes pré-existentes + coerência);
+  suíte nova pré-fix 7/7 vermelha com o `src/` revertido; `npm run check` exit 0; blueprint
+  verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 108-AUTO ao archive
+  (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidades
+  forjadas por coerção não aliasam mais chaves legítimas de reserva/consumo/estorno, a
+  superfície direta não vaza mais erro cru com caminho, e históricos temporalmente impossíveis
+  recusam fechados na projeção e nos escritores. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-09 — `src/task-scheduler.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
