@@ -11103,3 +11103,63 @@ exatamente uma vez entre o handoff e este arquivo.
   in-place que pousa inteiramente depois…" — localizar o registro completo
   (`grep -n 'in-place' docs/34-agent-handoff.md`), avaliar e corrigir se local e sem gate;
   senão documentar (Bloco 7B).
+
+## Frente 155-AUTO — C7-18: escrita in-place concorrente no discovery — dupla leitura reconferida (bytes misturados nunca inventariados; instante vazio coerente documentado) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Resíduo localizado (Registro da Frente 96):** escrita in-place que pousa
+  inteiramente depois do stat pós-leitura apresenta os bytes coerentes
+  anteriores; a sonda original in-place falhou exatamente na janela do
+  truncate e foi substituída pela rename-swap. Sem inventário prévio não há
+  baseline para o discovery como há no contexto (SHA-256).
+- **Sonda pré-fix (writer in-place no mesmo inode, conteúdo A/B de mesmo
+  tamanho alternando sem parar, 60 rodadas de `discoverWorkspace` x10
+  execuções sobre o módulo atual):** bytes misturados inventariados: **0/600**
+  (a reconferência dev/ino/nlink/tamanho/mtime/ctime da Frente 96 sustenta a
+  invariante neste filesystem); instante de truncate inventariado como
+  arquivo vazio (0 bytes, SHA da string vazia): 6–11 por 60 rodadas em todas
+  as execuções — a sequência inteira de leitura cabe na janela
+  truncate→write do escritor (na sonda, mesmo processo disputa o threadpool;
+  entre processos exige o escritor pausado exatamente aí).
+- **Entrega:** em `src/workspace-discovery.ts`, após a leitura posicionada e
+  o stat pós-leitura existentes, o discovery relê o handle do início
+  (`readHandleFromStart`, leituras posicionadas — `readFile` avança a
+  posição) e exige igualdade byte a byte com a primeira leitura mais um
+  segundo stat estável; divergência degrada para
+  `skipped_unsupported` + `truncated: true` (mesma degradação honesta da
+  Frente 96). Isso fecha a leitura misturada por construção (duas leituras
+  iguais + stat estável), sem depender da granularidade de timestamp do
+  filesystem. Nenhum byte muda para entradas válidas sem escrita concorrente.
+  **Resíduo irredutível documentado (não é fail-open):** escritor pausado
+  entre truncate e write durante ambas as leituras apresenta um arquivo
+  vazio coerente, indistinguível de arquivo genuinamente vazio sem baseline;
+  e escrita que pousa inteiramente depois da última reconferência resta um
+  snapshot coerente anterior, por desenho. O consumo fecha: `workspace
+  context` recusa conteúdo cujo SHA/tamanho diverge do inventário
+  (`src/workspace-context.ts`, conferência por hash pré-emissão), então um
+  inventário do instante vazio nunca entrega conteúdo errado ao consumidor.
+  Suíte `test/plan-decompose-workspace-chaos.test.ts` ganha o teste in-place
+  (12 rodadas; invariante: presente = A/B coerente ou o instante vazio
+  documentado, ausente ⇒ `truncated: true`) e o cabeçalho registra a sonda
+  C7-18; a rename-swap da Frente 96 segue intacta. Sonda temporária removida
+  (o teste commitado é a forma estável da mesma sonda).
+- **Validações:** focados 37/37 (plan-decompose-workspace-chaos +
+  workspace-discovery-chaos) com o teste in-place verde em 3/3 repetições
+  isoladas; vizinhos 91/91 (workspace-context-chaos + workspace-config-chaos);
+  `npm run check` exit 0 (2273 paralelos + 40 seriais, 0 falhas);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+  Rotação mínima verbatim da Frente 119-AUTO ao archive (teto de 256 KiB;
+  docs/34 em 257916 bytes).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo;
+  a árvore continua sendo a do próprio workspace do operador, symlink e
+  drift seguem degradando como na Frente 96, e a única mudança observável
+  sob escrita concorrente é degradar mais (nunca entregar bytes de duas
+  escritas). Nenhum `claimed_path` da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `node_modules` local do
+  worktree foi symlink apenas para build/teste e removido sem commit.
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo,
+  GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-19 — varredura transversal: nenhum
+  comando da CLI expõe erro cru (`SyntaxError`, `ENOENT`, `EACCES`, stack) ao
+  usuário — teste de varredura sobre os comandos com estado corrompido;
+  corrigir os não-gated (o cofre fica fora: gate GUB-012) (Bloco 7B).

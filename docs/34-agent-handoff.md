@@ -967,66 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 155-AUTO — C7-18: escrita in-place concorrente no discovery — dupla leitura reconferida (bytes misturados nunca inventariados; instante vazio coerente documentado) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
-
-- **Resíduo localizado (Registro da Frente 96):** escrita in-place que pousa
-  inteiramente depois do stat pós-leitura apresenta os bytes coerentes
-  anteriores; a sonda original in-place falhou exatamente na janela do
-  truncate e foi substituída pela rename-swap. Sem inventário prévio não há
-  baseline para o discovery como há no contexto (SHA-256).
-- **Sonda pré-fix (writer in-place no mesmo inode, conteúdo A/B de mesmo
-  tamanho alternando sem parar, 60 rodadas de `discoverWorkspace` x10
-  execuções sobre o módulo atual):** bytes misturados inventariados: **0/600**
-  (a reconferência dev/ino/nlink/tamanho/mtime/ctime da Frente 96 sustenta a
-  invariante neste filesystem); instante de truncate inventariado como
-  arquivo vazio (0 bytes, SHA da string vazia): 6–11 por 60 rodadas em todas
-  as execuções — a sequência inteira de leitura cabe na janela
-  truncate→write do escritor (na sonda, mesmo processo disputa o threadpool;
-  entre processos exige o escritor pausado exatamente aí).
-- **Entrega:** em `src/workspace-discovery.ts`, após a leitura posicionada e
-  o stat pós-leitura existentes, o discovery relê o handle do início
-  (`readHandleFromStart`, leituras posicionadas — `readFile` avança a
-  posição) e exige igualdade byte a byte com a primeira leitura mais um
-  segundo stat estável; divergência degrada para
-  `skipped_unsupported` + `truncated: true` (mesma degradação honesta da
-  Frente 96). Isso fecha a leitura misturada por construção (duas leituras
-  iguais + stat estável), sem depender da granularidade de timestamp do
-  filesystem. Nenhum byte muda para entradas válidas sem escrita concorrente.
-  **Resíduo irredutível documentado (não é fail-open):** escritor pausado
-  entre truncate e write durante ambas as leituras apresenta um arquivo
-  vazio coerente, indistinguível de arquivo genuinamente vazio sem baseline;
-  e escrita que pousa inteiramente depois da última reconferência resta um
-  snapshot coerente anterior, por desenho. O consumo fecha: `workspace
-  context` recusa conteúdo cujo SHA/tamanho diverge do inventário
-  (`src/workspace-context.ts`, conferência por hash pré-emissão), então um
-  inventário do instante vazio nunca entrega conteúdo errado ao consumidor.
-  Suíte `test/plan-decompose-workspace-chaos.test.ts` ganha o teste in-place
-  (12 rodadas; invariante: presente = A/B coerente ou o instante vazio
-  documentado, ausente ⇒ `truncated: true`) e o cabeçalho registra a sonda
-  C7-18; a rename-swap da Frente 96 segue intacta. Sonda temporária removida
-  (o teste commitado é a forma estável da mesma sonda).
-- **Validações:** focados 37/37 (plan-decompose-workspace-chaos +
-  workspace-discovery-chaos) com o teste in-place verde em 3/3 repetições
-  isoladas; vizinhos 91/91 (workspace-context-chaos + workspace-config-chaos);
-  `npm run check` exit 0 (2273 paralelos + 40 seriais, 0 falhas);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-  Rotação mínima verbatim da Frente 119-AUTO ao archive (teto de 256 KiB;
-  docs/34 em 257916 bytes).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo;
-  a árvore continua sendo a do próprio workspace do operador, symlink e
-  drift seguem degradando como na Frente 96, e a única mudança observável
-  sob escrita concorrente é degradar mais (nunca entregar bytes de duas
-  escritas). Nenhum `claimed_path` da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado); `node_modules` local do
-  worktree foi symlink apenas para build/teste e removido sem commit.
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo,
-  GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-19 — varredura transversal: nenhum
-  comando da CLI expõe erro cru (`SyntaxError`, `ENOENT`, `EACCES`, stack) ao
-  usuário — teste de varredura sobre os comandos com estado corrompido;
-  corrigir os não-gated (o cofre fica fora: gate GUB-012) (Bloco 7B).
-
 ## Frente 156-AUTO — C7-19: varredura transversal de erro cru na CLI — código do SO, SyntaxError/stack e caminho absoluto nunca chegam ao usuário (cofre fora, gate GUB-012) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
 
 - **Sonda pré-fix (45 comandos × cenários: estado JSON corrompido, lixo
@@ -2314,3 +2254,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suítes novas 11/11 em três execuções; união exercitante 173/173 com cobertura medida; `npm run check` completo em duas corridas com 2597 paralelos + 40 seriais verdes e uma única falha de flake sob carga por corrida em módulo intocado pelo diff (1ª: AUTO-08 `control-plane-lock-cov` lock_tampered vs lock_held, verde isolado 1/1 e arquivo inteiro 19/19 em três execuções; 2ª: `runtime-adapter-cov` spawn_error vs protocol_error, verde isolado 26/26) — nota honesta: nenhuma corrida local completa saiu exit 0, ambas as falhas são dos flakes conhecidos sob carga em módulos fora desta frente; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 154-AUTO ao archive (teto de 256 KiB; docs/34 em 255283 bytes antes deste registro).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre a inspeção de recuperação e o registry de gates; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho absoluto nem código do SO, recusas antes de qualquer escrita, nenhuma escrita parcial nem resíduo de temporário). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do `v2`, implementação dos ADR-0048..0053 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-22 — `src/organization-view.ts` somente testes (95,34% na medição da Frente 196-AUTO; ordenação de frescor `compareFreshness` JS 108-117 e seção "fontes sem workspace" do renderer JS 477-489; régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
+
+## Frente 205-AUTO — AUTO-22: ramos não cobertos de `organization-view.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 3) — 2026-12-18
+- **Verificação primeiro:** evidência do item AUTO-22 em `.Codex/coord/fila-auto.md` (inventário nº 3) e re-medição antes de escrever nas suítes exercitantes sobre esta árvore (`organization-view` + `organization-view-chaos`): `organization-view.js` em **95,34%** de linhas, não cobertas só as faixas 108-117 (`compareFreshness`) e 477-489 (seção "fontes sem workspace" do renderer). Claims `claim-human`/`claim-sprint`/`claim-sprint-auto` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega:** suíte nova `test/organization-view-cov.test.ts` (3 testes) — ordenação de frescor pela tupla completa `[workspace_id ?? '', source_system, connection_id, observed_at, producer_id ?? '']` com seis fontes de chaves de deduplicação distintas exercitando cada nível (workspace null antes de `firmvs`; fonte; conexão; `observed_at` decidindo antes do produtor; produtor null antes de `prod-a` no mesmo observado), determinística sob permutação dos registros de entrada; renderer emitindo a seção `id="sem-workspace"` ("Fontes sem workspace") com as entradas sem escopo (incl. produtor declarado entre parênteses) e omitindo-a sob filtro por workspace e sem nenhuma fonte; entrada sem escopo forjada (campo numérico onde o contrato exige string) recusada com o erro estável PT da projeção inválida, sem `TypeError` cru. Cobertura do módulo **95,34% -> 99,80%** de linhas na união exercitante pós-suíte.
+- **Resíduo honesto (documentado no cabeçalho da suíte, com prova):** resta só o `return 0` do `compareFreshness` (JS 116), inalcançável pela superfície pública — a tupla de ordenação inclui os cinco campos e o resumo de frescor deduplica por (workspace, produtor, fonte, conexão) mantendo uma única entrada por chave, logo duas entradas sobreviventes nunca empatam nos cinco campos.
+- **Validações:** suíte nova 3/3 em três execuções; união exercitante 12/12 com cobertura medida; `npm run check` completo exit 0 (paralelos + seriais 40/40, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 155-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre a projeção organizacional local somente leitura; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a ordem canônica determinística do frescor, a ausência honesta da seção sem escopo quando não há fontes sem workspace e a recusa fechada de projeção forjada no renderer. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro além desta disciplina de testes, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do `v2`, implementação dos ADR-0048..0053 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-23 — `src/cli.ts` somente testes por invocação direta sem subprocesso (91,48% na medição da Frente 196-AUTO; `src/cli.ts` liberado pela Trilha B em 2026-12-17 05:20; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
