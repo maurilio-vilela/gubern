@@ -1483,59 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 127-AUTO — C6-14: contexto de workspace com superfície direta fail-closed, sem erro cru do SO nem coerção aceita (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura prévia conferida antes de escrever:** nenhum teste importava
-  `src/workspace-context.ts` diretamente (`git grep -l` vazio em `test/`);
-  a cobertura era só indireta via CLI em `test/workspace-config-chaos.test.ts`
-  e `test/plan-decompose-workspace-chaos.test.ts` (Frentes 94/96) — nada refeito.
-- **Lacunas reais provadas por sonda (direta, antes do fix):** (1) `TypeError`
-  cru para seleção não-lista/entrada não-string (`null`, número, objeto com
-  `toString()`), input `null`, `rootPath` numérico, `discoveredFiles` não-lista,
-  entrada `null` do inventário e `now` string; (2) `RangeError` cru para
-  `now` Date inválido (`toISOString`); (3) `ENOENT` cru com caminho absoluto
-  vazando para raiz ausente (`realpath` fora do try); (4) coerção aceita:
-  categoria fora do conjunto fechado e `workspaceId` numérico saiam no bundle
-  tipado como mentira de tipo. Esparsos já falhavam fechados pelo curto-circuito
-  de `!filePath` — apenas pinados.
-- **Entrega:** correção mínima fail-closed — `src/workspace-context.ts`
-  (`validateWorkspaceContextSelectionShape` exige lista com laço por índice e
-  entrada string exata antes de `validateRelativePath`, que ganha guarda de
-  tipo; `retrieveWorkspaceContext` valida input como objeto com
-  `workspaceId`/`displayName`/`policy`/`rootPath` strings, `discoveredFiles`
-  em lista e `now` Date válido quando presente; cada entrada do inventário é
-  conferida como objeto com `path` string e, para o arquivo selecionado,
-  `size_bytes` inteiro seguro ≥ 0, `sha256` hex minúsculo de 64 e categoria no
-  conjunto fechado — divergência = erro estável PT de inventário inválido;
-  `realpath` da raiz embrulhado em erro estável PT sem caminho absoluto,
-  preservando só o código `ENOENT`). Suíte nova
-  `test/workspace-context-chaos.test.ts` (9 testes; pré-fix 4/9 vermelhos por
-  reversão temporária do `src/`, 5 pinavam comportamento já correto: caminho
-  feliz/determinismo, caminhos hostis e sensíveis, conteúdo alterado, symlink
-  para fora da raiz, binário/UTF-8 inválido, tetos de 64 KiB/256 KiB e
-  redações). Nenhum byte muda para entradas válidas: o chamador real
-  (`workspace retrieve` na CLI) passa manifesto validado pela descoberta.
-- **Validações:** focada nova 9/9; vizinhos `workspace-config-chaos` +
-  `plan-decompose-workspace-chaos` 108/108; `npm run check` exit 0
-  (1978 paralelos + 40 seriais, 0 falhas, 0 skips); blueprint verde;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo;
-  a recuperação segue somente leitura, sem persistir conteúdo. As mudanças
-  fecham vias diretas de forja em memória (coerção de tipos, inventário
-  adulterado, erro cru com caminho absoluto) que só existiam para quem chama
-  as funções sem passar pela descoberta/CLI validadoras. Sem mudança de
-  formato de arquivo, de wire ou de semântica para registros válidos. Gates
-  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
-  provado, GUB-012, integração CLI/vault do GUB-013, GUB-008 fora do arranjo,
-  GUB-016, promoção do `v2`).
-- **Rotação do handoff:** registro desta frente excedeu o teto de 256 KiB do
-  teste de rotação; a Frente 98 foi movida verbatim para
-  `docs/34-agent-handoff-archive.md` (nenhum registro perdido; a rotação
-  integral da C6-25 segue na fila quando o arquivo passar de 300 KB).
-- **Próxima frente exata desta fila:** C6-15 — `src/coherence-diagnostic.ts`
-  (entradas malformadas/corrompidas de cada fonte — nunca lança erro cru,
-  nunca escreve, achados estáveis; verificar as suítes de coerência existentes).
-
 ## Frente 128-AUTO — C6-15: diagnóstico de coerência com superfície direta fail-closed, erro estável PT e projeção tolerante do ledger (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura prévia conferida antes de escrever:** `test/coherence-diagnostic.test.ts`
@@ -3154,3 +3101,35 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   novos com evidência (menores coberturas da C7-29, flakes novos,
   resíduos honestos, promessas não-gated), seguido dos itens AUTO um
   por iteração (Bloco 7E).
+
+## Frente 169-AUTO — C7-INV: inventário AUTO com evidência (4 itens) e C7-32 verificado sem rotação integral (GUB-017, Camada 7 Blocos 7D/7E) — 2026-12-17
+
+- **C7-32 verificado:** `docs/34-agent-handoff.md` abriu esta frente com
+  260.714 bytes (< 300 KB) — a rotação integral NÃO dispara. Rotação mínima
+  verbatim da Frente 127-AUTO para `docs/34-agent-handoff-archive.md` pelo
+  teto de 256 KiB do teste de rotação (handoff em 256.870 bytes antes do
+  registro desta frente).
+- **Inventário C7-INV** (`.Codex/coord/fila-auto.md`, 4 itens com evidência
+  direta, nenhum sob gate além da régua própria): AUTO-01 — janela
+  `wx`→`writeFile` do lock do Event Ledger (`src/event-ledger.ts:506-512`,
+  `:632-656`; lock vazio após SIGKILL nunca roubável, resíduo da Frente
+  154-AUTO) espelhando a publicação via `link` da C7-17; AUTO-02 —
+  `saveNewTaskPlan` cross-process (`src/task-scheduler.ts:638-649` +
+  `rename` na `:358`; resíduo da Frente 146-AUTO/C7-09); AUTO-03 —
+  `readdir(procRoot)` cru da sonda do sandbox
+  (`src/sandbox-runner.ts:328` vs `:347-359` da C7-28); AUTO-04 — ramos não
+  cobertos de `src/worktree-manager.ts` (87,75%, menor da C7-29). Promessas
+  de docs sob gate já desenhadas (ADR-0049..0053) ficaram fora pela régua;
+  nenhum `src/` ou teste tocado nesta frente.
+- **Validações:** `npm run check` exit 0; `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
+  inventário, registro e rotação mínima verbatim do handoff. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do
+  arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** AUTO-01 — `src/event-ledger.ts`:
+  fechar a janela `wx`→`writeFile` do lock do ledger (publicar o dono via
+  `link(tmp,payload)`; roubar lock vazio estável após grace com
+  reconferência; suíte direta nova provando lock vazio órfão recuperado e
+  lock vivo/instável fail-closed), marcando `- [x]` com o PR.
