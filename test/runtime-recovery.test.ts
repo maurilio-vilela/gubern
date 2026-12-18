@@ -160,11 +160,11 @@ function runnerLockPath(root: string): string {
   return join(root, 'runner-locks', 'firmvs-' + TASK_ID + '.lock');
 }
 
-/** Sessão v2 `starting` determinística: lock do ledger bloqueia o append de `started` no start (padrão R3). */
+/** Sessão v2 `starting` determinística: lock do ledger bloqueia o append de `started` no start (padrão R3). Dono vivo (pid próprio): desde a AUTO-01 um lock vazio estável é recuperado, então o escritor ativo é simulado com {pid,token,acquired_at} canônico. */
 async function makeStartingV2(root: string): Promise<{ readonly session_id: string; readonly path: string }> {
   await mkdir(join(root, 'events'), { recursive: true, mode: 0o700 });
   const ledgerLock = join(root, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, '', { mode: 0o600 });
+  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
   let calls = 0;
   const host: RuntimeExecutionHost = { async execute() { calls += 1; return runnerResult(); } };
   await assert.rejects(
@@ -389,7 +389,7 @@ test('R3/R7/R9: falha no started impede host; confirmação, recuperação e rep
   const root = await setup(t);
   await mkdir(join(root, 'events'), { mode: 0o700 });
   const ledgerLock = join(root, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, '', { mode: 0o600 });
+  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
   let calls = 0;
   const host: RuntimeExecutionHost = { async execute() { calls += 1; return runnerResult(); } };
   const adapter = new SandboxedNdjsonRuntimeAdapter(host, availableProbe);
@@ -587,7 +587,7 @@ test('R9: lock de mutação residual e cadeia inválida bloqueiam recuperação 
   const root = await setup(t);
   await mkdir(join(root, 'events'), { mode: 0o700 });
   const ledgerLock = join(root, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, '', { mode: 0o600 });
+  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
   const host: RuntimeExecutionHost = { async execute() { return runnerResult(); } };
   await assert.rejects(new SandboxedNdjsonRuntimeAdapter(host, availableProbe).start(options(root)));
   await rm(ledgerLock);
@@ -1102,7 +1102,7 @@ test('N9: ledger inválido e falha do append started bloqueiam/reparam sem host 
     const previous = await makeInterruptedV2(lockedRoot);
     await mkdir(join(lockedRoot, 'events'), { recursive: true, mode: 0o700 });
     const ledgerLock = join(lockedRoot, 'events', 'ledger.ndjson.lock');
-    await writeFile(ledgerLock, '', { mode: 0o600 });
+    await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
     const host = countingSuccessHost();
     const adapter = new SandboxedNdjsonRuntimeAdapter(host, availableProbe);
     await assert.rejects(
@@ -1213,7 +1213,7 @@ test('N11: runtime run sobre a cadeia relata a tentativa mais recente sem probe/
   const previous2 = await makeInterruptedV2(interruptedRoot);
   await mkdir(join(interruptedRoot, 'events'), { recursive: true, mode: 0o700 });
   const ledgerLock = join(interruptedRoot, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, '', { mode: 0o600 });
+  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
   const host2 = countingSuccessHost();
   await assert.rejects(
     new SandboxedNdjsonRuntimeAdapter(host2, availableProbe).retry(previous2.session_id, retryOptions(interruptedRoot)),

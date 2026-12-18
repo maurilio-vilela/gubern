@@ -152,8 +152,10 @@ test('source provenance is all-or-nothing and freshness rejects invalid threshol
 // falhavam na hora e um lock órfão de SIGKILL bloqueava o ledger para sempre
 // (flake R5/R3). O contrato novo espera escritor vivo com limite, rouba lock
 // somente com PID do dono comprovadamente morto e segue fail-closed nos
-// demais casos — inclusive lock vazio, que os helpers determinísticos de
-// runtime usam para simular escritor ativo.
+// demais casos — lock vazio ESTÁVEL é recuperado desde a AUTO-01 (publicação
+// via link + roubo após grace; suíte própria em
+// test/event-ledger-empty-lock.test.ts), mas lock corrompido não-vazio segue
+// fail-closed, como pinado abaixo.
 function lockOwnerMetadata(pid: number): string {
   return JSON.stringify({ pid, token: randomUUID(), acquired_at: new Date().toISOString() }) + '\n';
 }
@@ -231,8 +233,8 @@ test('ledger lock: live owner pid keeps failing closed and the lock file is unto
   assert.deepEqual(await readEventLedger(own.state), []);
 });
 
-test('ledger lock: empty or corrupt lock stays fail-closed without mutation', { timeout: 30_000 }, async (t) => {
-  for (const content of ['', '{"pid": 999999999, "token": "x"}', 'not-json\n']) {
+test('ledger lock: corrupt (non-empty) lock stays fail-closed without mutation', { timeout: 30_000 }, async (t) => {
+  for (const content of ['{"pid": 999999999, "token": "x"}', 'not-json\n']) {
     const { state, lockPath } = await ledgerStateWithLock(t, content);
     await assert.rejects(appendLedgerEvent(state, lockProbeEvent('unknown')), /Event Ledger está sendo atualizado/);
     assert.equal(await readFile(lockPath, 'utf8'), content);
