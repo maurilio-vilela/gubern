@@ -10494,3 +10494,42 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C7-02 — `src/workspace-discovery.ts` (Bloco 7A:
   re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
 
+
+## Frente 139-AUTO — C7-02: workspace-discovery fail-closed na superfície direta, sem erro cru nem identidade forjada (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/plan-decompose-workspace-chaos.test.ts`
+  (Frentes 94/96 via CLI: inspect/context nominais, não-UTF-8, ilegível, 10000 candidatos,
+  hardlink, symlink, raiz-arquivo, corrida rename-swap com amarração lstat/handle),
+  `test/cli.test.ts` (inspect nominal). Nenhum teste direto de `discoverWorkspace` existia
+  além do rename-swap — lacuna real, não redundância.
+- **Entrega:** hardening mínimo fail-closed em `src/workspace-discovery.ts` provado por sonda
+  pré-fix: validação prévia da entrada (`validateDiscoveryInput`) — input não-objeto, escalares
+  não-string/vazios, `id` fora do regex do registry (`^[a-z0-9][a-z0-9-]{0,62}$`), enums
+  `kind`/`authorityDomain` fora do conjunto fechado e relógio impossível recusados antes do scan
+  com erro estável PT (nunca `TypeError`/`RangeError` cru, nunca coerção para o manifesto);
+  `context_sources` varrido por índice (não-lista, esparso e elemento não-string recusados —
+  antes o `.map` pulava o buraco e `123.trim` escapava cru), duplicados após normalização
+  recusados e segmento `.` (`./docs/**`) recusado em vez de descobrir zero arquivos sem marcar
+  truncamento; erros do SO na resolução/leitura da raiz embrulhados em PT sem caminho absoluto
+  (`A raiz configurada do workspace não pôde ser resolvida./lida.`), preservando a mensagem
+  própria de raiz-não-diretório; título derivado com bytes de controle (ESC/BEL/DEL de heading
+  hostil) sanitizado antes do manifesto. Suíte nova `test/workspace-discovery-chaos.test.ts`
+  (10 testes, 6 vermelhos pré-fix por reversão do `src/`; controles válidos/sensíveis/limites já
+  verdes, pinados sem alteração): matriz estrutural, identidade forjada com borda exata 63/64,
+  padrões hostis/duplicados, raiz ausente sem vazar caminho, determinismo sob concorrência de
+  scans, sensíveis/symlink/binário/não-UTF-8 sem vazar conteúdo, título sanitizado e tetos de
+  arquivo/total/profundidade como truncamento honesto. Lista vazia de fontes segue inventário
+  vazio honesto (o registry a permite).
+- **Validações:** focados 10/10; vizinhos 133/133 (`workspace-discovery-chaos` +
+  `plan-decompose-workspace-chaos` + `cli.test`); `npm run check` exit 0 (2143 paralelos + 40
+  seriais, 0 falhas); blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas
+  da superfície direta passam a recusar fechadas em vez de coercionar identidade, vazar caminhos
+  absolutos ou deixar passar bytes de controle do workspace para o manifesto impresso pelo
+  `workspace inspect`. Rotação mínima verbatim da Frente 104 ao arquivo pelo teto de 256 KiB do
+  teste do handoff. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh`
+  apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do
+  arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-03 — `src/runtime-backoff-supervisor.ts` (Bloco 7A:
+  re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
