@@ -967,38 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 169-AUTO — C7-INV: inventário AUTO com evidência (4 itens) e C7-32 verificado sem rotação integral (GUB-017, Camada 7 Blocos 7D/7E) — 2026-12-17
-
-- **C7-32 verificado:** `docs/34-agent-handoff.md` abriu esta frente com
-  260.714 bytes (< 300 KB) — a rotação integral NÃO dispara. Rotação mínima
-  verbatim da Frente 127-AUTO para `docs/34-agent-handoff-archive.md` pelo
-  teto de 256 KiB do teste de rotação (handoff em 256.870 bytes antes do
-  registro desta frente).
-- **Inventário C7-INV** (`.Codex/coord/fila-auto.md`, 4 itens com evidência
-  direta, nenhum sob gate além da régua própria): AUTO-01 — janela
-  `wx`→`writeFile` do lock do Event Ledger (`src/event-ledger.ts:506-512`,
-  `:632-656`; lock vazio após SIGKILL nunca roubável, resíduo da Frente
-  154-AUTO) espelhando a publicação via `link` da C7-17; AUTO-02 —
-  `saveNewTaskPlan` cross-process (`src/task-scheduler.ts:638-649` +
-  `rename` na `:358`; resíduo da Frente 146-AUTO/C7-09); AUTO-03 —
-  `readdir(procRoot)` cru da sonda do sandbox
-  (`src/sandbox-runner.ts:328` vs `:347-359` da C7-28); AUTO-04 — ramos não
-  cobertos de `src/worktree-manager.ts` (87,75%, menor da C7-29). Promessas
-  de docs sob gate já desenhadas (ADR-0049..0053) ficaram fora pela régua;
-  nenhum `src/` ou teste tocado nesta frente.
-- **Validações:** `npm run check` exit 0; `bash ./scripts/validate-blueprint.sh`
-  verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
-  inventário, registro e rotação mínima verbatim do handoff. Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
-  GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do
-  arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
-- **Próxima frente exata desta fila:** AUTO-01 — `src/event-ledger.ts`:
-  fechar a janela `wx`→`writeFile` do lock do ledger (publicar o dono via
-  `link(tmp,payload)`; roubar lock vazio estável após grace com
-  reconferência; suíte direta nova provando lock vazio órfão recuperado e
-  lock vivo/instável fail-closed), marcando `- [x]` com o PR.
-
 ## Frente 170-AUTO — AUTO-01: lock vazio do Event Ledger recuperado deterministicamente (publicação via link, roubo estável após grace) (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
 
 - **Entrega (`src/event-ledger.ts`):** o detentor do lock do ledger agora
@@ -1835,3 +1803,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 2/2; união direta 33/33; `npm run check` exit 0 de primeira (2678 paralelos + 40 seriais, 3 skips honestos de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 168-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erro estável PT sem caminho absoluto nem código cru do SO, nenhuma mutação sob falha de leitura). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-31 — `src/review-adapter.ts` somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 215-AUTO — AUTO-31: ramos não cobertos de `review-adapter.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas suítes exercitantes (`review-adapter`, `review-adapter-chaos`, `review-integration-chaos`, `gate-review-chaos`, `review-registry`; 85 testes verdes) mediu `src/review-adapter.ts` em 95,58% de linhas no JS compilado, com as faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega (suíte nova `test/review-adapter-cov.test.ts`, 7 testes):** `buildReviewRequest` recusa pedido serializado acima de 256 KiB (10.000 arquivos válidos na projeção; JS 152-153); `parseReviewResult` recusa saída bruta não-string (número/null/undefined/objeto/array), JSON inválido com o erro estável próprio e JSON válido não-objeto (JS 166-167 e guardas adjacentes); `saveReviewRecord` recusa registro final sem registro `running` prévio com "precisa começar em running" e sem publicar arquivo (JS 370-371); publicação com diretório `reviews` 0500 falha fechada embrulhada em "não pôde ser gravado" (sem caminho absoluto, sem `.tmp` residual) e converge após restaurar 0700 (JS 384-388); leitura recusa diretório `reviews` 0755 (JS 404-405) e arquivo de registro 0644 (JS 420-421 na medição inicial) com os erros estáveis PT, sem mutar o estado; arquivo de registro com JSON inválido recusa com "Arquivo de review contém JSON inválido" (JS 432-433 inicial). Cobertura na união exercitante: 95,58% → 99,16% de linhas (85 → 92 testes, 0 falhas).
+- **Resíduo honesto (não pinado de propósito, documentado no cabeçalho da suíte):** "Diretório de reviews resolve para fora do estado local" do save (JS 345-346) e "Arquivo de review mudou durante a leitura" (JS 420-421) — substituição concorrente entre `lstat`/`realpath` (ou `lstat`/`stat` do handle) sem gancho de sincronia determinístico, mesmo padrão dos resíduos AUTO-25/26/27/29/30. Pin por corrida seria flake, não cobertura.
+- **Validações:** suíte nova 7/7; união exercitante 92/92; `npm run check` exit 0 de primeira (2685 paralelos + 38/40 seriais, 2 skips honestos de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 169-AUTO ao archive (docs/34 em 259931 bytes).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma escrita parcial, nenhum `.tmp` residual, registro `running` intacto sob falha). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-32 — `src/task-scheduler.ts` somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
