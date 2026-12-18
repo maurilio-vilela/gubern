@@ -32,6 +32,11 @@ local usando o limite passado pelo operador. Não assume um SLA universal.
   Fases 0–1 autorizadas na Camada 8, Fases 2–3 adiadas para sessão supervisionada futura).
 - Os registros antigos seguem válidos e não aparecem na lista de fontes até que tenham os
   campos completos.
+- **Adendo Fase 1 (2026-12-18, ADR-0053):** eventos podem carregar `producer_id`
+  declarado, independente do grupo de fonte; ele é coberto pela hash, duplicatas
+  idempotentes precisam coincidir também nele e o frescor agrupa pelo par
+  (produtor, fonte). Ausente projeta `producer_unverified`; presente,
+  `producer_declared` — nunca verificado sem a Fase 2 (gate GUB-012).
 
 ## Referências
 

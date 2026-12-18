@@ -23,6 +23,14 @@
   **bloqueada por `GUB-013`** (gateway autenticado ainda inexistente). Até lá, o comportamento
   vigente permanece integral: identidade autodeclarada por formato, relógio do produtor aceito
   como declarado e idade avaliada contra o relógio local, sem correção.
+- **Nota de implementação — Fase 1 (2026-12-18, C8-28..C8-30):** `producer_id` opcional e
+  aditivo nos três pacotes do bridge (schemas JSON sincronizados) e como campo de
+  proveniência do Event Ledger (independente do grupo `source_*`, coberto pela hash,
+  exigido na coincidência de idempotência e espelhado no validador do replay de grants).
+  Presente projeta `producer_declared` com o id; ausente (pacotes/eventos v1 intactos)
+  projeta `producer_id: null` + `producer_unverified`. O frescor agrupa pelo par
+  (produtor, fonte). Nenhuma assinatura, registro ou verificação: `producer_verified`
+  não é emitido por código algum — é a Fase 2, sob GUB-012/GUB-013.
 
 ## Contexto
 

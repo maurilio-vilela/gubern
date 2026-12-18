@@ -5,7 +5,8 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { syncDirectory } from './durable-fs.js';
 import {
-  classifyDeclaredClock, validateClockToleranceSeconds,
+  classifyDeclaredClock, producerClassificationFor, validateClockToleranceSeconds, validateProducerId,
+  PRODUCER_ID_PATTERN,
   type ClockClassification, type ProducerClassification,
 } from './producer-clock.js';
 
@@ -26,6 +27,9 @@ export interface LedgerEventInput {
   readonly source_event_id?: string;
   readonly source_observed_at?: string;
   readonly connection_id?: string;
+  // ADR-0053 Fase 1 (C8-29): produtor DEclarado, independente do grupo de
+  // fonte; coberto pela hash e pela idempotência como os demais source_*.
+  readonly producer_id?: string;
 }
 
 export interface LedgerEvent {
@@ -39,6 +43,7 @@ export interface LedgerEvent {
   readonly source_observed_at?: string;
   readonly source_received_at?: string;
   readonly connection_id?: string;
+  readonly producer_id?: string;
   readonly workspace_id?: string;
   readonly actor: { readonly type: LedgerActorType; readonly id: string };
   readonly correlation_id?: string;
@@ -83,6 +88,8 @@ export interface SourceFreshnessEntry {
   readonly observed_deviation_seconds: number;
   readonly clock_tolerance_seconds: number | null;
   readonly clock_classification: ClockClassification;
+  // Fase 1: par (produtor, fonte) é a unidade de atribuição (ADR-0053 §1).
+  readonly producer_id: string | null;
   readonly producer_classification: ProducerClassification;
 }
 
@@ -134,6 +141,10 @@ export function summarizeSourceFreshness(
   for (const record of records) {
     const event = record.event;
     if (workspaceId !== undefined && event.workspace_id !== workspaceId) continue;
+    if (event.producer_id !== undefined
+      && (typeof event.producer_id !== 'string' || !PRODUCER_ID_PATTERN.test(event.producer_id))) {
+      throw new Error('Proveniência de fonte inválida no resumo de frescor.');
+    }
     const provenance = [event.source_system, event.connection_id, event.source_observed_at, event.source_received_at];
     if (provenance.every((value) => value === undefined)) continue;
     const provenanceInvalid = provenance.some((value) => typeof value !== 'string' || value.length === 0)
@@ -141,7 +152,7 @@ export function summarizeSourceFreshness(
       || !Number.isFinite(Date.parse(event.source_observed_at as string))
       || !Number.isFinite(Date.parse(event.source_received_at as string));
     if (provenanceInvalid) throw new Error('Proveniência de fonte inválida no resumo de frescor.');
-    const key = JSON.stringify([event.workspace_id ?? null, event.source_system, event.connection_id]);
+    const key = JSON.stringify([event.workspace_id ?? null, event.producer_id ?? null, event.source_system, event.connection_id]);
     const current = latestBySource.get(key);
     // Desempate canônico (recebido, observado, id de origem): o resultado não depende da ordem.
     const wins = !current
@@ -176,9 +187,11 @@ export function summarizeSourceFreshness(
       observed_deviation_seconds: clock.deviation_seconds,
       clock_tolerance_seconds: clock.clock_tolerance_seconds,
       clock_classification: clock.clock_classification,
-      producer_classification: 'producer_unverified' as const,
+      producer_id: event.producer_id ?? null,
+      producer_classification: producerClassificationFor(event.producer_id),
     };
   }).sort((a, b) => (a.workspace_id ?? '').localeCompare(b.workspace_id ?? '')
+    || (a.producer_id ?? '').localeCompare(b.producer_id ?? '')
     || a.source_system.localeCompare(b.source_system) || a.connection_id.localeCompare(b.connection_id));
 }
 
@@ -329,7 +342,7 @@ function hashRecord(sequence: number, previousHash: string | null, event: Ledger
 const LEDGER_RECORD_KEYS = ['event', 'previous_hash', 'record_hash', 'sequence'];
 const LEDGER_EVENT_REQUIRED_KEYS = ['actor', 'event_id', 'event_type', 'occurred_at', 'payload', 'recorded_at', 'source'];
 const LEDGER_EVENT_OPTIONAL_KEYS = [
-  'connection_id', 'correlation_id', 'idempotency_key', 'source_event_id',
+  'connection_id', 'correlation_id', 'idempotency_key', 'producer_id', 'source_event_id',
   'source_observed_at', 'source_received_at', 'source_system', 'workspace_id',
 ];
 const LEDGER_SOURCE_KEYS = ['connection_id', 'source_event_id', 'source_observed_at', 'source_received_at', 'source_system'];
@@ -371,6 +384,10 @@ function validateLedgerEventShape(event: Record<string, unknown>, sequence: numb
   if (event.source !== 'gubern-cli') fail();
   if ('workspace_id' in event
     && (typeof event.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(event.workspace_id))) fail();
+  if ('producer_id' in event
+    && (typeof event.producer_id !== 'string' || !PRODUCER_ID_PATTERN.test(event.producer_id))) {
+    throw new Error('Proveniência de fonte inválida na sequência ' + sequence + '.');
+  }
   if ('correlation_id' in event && !isIdentifierValue(event.correlation_id)) fail();
   if ('idempotency_key' in event && !isIdentifierValue(event.idempotency_key)) fail();
   const actor = event.actor;
@@ -807,6 +824,7 @@ function buildLedgerEvent(
     && (typeof input.source_observed_at !== 'string' || !Number.isFinite(Date.parse(input.source_observed_at)))) {
     throw new Error('Timestamp observado na origem inválido.');
   }
+  const producerId = validateProducerId(input.producer_id);
   const sourceReceivedAt = new Date().toISOString();
 
   const event: LedgerEvent = {
@@ -820,6 +838,7 @@ function buildLedgerEvent(
     ...(input.source_observed_at ? { source_observed_at: input.source_observed_at } : {}),
     ...(input.source_system ? { source_received_at: sourceReceivedAt } : {}),
     ...(input.connection_id ? { connection_id: input.connection_id } : {}),
+    ...(producerId !== undefined ? { producer_id: producerId } : {}),
     ...(workspaceId ? { workspace_id: workspaceId } : {}),
     actor: { type: actorType, id: actorId },
     ...(input.correlation_id ? { correlation_id: input.correlation_id } : {}),
@@ -899,6 +918,7 @@ async function appendLedgerEventUnderLock(
         && duplicate.event.source_event_id === event.source_event_id
         && duplicate.event.source_observed_at === event.source_observed_at
         && duplicate.event.connection_id === event.connection_id
+        && duplicate.event.producer_id === event.producer_id
         && JSON.stringify(duplicate.event.payload) === JSON.stringify(event.payload)
         && (!runtimeV2Key || (duplicate.event.occurred_at === event.occurred_at
           && duplicate.event.correlation_id === event.correlation_id

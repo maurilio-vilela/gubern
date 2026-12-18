@@ -10,6 +10,7 @@
     "workspace_id": { "$ref": "#/$defs/id" },
     "published_at": { "$ref": "#/$defs/timestamp" },
     "source_system": { "$ref": "#/$defs/id" },
+    "producer_id": { "$ref": "#/$defs/id" },
     "source_updated_at": { "$ref": "#/$defs/timestamp" },
     "classification": { "enum": ["public", "internal"] },
     "metrics": {

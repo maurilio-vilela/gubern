@@ -52,7 +52,7 @@ const SUSPICIOUS_VALUE = /(Bearer\s+[A-Za-z0-9._~+\/-]{8,}|-----BEGIN [A-Z ]*PRI
 const LEDGER_RECORD_KEYS = ['event', 'previous_hash', 'record_hash', 'sequence'] as const;
 const LEDGER_EVENT_REQUIRED_KEYS = ['actor', 'event_id', 'event_type', 'occurred_at', 'payload', 'recorded_at', 'source'] as const;
 const LEDGER_EVENT_OPTIONAL_KEYS = [
-  'connection_id', 'correlation_id', 'idempotency_key', 'source_event_id',
+  'connection_id', 'correlation_id', 'idempotency_key', 'producer_id', 'source_event_id',
   'source_observed_at', 'source_received_at', 'source_system', 'workspace_id',
 ] as const;
 const LEDGER_SOURCE_KEYS = ['connection_id', 'source_event_id', 'source_observed_at', 'source_received_at', 'source_system'] as const;
@@ -216,6 +216,12 @@ function validateLedgerEventShape(event: Record<string, unknown>, sequence: numb
   if (event.source !== 'gubern-cli') fail();
   if ('workspace_id' in event
     && (typeof event.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(event.workspace_id))) fail();
+  // ADR-0053 Fase 1: espelha o validador do event-ledger (produtor declarado
+  // é campo opcional independente do grupo de fonte, coberto pela hash).
+  if ('producer_id' in event
+    && (typeof event.producer_id !== 'string' || !ID.test(event.producer_id))) {
+    throw new Error('Proveniência de fonte inválida na sequência ' + sequence + '.');
+  }
   if ('correlation_id' in event && !isIdentifierValue(event.correlation_id)) fail();
   if ('idempotency_key' in event && !isIdentifierValue(event.idempotency_key)) fail();
   const actor = event.actor;
