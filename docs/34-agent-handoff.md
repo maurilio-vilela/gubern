@@ -967,48 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 146-AUTO — C7-09: task-scheduler fail-closed na superfície direta, sem esparso silencioso, sem coerção de identidade/status e sem sobrescrita concorrente (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/task-envelope.test.ts` (envelope nominal,
-  DAG/risco nominais, filtros nominais), `test/task-plan-chaos.test.ts` (persistido via CLI) e as
-  suítes consumidoras (delegação, coerência, rotinas) — todas com entradas bem-tipadas. Lacuna
-  real provada por sonda pré-fix na superfície direta: listas esparsas aceitas no envelope
-  (buraco em `acceptance_criteria`/`context_refs`/`constraints`/`dependencies` passava pelo
-  `.some` e serializava `null`); `transitionTask` com `nextStatus` em array persistia
-  `status:["ready"]`; `saveNewTaskPlan` concorrente do mesmo id cumpria duas vezes e a segunda
-  sobrescrevia a primeira; `filterTaskPlans`/`filterSchedulerQueue` coercionavam `workspace_id`
-  em array para `[]` silencioso; DAG/risco/filtros vazavam `TypeError` cru para coleções,
-  entradas ou campos impossíveis (`null`, `created_at` numérico, `task_id` em array projetado
-  no DAG); estado em arquivo vazava `ENOTDIR` cru com caminho absoluto.
-- **Entrega:** hardening mínimo fail-closed em `src/task-scheduler.ts` (`typeof` string exata em
-  `validateTaskId` e nos ids de dependências — sem aliasing por coerção; `listHasHole` recusa
-  esparsos no envelope em vez de descartar buracos; guarda de `nextStatus` ∈
-  {ready, queued, cancelled} antes de lock/IO em `transitionTask`; guardas estruturais com erro
-  estável PT em `filterTaskPlans`/`filterSchedulerQueue`/`validateNewDependencies`/
-  `buildTaskPlanDag`/`buildTaskPlanRisk` — coleções, entradas, `workspace_id`, `created_at`,
-  `dependencies` e `deadline` conferidos antes de uso, mensagens existentes preservadas;
-  `saveNewTaskPlan` valida sem ler `plan.task_id` antes do parser e serializa por
-  diretório+id (mesma cadeia de `review-adapter`) — concorrentes do mesmo id: exatamente um
-  vence, o outro recebe "já existe"; erros do SO embrulhados em PT sem caminho absoluto nem
-  código cru, preservando `ENOENT` do diretório de estado e os erros estáveis do módulo).
-  Suíte nova `test/task-scheduler-direct-chaos.test.ts` (9 testes, 9 vermelhos pré-fix com o
-  `src/` revertido). Resíduo honesto: a corrida entre **processos** distintos no
-  `saveNewTaskPlan` ainda pode sobrescrever via `rename` — a serialização é por instância,
-  como nas cadeias das Frentes C7-06/C7-07; lock cross-process só existe em
-  transição/revisão, e a recuperação de lock órfão é a C7-16 da fila.
-- **Validações:** focados 25/25 (nova 9 + `task-envelope` 16); vizinhos 117/117
-  (`task-plan-chaos`, `recovery-locks-chaos`, `coherence-diagnostic`, `routine-engine`);
-  `npm run check` exit 0; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim
-  da Frente 109-AUTO ao archive (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidades e
-  status forjados por coerção não executam mais transição nem aliasam planos, o envelope
-  direto não aceita mais buracos que virariam `null` persistido, e a criação concorrente não
-  sobrescreve mais um plano já gravado. Nenhum claimed_path da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-10 — `src/model-routing.ts` + `src/route-resolution.ts`
-  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
 ## Frente 147-AUTO — C7-10: model-routing + route-resolution fail-closed na superfície direta, sem esparso silencioso, sem candidato/perfil forjado e sem erro cru do SO (GUB-017, Camada 7 Bloco 7A)
 
 - **Cobertura prévia conferida (não refeita):** `test/model-routing.test.ts` (parse nominal, regras/capacidade enfraquecidas, candidato com segredo, loader feliz + symlink), `test/route-resolution.test.ts` (resolução nominal, risco/orçamento/candidatos malformados bem-tipados, cópia de flags), `test/remaining-catalogs-chaos.test.ts` (Frente 88, via CLI) e as suítes consumidoras de route-budget — todas com entradas bem-tipadas vindas do catálogo/envelope validados. Lacunas reais provadas por sonda pré-fix na superfície direta: `parseModelRoutingConfig` aceitava candidates **esparsos** (buraco serializava `null`) e devolvia rotas cujo array de candidates **aliasava** o objeto de entrada; `resolveLogicalRoute` aceitava par perfil/capacidade forjado, `task_id`/`workspace_id` em array/objeto ecoados verbatim, flags de política não-booleanas (`'false'`/`1` passavam), candidatos que o próprio loader recusaria (segredo `token=`, userinfo `user:pass@`, byte de controle, >256 chars, esparso virando fallback `null`) e lançava `TypeError` cru para input/route `null`; `loadModelRoutingConfig` vazava `ENOENT` cru com caminho absoluto e `TypeError` cru para raiz não-string.
@@ -2542,3 +2500,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 12/12 em quatro execuções (incluindo três repetições); vizinhas do módulo 140/140; `npm run check` completo verde (2517 paralelos + 39/40 seriais, 1 skip honesto de probe, exit 0); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 144-AUTO e 145-AUTO ao archive (teto de 256 KiB; docs/34 em 258830 bytes).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o relatório de execução; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (recusas estáveis PT sem caminho/código do SO, nenhuma escrita parcial, remoção só do esperado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-13 — `src/workspace-discovery.ts` (91,27% na medição da Frente 186-AUTO; re-sonda após C7-02/C7-18, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
+
+## Frente 195-AUTO — AUTO-13: ramos não cobertos de `workspace-discovery.ts` pinados diretamente, somente testes (GUB-017, C8-INV nº 2) — 2026-12-18
+
+- **Verificação primeiro:** medição prévia com as 5 suítes exercitantes do módulo (`workspace-discovery-chaos`, `plan-decompose-workspace-chaos`, `worktree-manager-chaos`, `cli`, `command-output-conformance`; 163 testes verdes) mediu `src/workspace-discovery.ts` em 91,98% de linhas no JS compilado (faixa 91,27% da união da suíte completa na Frente 186-AUTO), com 11 faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint`/`claim-sprint-auto` relidos idle antes de editar/push/merge; módulo local sem gate (descoberta de workspace) — régua verificação-primeiro; **nenhum `src/` tocado** porque nenhum fail-open foi provado (a suíte nova nasceu verde sobre o comportamento vigente).
+- **Entrega (suíte nova `test/workspace-discovery-cov.test.ts`, 4 testes):** categoria `reference` (ramo final de `categoryFor`) para `notes.txt` e `guides/deep/page.md` casados por padrões exato e `guides/**`; raiz com modo 000 — o `readdir` da raiz falha com `A raiz configurada do workspace não pôde ser lida.` estável PT, sem caminho nem código do SO (permissão restaurada no `finally`); diretório pai `inner/` com modo 0400 (legível, sem execução) — o `lstat` do filho no recheck do `walk` falha fechado, `truncated=true`, `AGENTS.md` inventariado e `inner/deep/note.md` ausente sem lançar exceção (permissão restaurada); teto `MAX_CONTEXT_FILES` — 405 arquivos sob `docs/**` viram exatamente 400 inventariados (`f000`–`f399`), `candidate_files` 401, `truncated=true`, `directories_scanned` 2. Cobertura do módulo nas suítes exercitantes: 91,98% → 93,40% de linhas (167 testes, 0 falhas).
+- **Resíduo honesto (não pinado de propósito):** restam somente guardas de corrida entre enumeração e recheck, sem gancho de sincronia observável — diretório trocado por symlink/não-diretório ou para fora da raiz entre a enumeração e o `lstat`/`realpath` do `walk` (JS 230-232, 235-237), arquivo trocado por symlink/não-arquivo/fora da raiz entre a enumeração e o `lstat`/`realpath` (300-302, 304-307, 310-312), drift de caminho entre os dois `realpath` (323-326), encolhimento entre o `stat` e a leitura (335-338, oscilou entre as duas medições conforme a corrida do teste concorrente já existente), e divergência da releitura reconferida (363-366). Piná-las exigiria loop de mutação concorrente sem ponto de sincronia — flake (lição do AUTO-07); são defesas em profundidade sobre leituras já vinculadas por dev/ino/nlink/tamanho e dupla leitura reconferida (C7-18).
+- **Validações:** suíte nova 4/4 em três execuções; vizinhas 37/37 (`workspace-discovery-chaos` + `plan-decompose-workspace-chaos`); `npm run check` completo verde (2521 paralelos + 39/40 seriais, 1 skip honesto de probe, exit 0); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 146-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre a descoberta de workspace; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erro estável PT sem caminho/código do SO, truncamento honesto em vez de exceção crua, tetos nomeados). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** C8-INV nº 3 — inventário AUTO nº 3 com evidência em `.Codex/coord/fila-auto.md` (fontes: menor cobertura de `src/` pós-AUTO-05..13, flakes, resíduos honestos, promessas não gated); inventário com menos de 3 itens com evidência encerra a reposição.
