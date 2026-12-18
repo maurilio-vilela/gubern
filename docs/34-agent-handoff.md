@@ -967,43 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 165-AUTO — C7-28: caça a flakes (5× `npm run check`) — B11/ESRCH do probe corrigido deterministicamente (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
-
-- **Corridas (worktree da frente, `npm run check` = typecheck + suíte completa):**
-  run1 exit 0 (93s) · **run2 exit 1 (104s)** · run3 exit 0 (105s) · run4 exit 0 (105s) ·
-  run5 exit 0 (105s). Única falha: `B11 sandbox real` (test/runtime-real-bridge.test.ts)
-  com `Error: ESRCH: no such process, read` cru em
-  `getCurrentRealUidProcessCount → probeSandboxTools` — o flake de probe
-  documentado (S12/E12/B11 sob carga), aqui reproduzido com stack completa.
-- **Causa provada pelo stack:** `getCurrentRealUidProcessCount`
-  (`src/sandbox-runner.ts`) varre `/proc/<pid>/status` de todos os processos;
-  um processo do UID que morre entre o `readdir` e o `readFile` responde
-  `ESRCH` (não `ENOENT`), e só `ENOENT` era tolerado — o erro cru vazava do
-  probe em vez de virar skip honesto/run normal.
-- **Correção mínima (fail-closed preservado):** `ESRCH` passa a `continue`
-  como o `ENOENT` já fazia — processo sumido não consome mais
-  `RLIMIT_NPROC`, então sair da baseline é correto no instante da aplicação;
-  `EACCES` de processo do próprio UID continua lançando a recusa estável, e
-  a guarda final `count >= 1` (processo corrente vivo) segue intacta.
-- **Testes (+2 em `test/sandbox-runner.test.ts`):** fixture de processo
-  sumido (status como symlink pendente → a entrada viva conta sozinha) e
-  churn real intercalado (60× spawn `/bin/true` + contagem, nunca lança).
-  Nota honesta: isolado, o churn pré-fix também passou — a janela da corrida
-  depende da saturação da suíte completa; a prova do mecanismo é o stack da
-  corrida 2 acima. Pós-fix o caminho tolerante está pinado deterministicamente.
-- **Validações:** focados `nproc baseline` 5/5 e `B11` 1/1;
-  `npm run check` final exit 0 (2284 paralelos + 40 seriais, 0 falhas, 105s);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; a baseline
-  de `RLIMIT_NPROC` só deixa de contar um processo já morto, e nenhum caminho
-  de autorização, probe skip ou execução muda para entradas vivas. Gates
-  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
-  provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora
-  do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
-- **Próxima frente exata desta fila:** C7-29 — cobertura: rodar a suíte com
-  `node --test --experimental-test-coverage` (sem dependência nova) e registrar
-  no handoff os 15 arquivos de `src/` com menor cobertura de linhas (Bloco 7D).
-
 ## Frente 166-AUTO — C7-29: inventário de cobertura por arquivo de `src/` (Bloco 7D) — 2026-12-17
 
 - **Método:** `npm run build` + `node --experimental-test-coverage --test`,
@@ -2011,3 +1974,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 6/6; união direta 81/81; `npm run check` local com 2655/2656 na paralela e 40/40 (38 pass + 2 skips honestos de probe) na serial nas duas rodadas completas — única falha no flake conhecido AUTO-18 ("mutation lock tampered during finish…", `test/runtime-adapter-cov.test.ts`, módulo intocado pelo diff; verde isolado 26/26 em duas execuções); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 163–164-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, rollback sem apagar trabalho alheio, branch divergente sempre retida e nomeada). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-28 — `src/runtime-backoff-supervisor.ts` somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 212-AUTO — AUTO-28: ramos não cobertos de `runtime-backoff-supervisor.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas 3 suítes diretas (`runtime-backoff-supervisor`, `runtime-backoff-supervisor-chaos`, `lock-wx-window`; 37 testes verdes) mediu `src/runtime-backoff-supervisor.ts` em 92,61% de linhas no JS compilado (união da Frente 207-AUTO: 95,00%), com as faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega (suíte nova `test/runtime-backoff-supervisor-cov.test.ts`, 10 testes):** `run()` recusa intervalo inválido (-1, fracionário, NaN, ∞) com erro estável antes de qualquer tick e sai pela parada que vence o `sleep` injetado (JS 475-476, 490-492); `delegationAutoDispatch` que lança vira `failed-closed` auditável com dispatch/sessão nulos e contador incrementado, o que sucede roda uma única vez em tick saudável e não roda em tick parado de imediato (JS 462-467); diretório de estado inexistente no caminho global (enumeração lançando) devolve `failed_closed_global` sem erro cru e sem criar o diretório (`stateRoot`, JS 248-250); `acquireSupervisorLifeLock` recusa pid inválido (0, -1, fracionário, NaN) sem escrever nada (JS 574-576) e, em diretório 0500, falha fechado na publicação do temporário sem resíduo (JS 596-597 + limpeza 622-626); `release()` não apaga lock de outro dono publicado por cima nem falha com lock deletado, e a segunda chamada é no-op (JS 631-641); `requestSupervisorStop` nomeia o próprio processo, o pid morto comprovado (filho encerrado) e embrulha pid 0 canônico, JSON quebrado e JSON não-canônico no mesmo erro estável "nenhum supervisor" (JS 135-136, 164-165, 169-170 internos + 804-809), com `waitForSupervisorStop(dir, 0)` falso sob lock vivo do próprio processo; `readSupervisorStatus` degrada a zeros sem criar estado para `tick_count` -1, contagens com chave forjada extra e status compacto não-canônico, e para estado inexistente (JS 185, 195-196, 747-748, 725-726); `writeSupervisorStatus` recusa diretório inexistente com o erro estável de resolução (JS 689-691) e rejeita em diretório 0500 sem arquivo nem `.tmp` (JS 704-709). Cobertura na união direta: 92,61% → 96,14% de linhas (37 → 47 testes nas 4 suítes).
+- **Resíduo honesto (não pinado de propósito, documentado no cabeçalho da suíte):** "lock/status mudou durante a leitura" entre o `lstat` e o `stat` do handle aberto (JS 153-154, 741-742); corridas do roubo do lock vazio (rename/lstat do `.stale` falhando, divergência de identidade, JS 547-563); falha de escrita/sync do temporário do lock (JS 604-607) e erro não-`EEXIST` do `link` de publicação (JS 614-616) — substituição/falha concorrente entre duas chamadas ao SO sem gancho de sincronia determinístico, mesmo padrão dos resíduos AUTO-25/26/27. Na medição da união direta restam ainda JS 376-405 (branches de elegibilidade da cadeia), cobertos na união completa por outras suítes (fora do escopo desta frente, sem refazer).
+- **Validações:** suíte nova 10/10 em execuções repetidas; vizinhos 91/91 (`chaos`, `lock-wx-window`, `supervisor-state-chaos`); `npm run check` com 2665/2666 paralelos + 40/40 seriais — única falha o flake sob carga da suíte AUTO-24 (`sandbox-runner-cov`, módulo intocado pelo diff; verde isolado 18/18); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 165-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma escrita parcial, lock alheio preservado, parada nunca sinalizada ao próprio processo). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-29 — `src/route-budget-reservation.ts` (re-sondar os ramos restantes após a C7-08; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).

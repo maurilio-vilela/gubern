@@ -11464,3 +11464,39 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C7-28 — caça a flakes: `npm run check` 5 vezes
   seguidas registrando tempos; cada falha intermitente vira correção determinística
   (Bloco 7D). CSV: 260578 bytes iniciais < 300 KB, rotação integral C6-25/C7-32 não dispara.
+## Frente 165-AUTO — C7-28: caça a flakes (5× `npm run check`) — B11/ESRCH do probe corrigido deterministicamente (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
+
+- **Corridas (worktree da frente, `npm run check` = typecheck + suíte completa):**
+  run1 exit 0 (93s) · **run2 exit 1 (104s)** · run3 exit 0 (105s) · run4 exit 0 (105s) ·
+  run5 exit 0 (105s). Única falha: `B11 sandbox real` (test/runtime-real-bridge.test.ts)
+  com `Error: ESRCH: no such process, read` cru em
+  `getCurrentRealUidProcessCount → probeSandboxTools` — o flake de probe
+  documentado (S12/E12/B11 sob carga), aqui reproduzido com stack completa.
+- **Causa provada pelo stack:** `getCurrentRealUidProcessCount`
+  (`src/sandbox-runner.ts`) varre `/proc/<pid>/status` de todos os processos;
+  um processo do UID que morre entre o `readdir` e o `readFile` responde
+  `ESRCH` (não `ENOENT`), e só `ENOENT` era tolerado — o erro cru vazava do
+  probe em vez de virar skip honesto/run normal.
+- **Correção mínima (fail-closed preservado):** `ESRCH` passa a `continue`
+  como o `ENOENT` já fazia — processo sumido não consome mais
+  `RLIMIT_NPROC`, então sair da baseline é correto no instante da aplicação;
+  `EACCES` de processo do próprio UID continua lançando a recusa estável, e
+  a guarda final `count >= 1` (processo corrente vivo) segue intacta.
+- **Testes (+2 em `test/sandbox-runner.test.ts`):** fixture de processo
+  sumido (status como symlink pendente → a entrada viva conta sozinha) e
+  churn real intercalado (60× spawn `/bin/true` + contagem, nunca lança).
+  Nota honesta: isolado, o churn pré-fix também passou — a janela da corrida
+  depende da saturação da suíte completa; a prova do mecanismo é o stack da
+  corrida 2 acima. Pós-fix o caminho tolerante está pinado deterministicamente.
+- **Validações:** focados `nproc baseline` 5/5 e `B11` 1/1;
+  `npm run check` final exit 0 (2284 paralelos + 40 seriais, 0 falhas, 105s);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; a baseline
+  de `RLIMIT_NPROC` só deixa de contar um processo já morto, e nenhum caminho
+  de autorização, probe skip ou execução muda para entradas vivas. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
+  provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora
+  do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** C7-29 — cobertura: rodar a suíte com
+  `node --test --experimental-test-coverage` (sem dependência nova) e registrar
+  no handoff os 15 arquivos de `src/` com menor cobertura de linhas (Bloco 7D).
