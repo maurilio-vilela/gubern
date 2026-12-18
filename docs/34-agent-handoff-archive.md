@@ -11163,3 +11163,60 @@ exatamente uma vez entre o handoff e este arquivo.
   comando da CLI expõe erro cru (`SyntaxError`, `ENOENT`, `EACCES`, stack) ao
   usuário — teste de varredura sobre os comandos com estado corrompido;
   corrigir os não-gated (o cofre fica fora: gate GUB-012) (Bloco 7B).
+## Frente 156-AUTO — C7-19: varredura transversal de erro cru na CLI — código do SO, SyntaxError/stack e caminho absoluto nunca chegam ao usuário (cofre fora, gate GUB-012) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Sonda pré-fix (45 comandos × cenários: estado JSON corrompido, lixo
+  binário, ledger como diretório, diretório de estado 000, config ausente/
+  ilegível/YAML inválido, `--file` ausente):** estado corrompido em conteúdo
+  já era tratado sem vazamento; os vazamentos reais eram (1) `readYaml` da
+  CLI embutindo caminho absoluto + mensagem crua do SO/parser — o erro de
+  YAML ainda ecoava trecho do arquivo; (2) erros crus do SO propagados ao
+  catch central (`workspace inspect` mkdir, `connector list|validate`
+  lstat, `runner profiles|runs` lstat); (3) `--file` ausente em
+  agent/routine/memory/ceo vazando `ENOENT ... lstat '/absoluto'`; (4) o
+  detalhe do probe do sandbox embutindo o comando/caminhos do erro cru.
+- **Entrega (sem tocar no cofre, gate GUB-012):** `src/cli.ts` — `readYaml`
+  com mensagens estáveis PT só com o basename (nunca caminho absoluto,
+  código do SO ou trecho do arquivo); `validateConfig`/`validateRegistry`
+  nomeiam só o basename; sanitizador central `publicErrorMessage` no catch
+  de `runCli` e em todos os avisos `Aviso:` de stderr (código do SO,
+  `SyntaxError/TypeError/RangeError/YAMLParseError`, framing de stack ou
+  caminho absoluto viram um erro genérico honesto; mensagem PT estável
+  passa intacta). `src/cli-governance.ts` — `assertProjectFile`/
+  `readProjectFile` embrulham lstat/read em
+  `Não foi possível ler o arquivo informado.` e `readDefinitionFile`
+  embrulha o parse em `Arquivo de definição inválido.` (erros estáveis de
+  localização, ex. "dentro do projeto", preservados). `src/sandbox-runner.ts`
+  — o detalhe de indisponibilidade do sandbox não embute mais a mensagem
+  crua do probe (o probe continua falhando fechado; a 1ª corrida do check
+  pegou exatamente esse caso nos pins de `runner doctor`, corrigido na
+  fonte, não no sanitizador). Pins atualizados em
+  `test/governance-cli-conformance.test.ts` (`/ENOENT/` →
+  `/Não foi possível ler o arquivo informado/`; detalhe cru do parser YAML
+  → `/Arquivo de definição inválido/`): são a antiga exposição crua agora
+  proibida pela C7-19, não afrouxamento.
+- **Validações:** suíte nova `test/cli-raw-error-sweep.test.ts` (9 testes;
+  6 vermelhos pré-fix por reversão do `src/` — os 3 cenários de conteúdo
+  corrompido já eram limpos); sonda independente pós-fix com 0 vazamentos;
+  focados 9/9; vizinhos 225/225 (governance, cli-governance, help, cli,
+  workspace-config) e sandbox/runtime-restart 22/22; `npm run check` exit 0
+  (2282 paralelos + 40 seriais, 0 falhas) na corrida final;
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+  Rotação mínima verbatim da Frente 120-AUTO ao archive (teto de 256 KiB;
+  docs/34 em ~256 KB após a entrada).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder
+  novo; o operador perde o caminho absoluto e o código cru nas mensagens,
+  mas nenhum caminho de decisão muda — toda recusa segue recusa, só que
+  dita em português estável. Nenhum comportamento para entradas válidas
+  muda. Nenhum `claimed_path` da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado); `node_modules` local
+  do worktree foi symlink apenas para build/teste e removido sem commit.
+  O cofre (`vault`) ficou fora por gate: o resíduo já conhecido da frente
+  própria de taxonomia de erro do cofre segue `PENDENTE DE APROVAÇÃO
+  HUMANA` (GUB-012), sem aprová-lo nem removê-lo.
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo,
+  GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-20 — `docs/23-quality-gates.md`
+  (~linha 55, "ainda não existe registry de…"): conferir o que falta;
+  implementar se for local e sem gate, senão registrar (Bloco 7B).
