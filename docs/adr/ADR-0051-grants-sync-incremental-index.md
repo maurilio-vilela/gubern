@@ -2,17 +2,19 @@
 
 - **Status:** Aceita
 - **Data:** 2026-12-17
-- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00); implementação aprovada pelo operador em 2026-12-17 (Fases 0, 1 e 2 sob gate GUB-012, com desenho próprio da Fase 2 aceito em [ADR-0054](ADR-0054-grants-sync-persisted-checkpoint.md)).
 - **Contexto:** completa ADR-0040 (grants duráveis no Event Ledger com aprovação assinada por
   Ed25519, GUB-012/GUB-013 Fatia 2), que registra em Consequências: "O custo do `sync()` cresce
   com o ledger até haver índice incremental." `docs/54` §8 repete o resíduo: "`sync()` relê o
   ledger inteiro (limite de 16 MiB do ledger); índice incremental fica para quando o volume
-  pedir." Este ADR desenha — sem implementar — como tornar o `sync()` incremental sem enfraquecer
-  nenhuma verificação que o replay completo faz hoje. Gate **GUB-012**: grants duráveis são
-  módulo sob gate humano; nenhum código muda por este ADR.
-- **Implementação:** decisão aceita pelo operador em 2026-12-17; **implementação adiada para sessão supervisionada futura** (recorte da Camada 8). O aceite é a pré-condição registrada, e a Fase 2 (§7) — que
-  persiste snapshot de estado derivado — exige ainda desenho próprio aprovado antes de codar.
-  O comportamento vigente (ADR-0040) permanece integralmente em vigor até lá.
+  pedir." Este ADR especifica e entrega a medição (Fase 0), a leitura incremental da cauda em
+  memória com âncora conferida (Fase 1) e o checkpoint persistido verificável (Fase 2 / ADR-0054)
+  sem enfraquecer nenhuma verificação que o replay completo faz. Gate **GUB-012**: implementação
+  aprovada pelo operador em 2026-12-17.
+- **Implementação:** Fases 0, 1 e 2 implementadas em 2026-12-17 com aprovação explícita do operador
+  em `src/durable-connector-grants.ts`, desenhada a Fase 2 em
+  [ADR-0054](ADR-0054-grants-sync-persisted-checkpoint.md) e provada em
+  `test/durable-grants-incremental-sync.test.ts`.
 
 ## Contexto
 
@@ -144,14 +146,26 @@ fechado; registra os requisitos que ele terá de satisfazer numa decisão própr
 
 ## Rollout em fases
 
-- **Fase 0 — evidência:** medir o custo real do `sync()` completo no volume plausível (registros
-  até perto do teto) e confirmar que ele é o custo a atacar; sem evidência, as fases seguintes
-  não começam — `docs/54` condicionou o índice a "quando o volume pedir".
-- **Fase 1 — cauda em memória (§2):** nenhum estado novo, nenhuma confiança nova; suíte de
-  regressão provando paridade com o replay completo (mesmos aplicados/rejeitados/invalidações
-  nos cenários de adulteração existentes) antes de trocar o caminho.
-- **Fase 2 — checkpoint persistido (§3):** só com o desenho próprio aceito (formato, hash
-  canônico do estado derivado, concorrência de escritores), sob aprovação humana própria.
+- **Fase 0 — evidência (executada em 2026-12-17, Node.js v24.24.0):** medições sobre o
+  `sync()` completo antes da implementação (5 grants assinados + eventos encadeados até perto do
+  teto de 16 MiB):
+  - 100 eventos (0,06 MiB): abertura fria `5,76 ms`, `sync()` no-op mediana `3,33 ms` (p95 `4,50 ms`)
+  - 1.000 eventos (0,52 MiB): abertura fria `31,61 ms`, `sync()` no-op mediana `25,75 ms` (p95 `32,39 ms`)
+  - 5.000 eventos (2,57 MiB): abertura fria `145,78 ms`, `sync()` no-op mediana `126,52 ms` (p95 `167,42 ms`)
+  - 15.000 eventos (7,71 MiB): abertura fria `371,79 ms`, `sync()` no-op mediana `409,65 ms` (p95 `787,67 ms`)
+  - 30.000 eventos (15,43 MiB): abertura fria **`1.082,02 ms`**, `sync()` no-op mediana **`796,12 ms`** (p95 **`1.166,13 ms`**)
+  Os números confirmam que a releitura integral domina a latência por decisão e justificam as
+  Fases 1 e 2.
+- **Fase 1 — cauda em memória (implementada em 2026-12-17):** cursor em memória com offset da
+  âncora + verificação da linha âncora a cada `sync()` + leitura apenas da cauda nova com
+  validação estrutural/canônica/cadeia/EOF idêntica ao replay completo. Medição pós-implementação
+  em 30.000 eventos (15,43 MiB): `sync()` no-op caiu de `796,12 ms` para **`0,35 ms`** mediana
+  (`0,78 ms` p95).
+- **Fase 2 — checkpoint persistido (desenhada em [ADR-0054](ADR-0054-grants-sync-persisted-checkpoint.md)
+  e implementada em 2026-12-17):** checkpoint descartável `<estado>/grants/sync-checkpoint.json`
+  (`0600`) com âncora conferida no ledger, `registry_fingerprint`, `state_sha256` canônico e
+  re-verificação Ed25519 por grant antes da aceitação. Medição pós-implementação em 30.000
+  eventos: abertura fria caiu de `1.082,02 ms` para **`8,13 ms`**.
 
 ## Questões abertas
 
@@ -216,7 +230,8 @@ fechado; registra os requisitos que ele terá de satisfazer numa decisão própr
   do custo do `sync()` (a decisão de ADR-0040 não muda).
 - `docs/54-durable-grants-and-vault.md`: ponteiro na §8 (limites e próximas fatias) para este
   desenho, condicionado à evidência da Fase 0.
-- `src/durable-connector-grants.ts` e `src/event-ledger.ts`: nenhuma mudança neste aceite;
-  as fases são a implementação futura, em sessão supervisionada, sob o gate GUB-012.
+- `src/durable-connector-grants.ts`, `test/durable-grants-incremental-sync.test.ts` e
+  `docs/adr/ADR-0054-grants-sync-persisted-checkpoint.md`: Fases 0, 1 e 2 entregues (implementação
+  aprovada pelo operador em 2026-12-17, gate GUB-012).
 - `docs/adr/README.md` e `scripts/validate-blueprint.sh`: índice e lista de arquivos esperados
   deste ADR, nesta frente.

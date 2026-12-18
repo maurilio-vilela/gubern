@@ -95,10 +95,12 @@ padrão é `UnavailableSecretVault`, que recusa tudo com `vault_unavailable`. O
 
 ## 8. Limites e próximas fatias
 
-- `sync()` relê o ledger inteiro (limite de 16 MiB do ledger); índice incremental fica para
-  quando o volume pedir — desenho no ADR-0051 (decisão aceita em 2026-12-17, condicionado à
-  evidência de custo da Fase 0; implementação adiada para sessão supervisionada futura,
-  gate GUB-012).
+- `sync()` incremental em memória e checkpoint persistido verificável entregues pelo
+  [ADR-0051](adr/ADR-0051-grants-sync-incremental-index.md) (Fases 0–2, evidência empírica em
+  30.000 eventos / 15,43 MiB: no-op `796,12 ms → 0,35 ms`, abertura fria `1.082,02 ms → 8,13 ms`)
+  e [ADR-0054](adr/ADR-0054-grants-sync-persisted-checkpoint.md), com aprovação do operador em
+  2026-12-17 (gate GUB-012). O limite de 16 MiB do ledger e a re-verificação Ed25519 por grant
+  seguem inalterados.
 - Revogação não autentica o autor (`revoked_by` é declarado); só reduz acesso.
 - O `HumanApproval` das ações no gateway (docs/44) ainda não usa assinatura; o mesmo registro
   pode ser aplicado lá numa próxima fatia.

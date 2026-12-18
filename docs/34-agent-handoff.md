@@ -3028,3 +3028,42 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C8-04 — ADR-0049 §4/§8.4: journal
   corrompido/adulterado em quarentena fail-closed com erro estável (listagem/
   marcação sem inventar estado; comando de reparo fica fora), testes primeiro.
+
+
+## Frente 178 — ADR-0051 Fases 0–2 e ADR-0054: índice incremental do `sync()` e checkpoint persistido verificável de grants duráveis (GUB-012) — 2026-12-17
+
+- **Aprovação do operador:** implementação aprovada pelo operador em 2026-12-17 (gate GUB-012,
+  ADR-0051 Fases 0–2 com desenho próprio da Fase 2 registrado como ADR aceito: `ADR-0054`).
+- **Fase 0 (medição empírica pré-implementação, Node.js v24.24.0):**
+  100 ev (0,06 MiB): cold `5,76 ms`, warm no-op `3,33 ms` (p95 `4,50 ms`);
+  1.000 ev (0,52 MiB): cold `31,61 ms`, warm no-op `25,75 ms` (p95 `32,39 ms`);
+  5.000 ev (2,57 MiB): cold `145,78 ms`, warm no-op `126,52 ms` (p95 `167,42 ms`);
+  15.000 ev (7,71 MiB): cold `371,79 ms`, warm no-op `409,65 ms` (p95 `787,67 ms`);
+  30.000 ev (15,43 MiB): cold **`1.082,02 ms`**, warm no-op **`796,12 ms`** (p95 **`1.166,13 ms`**).
+  Evidência comprova que a releitura integral domina a latência por decisão perto do teto de 16 MiB.
+- **Entrega (`src/durable-connector-grants.ts`, `test/durable-grants-incremental-sync.test.ts`,
+  `docs/adr/ADR-0054-grants-sync-persisted-checkpoint.md`, `docs/adr/ADR-0051-*.md`,
+  `docs/adr/ADR-0040-*.md`, `docs/54-durable-grants-and-vault.md`, `docs/adr/README.md`,
+  `scripts/validate-blueprint.sh`):**
+  - Fase 1 (cauda em memória): cursor `{sequence, record_hash, anchor_offset, anchor_byte_length,
+    synced_byte_offset, dev, ino}` reabre `O_NOFOLLOW`, confere a linha âncora a cada `sync()`
+    (detectando reescrita de mesmo tamanho), lê somente a cauda com validação estrutural/canônica/
+    hash/EOF parcial idêntica ao replay completo e atomicidade de lote; quedas para replay completo
+    em encurtamento/troca de inode/divergência de âncora. Ganho medido em 30.000 eventos: warm no-op
+    `796,12 ms → 0,35 ms` mediana (`0,78 ms` p95).
+  - Fase 2 (`ADR-0054`): checkpoint descartável `<estado>/grants/sync-checkpoint.json` (`0600`,
+    diretório `0700`, tmp `wx` + `fsync` + `rename` + `syncDirectory`) com `ledger_anchor`,
+    `registry_fingerprint`, `grants` + `proof`, `rejections` e `state_sha256` canônico. Ao abrir,
+    confere permissões, `state_sha256`, `registry_fingerprint`, linha âncora no ledger **e
+    re-verifica a assinatura Ed25519 de cada grant contra o `ApproverRegistry` atual** antes de
+    aceitar; qualquer desvio descarta e faz replay completo. Ganho medido em 30.000 eventos:
+    abertura fria `1.082,02 ms → 8,13 ms`.
+- **Validações:** suíte nova `test/durable-grants-incremental-sync.test.ts` (5 testes) +
+  `durable-connector-grants` + `connector-grant-chaos` 29/29; `npm run check`,
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree dedicado.
+- **Impacto de segurança/autorização e multi-workspace:** nenhuma redução de garantia
+  criptográfica — assinaturas Ed25519 seguem re-verificadas na carga do checkpoint, mudança de
+  `ApproverRegistry` invalida o checkpoint, expiração segue dinâmica e nenhum grant real/OAuth/rede
+  foi tocado. Gates humanos preservados (`PENDENTE DE APROVAÇÃO HUMANA`).
+- **Próxima frente desta sessão:** ADR-0048 (execução automática das filhas de delegação
+  aprovadas §1–§7, com runtime/worker FAKE dos testes).
