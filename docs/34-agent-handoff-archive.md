@@ -10646,3 +10646,55 @@ exatamente uma vez entre o handoff e este arquivo.
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-06 — `src/review-adapter.ts` (Bloco 7A: re-sonda de
   entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 143-AUTO — C7-06: review-adapter fail-closed na superfície direta, sem vazamento por projeção, coerção de identidade/severity/status nem avanço duplo (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/review-adapter.test.ts` (nominal:
+  request/result/independência/persistência), `test/gate-review-chaos.test.ts` (persistido
+  via CLI), `test/review-integration-chaos.test.ts` e `test/execution-report-chaos.test.ts`
+  (consumidores). Lacuna real provada por sonda pré-fix na superfície direta:
+  `buildReviewRequest` serializava a entrada verbatim — campo extra com sentinela no
+  topo/task/report/arquivo saía no JSON enviado ao reviewer, ids em array passavam pelo
+  `RegExp.test` coagido e eram serializados como array, constraints/critérios/arquivos
+  esparsos viravam `null`, `files:[null]`/string eram aceitos e entrada circular vazava
+  `TypeError` cru; `parseReviewResult` vazava `TypeError` cru com raw/expected impossíveis
+  e devolvia `severity` em array coagida por `String()`; `validateReviewRecord` aceitava
+  `status`/`runner_status` em array (registro adulterado lido de volta com o tipo trocado)
+  e `findings:[null]` vazava `TypeError` cru no read/list; `assertIndependentReviewer`
+  vazava `TypeError` cru e era evadido por identidade/fingerprint em array; save/read/list
+  vazavam `ENOENT` cru com caminho absoluto; dois saves finais concorrentes do mesmo
+  review avançavam juntos em 8/8 rodadas da sonda.
+- **Entrega:** hardening mínimo fail-closed em `src/review-adapter.ts`:
+  `buildReviewRequest` serializa por projeção allowlist (só os campos do protocolo, por
+  índice, sem `JSON.stringify(input)` verbatim — extras e circulares nunca saem), exige
+  `typeof string` antes de todo regex/`includes` e valida cada entrada de `files` (objeto,
+  caminho relativo seguro sem segmento `.`/`..`/vazio/controle, `git_status`/`kind`
+  fechados, `size_bytes` inteiro seguro, `sha256` hex ou nulo); `parseReviewResult` exige
+  raw string e `expected` com ids string e `changed_paths` `Set`, com `severity` string
+  exata (sem `String()`); `validateReviewRecord` idem para `status`/`runner_status` e
+  embrulha a revalidação de findings (mapa tolerante a entrada não-objeto e
+  `JSON.stringify` circular viram erro estável PT, nunca `TypeError` cru);
+  `createReviewRecord`/`createInitialReviewRecord` recusam entrada/resultado não-objeto;
+  `assertIndependentReviewer` valida escalares string e varre sessões por índice (esparso,
+  não-objeto ou campo não-string recusa fechado); save/read/list validam o diretório
+  (`typeof string` não-vazio) e embrulham erros do SO em PT sem caminho absoluto
+  preservando só o código `ENOENT` (contrato "não encontrada" da CLI); saves do mesmo
+  review são serializados por chave diretório+review_id (no avanço duplo concorrente,
+  exatamente um vence). Suíte nova `test/review-adapter-chaos.test.ts` (11 testes, 10
+  vermelhos pré-fix; o roundtrip verde nos dois lados). Nenhum byte muda para entradas
+  válidas (paridade pinada na suíte).
+- **Validações:** focados 127/127 (nova + nominal + `gate-review-chaos` +
+  `review-integration-chaos` + `execution-report-chaos`); suíte nova pré-fix 10/11
+  vermelha com o `src/` revertido; `npm run check` exit 0 (2181 paralelos + 40 seriais,
+  0 falhas); blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o JSON
+  enviado ao reviewer não carrega mais campos fora do protocolo, identidades/severity/
+  status forjados recusam fechados em vez de coercionar ou vazar erro cru com caminho, e
+  a transição running→final não avança duas vezes sob concorrência. Nenhum claimed_path
+  da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação
+  do ADR-0048).
+- **Próxima frente exata desta fila:** C7-07 — `src/context-bridge.ts` +
+  `src/context-bridge-work-request.ts` (Bloco 7A: re-sonda de entradas
+  corrompidas/hostis, concorrência, bordas e erro cru vazando).

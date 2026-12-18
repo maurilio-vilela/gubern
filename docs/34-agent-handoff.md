@@ -966,57 +966,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 143-AUTO — C7-06: review-adapter fail-closed na superfície direta, sem vazamento por projeção, coerção de identidade/severity/status nem avanço duplo (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/review-adapter.test.ts` (nominal:
-  request/result/independência/persistência), `test/gate-review-chaos.test.ts` (persistido
-  via CLI), `test/review-integration-chaos.test.ts` e `test/execution-report-chaos.test.ts`
-  (consumidores). Lacuna real provada por sonda pré-fix na superfície direta:
-  `buildReviewRequest` serializava a entrada verbatim — campo extra com sentinela no
-  topo/task/report/arquivo saía no JSON enviado ao reviewer, ids em array passavam pelo
-  `RegExp.test` coagido e eram serializados como array, constraints/critérios/arquivos
-  esparsos viravam `null`, `files:[null]`/string eram aceitos e entrada circular vazava
-  `TypeError` cru; `parseReviewResult` vazava `TypeError` cru com raw/expected impossíveis
-  e devolvia `severity` em array coagida por `String()`; `validateReviewRecord` aceitava
-  `status`/`runner_status` em array (registro adulterado lido de volta com o tipo trocado)
-  e `findings:[null]` vazava `TypeError` cru no read/list; `assertIndependentReviewer`
-  vazava `TypeError` cru e era evadido por identidade/fingerprint em array; save/read/list
-  vazavam `ENOENT` cru com caminho absoluto; dois saves finais concorrentes do mesmo
-  review avançavam juntos em 8/8 rodadas da sonda.
-- **Entrega:** hardening mínimo fail-closed em `src/review-adapter.ts`:
-  `buildReviewRequest` serializa por projeção allowlist (só os campos do protocolo, por
-  índice, sem `JSON.stringify(input)` verbatim — extras e circulares nunca saem), exige
-  `typeof string` antes de todo regex/`includes` e valida cada entrada de `files` (objeto,
-  caminho relativo seguro sem segmento `.`/`..`/vazio/controle, `git_status`/`kind`
-  fechados, `size_bytes` inteiro seguro, `sha256` hex ou nulo); `parseReviewResult` exige
-  raw string e `expected` com ids string e `changed_paths` `Set`, com `severity` string
-  exata (sem `String()`); `validateReviewRecord` idem para `status`/`runner_status` e
-  embrulha a revalidação de findings (mapa tolerante a entrada não-objeto e
-  `JSON.stringify` circular viram erro estável PT, nunca `TypeError` cru);
-  `createReviewRecord`/`createInitialReviewRecord` recusam entrada/resultado não-objeto;
-  `assertIndependentReviewer` valida escalares string e varre sessões por índice (esparso,
-  não-objeto ou campo não-string recusa fechado); save/read/list validam o diretório
-  (`typeof string` não-vazio) e embrulham erros do SO em PT sem caminho absoluto
-  preservando só o código `ENOENT` (contrato "não encontrada" da CLI); saves do mesmo
-  review são serializados por chave diretório+review_id (no avanço duplo concorrente,
-  exatamente um vence). Suíte nova `test/review-adapter-chaos.test.ts` (11 testes, 10
-  vermelhos pré-fix; o roundtrip verde nos dois lados). Nenhum byte muda para entradas
-  válidas (paridade pinada na suíte).
-- **Validações:** focados 127/127 (nova + nominal + `gate-review-chaos` +
-  `review-integration-chaos` + `execution-report-chaos`); suíte nova pré-fix 10/11
-  vermelha com o `src/` revertido; `npm run check` exit 0 (2181 paralelos + 40 seriais,
-  0 falhas); blueprint verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; o JSON
-  enviado ao reviewer não carrega mais campos fora do protocolo, identidades/severity/
-  status forjados recusam fechados em vez de coercionar ou vazar erro cru com caminho, e
-  a transição running→final não avança duas vezes sob concorrência. Nenhum claimed_path
-  da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
-  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação
-  do ADR-0048).
-- **Próxima frente exata desta fila:** C7-07 — `src/context-bridge.ts` +
-  `src/context-bridge-work-request.ts` (Bloco 7A: re-sonda de entradas
-  corrompidas/hostis, concorrência, bordas e erro cru vazando).
 
 ## Frente 144-AUTO — C7-07: context-bridge e work-requests fail-closed na superfície direta, sem coerção de enum, sem esparso silencioso, sem erro cru do SO nem leitura na janela do link (GUB-017, Camada 7 Bloco 7A)
 
@@ -2660,3 +2609,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 13/13 (três repetições verdes); vizinhas 78/78 nas 7 suítes do módulo; `npm run check` completo verde na reexecução (2494 paralelos + 40 seriais, exit 0; a 1ª corrida teve 39/40 seriais só no S12 de `runtime-backoff-supervisor` — flake de probe sob carga já documentado no AUTO-07, módulo intocado pelo diff, verde isolado 14/14); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 142-AUTO ao archive (teto de 256 KiB; docs/34 em 260588 bytes).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o journal de transações; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho/código do SO, quarentena sem sobrescrita, remoção só do esperado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-11 — `src/task-transition-transaction.ts` (93,20% na medição da Frente 186-AUTO; núcleo do ADR-0049, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
+
+## Frente 193-AUTO — AUTO-11: ramos não cobertos de `task-transition-transaction.ts` pinados diretamente, somente testes (GUB-017, C8-INV nº 2) — 2026-12-18
+
+- **Verificação primeiro:** medição prévia com as 7 suítes do módulo (`task-transition-transaction`, `task-transition-recovery`, `transaction-chaos`, `transaction-journal-quarantine`, `transaction-retention`, `local-record-transaction` + `-cov`; 78 testes verdes) confirmou os 93,20% de linhas da Frente 186-AUTO, com as 11 faixas não cobertas mapeadas linha a linha no JS compilado antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint-auto` relidos idle antes de editar/push/merge; o módulo é o par plano+ledger do ADR-0049 (Aceito e implementado nas Frentes 176–180-AUTO, sem gate) — régua verificação-primeiro; **nenhum `src/` tocado** porque nenhum fail-open foi provado (a suíte nova nasceu verde sobre o comportamento vigente).
+- **Entrega (suíte nova `test/task-transition-transaction-cov.test.ts`, 11 testes):** re-derivação impossível (`queued→ready` fora das transições permitidas do envelope) quarenta mesmo com plano==before e evento coerente; plano ausente na reconciliação quarenta sem inventar efeito; plano gigante em JSON compacto (cabe no teto de leitura de 1 MiB, estoura o teto da serialização canônica do hash) quarenta na reconciliação e retém na poda como `resources_do_not_match`, bytes intactos nos dois casos; plano==`after_hash` com metadado divergente da intenção (`updated_at` ≠ `at`) quarenta sem commitar. As janelas "sob os locks" foram pinadas com sincronia real, sem loop de corrida: o teste detém o lock da tarefa, dispara a escritora e espera a contenção observável (atime do lock e/ou `<lock>.tmp.<uuid>` de cada retry da sonda) antes de mutar o estado e só então solta o lock — corrompido surgido sob os locks é quarentenado com bytes preservados antes da recusa, plano intacto; pendência `prepared` surgida sob os locks reconcilia por roll-forward e a transição pedida vira replay idempotente sem journal novo; pendência que quarentena sob os locks recusa a transição com o erro estável de quarentena, sem sobrepor intenção nem tocar o terceiro estado do plano. Na poda, ledger ilegível retém como `resources_do_not_match` com journal e plano byte-idênticos; journal que volta a `prepared` entre a inspeção e a poda sob o lock é retido como `not_completed` e o que diverge do snapshot (`committed→aborted`) como `resources_do_not_match`, sem auditoria inventada. Cobertura do módulo nas 8 suítes: 93,20% → 99,61% de linhas.
+- **Resíduo honesto (não pinado de propósito):** resta somente o JS 330-331 — após o efeito 1, o plano relido diverge do `after_hash` registrado. Entre `saveExistingTaskPlan` e o `getTaskPlan` de conferência não há ponto de sincronia (microsegundos sob os dois locks, sem gancho de injeção); mutar o plano nessa janela exigiria loop de escrita concorrente — flake (lição do AUTO-07). É defesa em profundidade sobre uma escrita que acabou de acontecer com o conteúdo conferido contra o hash da intenção.
+- **Validações:** suíte nova 11/11 em sete execuções (incluindo quatro cópias paralelas sob carga, todas verdes); vizinhas 89/89 nas 8 suítes do módulo; cobertura re-medida 99,61% (89 testes); `npm run check` completo verde (exit 0; serial 40/40 na cauda); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 143-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o protocolo transacional; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (quarentena sem aplicar nem desfazer, reconciliação só com hashes conferidos, poda só com os dois recursos conferindo). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** AUTO-12 — `src/execution-report.ts` (91,10% na medição da Frente 186-AUTO; re-sonda dos ramos não cobertos após o hardening da C7-05, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
