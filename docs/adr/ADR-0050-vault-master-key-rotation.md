@@ -1,7 +1,8 @@
-# ADR-0050 — Rotação da chave mestra do cofre: desenho proposto, implementação pendente de aprovação humana
+# ADR-0050 — Rotação da chave mestra do cofre
 
-- **Status:** Proposto
+- **Status:** Aceita
 - **Data:** 2026-12-17
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
 - **Contexto:** completa ADR-0046 (cofre cifrado em arquivo), que registra em Consequências:
   "Rotação da chave mestra (recifrar tudo) fica para uma fatia futura." Hoje o cofre tem uma
   única chave mestra de 32 bytes em arquivo separado apontado por `GUBERN_VAULT_KEY_FILE`
@@ -11,11 +12,11 @@
   chave nova), sem tocar autorização, grants ou qualquer efeito externo, explicitando onde o
   desenho para. Gate **GUB-012**: o cofre é módulo sob gate humano; nenhum código muda por
   este ADR.
-- **Implementação:** `PENDENTE DE APROVAÇÃO HUMANA`. Aceitar esta decisão é pré-condição de
-  qualquer frente de implementação, e uma frente de implementação que exponha comando novo na
+- **Implementação:** decisão aceita pelo operador em 2026-12-17; **implementação adiada para sessão supervisionada futura** (recorte da Camada 8). O aceite é pré-condição registrada, e uma frente de
+  implementação que exponha comando novo na
   CLI (p. ex. `gubern vault rotate`) exige ainda a aprovação própria da superfície do cofre
-  (GUB-012). O comportamento vigente (ADR-0046) permanece integralmente em vigor enquanto este
-  ADR estiver `Proposto`.
+  (GUB-012). O comportamento vigente (ADR-0046) permanece integralmente em vigor até a
+  implementação em sessão supervisionada futura.
 
 ## Contexto
 
@@ -44,7 +45,7 @@ Limites honestos do estado atual, sem os quais este desenho não se justifica:
   existam (backups do operador): rotacionar o arquivo vivo não apaga o passado, e este
   desenho não finge apagar.
 
-## Decisão (proposta)
+## Decisão
 
 ### 1. Escopo — recifrar entradas para uma chave nova, nada mais muda
 
@@ -203,7 +204,7 @@ documentado, não escondido.
   existentes não mudam; o único campo novo é dizer qual chave cifra cada entrada. Código
   anterior recusa o arquivo novo fechado (§2) — upgrade é unidirecional e rotacionar exige
   operador presente, não é efeito colateral de uma abertura somente-leitura.
-- Enquanto `Proposto`, nada muda: a única chave de ADR-0046 e a sua consequência ("perder a
+- Nada muda com o aceite: a implementação segue adiada para sessão supervisionada futura, e a única chave de ADR-0046 e a sua consequência ("perder a
   chave torna os segredos irrecuperáveis") seguem valendo integralmente.
 
 ## Alternativas consideradas
@@ -240,7 +241,7 @@ documentado, não escondido.
 
 - `docs/adr/ADR-0046-encrypted-file-vault.md`: ponteiro para este ADR na consequência da
   rotação (a decisão de ADR-0046 não muda).
-- `src/file-secret-vault.ts`: nenhuma mudança enquanto `Proposto`; a Fase 1 (§7) é a
-  implementação futura, sob aprovação.
+- `src/file-secret-vault.ts`: nenhuma mudança neste aceite; a Fase 1 (§7) é a implementação
+  futura, em sessão supervisionada, sob o gate GUB-012.
 - `docs/adr/README.md` e `scripts/validate-blueprint.sh`: índice e lista de arquivos
   esperados deste ADR, nesta frente.

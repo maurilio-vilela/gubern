@@ -1,7 +1,8 @@
-# ADR-0051 — Índice incremental do `sync()` de grants duráveis: desenho proposto, implementação pendente de aprovação humana
+# ADR-0051 — Índice incremental do `sync()` de grants duráveis
 
-- **Status:** Proposto
+- **Status:** Aceita
 - **Data:** 2026-12-17
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
 - **Contexto:** completa ADR-0040 (grants duráveis no Event Ledger com aprovação assinada por
   Ed25519, GUB-012/GUB-013 Fatia 2), que registra em Consequências: "O custo do `sync()` cresce
   com o ledger até haver índice incremental." `docs/54` §8 repete o resíduo: "`sync()` relê o
@@ -9,10 +10,9 @@
   pedir." Este ADR desenha — sem implementar — como tornar o `sync()` incremental sem enfraquecer
   nenhuma verificação que o replay completo faz hoje. Gate **GUB-012**: grants duráveis são
   módulo sob gate humano; nenhum código muda por este ADR.
-- **Implementação:** `PENDENTE DE APROVAÇÃO HUMANA`. Aceitar esta decisão é pré-condição de
-  qualquer frente de implementação, e a Fase 2 (§7) — que persiste snapshot de estado derivado —
-  exige ainda desenho próprio aprovado antes de codar. O comportamento vigente (ADR-0040)
-  permanece integralmente em vigor enquanto este ADR estiver `Proposto`.
+- **Implementação:** decisão aceita pelo operador em 2026-12-17; **implementação adiada para sessão supervisionada futura** (recorte da Camada 8). O aceite é a pré-condição registrada, e a Fase 2 (§7) — que
+  persiste snapshot de estado derivado — exige ainda desenho próprio aprovado antes de codar.
+  O comportamento vigente (ADR-0040) permanece integralmente em vigor até lá.
 
 ## Contexto
 
@@ -59,7 +59,7 @@ Limites honestos do estado atual, sem os quais este desenho não se justifica:
   ao ler um ledger forjado. Por isso (§3) o artefato derivado nunca é fonte da verdade: é cache
   com âncora no ledger, descartável e reconstruível pelo replay completo.
 
-## Decisão (proposta)
+## Decisão
 
 ### 1. Escopo — acelerar a descoberta do que mudou, nada mais muda
 
@@ -181,7 +181,8 @@ fechado; registra os requisitos que ele terá de satisfazer numa decisão própr
   mantém, estendido com o offset. A Fase 2, se um dia aprovada, é a única que persiste estado
   derivado — e por isso exige desenho e aprovação próprios, com descarte-e-replay-completo como
   resposta a qualquer divergência.
-- Enquanto `Proposto`, nada muda: `sync()` continua relendo o ledger inteiro, com o custo
+- Nada muda com o aceite: a implementação segue adiada para sessão supervisionada futura, e
+  `sync()` continua relendo o ledger inteiro, com o custo
   registrado em ADR-0040 e `docs/54` §8 como limite conhecido e aceito.
 
 ## Alternativas consideradas
@@ -215,7 +216,7 @@ fechado; registra os requisitos que ele terá de satisfazer numa decisão própr
   do custo do `sync()` (a decisão de ADR-0040 não muda).
 - `docs/54-durable-grants-and-vault.md`: ponteiro na §8 (limites e próximas fatias) para este
   desenho, condicionado à evidência da Fase 0.
-- `src/durable-connector-grants.ts` e `src/event-ledger.ts`: nenhuma mudança enquanto
-  `Proposto`; as fases são a implementação futura, sob aprovação.
+- `src/durable-connector-grants.ts` e `src/event-ledger.ts`: nenhuma mudança neste aceite;
+  as fases são a implementação futura, em sessão supervisionada, sob o gate GUB-012.
 - `docs/adr/README.md` e `scripts/validate-blueprint.sh`: índice e lista de arquivos esperados
   deste ADR, nesta frente.

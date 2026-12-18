@@ -1,7 +1,8 @@
-# ADR-0052 — Lock de processo do Control Plane: desenho proposto, implementação pendente de aprovação humana
+# ADR-0052 — Lock de processo do Control Plane
 
-- **Status:** Proposto
+- **Status:** Aceita
 - **Data:** 2026-12-17
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
 - **Contexto:** completa ADR-0042 (GUB-016 Fatia 2a), que registra em Consequências: "O CP é o
   único escritor; a serialização é por processo. Dois processos de CP sobre o mesmo estado não
   são suportados (o lock de processo fica para a Fatia 3, junto com o servidor)." `docs/55` §13
@@ -10,10 +11,9 @@
   segundo processo sobre o mesmo diretório de estado falha fechado antes de escrever qualquer
   lease ou journal, em vez de divergir em silêncio. Gate **GUB-016**: o control plane é módulo
   sob gate humano e o servidor é a Fatia 3; nenhum código muda por este ADR.
-- **Implementação:** `PENDENTE DE APROVAÇÃO HUMANA`. Aceitar esta decisão é pré-condição de
-  qualquer frente de implementação, que só faz sentido junto do servidor da Fatia 3. O
-  comportamento vigente (ADR-0042: serialização por processo, um único escritor assumido) permanece
-  integralmente em vigor enquanto este ADR estiver `Proposto`.
+- **Implementação:** decisão aceita pelo operador em 2026-12-17; **implementação adiada para sessão supervisionada futura** (recorte da Camada 8). O aceite é a pré-condição registrada; a implementação só faz
+  sentido junto do servidor da Fatia 3 (gate GUB-016). O comportamento vigente (ADR-0042:
+  serialização por processo, um único escritor assumido) permanece em vigor até lá.
 
 ## Contexto
 
@@ -61,7 +61,7 @@ Limites honestos do estado atual, sem os quais este desenho não se justifica:
   processo parou. Intervenção do operador (matar o travado) é o caminho declarado, não um
   timeout de roubo escondido.
 
-## Decisão (proposta)
+## Decisão
 
 ### 1. Escopo — um escritor por diretório de estado, recusado na subida
 
@@ -188,7 +188,7 @@ instável/permissivo/symlink, fail-closed (§8 da implementação futura decide 
   (publicar completo com `link`, roubar só com morte comprovada + reconferência, liberar só com
   posse conferida), e herda os limites honestos deles — em particular, disponibilidade perdida
   quando o PID é reciclado, declarada em vez de escondida atrás de um timeout.
-- Enquanto `Proposto`, nada muda: dois processos sobre o mesmo estado continuam divergindo em
+- Nada muda com o aceite: a implementação segue adiada para sessão supervisionada futura, e dois processos sobre o mesmo estado continuam divergindo em
   silêncio, com o registro em ADR-0042 como limite conhecido e aceito.
 
 ## Alternativas consideradas
@@ -208,7 +208,7 @@ instável/permissivo/symlink, fail-closed (§8 da implementação futura decide 
   mas não carrega dono conferível (`{pid, token, acquired_at}`) sem um arquivo dentro — que
   reintroduz a janela de publicação que o `link` elimina.
 - **Não fazer nada e confiar no operador/systemd para instância única:** rejeitada como desenho
-  final, aceita como estado enquanto `Proposto`. O custo de não fazer nada já está medido em
+  final, aceita como estado até a implementação em sessão supervisionada futura. O custo de não fazer nada já está medido em
   ADR-0042 e na C6-22 (fence duplicado entre instâncias); a Fatia 3 sobe um servidor, e servidor
   sem guarda de instância é onde o erro vira incidente operacional.
 
@@ -230,6 +230,7 @@ instável/permissivo/symlink, fail-closed (§8 da implementação futura decide 
 - `docs/55-remote-control-plane-design.md`: ponteiro no risco "Escala" (§13) para este desenho,
   condicionado à Fatia 3.
 - `src/control-plane-leases.ts`, `src/control-plane-events.ts` e `src/control-plane-frames.ts`:
-  nenhuma mudança enquanto `Proposto`; as fases são a implementação futura, sob aprovação.
+  nenhuma mudança neste aceite; as fases são a implementação futura, em sessão supervisionada,
+  junto do servidor da Fatia 3 (gate GUB-016).
 - `docs/adr/README.md` e `scripts/validate-blueprint.sh`: índice e lista de arquivos esperados
   deste ADR, nesta frente.

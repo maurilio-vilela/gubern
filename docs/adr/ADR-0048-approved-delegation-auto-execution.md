@@ -1,14 +1,14 @@
-# ADR-0048 — Execução automática das filhas de delegação aprovadas: desenho proposto, implementação pendente de aprovação humana
+# ADR-0048 — Execução automática das filhas de delegação aprovadas
 
-- **Status:** Proposto
+- **Status:** Aceita
 - **Data:** 2026-12-17
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
 - **Contexto:** completa ADR-0045/ADR-0047 (docs/58 §3 e §13). Hoje a filha de delegação nasce `queued` e
   só executa quando um operador a despacha manualmente pelo caminho normal do runtime; o supervisor
   local trata backoff e ticks de rotina, mas nunca inicia tarefas da fila (ADR-0047, "Nada roda
   sozinho"). Este ADR desenha — sem implementar — como uma filha aprovada poderia ser despachada
   automaticamente, mantendo patrocínio, tetos e aprovação humana exatamente onde estão.
-- **Implementação:** `PENDENTE DE APROVAÇÃO HUMANA`. Nenhum código `src/` muda por este ADR; aceitar
-  esta decisão é pré-condição de qualquer frente de implementação.
+- **Implementação:** decisão aceita pelo operador em 2026-12-17; **implementação adiada para sessão supervisionada futura** (recorte da Camada 8). Nenhum código `src/` muda por este aceite; o desenho é a pré-condição registrada para a frente futura.
 
 ## Contexto
 
@@ -18,7 +18,7 @@ atribuída ao subordinado. O que falta é só o último passo — quem inicia a 
 o passo com efeito externo (chama provider/worker). Automatizá-lo sem redesenhar as fronteiras
 existentes é o objetivo deste desenho.
 
-## Decisão (proposta)
+## Decisão
 
 ### 1. Quem dispara — duas etapas, desligadas por padrão
 
@@ -115,7 +115,7 @@ que continua existindo sem mudanças.
 - **Risco novo principal:** volume — filhas aprovadas em lote virando execuções sem um humano no
   meio. Mitigado por desligado-por-padrão, limites por tick/concorrência (§4), rechecagem de tetos
   (§2) e pelo fato de a Etapa 2 exigir prova prévia da Etapa 1.
-- **Nada muda sem este ADR ser aceito:** enquanto `Proposto`, o comportamento permanece o de
+- **Nada muda com o aceite:** a implementação segue adiada para sessão supervisionada futura, e o comportamento permanece o de
   ADR-0047 ("nada roda sozinho").
 
 ## Alternativas consideradas
@@ -139,7 +139,7 @@ que continua existindo sem mudanças.
 
 ## Documentos afetados
 
-- `docs/58-persistent-agents-and-delegation.md` §3 (delegação), §13 (propostas) e nova §14 (este desenho).
+- `docs/58-persistent-agents-and-delegation.md` §3 (delegação), §13 (propostas) e §14 (este desenho, decisão aceita em 2026-12-17; implementação adiada para sessão supervisionada futura).
 - ADR-0045 (agentes persistentes e delegação), ADR-0047 (propostas do agente em execução).
 - Docs de runtime citados: 37 (dispatch recovery), 40–42 (retry/backoff/supervisor), 56/ADR-0043
   (aprovação interativa).

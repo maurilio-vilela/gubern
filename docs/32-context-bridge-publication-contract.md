@@ -36,5 +36,5 @@ proteções de arquivo; veja
 - A identidade do produtor é hoje autodeclarada por formato e o relógio do produtor não é
   confrontado com o do consumidor; o desenho proposto dos dois pontos (identidade
   verificável e desvio de relógio declarado, nunca corrigido em silêncio) está em
-  [ADR-0053](adr/ADR-0053-bridge-producer-identity-clock.md) (`Proposto`; implementação
-  `PENDENTE DE APROVAÇÃO HUMANA`).
+  [ADR-0053](adr/ADR-0053-bridge-producer-identity-clock.md) (decisão aceita em 2026-12-17;
+  Fases 0–1 autorizadas na Camada 8, Fases 2–3 adiadas para sessão supervisionada futura).

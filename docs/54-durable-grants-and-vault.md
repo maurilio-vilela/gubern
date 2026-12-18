@@ -96,8 +96,9 @@ padrão é `UnavailableSecretVault`, que recusa tudo com `vault_unavailable`. O
 ## 8. Limites e próximas fatias
 
 - `sync()` relê o ledger inteiro (limite de 16 MiB do ledger); índice incremental fica para
-  quando o volume pedir — desenho proposto no ADR-0051 (condicionado à evidência de custo da
-  Fase 0; implementação `PENDENTE DE APROVAÇÃO HUMANA`, gate GUB-012).
+  quando o volume pedir — desenho no ADR-0051 (decisão aceita em 2026-12-17, condicionado à
+  evidência de custo da Fase 0; implementação adiada para sessão supervisionada futura,
+  gate GUB-012).
 - Revogação não autentica o autor (`revoked_by` é declarado); só reduz acesso.
 - O `HumanApproval` das ações no gateway (docs/44) ainda não usa assinatura; o mesmo registro
   pode ser aplicado lá numa próxima fatia.

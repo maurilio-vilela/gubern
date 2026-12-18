@@ -41,8 +41,9 @@ um assinante lento pode consumir memória sem limite.
 - O CP é o único escritor; a serialização é por processo. Dois processos de CP sobre o mesmo
   estado não são suportados (o lock de processo fica para a Fatia 3, junto com o servidor).
   Desenho do lock de processo (recusa na subida, roubo só com dono morto comprovado) em
-  [ADR-0052](ADR-0052-control-plane-process-lock.md) (`Proposto`, gate GUB-016) — esta decisão
-  não muda enquanto ele não for aceito e implementado junto do servidor da Fatia 3.
+  [ADR-0052](ADR-0052-control-plane-process-lock.md) (decisão aceita em 2026-12-17;
+  implementação adiada para sessão supervisionada futura, gate GUB-016) — esta decisão
+  não muda; ele será implementado junto do servidor da Fatia 3.
 - A Fatia 2b entrega identidade do worker (registro por replay, convite assinado, verificação de
   requisição) e cobre A1, A2, A3 e A9 do docs/55 §12.
 - Nada aqui abre porta, lê segredo ou altera `src/cli.ts`.

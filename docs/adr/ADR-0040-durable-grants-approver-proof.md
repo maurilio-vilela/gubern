@@ -37,5 +37,5 @@ verificável. O Control Plane (GUB-016) depende de decisões de acesso duráveis
 - Revogações chegam a outros processos no próximo `sync()`, não instantaneamente.
 - A segurança da aprovação depende de o registro de chaves ficar fora do alcance de escrita dos
   agentes; isso é responsabilidade de quem implanta nesta fatia.
-- O custo do `sync()` cresce com o ledger até haver índice incremental — desenho proposto
-  no ADR-0051 (esta decisão não muda).
+- O custo do `sync()` cresce com o ledger até haver índice incremental — desenho no
+  ADR-0051 (decisão aceita em 2026-12-17, implementação adiada; esta decisão não muda).

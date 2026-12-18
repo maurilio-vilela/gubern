@@ -315,7 +315,7 @@ remoção automática.
 O Event Ledger registra apenas workspace, correlation/idempotency IDs, estado anterior e
 seguinte e quantidade de dependências. Objetivo, critérios de aceite, contexto e conteúdo
 do plano não são copiados para o ledger. Arquivo de estado e Event Ledger são dois recursos
-locais: cada escrita é atômica isoladamente, mas ainda não existe transação ACID entre eles. Um desenho de transação local com journal de intenção write-ahead para o par plano+ledger está registrado no ADR-0049, com status **Proposto** e implementação `PENDENTE DE APROVAÇÃO HUMANA` — nenhum comportamento muda enquanto ele não for aceito.
+locais: cada escrita é atômica isoladamente, mas ainda não existe transação ACID entre eles. Um desenho de transação local com journal de intenção write-ahead para o par plano+ledger está registrado no ADR-0049, com status **Aceito** pelo operador em 2026-12-17 (C8-00) e implementação autorizada na Camada 8 (C8-01 a C8-06) — nenhum comportamento muda até cada fatia correspondente entrar; a reescrita desta seção é a C8-06.
 Cada transição real grava atomicamente no plano `updated_at` e o metadado estrito
 `last_transition` (`from`, `to`, `at`, com `at === updated_at`). A leitura valida esse
 metadado de forma fail-closed: campos exatos, estados e timestamps válidos, `to` igual ao
