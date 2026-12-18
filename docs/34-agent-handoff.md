@@ -3012,6 +3012,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   a 1ª corrida falhou só no E12, flake de probe bwrap/prlimit sob carga do
   host, verde isolado e na reexecução; nenhum `src/` de sandbox tocado);
   `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+  A 1ª rodada de CI (run 50209230721, Node 24) expôs corrida pré-existente da
+  publicação concorrente da C8-01 (perdedor lia o alvo na janela
+  link→unlink do vencedor, `nlink=2`); a leitura do perdedor passou a esperar
+  a janela com teto limitado — hardlink forjado segue recusado — 30/30
+  repetições locais do teste de concorrência.
 - **Impacto de segurança/autorização e multi-workspace:** nenhum caminho vigente muda
   de comportamento sem a chamada explícita à API transacional; a recuperação só
   persiste os metadados/efeitos que o protocolo já previa, sob o estado local, sem

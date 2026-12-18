@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
 import { TASK_ENVELOPE_STATUSES, type TaskStatus } from './task-scheduler.js';
@@ -382,7 +383,24 @@ export async function publishTaskTransitionIntent(
     } catch (error) {
       if (osCode(error) !== 'EEXIST') throw error;
       await rm(temporary, { force: true }).catch(() => undefined);
-      const existing = await readIntentFile(target, parsed.tx_id);
+      // Corrida com o vencedor ainda na janela link→unlink do temporário:
+      // o alvo existe completo, mas com nlink=2 até o vencedor remover o
+      // temporário dele — a leitura estrita o recusa como arquivo inválido.
+      // Esperar a janela passar (limitado) não afrouxa nada: hardlink
+      // forjado persiste depois da janela e segue recusado igual.
+      let existing: TaskTransitionIntent | undefined;
+      for (let attempt = 0; attempt < 50 && existing === undefined; attempt += 1) {
+        try {
+          existing = await readIntentFile(target, parsed.tx_id);
+        } catch (readError) {
+          const message = readError instanceof Error ? readError.message : '';
+          const transient = message.includes('campo arquivo')
+            || message.includes('arquivo mudou durante a leitura');
+          if (!transient || attempt === 49) throw readError;
+          await delay(10);
+        }
+      }
+      if (existing === undefined) throw new Error('Intenção de transação inválida: campo arquivo.');
       if (JSON.stringify(existing) === JSON.stringify(parsed)) return existing;
       throw new Error('Transação já registrada com conteúdo divergente: ' + parsed.tx_id + '.');
     }
