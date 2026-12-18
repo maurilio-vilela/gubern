@@ -3132,3 +3132,43 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   C7-29), cobrindo só lacunas reais de comportamento (régua
   verificação-primeiro; sem lacuna, anotar e passar), marcando `- [x]` em
   `.Codex/coord/fila-auto.md`.
+
+## Frente 173-AUTO — AUTO-04: ramos não cobertos do worktree-manager pinados diretamente (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
+
+- **Entrega (somente testes; nenhum `src/` tocado):** re-sonda
+  verificação-primeiro dos 87,75% da C7-29. Cobertura focada nas 11 suítes
+  que exercitam o módulo reproduziu exatamente os 87,75% e listou os ramos
+  descobertos; sondas pré-fix sobre `dist` provaram que todos os vetores
+  alcançáveis já falham fechados com erro estável PT (sem TypeError cru nem
+  caminho absoluto, inclusive com byte nulo nos caminhos e tipos impossíveis
+  no `inspect`), logo não houve correção em `src/`. Onze testes novos em
+  `test/worktree-manager-chaos.test.ts`: diretórios vazios/com byte nulo em
+  create/remove/list sem criar estado; segunda criação recusada sem
+  sobrescrever; diretório alvo pré-existente; branch gerenciada
+  pré-existente; estado dentro do repo não ignorado (com controle positivo
+  ignorado); tmp de metadado bloqueado revertendo o worktree; diretório de
+  metadados como arquivo; `inspect` com branch inválida/não-string e
+  workspace impossível sem lançar; remove direto feliz e segunda remoção
+  recusada; lock de remoção com diretório amplo/como arquivo preservando o
+  worktree; diretório de metadados amplo e identidade divergente no remove
+  sem apagar nada. Cobertura do módulo nas mesmas 11 suítes: 87,75% →
+  96,58% (restam só ramos de corrida/falha de disco não alcançáveis
+  deterministicamente de fora — já-existe no writeMetadata, mudança durante
+  a leitura, worktree criado resolvendo para fora, realpath do toplevel no
+  inspect e falha de escrita do lock de remoção — registrados como resíduo
+  defensivo, sem teste forçado).
+- **Validações:** focados 63/63; `npm run check` completo exit 0;
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
+  testes. Resíduo honesto pinado: a reversão por falha ao registrar
+  metadados remove o diretório/worktree, mas a branch `gubern/...` criada
+  pelo `git worktree add -b` permanece órfã (retry recusa pela branch
+  pré-existente). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013
+  CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** fila AUTO esgotada (AUTO-01..04
+  entregues) — próximo passo é o inventário C7-INV nº 2 (até 10 itens com
+  evidência em `.Codex/coord/fila-auto.md`, máx. 4 inventários nesta
+  sprint), começando pelos menores% restantes da C7-29 já atualizados por
+  esta frente.
