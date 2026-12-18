@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import {
   chmod,
   lstat,
@@ -27,6 +28,23 @@ import {
 // falha entre duas operações do sistema de arquivos (sem gancho determinístico)
 // ficam registrados como resíduo honesto no handoff — não são pinados por
 // corrida de relógio.
+//
+// AUTO-33 (C8-INV nº 4): os quatro testes de janela (lock removido/substituído/
+// alterado durante a graça ou a reconferência) mutavam o arquivo após um
+// delay(400/500) fixo contado da criação da promessa. Sob carga em
+// `npm run check`, a partida do acquire (realpath/mkdir/tmp+fsync/link/1ª
+// inspeção) estica além do ponto fixo e a mutação caía antes da 1ª inspeção
+// (o link-retry da recuperação sucedia) ou depois da reconferência (o roubo
+// sucedia) — flakes lock_held vs lock_tampered/sucesso das Frentes
+// 204/206/209/213-AUTO. Agora a mutação é sincronizada pelo sinal observável
+// da própria 1ª inspeção: ciclo abertura→fechamento do fd do lock em
+// /proc/self/fd (remoções e alteração do lock vazio — mutar após o
+// fechamento garante a janela de graça/reconferência, não um unlink no
+// meio da inspeção, que o nlink 0 do fd aberto classificaria adulterado) e
+// a 1ª chamada da sonda
+// isProcessDead injetada (órfão substituído: disparada após a inspeção
+// completa e antes da reconferência). Nenhuma asserção, código esperado ou
+// opção temporal de teste relaxou.
 
 function assertStableError(error: unknown, expectedCode: ControlPlaneLockCode | readonly ControlPlaneLockCode[], forbiddenPath?: string): void {
   assert.ok(error instanceof ControlPlaneLockError, `esperava ControlPlaneLockError, veio: ${String(error)}`);
@@ -62,8 +80,72 @@ async function spawnDeadPid(): Promise<number> {
   });
 }
 
-function delay(ms: number): Promise<void> {
+function lockFdPresentSync(canonicalLockPath: string): boolean {
+  const entries = readdirSync('/proc/self/fd');
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    let target = '';
+    try {
+      target = readlinkSync(join('/proc/self/fd', entry));
+    } catch { /* fd fechou entre o readdir e o readlink */ }
+    if (target === canonicalLockPath) return true;
+  }
+  return false;
+}
+
+function nextTurn(): Promise<void> {
+  return new Promise((resolvePromise) => setImmediate(resolvePromise));
+}
+
+function sleep(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
+function canonicalLockPathSync(lockPath: string): string {
+  try {
+    return realpathSync(lockPath);
+  } catch {
+    return lockPath;
+  }
+}
+
+function procFdAvailable(): boolean {
+  try {
+    readdirSync('/proc/self/fd');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * AUTO-33: resolve quando o fd da 1ª inspeção fecha (ciclo abertura→
+ * fechamento observado) — a inspeção completa já leu o conteúdo original e
+ * a reconferência ainda não reabriu, então mutar agora exercita o ramo da
+ * reconferência. Sem /proc, espera fallbackDelayMs (reserva honesta).
+ */
+async function waitForLockInspectCycle(lockPath: string, timeoutMs: number, fallbackDelayMs: number): Promise<void> {
+  if (!procFdAvailable()) {
+    await sleep(fallbackDelayMs);
+    return;
+  }
+  const canonical = canonicalLockPathSync(lockPath);
+  const deadline = Date.now() + timeoutMs;
+  let seen = false;
+  while (!seen) {
+    const burstEnd = Date.now() + 2;
+    while (Date.now() < burstEnd) {
+      if (lockFdPresentSync(canonical)) seen = true;
+    }
+    if (!seen) seen = lockFdPresentSync(canonical);
+    if (seen) break;
+    if (Date.now() >= deadline) return;
+    await nextTurn();
+  }
+  while (Date.now() < deadline) {
+    if (!lockFdPresentSync(canonical)) return;
+    await nextTurn();
+  }
 }
 
 async function writeOwnerLock(lockPath: string, pid: number): Promise<string> {
@@ -220,8 +302,9 @@ test('AUTO-08: lock vazio removido durante a graça devolve lock_held sem public
   await writeFile(lockPath, '', { mode: 0o600 });
 
   const pending = ControlPlaneProcessLock.acquire(state, { emptyGraceMs: 2500, stableDelayMs: 20 });
-  await delay(400);
-  await rm(lockPath, { force: true });
+  pending.catch(() => undefined);
+  await waitForLockInspectCycle(lockPath, 2000, 400);
+  rmSync(lockPath, { force: true });
   await assert.rejects(pending, (error: unknown) => {
     assertStableError(error, 'lock_held');
     return true;
@@ -237,8 +320,9 @@ test('AUTO-08: lock vazio removido durante a reconferência devolve lock_held se
   await writeFile(lockPath, '', { mode: 0o600 });
 
   const pending = ControlPlaneProcessLock.acquire(state, { emptyGraceMs: 0, stableDelayMs: 1500 });
-  await delay(500);
-  await rm(lockPath, { force: true });
+  pending.catch(() => undefined);
+  await waitForLockInspectCycle(lockPath, 1200, 500);
+  rmSync(lockPath, { force: true });
   await assert.rejects(pending, (error: unknown) => {
     assertStableError(error, 'lock_held');
     return true;
@@ -395,10 +479,20 @@ test('AUTO-08: órfão substituído durante a reconferência devolve lock_held s
   const deadPid = await spawnDeadPid();
   await writeOwnerLock(lockPath, deadPid);
 
-  const pending = ControlPlaneProcessLock.acquire(state, { stableDelayMs: 1500 });
-  await delay(500);
   const replacement = JSON.stringify({ pid: deadPid, token: randomUUID(), acquired_at: new Date().toISOString() }) + '\n';
-  await writeFile(lockPath, replacement, { mode: 0o600 });
+  let probes = 0;
+  const pending = ControlPlaneProcessLock.acquire(state, {
+    stableDelayMs: 1500,
+    // 1ª sondagem: disparada após a 1ª inspeção completa do órfão e antes
+    // da reconferência — substituir o arquivo aqui é determinístico (o
+    // token novo diverge na reconferência), sem relógio (AUTO-33).
+    isProcessDead: () => {
+      probes += 1;
+      if (probes === 1) writeFileSync(lockPath, replacement, { mode: 0o600 });
+      return true;
+    },
+  });
+  pending.catch(() => undefined);
   await assert.rejects(pending, (error: unknown) => {
     assertStableError(error, 'lock_held');
     return true;
@@ -413,8 +507,9 @@ test('AUTO-08: lock vazio alterado durante a reconferência falha lock_tampered 
   await writeFile(lockPath, '', { mode: 0o600 });
 
   const pending = ControlPlaneProcessLock.acquire(state, { emptyGraceMs: 0, stableDelayMs: 1500 });
-  await delay(500);
-  await writeFile(lockPath, 'mudou-durante\n', { mode: 0o600 });
+  pending.catch(() => undefined);
+  await waitForLockInspectCycle(lockPath, 4000, 500);
+  writeFileSync(lockPath, 'mudou-durante\n', { mode: 0o600 });
   await assert.rejects(pending, (error: unknown) => {
     assertStableError(error, 'lock_tampered');
     return true;

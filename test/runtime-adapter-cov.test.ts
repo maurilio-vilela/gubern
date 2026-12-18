@@ -33,6 +33,19 @@
 // - JS 1073 (catch do release do runner lock no finally do finish): o
 //   release de acquireRunnerLock (AUTO-05) nunca lança — close com catch e
 //   remoção com catch interno; guarda defensiva inalcançável.
+//
+// AUTO-33 (C8-INV nº 4): dois flakes de sincronia eliminados sem afrouxar
+// asserção nem timeout — (a) o teste do host padrão usava /usr/bin/true como
+// ferramentas falsas: a escrita do stdin compete com a saída imediata do
+// true (sonda da frente: 107 spawn_error por EPIPE × 193 completed sem
+// frame → protocol_error em 300 spawns idênticos), então o desfecho era uma
+// corrida de escalonamento; agora as ferramentas apontam para caminhos
+// inexistentes e o spawn falha ENOENT deterministicamente no mesmo ramo
+// spawn_error. (b) o teste do lock de mutação adulterado sondava existsSync
+// e via o arquivo vazio do open(wx) antes de o dono escrever o conteúdo —
+// o tamper podia ser sobrescrito pela escrita legítima posterior; agora a
+// sondagem espera o conteúdo parseável do lock (operação finish) antes de
+// adulterar, sob o mesmo deadline de 10 s.
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { watch, type FSWatcher } from 'node:fs';
@@ -386,9 +399,17 @@ test('runner status failed reaches the mapRunnerStatus default branch and persis
 
 test('default sandbox host with unusable tools fails closed as spawn_error', async (t) => {
   const root = await setup(t, { version: 1 });
+  // Ferramentas inexistentes: o spawn do prlimit falha ENOENT de forma
+  // determinística (AUTO-33). Com /usr/bin/true o desfecho era uma corrida
+  // entre a escrita do stdin e a saída imediata do true — completed sem
+  // frame (protocol_error) ou EPIPE no stdin (spawn_error) conforme o
+  // escalonamento, flake sob carga das Frentes 204/206/208-AUTO.
   const bogusProbe = async () => ({
     available: true,
-    tools: { bwrap_path: '/usr/bin/true', prlimit_path: '/usr/bin/true' },
+    tools: {
+      bwrap_path: join(root, 'missing-bwrap'),
+      prlimit_path: join(root, 'missing-prlimit'),
+    },
     detail: 'bogus tools for the default-host pin',
   });
   const adapter = new SandboxedNdjsonRuntimeAdapter(undefined, bogusProbe);
@@ -648,10 +669,20 @@ test('mutation lock tampered during finish warns and never removes a foreign loc
   }) + '\n', { mode: 0o600 });
   host.release();
   const mutationLock = join(root, 'runtime-locks', handle.session_id + '.lock');
+  // Sincronia pelo conteúdo (AUTO-33): o arquivo nasce vazio no open(wx) e
+  // o dono escreve o JSON em seguida; adulterar na mera existência podia
+  // ser sobrescrito por essa escrita. Espera-se o lock parseável desta
+  // operação antes de adulterar — mesmo deadline de 10 s da sondagem antiga.
   const deadline = Date.now() + 10_000;
-  while (!existsSync(mutationLock) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 2));
+  let finishLockReady = false;
+  while (!finishLockReady && Date.now() < deadline) {
+    try {
+      const parsed = JSON.parse(readFileSync(mutationLock, 'utf8')) as { operation?: unknown; operation_id?: unknown };
+      finishLockReady = parsed.operation === 'finish' && typeof parsed.operation_id === 'string';
+    } catch { /* ausente, vazio ou escrita em curso: seguir sondando */ }
+    if (!finishLockReady) await new Promise((resolve) => setTimeout(resolve, 2));
   }
+  assert.equal(finishLockReady, true);
   assert.equal(existsSync(mutationLock), true);
   writeFileSync(mutationLock, 'tampered\n', { mode: 0o600 });
   const events = await drain(adapter, handle);

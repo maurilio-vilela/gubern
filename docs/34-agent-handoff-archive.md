@@ -11733,3 +11733,59 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** AUTO-02 — `src/task-scheduler.ts`:
   `saveNewTaskPlan` atômico entre processos via `link` (EEXIST atômico) em
   vez de `lstat`+`rename`, marcando `- [x]` em `.Codex/coord/fila-auto.md`.
+## Frente 171-AUTO — AUTO-02: saveNewTaskPlan atômico entre processos via link (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
+
+- **Entrega (`src/task-scheduler.ts`):** `saveNewTaskPlan` publicava o plano
+  novo com checagem `lstat` seguida de `rename` sobre o destino — dois
+  processos viam "ausente" e o segundo sobrescrevia o plano do primeiro em
+  silêncio (a serialização era só por instância). Agora a publicação é
+  exclusiva via `link(temporary, target)`: EEXIST atômico entre processos,
+  perdedor recebe o erro estável PT `Plano já existe e não será sobrescrito: <id>.`
+  e o temporário é removido; vencedor mantém arquivo e diretório com fsync.
+  O `lstat` prévio foi removido (a exclusividade é o link, sem TOCTOU).
+  Escritas de transição/revisão seguem com `rename` (sobrescrita legítima).
+  Suíte nova `test/task-plan-publish-race.test.ts` (3 testes; cross-process
+  com 4 filhos concorrentes e symlink de destino vermelhos pré-fix).
+- **Validações:** focada+vizinhos 81/81; `npm run check` exit 0 (2304+40);
+  blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; o plano
+  publicado continua revalidado por `validateTaskEnvelope` antes da escrita.
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
+  ADR-0048..0053).
+- **Próxima frente exata desta fila:** AUTO-03 — `src/sandbox-runner.ts`:
+  embrulhar o `readdir(procRoot)` da sonda de contagem de processos em erro
+  estável PT (:328), marcando `- [x]` em `.Codex/coord/fila-auto.md`.
+## Frente 172-AUTO — AUTO-03: readdir da raiz do /proc embrulhado em erro estável PT no baseline de processos (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
+
+- **Entrega (`src/sandbox-runner.ts`):** em `getCurrentRealUidProcessCount`,
+  o `readdir(procRoot)` da varredura de baseline (`RLIMIT_NPROC`) escapava
+  cru (`ENOENT`/`ENOTDIR`/`EACCES` com caminho absoluto) para os chamadores
+  (`probeSandboxTools` e o caminho de execução); agora qualquer erro do SO
+  na raiz vira o erro estável PT "Não foi possível enumerar os processos do
+  sistema para calcular o baseline; limite de processos não pode ser
+  aplicado com segurança.", sem código nem caminho. O `throw error` final
+  por-processo recebeu a mesma régua: códigos crus restantes (p.ex.
+  `ENOTDIR` de `task/` como arquivo, provado por sonda pré-fix) viram o
+  erro estável PT já usado no ramo `EACCES` do próprio UID; erros do
+  próprio módulo sem código (UID não identificado, contagem inválida)
+  passam intactos. Sonda pré-fix provou os três vazamentos (raiz
+  inexistente, raiz-arquivo e `task` regular); teste novo em
+  `test/sandbox-runner.test.ts` (1 teste, vermelho pré-fix) pina mensagem
+  estável, ausência de código/caminho e falha fechada nos três cenários.
+  Comportamento para `/proc` saudável inalterado (sonda B11 e suíte
+  existente verdes).
+- **Validações:** focada `sandbox-runner` 20/20; `npm run check` completo
+  exit 0; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check`
+  limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; só a
+  taxonomia do erro do probe de baseline, que segue fail-closed. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
+  provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora
+  do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** AUTO-04 — `src/worktree-manager.ts`:
+  re-sondar os ramos não cobertos da menor cobertura de `src/` (87,75% na
+  C7-29), cobrindo só lacunas reais de comportamento (régua
+  verificação-primeiro; sem lacuna, anotar e passar), marcando `- [x]` em
+  `.Codex/coord/fila-auto.md`.
