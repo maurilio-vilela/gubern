@@ -11360,3 +11360,39 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C7-25 — índice incremental do `sync()` de grants
   (`docs/54` ~linha 98): desenho somente documentação, ADR **Proposto**, gate GUB-012, zero
   código (Bloco 7C).
+## Frente 162-AUTO — C7-25: índice incremental do `sync()` de grants desenhado no ADR-0051 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
+
+- **Resíduo conferido (`docs/54-durable-grants-and-vault.md` §8 e ADR-0040, Consequências):**
+  "`sync()` relê o ledger inteiro (limite de 16 MiB do ledger); índice incremental fica para
+  quando o volume pedir" / "O custo do `sync()` cresce com o ledger até haver índice
+  incremental." Hoje `syncOnce` (`src/durable-connector-grants.ts`) chama `readEventLedger`
+  inteiro a cada decisão (parse + reverificação da cadeia de todos os registros), confere o
+  prefixo já sincronizado por `#lastSequence`/`#headHash` e aplica só a cauda
+  `records.slice(#lastSequence)` com verificação de assinatura Ed25519/`issuance_hash` por
+  evento novo — o custo dominante é reler o histórico para descobrir que quase nada mudou.
+- **Entrega (somente documentação):** ADR-0051 novo com status **Proposto** — Fase 1: leitura
+  incremental em memória (cursor offset+sequência+`record_hash` no processo que já verificou o
+  prefixo, conferência de identidade/tamanho por `stat`, verificação da cadeia a partir da
+  âncora, divergência cai no erro fechado vigente; nenhum estado persistido novo). Fase 2
+  (checkpoint persistido) registrada só como requisitos para decisão própria: cache descartável
+  com âncora sequência+hash no ledger e hash canônico do estado derivado, divergência ⇒ descarte
+  e replay completo, nunca confiança no derivado. Rollout condicionado à Fase 0 (medir o custo e
+  confirmar que o volume pede); 4 questões abertas (handle mantido vs reaberto, sinal de "nada
+  mudou", registro parcial na EOF a pinar por teste, reverificação periódica na Fase 2).
+  Implementação `PENDENTE DE APROVAÇÃO HUMANA` (gate GUB-012); ponteiros em ADR-0040 e docs/54
+  §8, índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh` (ninguém reivindicava
+  o script; claims idle conferidos). Nenhum `src/` ou teste tocado.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 123-AUTO ao archive
+  (teto de 256 KiB; docs/34 volta a ~257 KB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que preserva
+  integralmente a verificação de assinatura, as recusas do replay e a ordem total do ledger —
+  só mudaria como o `sync()` encontra os eventos novos, e só sob aprovação. Nenhum
+  `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas editado nesta
+  frente por estar livre, como nas C7-23/C7-24). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants/sync/taxonomia de
+  erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
+  ADR-0048, ADR-0049, ADR-0050 e ADR-0051).
+- **Próxima frente exata desta fila:** C7-26 — lock de processo do control plane (ADR-0042,
+  "fica para a Fatia 3"): desenho somente documentação, ADR **Proposto**, gate GUB-016, zero
+  código (Bloco 7C).

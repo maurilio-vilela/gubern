@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  acquireRuntimeSessionMutationLock,
+  appendRuntimeSessionStarted,
   createRuntimeDispatchIdentity,
   hasAttemptLineage,
   isRuntimeSessionV4,
   readRuntimeSessionRecord,
+  recoverRuntimeSession,
+  runtimeSessionMutationLockExists,
   saveRuntimeSessionRecord,
   type RuntimeSessionRecordV2,
   type RuntimeSessionRecordV4,
@@ -355,4 +359,279 @@ test('saveRuntimeSessionRecord: sessions path as file and wide-permission direct
     );
     await rejectsWith(readRuntimeSessionRecord(root, SESSION_ID), /Diretório de Runtime Sessions inválido/, root);
   }
+});
+
+// ---------------------------------------------------------------------------
+// AUTO-26 (GUB-017, C8-INV nº 4): re-probe of the branches the AUTO-15 direct
+// union left uncovered (93,14% of lines in the 8-suite direct measurement).
+// SOMENTE TESTES: no src/ touched; every pin asserts the behavior already in
+// place. Honest residual (no observable synchronization hook; pinned nowhere
+// on purpose): "diretório resolve para outro caminho" in the read path
+// (JS 395-396) and the "mudou durante a leitura" guards (JS 425-426
+// recheck, 430-431 open/stat catch, 810-811/818-819 mutation-lock read) —
+// substitution between two fs calls; the acquire writeFile/sync catch
+// (JS 950-953 — no fault-injection hook for write/sync failure); the
+// mkdir→lstat→realpath windows of save/acquire (JS 585-586, 595-596,
+// 910-911, 920-921); recover's identity-change reread (JS 1000-1001) and
+// terminal-at-reread (JS 1004-1005) — a concurrent writer between the two
+// reads has no deterministic hook; recover's failed-save-then-confirmed
+// sub-branch (JS 1018-1025 success side).
+
+test('AUTO-26: v4 automatic-origin, duration and exit-code guards refuse before writing', async (t) => {
+  const root = await tempRoot(t);
+  const attempt = {
+    attempt_id: 'e'.repeat(64), attempt_number: 2, retry_of_session_id: RETRY_OF_ID,
+  };
+  await rejectsWith(
+    saveRuntimeSessionRecord(root, validV4({
+      ...attempt, retry_trigger: 'manual', automatic_attempt_number: 1, automatic_retry_budget: 2,
+    })),
+    /Origem automática inválida no Runtime Session v4\./,
+    root,
+  );
+  await rejectsWith(
+    saveRuntimeSessionRecord(root, validV4({
+      ...attempt, retry_trigger: 'automatic', automatic_attempt_number: 3, automatic_retry_budget: 2,
+    })),
+    /Origem automática inválida no Runtime Session v4\./,
+    root,
+  );
+  await rejectsWith(
+    saveRuntimeSessionRecord(root, terminalV2({ duration_ms: -1 })),
+    /Duração inválida no Runtime Session\./,
+    root,
+  );
+  await rejectsWith(
+    saveRuntimeSessionRecord(root, terminalV2({ exit_code: 1.5 })),
+    /Exit code inválido no Runtime Session\./,
+    root,
+  );
+  // No state was created by any refusal.
+  await rejectsWith(readRuntimeSessionRecord(root, SESSION_ID), /não encontrada|Falha ao acessar|inválido/, root);
+});
+
+test('AUTO-26: save over a read-only sessions directory fails closed with no partial write or stray tmp', async (t) => {
+  const root = await tempRoot(t);
+  const directory = join(root, 'runtime-sessions');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(directory, 0o500);
+  try {
+    await rejectsWith(
+      saveRuntimeSessionRecord(root, terminalV2()),
+      /Falha ao salvar o registro de Runtime Session\./,
+      root,
+    );
+  } finally {
+    await chmod(directory, 0o700);
+  }
+  assert.deepEqual(await readdir(directory), []);
+  await rejectsWith(readRuntimeSessionRecord(root, SESSION_ID), /não encontrada/, root);
+});
+
+test('AUTO-26: save refuses a non-serializable (circular) record with the stable PT error', async (t) => {
+  const root = await tempRoot(t);
+  const circular: Record<string, unknown> = { ...terminalV2() };
+  circular.self = circular;
+  await rejectsWith(
+    saveRuntimeSessionRecord(root, circular as never),
+    /Registro de Runtime Session inválido\./,
+    root,
+  );
+});
+
+test('AUTO-26: mutationLockExists answers false for missing state/locks and names invalid or foreign locks', async (t) => {
+  // Missing state directory entirely: false, nothing created.
+  {
+    const root = await tempRoot(t);
+    const missing = join(root, 'ausente');
+    assert.equal(await runtimeSessionMutationLockExists(missing, SESSION_ID), false);
+    await assert.rejects(stat(missing), /ENOENT/);
+  }
+  // State exists, runtime-locks absent: false.
+  {
+    const root = await tempRoot(t);
+    assert.equal(await runtimeSessionMutationLockExists(root, SESSION_ID), false);
+  }
+  // runtime-locks with wide permissions: named refusal.
+  {
+    const root = await tempRoot(t);
+    await mkdir(join(root, 'runtime-locks'), { recursive: true, mode: 0o755 });
+    await rejectsWith(
+      runtimeSessionMutationLockExists(root, SESSION_ID),
+      /Diretório de locks Runtime Session inválido ou com permissões amplas\./,
+      root,
+    );
+  }
+  // A well-formed lock file naming ANOTHER session under this session's
+  // filename: named refusal, never coerced to this session.
+  {
+    const root = await tempRoot(t);
+    const locks = join(root, 'runtime-locks');
+    await mkdir(locks, { recursive: true, mode: 0o700 });
+    const foreign = {
+      schema_version: 1,
+      operation_id: '33333333-3333-4333-8333-333333333333',
+      session_id: '44444444-4444-4444-8444-444444444444',
+      task_id: TASK_ID,
+      workspace_id: 'firmvs',
+      operation: 'finish',
+      started_at: '2026-01-01T00:00:00.000Z',
+    };
+    await writeFile(join(locks, SESSION_ID + '.lock'), JSON.stringify(foreign) + '\n', { mode: 0o600 });
+    await rejectsWith(
+      runtimeSessionMutationLockExists(root, SESSION_ID),
+      /Lock de mutação Runtime Session inválido para esta sessão\./,
+      root,
+    );
+  }
+});
+
+test('AUTO-26: acquire refuses missing state, read-only state and wide-permission locks dir before holding anything', async (t) => {
+  // Missing state directory: realpath fails closed, nothing created.
+  {
+    const root = await tempRoot(t);
+    const missing = join(root, 'ausente');
+    await rejectsWith(
+      acquireRuntimeSessionMutationLock(missing, validV2(), 'finish'),
+      /Falha ao adquirir o lock de mutação Runtime Session\./,
+      root,
+    );
+    await assert.rejects(stat(missing), /ENOENT/);
+  }
+  // State directory read-only: mkdir of runtime-locks fails closed.
+  {
+    const root = await tempRoot(t);
+    await chmod(root, 0o500);
+    try {
+      await rejectsWith(
+        acquireRuntimeSessionMutationLock(root, validV2(), 'finish'),
+        /Falha ao adquirir o lock de mutação Runtime Session\./,
+        root,
+      );
+    } finally {
+      await chmod(root, 0o700);
+    }
+    await assert.rejects(stat(join(root, 'runtime-locks')), /ENOENT/);
+  }
+  // runtime-locks pre-created with wide permissions: named refusal, no lock file.
+  {
+    const root = await tempRoot(t);
+    const locks = join(root, 'runtime-locks');
+    await mkdir(locks, { recursive: true, mode: 0o755 });
+    await rejectsWith(
+      acquireRuntimeSessionMutationLock(root, validV2(), 'finish'),
+      /Diretório de locks Runtime Session inválido ou com permissões amplas\./,
+      root,
+    );
+    assert.deepEqual(await readdir(locks), []);
+  }
+});
+
+test('AUTO-26: release refuses a vanished or replaced lock without removing the foreign file', async (t) => {
+  // Lock deleted underneath the holder: release fails closed with the stable
+  // PT error; a second release call is a silent no-op.
+  {
+    const root = await tempRoot(t);
+    const release = await acquireRuntimeSessionMutationLock(root, validV2(), 'finish');
+    assert.equal(await runtimeSessionMutationLockExists(root, SESSION_ID), true);
+    await rm(join(root, 'runtime-locks', SESSION_ID + '.lock'));
+    await rejectsWith(release(), /Falha ao liberar o lock de mutação Runtime Session\./, root);
+    await release();
+    assert.equal(await runtimeSessionMutationLockExists(root, SESSION_ID), false);
+  }
+  // Lock content replaced by another operation: removal blocked, foreign
+  // lock file preserved untouched.
+  {
+    const root = await tempRoot(t);
+    const release = await acquireRuntimeSessionMutationLock(root, validV2(), 'recover');
+    const path = join(root, 'runtime-locks', SESSION_ID + '.lock');
+    const foreign = {
+      schema_version: 1,
+      operation_id: '55555555-5555-4555-8555-555555555555',
+      session_id: SESSION_ID,
+      task_id: TASK_ID,
+      workspace_id: 'firmvs',
+      operation: 'recover',
+      started_at: '2026-01-01T00:00:00.000Z',
+    };
+    await writeFile(path, JSON.stringify(foreign) + '\n', { mode: 0o600 });
+    await rejectsWith(
+      release(),
+      /Lock de mutação Runtime Session não pertence mais a esta operação; remoção bloqueada\./,
+      root,
+    );
+    const preserved = JSON.parse(await readFile(path, 'utf8')) as { operation_id: string };
+    assert.equal(preserved.operation_id, foreign.operation_id);
+  }
+});
+
+test('AUTO-26: audit writer refuses a circular record before touching the ledger; release refuses when the lock cannot be removed', async (t) => {
+  // validatedDurableRecord round-trip: circular durable record refuses with
+  // the stable PT error and creates no ledger state.
+  {
+    const root = await tempRoot(t);
+    const circular: Record<string, unknown> = { ...validV2() };
+    circular.self = circular;
+    await rejectsWith(
+      appendRuntimeSessionStarted(root, circular as never),
+      /Registro de Runtime Session inválido\./,
+      root,
+    );
+    await assert.rejects(stat(join(root, 'events')), /ENOENT/);
+  }
+  // Release with the locks directory read-only at removal time: the
+  // read-back confirms ownership, rm fails closed with the stable PT error
+  // and the lock file remains for manual inspection.
+  {
+    const root = await tempRoot(t);
+    const release = await acquireRuntimeSessionMutationLock(root, validV2(), 'finish');
+    const locks = join(root, 'runtime-locks');
+    await chmod(locks, 0o500);
+    try {
+      await rejectsWith(release(), /Falha ao liberar o lock de mutação Runtime Session\./, root);
+    } finally {
+      await chmod(locks, 0o700);
+    }
+    assert.equal(await runtimeSessionMutationLockExists(root, SESSION_ID), true);
+  }
+});
+
+test('AUTO-26: recover with a read-only sessions directory reports uncertain persistence and emits no terminal event', async (t) => {
+  const root = await tempRoot(t);
+  await saveRuntimeSessionRecord(root, validV2());
+  const directory = join(root, 'runtime-sessions');
+  await chmod(directory, 0o500);
+  try {
+    await rejectsWith(
+      recoverRuntimeSession(root, SESSION_ID, 'yes'),
+      /Persistência da recuperação incerta; nenhum evento terminal foi emitido: Falha ao salvar o registro de Runtime Session\./,
+      root,
+    );
+  } finally {
+    await chmod(directory, 0o700);
+  }
+  // Record untouched, mutation lock released by the finally.
+  const current = await readRuntimeSessionRecord(root, SESSION_ID);
+  assert.equal(current.status, 'starting');
+  assert.equal(await runtimeSessionMutationLockExists(root, SESSION_ID), false);
+});
+
+test('AUTO-26: recover over an already-interrupted record with a corrupted ledger reports the pending audit', async (t) => {
+  const root = await tempRoot(t);
+  await saveRuntimeSessionRecord(root, validV2({
+    status: 'interrupted',
+    recovered_at: '2026-01-01T00:02:00.000Z',
+    recovery_reason: 'operator_confirmed_process_stopped',
+  }));
+  const events = join(root, 'events');
+  await mkdir(events, { recursive: true, mode: 0o700 });
+  await writeFile(join(events, 'ledger.ndjson'), 'não é json\n', { mode: 0o600 });
+  await rejectsWith(
+    recoverRuntimeSession(root, SESSION_ID, 'yes'),
+    /Recuperação persistida, mas a auditoria está pendente; repita a recuperação para repará-la:/,
+    root,
+  );
+  const current = await readRuntimeSessionRecord(root, SESSION_ID);
+  assert.equal(current.status, 'interrupted');
+  assert.equal(await runtimeSessionMutationLockExists(root, SESSION_ID), false);
 });
