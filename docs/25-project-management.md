@@ -83,6 +83,13 @@ integradas à `main` nas Frentes 175–179:
   elegibilidade/tetos/`DurableOwnerQuotaGate`, reivindicação idempotente e replay anti-forja
   (`agent.delegation_dispatched`), e visibilidade em `gubern status`/`gubern alerts`
   (`delegation_dispatch_blocked`), provada ponta-a-ponta exclusivamente com runtime FAKE.
+- **GUB-023 recorte local somente leitura (ADR-0055, `docs/59`, C8-31..C8-37):**
+  `gubern briefing` projeta KPIs de tarefas/ledger, frescor de fontes (par
+  declarado × local do ADR-0053) e alertas executivos derivados dos alertas
+  operacionais — só de registros locais verificados, com `source`/`as_of` em cada
+  seção, filtros fail-closed de workspace/período `[since, until)` e nenhuma
+  escrita de estado. Metas, previsões, fontes externas e briefing agendado
+  seguem `PENDENTE DE APROVAÇÃO HUMANA`.
 - **ADR-0053 (Fases 2 e 3 — bloqueadas):** a Fase 2 (assinatura Ed25519 do produtor no
   Context Bridge) foi aprovada pelo operador em 2026-12-17, mas permanece **bloqueada por
   pré-requisito** aguardando a integração de `C8-25..C8-30` (Fases 0–1 da Trilha A) na

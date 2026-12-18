@@ -149,6 +149,11 @@ O Office deve oferecer briefings sob demanda e agendados, com:
 Briefing agendado é uma execução de workflow com destinatários, canais, janela de entrega,
 fontes e política definidos. Não é um texto gerado sem trilha de origem.
 
+O recorte local somente leitura já entregue projeta esse briefing a partir apenas do
+Event Ledger verificado, dos planos persistidos e dos alertas operacionais locais, com
+fonte e timestamp em cada seção (`gubern briefing`, ADR-0055, `docs/59`); metas,
+previsões, fontes externas e a entrega agendada seguem fora do recorte, sob gate humano.
+
 ## 4. Organization View — operação ilustrada em tempo real
 
 A visão visual do escritório continua sendo um componente central e distintivo do produto.
