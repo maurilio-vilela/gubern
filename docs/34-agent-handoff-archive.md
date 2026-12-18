@@ -11249,3 +11249,49 @@ exatamente uma vez entre o handoff e este arquivo.
   `docs/adr/ADR-0013-local-worktree-change-reports.md` (~linha 34, "não
   implementada"): conferir o que falta; implementar se for local e sem
   gate, senão registrar (Bloco 7B).
+## Frente 158-AUTO — C7-21: ADR-0013 sincronizado — a leitura de conteúdo para review já existe como etapa separada (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Resíduo conferido (`docs/adr/ADR-0013-local-worktree-change-reports.md:32-34`):** o bullet de Consequências dizia que "a leitura do conteúdo para review é uma etapa separada e ainda não implementada" — falso hoje. Evidência: `gubern review run` (src/cli.ts) monta o worktree gerenciado somente-leitura em `/workspace` (`workspace_access: 'read-only'`; `--ro-bind` em `src/sandbox-runner.ts`, pinado em `test/sandbox-runner.test.ts` "reviewer sandbox mounts the task worktree read-only"), falha fechado sem sandbox disponível (probe) e o pedido `gubern.review.v1` (`src/review-adapter.ts`) referencia caminhos/tamanhos/hashes sem copiar conteúdo; `docs/10` marca [x] o protocolo de revisão de conteúdo. A decisão do ADR (relatório metadata-only, sem conteúdo persistido centralmente) não muda.
+- **Entrega (somente `docs/adr/ADR-0013-local-worktree-change-reports.md`):** bullet substituído pela descrição fiel da etapa separada já implementada, com o limite honesto preservado: identidade autenticada do worker reviewer e enforcement de findings na integração continuam pendentes (docs/10, sem alegar além do provado). Nenhum `src/` ou teste tocado.
+- **Validações:** focados 20/20 (`agent-handoff-rotation` + `sandbox-runner` via `dist/test`); `npm run check` exit 0 (2282 paralelos + 40 seriais, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 121-AUTO ao archive (teto de 256 KiB; docs/34 em ~255 KB após a entrada).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; só documentação de um comportamento já existente e provado por suíte. Nenhum `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-22 — `docs/40-runtime-automatic-retry.md` §4.6 ("operação proposta, não implementada"): conferir se é local (GUB-005 local) ou distribuída (gated); só implementar se local e sem gate, senão registrar (Bloco 7B).
+## Frente 159-AUTO — C7-22: docs/40 §4.6 sincronizada — a operação de retry automático local já existe (Frente 11/13); só o P8 em perfil real segue gated (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
+
+- **Resíduo conferido (`docs/40-runtime-automatic-retry.md` §4.6):** a seção
+  dizia "Operação proposta (não implementada nesta frente)" e "`gubern runtime
+  auto-retry` — **não existe no código atual**". Verdade apenas como foto da
+  Frente 10/13 (desenho): a operação foi implementada na Frente 11/13 somente
+  sobre o worker fake contratual local (registro na própria seção 12 do
+  documento; `src/runtime-adapter.ts` núcleo `autoRetry`/`createRetryAttempt`,
+  `src/cli.ts` despacho, política `automatic_retry` em `src/sandbox-runner.ts`,
+  suíte `test/runtime-automatic-retry.test.ts`) e o supervisor da Frente 14/14
+  delega ao mesmo núcleo (seção 13). Classificação do resíduo: a parte local
+  (GUB-005 local) já está implementada e provada sobre o fake — nada faltava
+  codar; a parte distribuída/real (habilitar `automatic_retry` em perfil real
+  fora do arranjo provado, Portão P8) permanece gated e **não** foi tocada.
+- **Entrega (somente `docs/40-runtime-automatic-retry.md`):** título e
+  parágrafo de abertura da §4.6 reescritos descrevendo o comando real
+  (`--config`/`--profile`, confirmações manuais rejeitadas, supervisor
+  delegando), com os limites honestos no mesmo parágrafo (P8 fora do arranjo
+  provado `PENDENTE DE APROVAÇÃO HUMANA`, GUB-005 parcial); referências
+  presentes no §4.3 (nome `automatic_retry` já fixado) e no §4.8 (trio de
+  origem já implementado) e as menções "operação proposta" ajustadas. As
+  seções históricas (Frentes 10/13 e 11/13, §§9/11/12) ficam intactas. Nenhum
+  `src/` ou teste tocado; nenhuma alegação além do provado sobre o fake.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check`
+  exit 0 na reexecução (2282 paralelos + 39 seriais, 1 skip honesto; a 1ª
+  corrida falhou só no S12 de probe sob carga, verde isolado 14/14);
+  `git diff --check` limpo.
+  Rotação mínima verbatim da Frente 122-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; só
+  documentação de comportamento já existente e provado por suíte. Nenhum
+  `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas
+  executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8
+  fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do
+  ADR-0048).
+- **Próxima frente exata desta fila:** C7-23 — desenho (só documentação, ADR
+  com status **Proposto**, implementação `PENDENTE DE APROVAÇÃO HUMANA`, zero
+  código) da transação/consistência entre registros locais (`docs/20`
+  ~linha 318: "ainda não existe transação ACID entre eles") (Bloco 7C).
