@@ -967,52 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 152-AUTO — C7-15: Event Ledger fail-closed na superfície direta (sem envenenamento por coerção, sem erro cru do SO) (GUB-017, Camada 7 Bloco 7A) — 2026-12-17
-
-- **Cobertura prévia conferida antes de escrever:** `test/event-ledger.test.ts` (nominal, lock da
-  Frente 98 — concorrência, roubo de lock órfão, PID vivo, lock vazio/corrompido),
-  `test/event-ledger-chaos.test.ts` (persistido forjado: truncamento, hash/cadeia, forma bruta) e
-  consumidores (`audit-gaps`, `ledger-trace`, `operational-alerts`, `runtime-session`). A superfície
-  direta forjada não era exercitada.
-- **Sonda pré-fix provou fail-open com envenenamento:** `event_type`/`workspace_id` em array e
-  `occurred_at` numérico passavam pelos regexes/`Date.parse` por coerção e eram persistidos — o
-  próprio leitor fechado recusava a escrita (`Estrutura inválida na sequência 1`) e todo append
-  seguinte falhava para sempre; `actor_id` em array vazava `TypeError` cru (`value.trim`);
-  `summarizeSourceFreshness`/`filterEventRecords`/`summarizeEventRecords` com registros
-  nulos/esparsos/forjados vazavam `TypeError` cru, aceitavam filtro em array em silêncio (regex
-  coagido, casamento vazio) e ecoavam `workspace_id` não-string no resumo; estado em arquivo vazava
-  `ENOTDIR` com caminho absoluto em leitura e append; empate de proveniência no frescor dependia da
-  ordem de entrada; lista de payload do chamador ficava aliasada no evento gravado.
-- **Entrega:** hardening mínimo fail-closed em `src/event-ledger.ts` (nenhum byte de ledger muda
-  para entradas válidas). `appendLedgerEvent` exige input-objeto, diretório string e `typeof` string
-  exata em `event_type`/`workspace_id`/`actor_type`/`occurred_at` e nos quatro campos de
-  proveniência antes de qualquer escrita — identidade forjada recusa sem tocar o disco;
-  `validateIdentifier` confere string exata; `normalizePayload` copia listas por índice (buraco
-  recusado, sem aliasing com o chamador). As três superfícies puras conferem a coleção por índice
-  (não-lista/buraco/não-objeto = erro estável PT), `now` exige `Date`, `workspace_id` de
-  filtro/resumo/frescor exige string exata, proveniência parcial ou com tipo/impossível no frescor
-  recusa em vez de comparar via `NaN`, e o desempate do frescor é canônico (recebido, observado, id
-  de origem). Leitura e escrita embrulham todo erro do SO em PT sem caminho na mensagem (só o `code` na
-  propriedade, contrato dos embrulhos consumidores como o routine-registry), preservando só o
-  contrato `ENOENT` de estado ausente (ledger vazio sem criar estado). Suíte nova
-  `test/event-ledger-direct-chaos.test.ts` (10 testes, 9 vermelhos pré-fix; leitura durante escritas
-  concorrentes já era prefixo-válido e foi pinada). Concorrência idempotente pinada: 5 appends
-  simultâneos com a mesma chave runtime v2 geram exatamente um registro.
-- **Validações:** focados 10/10 + vizinhos 162/162 (`event-ledger`, `-chaos`, `audit-gaps(-chaos)`,
-  `ledger-trace(-chaos)`, `operational-alerts(-chaos)`, `runtime-session(-chaos)`);
-  `npm run check` exit 0; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da
-  Frente 116-AUTO ao archive (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; uma identidade forjada
-  por array/objeto não é mais gravada no ledger compartilhado (antes envenenava o estado de todos os
-  workspaces leitores), e nenhum caminho absoluto do host vaza em erro de leitura/escrita. Nenhuma
-  regra de hash/cadeia, idempotência, lock ou formato gravado mudou para entradas válidas. Nenhum
-  claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-16 — lock residual após crash da fila de tarefas
-  (ADR-0009: "recuperação automática fica para etapa futura"): conferir se já existe; se não,
-  recuperação determinística do lock órfão como a Frente 98 fez no ledger (Bloco 7B).
-
 ## Frente 153-AUTO — C7-16: lock residual da fila de tarefas recuperado deterministicamente (ADR-0009) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
 
 - **Cobertura prévia conferida antes de escrever:** `test/task-envelope.test.ts`,
@@ -2422,3 +2376,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** nova 26/26 ×3 (janelas de grace estáveis); focados 104/104 (adapter+chaos+cov+automatic-retry+effect-identity); `npm run check` exit 0 (2563 paralelos + seriais 39/40, 1 skip honesto de probe); blueprint verde; `git diff --check` limpo. Cobertura do módulo **92,63% → 98,62%** de linhas na união completa pós-suíte (2603 testes na medição; única falha da rodada foi o flake conhecido AUTO-08 do `control-plane-lock-cov`, módulo intocado, verde isolado 19/19) — restam só as 5 faixas residuais acima (491-492, 519-520, 568-569, 618-625, 1073).
 - **Próxima frente exata desta fila:** AUTO-19 — `src/context-bridge-work-request.ts` (93,55% na medição da Frente 196-AUTO; régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
 - **Gates humanos preservados:** PENDENTE DE APROVAÇÃO HUMANA (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo — esta frente é somente testes com fakes locais, nenhum `src/` tocado, GUB-016 além da fatia local, promoção do v2, implementação dos ADR-0048..0053 fora do escopo da sprint).
+
+## Frente 202-AUTO — AUTO-19: ramos não cobertos de `context-bridge-work-request.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 3) — 2026-12-18
+- **Verificação primeiro:** evidência do item AUTO-19 em `.Codex/coord/fila-auto.md` (inventário nº 3) e re-medição antes de escrever nas suítes exercitantes sobre esta árvore: 102 testes, `context-bridge-work-request.js` em **93,55%** de linhas (faixas 54-57, 229-230, 301-302, 307-308, 311-312, 361-375, 382-386, 403-404, 465-466, 557-577, 684-685, 782-802, 967-968, 1048-1049, 1173-1176, 1183-1187). Claims `claim-human`/`claim-sprint`/`claim-sprint-auto` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega:** suíte nova `test/context-bridge-work-request-cov.test.ts` (13 testes) — embrulho de erro do SO nas listagens (ENOTDIR vira PT estável sem caminho nem código cru; create contra estado ausente preserva só ENOENT sobre o erro embrulhado); diretório de registros permissivo (0755) ou symlink pré-criados recusados antes de qualquer escrita; catches dos quatro parsers de registro (request com título de borda/par igual, review com decisão inválida, plan com par igual, comment com texto de borda) via adulteração em disco; guardas de campos dos fingerprints de decisão/comentário por chamada direta; catches de criação dos quatro escritores via EACCES no `open` (diretório 0500: rm do tmp + rethrow, nenhum resíduo); corridas EEXIST com **sincronia observável** (`fs.watch` no tmp privado + rename do registro encenado, nlink=1): request idêntico→replay `created:false`, TTL divergente na releitura→fail-closed, fingerprint adulterado no alvo→recusado no parser antes da comparação, review idêntico/divergente, plan idêntico/divergente (task_id distinto) e comment perdendo a corrida de link→erro estável sem sobrescrita.
+- **Resíduos honestos (documentados no cabeçalho da suíte, com prova):** JS 306-312 (guarda de modo/symlink/fora-da-raiz em `privateRecordsDirectory`) inalcançável pela superfície pública — toda criação lista antes via `readPrivateJsonRecords` com critérios idênticos e erro PT estável (comportamento pinado na camada equivalente); JS 365-366/561-562/786-787 (`!raced` após EEXIST) sem ponto observável entre o link falho e a releitura; JS 367-368 (fingerprint divergente na corrida) morto por invariante (mesmo id ⇒ mesmo fingerprint para registro válido; adulterado morre no parser, pinado); sub-ramos `if (handle) close` dos catches sem gatilho determinístico (falha de write/sync após open em tmp O_EXCL privado). Na contabilidade de linhas da união das suítes exercitantes restam só 307-308/311-312.
+- **Validações:** nova 13/13 ×3; vizinhos 54/54 + união exercitante 115/115; `npm run check` exit 0 (2576 paralelos + 40 seriais, 0 falhas); blueprint verde; `git diff --check` limpo. Cobertura do módulo **93,55% → 99,68%** de linhas na união das suítes exercitantes pós-suíte. Rotação mínima verbatim da Frente 152-AUTO ao archive (docs/34 em 258857 bytes).
+- **Próxima frente exata desta fila:** AUTO-20 — `src/file-secret-vault.ts` somente testes (93,69% na medição da Frente 196-AUTO; módulo GUB-012 sob gate, chaves só em diretório temporário; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
+- **Gates humanos preservados:** PENDENTE DE APROVAÇÃO HUMANA (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além da fatia local, promoção do v2, implementação dos ADR-0048..0053 fora do escopo da sprint).

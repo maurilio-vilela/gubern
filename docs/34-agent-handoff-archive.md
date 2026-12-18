@@ -10971,3 +10971,49 @@ exatamente uma vez entre o handoff e este arquivo.
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-15 — `src/event-ledger.ts` (leitura/reescrita concorrente
   além da Frente 98; Bloco 7A).
+
+## Frente 152-AUTO — C7-15: Event Ledger fail-closed na superfície direta (sem envenenamento por coerção, sem erro cru do SO) (GUB-017, Camada 7 Bloco 7A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/event-ledger.test.ts` (nominal, lock da
+  Frente 98 — concorrência, roubo de lock órfão, PID vivo, lock vazio/corrompido),
+  `test/event-ledger-chaos.test.ts` (persistido forjado: truncamento, hash/cadeia, forma bruta) e
+  consumidores (`audit-gaps`, `ledger-trace`, `operational-alerts`, `runtime-session`). A superfície
+  direta forjada não era exercitada.
+- **Sonda pré-fix provou fail-open com envenenamento:** `event_type`/`workspace_id` em array e
+  `occurred_at` numérico passavam pelos regexes/`Date.parse` por coerção e eram persistidos — o
+  próprio leitor fechado recusava a escrita (`Estrutura inválida na sequência 1`) e todo append
+  seguinte falhava para sempre; `actor_id` em array vazava `TypeError` cru (`value.trim`);
+  `summarizeSourceFreshness`/`filterEventRecords`/`summarizeEventRecords` com registros
+  nulos/esparsos/forjados vazavam `TypeError` cru, aceitavam filtro em array em silêncio (regex
+  coagido, casamento vazio) e ecoavam `workspace_id` não-string no resumo; estado em arquivo vazava
+  `ENOTDIR` com caminho absoluto em leitura e append; empate de proveniência no frescor dependia da
+  ordem de entrada; lista de payload do chamador ficava aliasada no evento gravado.
+- **Entrega:** hardening mínimo fail-closed em `src/event-ledger.ts` (nenhum byte de ledger muda
+  para entradas válidas). `appendLedgerEvent` exige input-objeto, diretório string e `typeof` string
+  exata em `event_type`/`workspace_id`/`actor_type`/`occurred_at` e nos quatro campos de
+  proveniência antes de qualquer escrita — identidade forjada recusa sem tocar o disco;
+  `validateIdentifier` confere string exata; `normalizePayload` copia listas por índice (buraco
+  recusado, sem aliasing com o chamador). As três superfícies puras conferem a coleção por índice
+  (não-lista/buraco/não-objeto = erro estável PT), `now` exige `Date`, `workspace_id` de
+  filtro/resumo/frescor exige string exata, proveniência parcial ou com tipo/impossível no frescor
+  recusa em vez de comparar via `NaN`, e o desempate do frescor é canônico (recebido, observado, id
+  de origem). Leitura e escrita embrulham todo erro do SO em PT sem caminho na mensagem (só o `code` na
+  propriedade, contrato dos embrulhos consumidores como o routine-registry), preservando só o
+  contrato `ENOENT` de estado ausente (ledger vazio sem criar estado). Suíte nova
+  `test/event-ledger-direct-chaos.test.ts` (10 testes, 9 vermelhos pré-fix; leitura durante escritas
+  concorrentes já era prefixo-válido e foi pinada). Concorrência idempotente pinada: 5 appends
+  simultâneos com a mesma chave runtime v2 geram exatamente um registro.
+- **Validações:** focados 10/10 + vizinhos 162/162 (`event-ledger`, `-chaos`, `audit-gaps(-chaos)`,
+  `ledger-trace(-chaos)`, `operational-alerts(-chaos)`, `runtime-session(-chaos)`);
+  `npm run check` exit 0; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim da
+  Frente 116-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; uma identidade forjada
+  por array/objeto não é mais gravada no ledger compartilhado (antes envenenava o estado de todos os
+  workspaces leitores), e nenhum caminho absoluto do host vaza em erro de leitura/escrita. Nenhuma
+  regra de hash/cadeia, idempotência, lock ou formato gravado mudou para entradas válidas. Nenhum
+  claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-16 — lock residual após crash da fila de tarefas
+  (ADR-0009: "recuperação automática fica para etapa futura"): conferir se já existe; se não,
+  recuperação determinística do lock órfão como a Frente 98 fez no ledger (Bloco 7B).
