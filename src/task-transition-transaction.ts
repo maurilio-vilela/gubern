@@ -9,11 +9,13 @@ import {
   buildTaskTransitionIntent,
   commitTaskTransitionIntent,
   hashTaskPlanContent,
-  listTaskTransitionIntents,
+  inspectTaskTransitionIntents,
   loadTaskTransitionIntent,
   publishTaskTransitionIntent,
+  quarantineCorruptTaskTransitionIntent,
   quarantineTaskTransitionIntent,
   type TaskTransitionIntent,
+  type TaskTransitionIntentInspection,
 } from './local-record-transaction.js';
 import {
   assertTaskTransitionAllowed,
@@ -109,17 +111,24 @@ async function assertTransitionPure(
 // combinação fora da tabela (§4, última linha) vai a quarentena: marca o
 // journal, não aplica nem desfaz efeito nenhum e trava a tarefa para
 // escritas seguintes por este caminho até reparo explícito futuro (§8.4).
-// Journal que nem parseia (corrompido/adulterado no disco) falha fechado na
-// leitura, sem marcação inventada — a quarentena dele é a C8-04.
+// Journal que nem parseia (corrompido/adulterado no disco) vai à quarentena
+// da C8-04: arquivo renomeado para `<nome>.json.quarantined` com os bytes
+// originais preservados, pendência nomeada na inspeção e erro estável —
+// nunca aplicado, apagado nem reescrito; `task_id` de campo adulterado não
+// é confiável, então a pendência não é atribuída a tarefa nenhuma.
 
 export type TaskTransitionRecoveryAction =
   | 'committed' | 'aborted' | 'quarantined'
   | 'already_committed' | 'already_aborted' | 'already_quarantined';
 
 export interface TaskTransitionRecoveryOutcome {
-  readonly tx_id: string;
-  readonly task_id: string;
+  /** `null` somente para arquivo `.json` fora do padrão `<tx_id>.json`. */
+  readonly tx_id: string | null;
+  /** `null` para journal corrompido/adulterado (C8-04): nenhum campo dele é confiável. */
+  readonly task_id: string | null;
   readonly action: TaskTransitionRecoveryAction;
+  /** Nome do arquivo já quarentenado; presente só na quarentena de corrompido. */
+  readonly filename?: string;
 }
 
 function transitionEventCoherent(
@@ -177,7 +186,8 @@ function appendTransitionEventLocked(
  * por hash/idempotency key e aplica exatamente a linha correspondente da
  * tabela do §4. Ledger ilegível propaga o erro estável dele sem marcar
  * nada — estado desconhecido por falha de leitura não vira quarentena
- * inventada; journal ilegível idem (C8-04 trata a marcação dele).
+ * inventada; journal ilegível nem chega aqui (a recuperação o quarentena
+ * na camada de registro, C8-04, sem atribuir-lhe tarefa).
  */
 async function reconcileIntentLocked(
   stateDirectory: string,
@@ -268,32 +278,67 @@ export async function recoverTaskTransitionIntent(
   stateDirectory: string,
   txId: string,
 ): Promise<TaskTransitionRecoveryOutcome> {
-  const intent = await loadTaskTransitionIntent(stateDirectory, txId);
+  if (typeof txId !== 'string' || !/^tx_[0-9a-f]{64}$/.test(txId)) {
+    throw new Error('Intenção de transação inválida: campo tx_id.');
+  }
+  let intent: TaskTransitionIntent;
+  try {
+    intent = await loadTaskTransitionIntent(stateDirectory, txId);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') throw error;
+    // C8-04: journal corrompido/adulterado não é roll-forward nem abort —
+    // quarentena preservando os bytes, sem atribuir tarefa ou efeito.
+    const filename = await quarantineCorruptTaskTransitionIntent(stateDirectory, txId + '.json');
+    return { tx_id: txId, task_id: null, action: 'quarantined', filename };
+  }
   return withTaskPlanLock(stateDirectory, intent.task_id, () =>
     withLedgerLock(stateDirectory, () => reconcileIntentLocked(stateDirectory, txId)));
+}
+
+function corruptJournalError(filename: string): Error {
+  return new Error(
+    'Transição recusada: intenção de transação corrompida em quarentena: ' + filename + '.',
+  );
+}
+
+/**
+ * Recusa fail-closed enquanto houver journal corrompido (ainda não marcado
+ * ou já quarentenado): o `task_id` dele não é confiável, logo a pendência
+ * não pode ser atribuída a uma tarefa — bloqueia a escrita transacional
+ * até reparo humano (§8.4, fora de escopo), nunca em silêncio.
+ */
+function assertNoCorruptJournals(inspection: TaskTransitionIntentInspection): void {
+  const blocked = inspection.corrupt_files[0] ?? inspection.quarantined_files[0];
+  if (blocked) throw corruptJournalError(blocked.filename);
 }
 
 /**
  * Reconcilia todas as intenções `prepared` do estado, em ordem de `tx_id`;
  * uma quarentena não interrompe as demais. Sem diretório de journals é
- * lista vazia, sem criar estado. Journal corrompido na listagem falha
- * fechado antes de qualquer reconciliação (C8-04 marca esses casos).
+ * lista vazia, sem criar estado. Journals corrompidos/adulterados são
+ * quarentenados primeiro (C8-04, bytes preservados, `task_id: null`) e os
+ * válidos seguem para a reconciliação do §4 no mesmo lote.
  */
 export async function recoverPendingTaskTransitionIntents(
   stateDirectory: string,
 ): Promise<readonly TaskTransitionRecoveryOutcome[]> {
-  const intents = await listTaskTransitionIntents(stateDirectory);
+  const inspection = await inspectTaskTransitionIntents(stateDirectory);
   const outcomes: TaskTransitionRecoveryOutcome[] = [];
-  for (const intent of intents) {
+  for (const file of inspection.corrupt_files) {
+    const filename = await quarantineCorruptTaskTransitionIntent(stateDirectory, file.filename);
+    outcomes.push({ tx_id: file.tx_id, task_id: null, action: 'quarantined', filename });
+  }
+  for (const intent of inspection.intents) {
     if (intent.state !== 'prepared') continue;
     outcomes.push(await recoverTaskTransitionIntent(stateDirectory, intent.tx_id));
   }
   return outcomes;
 }
 
-function quarantinedIntentError(txId: string): Error {
+function quarantinedIntentError(txId: string | null): Error {
   return new Error(
-    'Transição recusada: intenção de transação em quarentena para esta tarefa: ' + txId + '.',
+    'Transição recusada: intenção de transação em quarentena para esta tarefa: '
+    + (txId ?? 'de arquivo corrompido') + '.',
   );
 }
 
@@ -326,7 +371,9 @@ export async function transitionTaskTransactional(
   // criado); quarentena, nova ou preexistente, recusa fail-closed.
   let opening = first;
   {
-    const intents = await listTaskTransitionIntents(stateDirectory);
+    const inspection = await inspectTaskTransitionIntents(stateDirectory);
+    assertNoCorruptJournals(inspection);
+    const intents = inspection.intents;
     const quarantinedIntent = intents.find(
       (intent) => intent.task_id === taskId && intent.state === 'quarantined',
     );
@@ -356,7 +403,17 @@ export async function transitionTaskTransactional(
       // morto entre a intenção e os efeitos): reconciliar com os locks já
       // detidos, nunca sobrepor uma segunda intenção a uma `prepared`.
       {
-        const intents = await listTaskTransitionIntents(stateDirectory);
+        const inspection = await inspectTaskTransitionIntents(stateDirectory);
+        if (inspection.corrupt_files.length > 0) {
+          // Sob os locks, a escritora marca a quarentena antes de recusar
+          // (C8-04): bytes preservados, nenhum efeito aplicado.
+          for (const file of inspection.corrupt_files) {
+            await quarantineCorruptTaskTransitionIntent(stateDirectory, file.filename);
+          }
+          throw corruptJournalError(inspection.corrupt_files[0]!.filename);
+        }
+        assertNoCorruptJournals(inspection);
+        const intents = inspection.intents;
         const quarantinedIntent = intents.find(
           (intent) => intent.task_id === taskId && intent.state === 'quarantined',
         );
