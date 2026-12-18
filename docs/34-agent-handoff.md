@@ -967,43 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 162-AUTO — C7-25: índice incremental do `sync()` de grants desenhado no ADR-0051 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
-
-- **Resíduo conferido (`docs/54-durable-grants-and-vault.md` §8 e ADR-0040, Consequências):**
-  "`sync()` relê o ledger inteiro (limite de 16 MiB do ledger); índice incremental fica para
-  quando o volume pedir" / "O custo do `sync()` cresce com o ledger até haver índice
-  incremental." Hoje `syncOnce` (`src/durable-connector-grants.ts`) chama `readEventLedger`
-  inteiro a cada decisão (parse + reverificação da cadeia de todos os registros), confere o
-  prefixo já sincronizado por `#lastSequence`/`#headHash` e aplica só a cauda
-  `records.slice(#lastSequence)` com verificação de assinatura Ed25519/`issuance_hash` por
-  evento novo — o custo dominante é reler o histórico para descobrir que quase nada mudou.
-- **Entrega (somente documentação):** ADR-0051 novo com status **Proposto** — Fase 1: leitura
-  incremental em memória (cursor offset+sequência+`record_hash` no processo que já verificou o
-  prefixo, conferência de identidade/tamanho por `stat`, verificação da cadeia a partir da
-  âncora, divergência cai no erro fechado vigente; nenhum estado persistido novo). Fase 2
-  (checkpoint persistido) registrada só como requisitos para decisão própria: cache descartável
-  com âncora sequência+hash no ledger e hash canônico do estado derivado, divergência ⇒ descarte
-  e replay completo, nunca confiança no derivado. Rollout condicionado à Fase 0 (medir o custo e
-  confirmar que o volume pede); 4 questões abertas (handle mantido vs reaberto, sinal de "nada
-  mudou", registro parcial na EOF a pinar por teste, reverificação periódica na Fase 2).
-  Implementação `PENDENTE DE APROVAÇÃO HUMANA` (gate GUB-012); ponteiros em ADR-0040 e docs/54
-  §8, índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh` (ninguém reivindicava
-  o script; claims idle conferidos). Nenhum `src/` ou teste tocado.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
-  `git diff --check` limpo. Rotação mínima verbatim da Frente 123-AUTO ao archive
-  (teto de 256 KiB; docs/34 volta a ~257 KB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que preserva
-  integralmente a verificação de assinatura, as recusas do replay e a ordem total do ledger —
-  só mudaria como o `sync()` encontra os eventos novos, e só sob aprovação. Nenhum
-  `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas editado nesta
-  frente por estar livre, como nas C7-23/C7-24). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants/sync/taxonomia de
-  erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
-  ADR-0048, ADR-0049, ADR-0050 e ADR-0051).
-- **Próxima frente exata desta fila:** C7-26 — lock de processo do control plane (ADR-0042,
-  "fica para a Fatia 3"): desenho somente documentação, ADR **Proposto**, gate GUB-016, zero
-  código (Bloco 7C).
-
 ## Frente 163-AUTO — C7-26: lock de processo do control plane desenhado no ADR-0052 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
 
 - **Resíduo conferido (`docs/adr/ADR-0042`, Consequências; `docs/55` §13):** "O CP é o único
@@ -2099,3 +2062,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 8/8 em três execuções; vizinhos pinados (`ledger-trace`, `producer-identity`, `operational-alerts`, `local-record-transaction`, `task-transition-transaction`) 44/44; união direta 97/97; `npm run check` (corrida com log) 2640/2641 paralelos + 40/40 seriais — única falha o flake conhecido AUTO-08 (`control-plane-lock-cov`, módulo intocado pelo diff), verde em 2 de 3 execuções isoladas (19/19, 18/19, 19/19); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 160-AUTO e 161-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam recusa fail-closed (erros estáveis PT sem caminho absoluto, nenhuma escrita parcial, lock alheio intacto). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-26 — `src/runtime-session.ts` (re-sondar os ramos restantes após a suíte direta do AUTO-15; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 210-AUTO — AUTO-26: ramos não cobertos de `runtime-session.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas 8 suítes diretas (`runtime-session`, `runtime-session-cov`, `runtime-session-chaos`, `runtime-session-direct-chaos`, `runtime-recovery`, `runtime-restart`, `runtime-effect-identity`, `runtime-adapter-cov`; 125 testes verdes) mediu `src/runtime-session.ts` em 93,14% de linhas no JS compilado (união da Frente 207-AUTO: 94,09%), com todas as faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega (9 testes novos em `test/runtime-session-cov.test.ts`, total 16):** guardas v4 de origem automática (trigger manual com as três chaves; `automatic_attempt_number` 3 > orçamento 2), duração inválida (`duration_ms` −1) e exit code inválido (1.5) recusadas via `saveRuntimeSessionRecord` antes de escrever (JS 286-287, 295-296, 298-299); save sobre `runtime-sessions` 0500 falha fechado pelo open do temporário sem escrita parcial nem `.tmp` órfão (JS 612-616); save e escritor de auditoria (`appendRuntimeSessionStarted`) recusam registro circular com o erro estável PT sem criar estado (JS 760-761); `runtimeSessionMutationLockExists` devolve `false` sem criar nada para estado ausente e para `runtime-locks` ausente, recusa `runtime-locks` 0755 por nome e recusa lock bem-formado de OUTRA sessão gravado sob o nome desta (JS 853-859, 879-880); `acquireRuntimeSessionMutationLock` recusa estado inexistente (realpath, JS 896-897), estado 0500 (mkdir de `runtime-locks`, JS 903-904) e `runtime-locks` 0755 (JS 913-914) sem reter nada; release recusa lock sumido (JS 970-971 via read-back) e lock substituído por outra operação (`operação_id` estranha) sem remover o arquivo alheio, e recusa quando o `rm` falha com `runtime-locks` 0500 no momento da remoção (JS 977-978); `recoverRuntimeSession` com `runtime-sessions` 0500 relata "Persistência da recuperação incerta; nenhum evento terminal foi emitido" com o registro intacto e o lock liberado (JS 1018-1022), e sobre registro já `interrupted` com ledger corrompido (`ledger.ndjson` não-JSON) relata "Recuperação persistida, mas a auditoria está pendente" preservando o registro (JS 1040-1042). Cobertura na união direta: 93,14% → 97,14% de linhas (125 → 133 testes); restam só os resíduos de corrida abaixo.
+- **Achados novos:** nenhum fail-open provado — todos os pins confirmam o comportamento fail-closed vigente; nenhuma mensagem nova em `inbox-human.md` nesta frente.
+- **Resíduo honesto (não pinado de propósito, documentado no cabeçalho da seção AUTO-26 da suíte):** "resolve para outro caminho" da leitura (JS 395-396 — precedido pela recusa de symlink no `lstat`, inalcançável sem corrida); "mudou durante a leitura" (JS 425-426 recheck, 430-431 catch do open/stat, 810-811/818-819 leitura do mutation lock) e "mudou durante a gravação" — substituição concorrente entre duas chamadas de fs sem gancho de sincronia; janelas mkdir→lstat→realpath do save/acquire (JS 585-586, 595-596, 910-911, 920-921) e do `runtimeSessionMutationLockExists` (865-866); catch de `writeFile`/`sync` do acquire (JS 950-953 — sem injeção de falha de escrita); identidade trocada e terminal-na-releitura da recuperação (JS 1000-1001, 1004-1005 — escritor concorrente entre as duas leituras sem gancho determinístico) e o sub-ramo de sucesso após save falho confirmado (JS 1018-1025 lado sucesso, 1029-1030).
+- **Validações:** suíte nova 16/16 em três execuções; vizinhos pinados (`runtime-session`, `runtime-session-chaos`, `runtime-session-direct-chaos`, `runtime-recovery`, `runtime-restart`, `runtime-effect-identity`, `runtime-real-bridge`) 103/103; união direta 133/134 com a única falha no flake conhecido AUTO-18 (`runtime-adapter-cov` spawn_error vs protocol_error sob carga, módulo intocado pelo diff; verde isolado 26/26 em três execuções); `npm run check` exit 0 (2650 paralelos + 39 seriais, 1 skip honesto de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 162-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT sem caminho absoluto nem código cru do SO, nenhuma escrita parcial, lock alheio preservado, nenhum evento terminal emitido sob persistência incerta). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-27 — `src/worktree-manager.ts` (re-sondar os ramos restantes após AUTO-04/AUTO-06; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
