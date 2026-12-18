@@ -966,45 +966,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 139-AUTO — C7-02: workspace-discovery fail-closed na superfície direta, sem erro cru nem identidade forjada (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/plan-decompose-workspace-chaos.test.ts`
-  (Frentes 94/96 via CLI: inspect/context nominais, não-UTF-8, ilegível, 10000 candidatos,
-  hardlink, symlink, raiz-arquivo, corrida rename-swap com amarração lstat/handle),
-  `test/cli.test.ts` (inspect nominal). Nenhum teste direto de `discoverWorkspace` existia
-  além do rename-swap — lacuna real, não redundância.
-- **Entrega:** hardening mínimo fail-closed em `src/workspace-discovery.ts` provado por sonda
-  pré-fix: validação prévia da entrada (`validateDiscoveryInput`) — input não-objeto, escalares
-  não-string/vazios, `id` fora do regex do registry (`^[a-z0-9][a-z0-9-]{0,62}$`), enums
-  `kind`/`authorityDomain` fora do conjunto fechado e relógio impossível recusados antes do scan
-  com erro estável PT (nunca `TypeError`/`RangeError` cru, nunca coerção para o manifesto);
-  `context_sources` varrido por índice (não-lista, esparso e elemento não-string recusados —
-  antes o `.map` pulava o buraco e `123.trim` escapava cru), duplicados após normalização
-  recusados e segmento `.` (`./docs/**`) recusado em vez de descobrir zero arquivos sem marcar
-  truncamento; erros do SO na resolução/leitura da raiz embrulhados em PT sem caminho absoluto
-  (`A raiz configurada do workspace não pôde ser resolvida./lida.`), preservando a mensagem
-  própria de raiz-não-diretório; título derivado com bytes de controle (ESC/BEL/DEL de heading
-  hostil) sanitizado antes do manifesto. Suíte nova `test/workspace-discovery-chaos.test.ts`
-  (10 testes, 6 vermelhos pré-fix por reversão do `src/`; controles válidos/sensíveis/limites já
-  verdes, pinados sem alteração): matriz estrutural, identidade forjada com borda exata 63/64,
-  padrões hostis/duplicados, raiz ausente sem vazar caminho, determinismo sob concorrência de
-  scans, sensíveis/symlink/binário/não-UTF-8 sem vazar conteúdo, título sanitizado e tetos de
-  arquivo/total/profundidade como truncamento honesto. Lista vazia de fontes segue inventário
-  vazio honesto (o registry a permite).
-- **Validações:** focados 10/10; vizinhos 133/133 (`workspace-discovery-chaos` +
-  `plan-decompose-workspace-chaos` + `cli.test`); `npm run check` exit 0 (2143 paralelos + 40
-  seriais, 0 falhas); blueprint verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas
-  da superfície direta passam a recusar fechadas em vez de coercionar identidade, vazar caminhos
-  absolutos ou deixar passar bytes de controle do workspace para o manifesto impresso pelo
-  `workspace inspect`. Rotação mínima verbatim da Frente 104 ao arquivo pelo teto de 256 KiB do
-  teste do handoff. Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh`
-  apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do
-  arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-03 — `src/runtime-backoff-supervisor.ts` (Bloco 7A:
-  re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
-
 ## Frente 140-AUTO — C7-03: runtime-backoff-supervisor fail-closed na superfície direta, sem erro cru nem disparo duplicado (GUB-017, Camada 7 Bloco 7A)
 
 - **Cobertura prévia conferida (não refeita):** `test/runtime-backoff-supervisor.test.ts`
@@ -2786,3 +2747,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** R5/R3 vermelho pré-fix de forma determinística (efeito apareceu na janela do gate com o fixture antigo) e verde pós-fix; arquivo `runtime-restart` 5/5; `runtime-real-bridge` 11/11 em repetição (uma corrida intermediária registrou o skip honesto em uma das sondagens, verde nas isoladas seguintes 3/3); sob carga (8 hogs de CPU + 4 cópias paralelas do restart e 2 do bridge) tudo verde; vizinhos `sandbox-runner`+`runtime-adapter` 31/31; `npm run check` completo verde (2450 paralelos + 40 seriais, 0 falhas, 0 skips); blueprint verde; `git diff --check` limpo.
 - **Impacto de segurança/autorização e multi-workspace:** nenhum caminho de autorização muda — o probe segue fail-closed (indisponível recusa em todo chamador, nunca executa), o gate existe só no fixture de teste local e nenhum limite de produção (`--nproc`, timeouts, margens) foi alterado. Sem rede, credencial real, provider ou efeito externo. Resíduo honesto: S12/E12 repetem o padrão de sonda dupla (suas falhas de segunda sondagem seguem teste vermelho, não skip) — fora do escopo nomeado do AUTO-07, para inventário futuro. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-08 — `src/control-plane-lock.ts` somente testes (79,77% na medição da Frente 186-AUTO; módulo sob gate GUB-016, régua verificação-primeiro).
+
+## Frente 190-AUTO — AUTO-08: ramos não cobertos de `control-plane-lock.ts` pinados diretamente, somente testes (GUB-017, C8-INV nº 2) — 2026-12-18
+
+- **Verificação primeiro:** medição prévia com as 5 suítes do módulo (`control-plane-lock/-chaos/-leases/-events/-frames`, 49 testes verdes): `src/control-plane-lock.ts` em 81,07% de linhas no JS compilado (faixa da Frente 186-AUTO: 79,77% na união da suíte completa). Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; módulo sob gate GUB-016/ADR-0052 — régua somente testes, **nenhum `src/` tocado**.
+- **Entrega (suíte nova `test/control-plane-lock-cov.test.ts`, 19 testes):** diretório de estado inexistente/arquivo/tipo inválido/vazio (três mensagens estáveis de `invalid_state_directory`); opções temporais inválidas do construtor recusadas antes de qualquer efeito; getters `null` em instância não adquirida e `lock_not_held` de `assertHeld`/`assertHeldFor` (instância fresca, diretório irresolúvel, posse removida externamente, disco ilegível 000 no diretório e no arquivo); `cpDir` somente leitura recusando a preparação do temporário e a criação do diretório (`lock_io_error` estável, sem resíduo); lock vazio removido durante a graça e durante a reconferência devolvendo `lock_held` sem publicar nada; lock vazio alterado na reconferência falhando `lock_tampered` sem mutação; órfão substituído na reconferência e dono que "ressuscita" na reconferência (probe injetado) nunca roubados; guarda de roubo com PID morto limpa e permite o roubo, com PID vivo ou ilegível (diretório no lugar) recusa sem mutação; `release()` sob `cpDir` somente leitura resolvendo em silêncio sem apagar posse alheia; `openControlPlaneCore` liberando o lock quando a abertura seguinte (leases) falha. Cobertura do módulo nas 6 suítes: 81,07% → 88,51% de linhas.
+- **Resíduo honesto (não pinado de propósito):** restam faixas que só executam com injeção de falha entre duas operações do sistema de arquivos e não têm gancho determinístico — `lstat` pós-`realpath` (97-98), `lstat` do `cpDir` pós-`mkdir` (121-122), estatísticas divergentes na inspeção (158-159/167-168), confirmação de publicação (346-350/362-368/371-380), erro não-`EEXIST` no `link` de publicação (390-391), lock que some entre o `link` e a inspeção (423-433) e o miolo do rename verificado sob corrida (535-580). Piná-las por loop de relógio seria flake (lição do AUTO-07); ficam para uma frente com gancho de falha injetável, se um dia ela existir.
+- **Validações:** suíte nova 19/19 (repetições sob carga de CPU verdes após alargar as margens dos pins temporais — um flake em corrida inicial foi corrigido por margem maior, nunca por afrouxar asserção); vizinhas `control-plane-lock`+`-chaos` verdes; `npm run check` completo verde (exit 0); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 139-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o módulo do lock; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (sem roubo de PID vivo, sem publicação parcial, sem apagar posse alheia). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016 Fatia 2b/3 rede/HTTP, GUB-005 distribuído, promoção do `v2`, implementação da Fase 2 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** AUTO-09 — `src/delegation-auto-dispatch.ts` somente testes (86,80% na medição da Frente 186-AUTO; régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
