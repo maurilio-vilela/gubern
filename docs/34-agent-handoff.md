@@ -967,71 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 160-AUTO — C7-23: transação entre registros locais desenhada no ADR-0049 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
-
-- **Resíduo conferido (`docs/20` §Persistência, ~linha 318):** "cada escrita é atômica
-  isoladamente, mas ainda não existe transação ACID entre eles" — o arquivo de plano e o Event
-  Ledger são dois recursos locais sem coordenação. A ADR-0025 já registrou as saídas adiadas
-  (outbox local / transação única) e mitiga a janela do par canônico por repetição idempotente
-  do comando; nada reconcilia divergência na próxima escrita de outro caminho, e o diagnóstico
-  de coerência expõe sem reparar.
-- **Entrega (somente documentação):** ADR-0049 novo com status **Proposto** — journal de
-  intenção write-ahead (`.gubern/transactions/<tx-id>.json`, esquema fechado metadata-only com
-  `before_hash`/`after_hash`, `tx_id` determinístico sobre a idempotency key vigente),
-  protocolo ordenado (validação pura → locks em ordem global fixa → intenção durável → plano →
-  ledger → commit durável), tabela de recuperação determinística por janela de crash
-  (abort/roll-forward/quarentena fail-closed, journal adulterado nunca avança), retenção do
-  journal, limites honestos (não é ACID: estados intermediários visíveis fora do protocolo,
-  vale só onde `fsync` é honrado) e rollout em fases (Fase 0 detecção somente leitura; Fase 1
-  só transição de tarefa atrás de habilitação explícita; pares além desse sob evidência própria).
-  Implementação `PENDENTE DE APROVAÇÃO HUMANA`; quatro questões abertas registradas no ADR
-  (abort vs roll-forward no caso nada-aplicado, retenção, nome/esquema da habilitação, futuro
-  comando de reparo de quarentena). Índice em `docs/adr/README.md`, ponteiro em `docs/20` §Persistência
-  e entrada na lista do `validate-blueprint.sh` (ninguém reivindicava o script; claims idle
-  conferidos). Nenhum `src/` ou teste tocado.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde ("GUBERN documentation
-  structure OK"); `npm run check` exit 0 na corrida única (typecheck + paralelos + seriais
-  40/40); `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que preserva
-  integralmente pares de transição, recusas puras e autorização onde estão — só ordenaria a
-  persistência do que já foi decidido. Gates humanos preservados `PENDENTE DE APROVAÇÃO
-  HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048 e ADR-0049).
-- **Próxima frente exata desta fila:** C7-24 — rotação da chave mestra do cofre (ADR-0046):
-  desenho somente documentação, ADR **Proposto**, gate GUB-012, zero código (Bloco 7C).
-## Frente 161-AUTO — C7-24: rotação da chave mestra do cofre desenhada no ADR-0050 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
-
-- **Resíduo conferido (`docs/adr/ADR-0046-encrypted-file-vault.md`, Consequências):** "Rotação
-  da chave mestra (recifrar tudo) fica para uma fatia futura." Hoje há uma única chave de 32
-  bytes fora do projeto/estado (`GUBERN_VAULT_KEY_FILE`, `src/file-secret-vault.ts`), o arquivo
-  é `{ version: 1, entries }` sem identificação de chave por entrada, e trocar a chave pelo
-  arquivo do operador torna todas as entradas ilegíveis de uma vez — sem recifra nem transição.
-- **Entrega (somente documentação):** ADR-0050 novo com status **Proposto** — arquivo
-  `version: 2` com `keys` registradas e `key_id` público não-secreto por entrada (a decifragem
-  escolhe a chave só pelo `key_id`; desconhecida/ausente = `vault_unavailable`, nunca tentativa
-  cruzada), protocolo ordenado (pré-condições puras com as recusas integrais de ADR-0046 →
-  lock exclusivo do cofre com indisponibilidade declarada → registrar a chave nova → recifrar
-  entrada a entrada com escrita atômica por entrada → aposentar a antiga por último, sem o
-  código apagar o arquivo de chave do operador), eventos `vault.key_rotation_started`/`rotated`
-  só com metadados, tabela de recuperação por janela de crash (misto nomeado, reexecução
-  idempotente, adulterado fail-closed) e migração v1→v2 só na primeira rotação, nunca na
-  abertura. Limites honestos no ADR: não recupera chave perdida, não apaga cópias antigas do
-  arquivo, não rotaciona outros estados, não endurece a taxonomia de erro do cofre (gate
-  próprio). Rollout em fases (Fase 1 API sob aprovação; Fase 2 comando sob aprovação própria
-  GUB-012) e quatro questões abertas registradas. Implementação `PENDENTE DE APROVAÇÃO HUMANA`;
-  ponteiro em ADR-0046, índice em `docs/adr/README.md` e entrada no `validate-blueprint.sh`
-  (ninguém reivindicava o script; claims idle conferidos). Nenhum `src/` ou teste tocado.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` exit 0;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; desenho que preserva crifra,
-  AAD, escopo e eventos de ADR-0046 — só ordenaria a troca da chave que cifra o já decidido.
-  O cofre segue sob gate: nenhuma superfície nova é criada por este ADR. Gates humanos
-  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012
-  cofre/rotação/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016,
-  promoção do `v2`, implementação dos ADR-0048, ADR-0049 e ADR-0050).
-- **Próxima frente exata desta fila:** C7-25 — índice incremental do `sync()` de grants
-  (`docs/54` ~linha 98): desenho somente documentação, ADR **Proposto**, gate GUB-012, zero
-  código (Bloco 7C).
 ## Frente 162-AUTO — C7-25: índice incremental do `sync()` de grants desenhado no ADR-0051 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
 
 - **Resíduo conferido (`docs/54-durable-grants-and-vault.md` §8 e ADR-0040, Consequências):**
@@ -2155,3 +2090,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 18/18 em três execuções; união exercitante 249/249; `npm run check` com 2632/2633 paralelos + 39/40 seriais (1 skip honesto de probe) — única falha o flake conhecido sob carga da suíte AUTO-18 ("default sandbox host with unusable tools fails closed as spawn_error", duas corridas completas locais), verde isolado 26/26 em três execuções, módulo intocado pelo diff (mesmo regime registrado na Frente 206-AUTO; item AUTO-33); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 158-AUTO e 159-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o runner sandbox; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho/código do SO, recusas antes de spawn/escrita, nenhuma escrita parcial) e nomeiam os dois escapes atuais da superfície direta como [ABERTA]. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além do recorte local, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-25 — `src/event-ledger.ts` (94,02% na medição da Frente 207-AUTO; re-sonda pós-AUTO-01, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+## Frente 209-AUTO — AUTO-25: ramos não cobertos de `event-ledger.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas 4 suítes diretas (`event-ledger`, `event-ledger-chaos`, `event-ledger-direct-chaos`, `event-ledger-empty-lock`; 89 testes verdes) mediu `src/event-ledger.ts` em 91,68% de linhas no JS compilado (união completa da Frente 207-AUTO: 94,02%), com todas as faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Nenhum fail-open provado; **nenhum `src/` tocado**.
+- **Entrega (suíte nova `test/event-ledger-cov.test.ts`, 8 testes):** writer recusa chave de payload proibida (`Token`/`auth_token`) e valor escalar suspeito ou >1024 caracteres sem gravar (JS 186-187, 217-218); `summarizeSourceFreshness` recusa `producer_id` inválido (string fora do padrão ou array) e ignora o registro quando filtrado por outro workspace (JS 53-54); produtor inválido na forma gravada é recusado na leitura mesmo com a hash recomputada pela cadeia (JS 291-292); leitura com arquivo `0000` e com diretório `events` `0000` vira erro estável PT sem caminho, preservando só o código `EACCES` (JS 432-433, 453-454); append sobre ledger `0400` falha fechado pelo open de escrita sem escrita parcial (JS 916-917); lock `0000` (open negado no inspect) segue contendendo até `LEDGER_LOCK_BUSY` sem mutar o lock alheio (JS 552-553); `withLedgerLock` recusa seção crítica não-função antes de criar estado, devolve o valor da seção, propaga erro lançando-a liberando o lock, e `appendLedgerEventLocked` anexa e deduplica sob o lock detido (JS 835-846, 854-857); cadeia sintética válida de 16 MiB−100 bytes (hashes recomputados, conferida por `verifyEventLedger`) recusa append novo pelo teto de gravação com a cadeia intacta (JS 903-904). Cobertura na união direta: 91,68% → 95,30% de linhas (89 → 97 testes, 0 falhas); restam só os resíduos de corrida abaixo.
+- **Achados novos:** nenhum fail-open provado — todos os pins confirmam o comportamento fail-closed vigente; nenhuma mensagem nova em `inbox-human.md` nesta frente.
+- **Resíduo honesto (não pinado de propósito):** "mudou durante a leitura" (JS 443-444/448-449) e "mudou durante a gravação" (910-911) e o mismatch do inspect do lock (537-538, 541-543) — substituição concorrente entre duas chamadas de fs sem gancho de sincronia; recuperações de corrida do roubo stale/vazio (590-610, 638-647: rename/lstat falhos/restauração por dev/ino) e o pós-`link` do acquire (720-733); latch não-`ENOENT` da persistência (897-898), pré-emptado pela fase de leitura do mesmo append. Exigiriam mutação exatamente entre duas chamadas — flake, não pin (lição AUTO-07).
+- **Validações:** suíte nova 8/8 em três execuções; vizinhos pinados (`ledger-trace`, `producer-identity`, `operational-alerts`, `local-record-transaction`, `task-transition-transaction`) 44/44; união direta 97/97; `npm run check` (corrida com log) 2640/2641 paralelos + 40/40 seriais — única falha o flake conhecido AUTO-08 (`control-plane-lock-cov`, módulo intocado pelo diff), verde em 2 de 3 execuções isoladas (19/19, 18/19, 19/19); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 160-AUTO e 161-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam recusa fail-closed (erros estáveis PT sem caminho absoluto, nenhuma escrita parcial, lock alheio intacto). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-26 — `src/runtime-session.ts` (re-sondar os ramos restantes após a suíte direta do AUTO-15; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
