@@ -115,6 +115,7 @@ gubern vault init-key <absolute-path-outside-project>
 gubern vault list [--output json]
 gubern vault generate <ref> --workspace <ws> --domain <d> --as <owner-id>
 gubern vault remove <ref> --as <owner-id>
+gubern vault rotate <absolute-path-outside-project> --as <owner-id> --confirm-rotate yes [--key-id <id>] [--output json]
 gubern routine list [--output json]
 gubern routine create --file <definition.yaml> --as <owner-id>
 gubern routine approve <id> --as <owner-id>

@@ -61,7 +61,7 @@ export interface ControlPlaneProcessLockOptions {
 }
 
 interface InspectedLock {
-  readonly kind: 'valid_owner' | 'empty' | 'tampered';
+  readonly kind: 'valid_owner' | 'empty' | 'transient_link' | 'tampered';
   readonly owner: ControlPlaneLockOwner | null;
   readonly identity: string;
   readonly dev: number;
@@ -183,11 +183,15 @@ async function inspectLock(lockPath: string): Promise<InspectedLock | null> {
   if (
     before.isSymbolicLink()
     || !before.isFile()
-    || before.nlink !== 1
     || (before.mode & 0o077) !== 0
     || before.size > MAX_LOCK_BYTES
   ) {
     return { kind: 'tampered', owner: null, identity, dev: before.dev, ino: before.ino };
+  }
+  if (before.nlink !== 1) {
+    // Pode ser a micro-janela legítima entre `link(tmp, lock)` e `rm(tmp)` de outro processo
+    // vencendo a corrida, ou um hardlink persistente (adulteração). Quem chama reconferirá.
+    return { kind: 'transient_link', owner: null, identity, dev: before.dev, ino: before.ino };
   }
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
@@ -500,7 +504,16 @@ export class ControlPlaneProcessLock {
    * Lança `ControlPlaneLockError` para adulterações ou PID vivo.
    */
   private async tryStealAndPublish(cpDir: string, lockPath: string, tmpPath: string): Promise<boolean> {
-    const first = await inspectLock(lockPath);
+    let first = await inspectLock(lockPath);
+    if (first?.kind === 'transient_link') {
+      // Aguarda a micro-janela `link(tmp, lock) -> rm(tmp)` do vencedor; se `nlink > 1` persistir,
+      // é hardlink de adulteração e falha fechado sem mutação.
+      const waitMs = Math.max(15, this.#stableDelayMs);
+      for (let attempt = 0; attempt < 2 && first?.kind === 'transient_link'; attempt += 1) {
+        await delay(waitMs);
+        first = await inspectLock(lockPath);
+      }
+    }
     if (!first) {
       // O lock desapareceu entre o link e a inspeção; tentar publicar uma vez sem loop.
       try {
@@ -515,7 +528,7 @@ export class ControlPlaneProcessLock {
       }
     }
 
-    if (first.kind === 'tampered') {
+    if (first.kind === 'tampered' || first.kind === 'transient_link') {
       throw new ControlPlaneLockError(
         'lock_tampered',
         'Arquivo de lock do Control Plane adulterado ou com permissões inseguras; subida recusada sem mutação.',

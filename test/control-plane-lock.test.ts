@@ -394,22 +394,24 @@ test('Fase 2: lock vazio estável é roubado deterministicamente; lock vazio ins
     await acquired.release();
   }
 
-  // Instável: mtime alterado durante a janela de graça → fail-closed sem remover
+  // Instável: mtime alterado continuamente durante a janela de graça → fail-closed sem remover
   await writeFile(lockPath, '', { mode: 0o600 });
-  const tamperTimer = setTimeout(() => {
-    const future = new Date(Date.now() + 5_000);
+  let bump = 1;
+  const tamperTimer = setInterval(() => {
+    bump += 1;
+    const future = new Date(Date.now() + bump * 1_000);
     void utimes(lockPath, future, future).catch(() => undefined);
-  }, 25);
+  }, 20);
   try {
     await assert.rejects(
-      () => ControlPlaneProcessLock.acquire(state, { emptyGraceMs: 120, stableDelayMs: 30 }),
+      () => ControlPlaneProcessLock.acquire(state, { emptyGraceMs: 140, stableDelayMs: 30 }),
       (error: unknown) => {
         assertStableError(error, ['lock_tampered', 'lock_held'], state);
         return true;
       },
     );
   } finally {
-    clearTimeout(tamperTimer);
+    clearInterval(tamperTimer);
   }
   assert.equal((await lstat(lockPath)).size, 0, 'lock vazio instável não foi removido');
 }));
