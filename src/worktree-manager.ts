@@ -299,9 +299,22 @@ export async function createManagedWorktree(input: CreateWorktreeInput): Promise
 
   await gitRequired(repositoryRoot, ['worktree', 'add', '-b', branch, targetPath, baseCommit], 'criar o worktree', true);
   const worktreeReal = await realpath(targetPath);
-  if (!withinRoot(stateRoot, worktreeReal)) {
+  // Rollback (AUTO-06): a branch nasceu nesta chamada (`-b` acima; o pre-check
+  // provou que ela nao existia antes). Remove o worktree e, somente se a
+  // branch ainda apontar exatamente para baseCommit, apaga tambem a branch —
+  // divergente ou ilegivel e retida (nunca apagar trabalho alheio); o retorno
+  // false vira nota honesta na mensagem de erro.
+  const rollbackCreatedWorktree = async (): Promise<boolean> => {
     await git(repositoryRoot, ['worktree', 'remove', worktreeReal], true);
-    throw new Error('O worktree criado resolveu para fora do estado local; criação revertida.');
+    const current = await git(repositoryRoot, ['rev-parse', '--verify', 'refs/heads/' + branch + '^{commit}'], true);
+    if (current.code !== 0 || current.stdout.toLowerCase() !== baseCommit.toLowerCase()) return false;
+    const deleted = await git(repositoryRoot, ['branch', '-D', branch], true);
+    return deleted.code === 0;
+  };
+  if (!withinRoot(stateRoot, worktreeReal)) {
+    const branchReverted = await rollbackCreatedWorktree();
+    throw new Error('O worktree criado resolveu para fora do estado local; criação revertida.'
+      + (branchReverted ? '' : ' A branch gerenciada foi retida porque não aponta mais para o commit base.'));
   }
 
   const metadata: ManagedWorktree = {
@@ -317,9 +330,10 @@ export async function createManagedWorktree(input: CreateWorktreeInput): Promise
   try {
     await writeMetadata(stateRoot, metadata);
   } catch (error) {
-    await git(repositoryRoot, ['worktree', 'remove', worktreeReal], true);
+    const branchReverted = await rollbackCreatedWorktree();
     throw new Error('Worktree criado, mas não foi possível registrar seus metadados; diretório revertido. '
-      + (error instanceof Error ? error.message : String(error)));
+      + (error instanceof Error ? error.message : String(error))
+      + (branchReverted ? '' : ' A branch gerenciada foi retida porque não aponta mais para o commit base.'));
   }
   return metadata;
 }

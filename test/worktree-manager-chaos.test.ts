@@ -261,6 +261,27 @@ test('create com tmp de metadado bloqueado reverte o worktree e falha estável',
   assert.equal(list.includes(TASK), false, list);
 });
 
+test('rollback por falha de metadados apaga tambem a branch criada nesta chamada (retry converge)', async (t) => {
+  const { repo, state } = await makeRepo(t);
+  const metaDir = join(state, 'worktree-metadata');
+  await mkdir(metaDir, { recursive: true, mode: 0o700 });
+  await chmod(metaDir, 0o700);
+  await writeFile(join(metaDir, '.firmvs-' + TASK + '.json.tmp'), 'junk', { mode: 0o600 });
+  await assert.rejects(
+    createManagedWorktree(createInput(repo, state)),
+    (e) => assertStablePt(e, /Worktree criado, mas não foi possível registrar seus metadados; diretório revertido/),
+  );
+  assert.deepEqual(await readdir(join(state, 'worktrees', 'firmvs')), []);
+  const branchRef = await execFileAsync('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads/gubern/firmvs/' + TASK], { cwd: repo })
+    .then((r) => r.stdout).catch(() => 'falhou');
+  assert.equal(branchRef.trim(), '', 'branch criada nesta chamada sobreviveu ao rollback: ' + branchRef);
+  // retry converge depois de liberar o tmp bloqueado (antes recusava pela branch orfa)
+  await rm(join(metaDir, '.firmvs-' + TASK + '.json.tmp'), { force: true });
+  const created = await createManagedWorktree(createInput(repo, state));
+  assert.equal(created.branch, 'gubern/firmvs/' + TASK);
+  assert.equal((await listManagedWorktrees(state)).length, 1);
+});
+
 test('create com diretório de metadados como arquivo falha estável sem caminho', async (t) => {
   const { repo, state } = await makeRepo(t);
   await writeFile(join(state, 'worktree-metadata'), 'x');
