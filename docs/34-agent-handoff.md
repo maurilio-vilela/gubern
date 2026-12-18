@@ -3133,3 +3133,38 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   `link(tmp,payload)`; roubar lock vazio estável após grace com
   reconferência; suíte direta nova provando lock vazio órfão recuperado e
   lock vivo/instável fail-closed), marcando `- [x]` com o PR.
+
+## Frente 170-AUTO — AUTO-01: lock vazio do Event Ledger recuperado deterministicamente (publicação via link, roubo estável após grace) (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
+
+- **Entrega (`src/event-ledger.ts`):** o detentor do lock do ledger agora
+  publica o payload completo `{pid, token, acquired_at}` gravando um
+  temporário `<lock>.tmp.<uuid>` (mode 0600) e o linkando atomicamente para
+  `ledger.ndjson.lock` — nunca nasce vazio — e confere o handle aberto por
+  dev/ino (mesma régua da C7-17 na fila de tarefas). O lock vazio legado
+  (SIGKILL entre o `wx` e a gravação do dono, antes incapaz de ser roubado e
+  bloqueando todo append para sempre) tem a identidade estável conferida por
+  toda a grace de 250 ms e numa reconferência de 30 ms e é removido por
+  rename verificado, com restauração best-effort via `link` se a corrida
+  mover um lock novo. Vazio instável, com permissões amplas, symlink e
+  malformado não-vazio seguem fail-closed sem mutação; dono morto (ESRCH)
+  e escritor vivo seguem a régua da Frente 98. Suíte nova
+  `test/event-ledger-empty-lock.test.ts` (6 testes, 2 vermelhos pré-fix:
+  recuperação do vazio estável e disputa de dois contendentes com exatamente
+  um append); o pin antigo "lock vazio fail-closed" de
+  `test/event-ledger.test.ts` passou a cobrir só corruptos não-vazios, e os
+  helpers R3 de `runtime-recovery`, `runtime-effect-identity` e
+  `runtime-real-bridge` (que simulavam escritor ativo com lock vazio)
+  passaram a usar dono vivo canônico `{pid: process.pid, ...}`.
+- **Validações:** focados ledger 89/89 (nova suíte 6/6) + vizinhos
+  runtime-recovery/effect-identity/real-bridge/restart 52/52 + locks de
+  recuperação 154/154; `npm run check` completo e
+  `bash ./scripts/validate-blueprint.sh` no fechamento (ver registro de CI).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; o conteúdo
+  do lock segue dica volátil de contenção, nunca confiança para dados do
+  ledger. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora
+  do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos
+  ADR-0048..0053).
+- **Próxima frente exata desta fila:** AUTO-02 — `src/task-scheduler.ts`:
+  `saveNewTaskPlan` atômico entre processos via `link` (EEXIST atômico) em
+  vez de `lstat`+`rename`, marcando `- [x]` em `.Codex/coord/fila-auto.md`.

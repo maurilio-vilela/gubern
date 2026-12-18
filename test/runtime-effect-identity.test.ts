@@ -273,11 +273,11 @@ async function retryPending(ctx: PendingContext): Promise<RuntimeSessionHandle> 
   return retryHandle;
 }
 
-/** v4 `starting` determinística pelo lock do ledger (padrão R3), depois recover -> interrupted. */
+/** v4 `starting` determinística pelo lock do ledger (padrão R3; dono vivo desde a AUTO-01, que recupera lock vazio estável), depois recover -> interrupted. */
 async function makeInterruptedV4(root: string): Promise<{ readonly session_id: string; readonly path: string }> {
   await mkdir(join(root, 'events'), { recursive: true, mode: 0o700 });
   const ledgerLock = join(root, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, '', { mode: 0o600 });
+  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
   let calls = 0;
   const host: RuntimeExecutionHost = { async execute() { calls += 1; return runnerResult(); } };
   await assert.rejects(
