@@ -58,25 +58,70 @@ async function runSynchronizedRace(
 ): Promise<{ readonly won: number; readonly held: number }> {
   const script = `
     import { ControlPlaneProcessLock, ControlPlaneLockError } from ${JSON.stringify(LOCK_MODULE_URL)};
+    import { lstat, readFile } from 'node:fs/promises';
+    import { join } from 'node:path';
     process.stdout.write('READY\\n');
     await new Promise((resolvePromise) => {
       process.stdin.resume();
       process.stdin.once('end', resolvePromise);
     });
-    try {
-      const lock = await ControlPlaneProcessLock.acquire(process.env.STATE_DIR, ${optionsLiteral});
-      process.stdout.write('WON\\n');
-      process.on('SIGTERM', async () => {
-        await lock.release();
-        process.exit(0);
-      });
-      setInterval(() => {}, 1000);
-    } catch (error) {
-      if (error instanceof ControlPlaneLockError && error.code === 'lock_held') {
-        process.stdout.write('HELD\\n');
-        process.exit(0);
+    const lockPath = join(process.env.STATE_DIR, 'control-plane', 'control-plane.lock');
+    // AUTO-16: contenção legítima pode classificar um perdedor como lock_tampered durante a
+    // publicação do vencedor (janela link->rm(tmp) ou inspeção cruzando o rename do roubo).
+    // O retry só acontece depois de observar em disco o lock estável do vencedor (arquivo
+    // 0600, nlink=1, dono parseável e vivo); sem essa observação o erro segue fatal (exit 2),
+    // então adulteração persistente continua falhando alto em vez de virar HELD.
+    async function waitForStableLiveOwner() {
+      for (let poll = 0; poll < 2000; poll += 1) {
+        try {
+          const stats = await lstat(lockPath);
+          if (stats.isFile() && stats.nlink === 1 && (stats.mode & 0o077) === 0) {
+            const parsed = JSON.parse(await readFile(lockPath, 'utf8'));
+            if (parsed && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 && parsed.pid !== process.pid
+              && typeof parsed.token === 'string' && typeof parsed.acquired_at === 'string') {
+              try {
+                process.kill(parsed.pid, 0);
+                return true;
+              } catch (probeError) {
+                if (probeError && probeError.code === 'EPERM') return true;
+              }
+            }
+          }
+        } catch {
+          // Janela transitória do vencedor (lock ausente ou sendo publicado): reler.
+        }
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 5));
       }
-      process.stderr.write(String(error?.stack ?? error));
+      return false;
+    }
+    let won = false;
+    for (let attempt = 0; attempt < 25 && !won; attempt += 1) {
+      try {
+        const lock = await ControlPlaneProcessLock.acquire(process.env.STATE_DIR, ${optionsLiteral});
+        // Handler de SIGTERM registrado ANTES de anunciar WON: o pai só mata o vencedor
+        // depois de ver WON, então o handler já está armado e release() roda sempre.
+        process.on('SIGTERM', async () => {
+          await lock.release();
+          process.exit(0);
+        });
+        process.stdout.write('WON\\n');
+        won = true;
+        setInterval(() => {}, 1000);
+      } catch (error) {
+        if (error instanceof ControlPlaneLockError && error.code === 'lock_held') {
+          process.stdout.write('HELD\\n');
+          process.exit(0);
+        }
+        if (error instanceof ControlPlaneLockError && error.code === 'lock_tampered'
+          && attempt < 24 && await waitForStableLiveOwner()) {
+          continue;
+        }
+        process.stderr.write(String(error?.stack ?? error));
+        process.exit(2);
+      }
+    }
+    if (!won) {
+      process.stderr.write('tentativas de aquisição esgotadas sem WON/HELD\\n');
       process.exit(2);
     }
   `;
@@ -347,6 +392,12 @@ test('Fase 2: roubo determinístico após SIGKILL real de processo dono e corrid
   const lockPath = join(state, 'control-plane', 'control-plane.lock');
   const orphan = JSON.parse(await readFile(lockPath, 'utf8')) as { pid: number; token: string };
   assert.equal(orphan.pid, victim.pid);
+  // AUTO-16: pré-condição do roubo observada, não presumida do evento close — o PID tem
+  // de estar morto (ESRCH) antes da corrida; PID reutilizado vivo falharia aqui, alto.
+  assert.throws(
+    () => process.kill(orphan.pid, 0),
+    (error: unknown) => (error as NodeJS.ErrnoException).code === 'ESRCH',
+  );
 
   // 2. Quatro processos competem simultaneamente para roubar o órfão — exatamente 1 vence
   const { won, held } = await runSynchronizedRace(4, state, '{ stableDelayMs: 25 }');
