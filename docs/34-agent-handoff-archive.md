@@ -10456,3 +10456,41 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes com fakes locais sobre o código já mergeado, sem rede, provider real, VPS ou credencial e nenhum byte de `src/` alterado. Rotação mínima verbatim da Frente 102 ao arquivo para respeitar o teto de 256 KiB do teste do handoff. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-008 fora do arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-016 fatias além da local, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C6-25 — se `docs/34-agent-handoff.md` passar de 300 KB, rotação integral para `docs/34-agent-handoff-archive.md` (mesma régua da C3-6/Frente 103) mantendo as últimas ~15 frentes; hoje ~259 KB (abaixo de 300 KB, mas o teto de teste de 256 KiB exige rotações mínimas verbatim a cada frente que estoure). Se não disparar, a fila C5-2..C6-25 está concluída e a tag final honesta é `<STATUS:DONE>` com os gates humanos preservados como pendentes de aprovação.
 
+## Frente 138-AUTO — C7-01: worktree-manager com erro estável PT e sem coerção de identidade (GUB-017, Camada 7 Bloco 7A)
+
+- **C6-25 verificado sem rotação integral:** `docs/34-agent-handoff.md` estava com 261565 bytes
+  (< 300 KB) no início desta frente; a rotação integral para o arquivo NÃO dispara e a fila
+  C5-2..C6-25 está concluída. Rotação mínima verbatim da Frente 103 ao arquivo pelo teto de
+  256 KiB do teste do handoff, como nas frentes anteriores.
+- **Cobertura prévia conferida (não refeita):** `test/worktree-manager.test.ts` (filtro e listagem
+  nominais), `test/worktree-metadata-chaos.test.ts` (leitura de metadados corrompidos via CLI),
+  `test/cli.test.ts` (worktree create/list/remove ponta a ponta).
+- **Entrega:** hardening mínimo fail-closed em `src/worktree-manager.ts` provado por sondas
+  pré-fix: `validateIds`/`validateBranchName` exigem string exata (workspace `undefined`/`123`
+  e branch numérica passavam pela coerção de `RegExp.test`/`String`); guardas estruturais de
+  entrada em create/remove/inspect/list/filter com erro estável PT (nunca `TypeError` cru);
+  `createManagedWorktree` valida `now` antes de qualquer efeito (relógio inválido deixava
+  antes worktree e branch órfãos com `RangeError` cru); erros do SO
+  (realpath/lstat/open/read/mkdir/chmod) e JSON corrompido de metadados embrulhados em erro
+  estável PT sem caminho absoluto, preservando o contrato ENOENT de `listManagedWorktrees`
+  (estado ausente = `[]`); `inspectWorkspaceRepository` tolera `state_directory` não-string
+  (`state_inside_repository=false` em vez de `TypeError` cru); `filterManagedWorktrees` varre
+  por índice e recusa esparsos/entradas forjadas e filtro não-string. Suíte nova
+  `test/worktree-manager-chaos.test.ts` (9 testes); concorrência pinada: duas criações
+  simultâneas da mesma tarefa produzem exatamente um sucesso, um metadado e uma branch.
+- **Limitação honesta:** as mensagens de `gitRequired` seguem incluindo o stderr do Git (na
+  corrida de criação o perdedor recebe o `fatal:` do Git com o nome da branch, sem caminho
+  absoluto); a varredura transversal de erro cru é a frente C7-19.
+- **Validações:** focados 9/9; vizinhos 43/43 (`worktree-manager` + `worktree-metadata-chaos`);
+  `npm run check` exit 0 (2133 paralelos + 40 seriais, 0 falhas); blueprint verde;
+  `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas
+  forjadas da superfície direta passam a recusar fechadas em vez de coercionar identidade ou
+  vazar caminhos/erros crus do SO. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-02 — `src/workspace-discovery.ts` (Bloco 7A:
+  re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+

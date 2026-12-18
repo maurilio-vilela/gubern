@@ -521,7 +521,20 @@ export async function probeSandboxTools(): Promise<SandboxProbe> {
       detail: 'Dependências ausentes. Instale bubblewrap (bwrap) e util-linux (prlimit); nenhum comando foi iniciado.',
     };
   }
-  const processCountBaseline = await getCurrentRealUidProcessCount();
+  // AUTO-07: o contrato do probe é relatar disponibilidade, nunca lançar.
+  // A contagem de baseline lia /proc fora do try: uma falha transitória ou
+  // estável na enumeração (processo do próprio UID ilegível sob carga)
+  // escapava como erro em vez de available:false, e quem sondava duas
+  // vezes (teste B11, depois o adapter) via a segunda sondagem falhar em
+  // vez de recusar fechado pelo caminho normal. Sem baseline confiável o
+  // probe segue fail-closed, só que como indisponibilidade honesta;
+  // getCurrentRealUidProcessCount direto mantém o erro estável PT.
+  let processCountBaseline: number;
+  try {
+    processCountBaseline = await getCurrentRealUidProcessCount();
+  } catch {
+    return { available: false, detail: 'Sandbox indisponível ou user namespaces bloqueados: o teste de isolamento falhou. Nenhum comando de projeto foi iniciado.' };
+  }
   const directory = await mkdtemp(join(tmpdir(), 'gubern-sandbox-probe-'));
   try {
     const args = buildPrlimitArguments(bwrap, directory, {

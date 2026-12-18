@@ -966,44 +966,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 138-AUTO — C7-01: worktree-manager com erro estável PT e sem coerção de identidade (GUB-017, Camada 7 Bloco 7A)
-
-- **C6-25 verificado sem rotação integral:** `docs/34-agent-handoff.md` estava com 261565 bytes
-  (< 300 KB) no início desta frente; a rotação integral para o arquivo NÃO dispara e a fila
-  C5-2..C6-25 está concluída. Rotação mínima verbatim da Frente 103 ao arquivo pelo teto de
-  256 KiB do teste do handoff, como nas frentes anteriores.
-- **Cobertura prévia conferida (não refeita):** `test/worktree-manager.test.ts` (filtro e listagem
-  nominais), `test/worktree-metadata-chaos.test.ts` (leitura de metadados corrompidos via CLI),
-  `test/cli.test.ts` (worktree create/list/remove ponta a ponta).
-- **Entrega:** hardening mínimo fail-closed em `src/worktree-manager.ts` provado por sondas
-  pré-fix: `validateIds`/`validateBranchName` exigem string exata (workspace `undefined`/`123`
-  e branch numérica passavam pela coerção de `RegExp.test`/`String`); guardas estruturais de
-  entrada em create/remove/inspect/list/filter com erro estável PT (nunca `TypeError` cru);
-  `createManagedWorktree` valida `now` antes de qualquer efeito (relógio inválido deixava
-  antes worktree e branch órfãos com `RangeError` cru); erros do SO
-  (realpath/lstat/open/read/mkdir/chmod) e JSON corrompido de metadados embrulhados em erro
-  estável PT sem caminho absoluto, preservando o contrato ENOENT de `listManagedWorktrees`
-  (estado ausente = `[]`); `inspectWorkspaceRepository` tolera `state_directory` não-string
-  (`state_inside_repository=false` em vez de `TypeError` cru); `filterManagedWorktrees` varre
-  por índice e recusa esparsos/entradas forjadas e filtro não-string. Suíte nova
-  `test/worktree-manager-chaos.test.ts` (9 testes); concorrência pinada: duas criações
-  simultâneas da mesma tarefa produzem exatamente um sucesso, um metadado e uma branch.
-- **Limitação honesta:** as mensagens de `gitRequired` seguem incluindo o stderr do Git (na
-  corrida de criação o perdedor recebe o `fatal:` do Git com o nome da branch, sem caminho
-  absoluto); a varredura transversal de erro cru é a frente C7-19.
-- **Validações:** focados 9/9; vizinhos 43/43 (`worktree-manager` + `worktree-metadata-chaos`);
-  `npm run check` exit 0 (2133 paralelos + 40 seriais, 0 falhas); blueprint verde;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas
-  forjadas da superfície direta passam a recusar fechadas em vez de coercionar identidade ou
-  vazar caminhos/erros crus do SO. Nenhum claimed_path da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais,
-  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
-  implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-02 — `src/workspace-discovery.ts` (Bloco 7A:
-  re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
-
 ## Frente 139-AUTO — C7-02: workspace-discovery fail-closed na superfície direta, sem erro cru nem identidade forjada (GUB-017, Camada 7 Bloco 7A)
 
 - **Cobertura prévia conferida (não refeita):** `test/plan-decompose-workspace-chaos.test.ts`
@@ -2816,3 +2778,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** teste novo vermelho pré-fix (branch sobrevivia ao rollback) e verde pós-fix, incluindo retry convergindo após liberar o tmp bloqueado; suíte do módulo 21/21; vizinhos (worktree-manager, metadata-chaos, lock-wx-window) 75/75; `npm run check` completo verde; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
 - **Impacto de segurança/autorização e multi-workspace:** nenhum caminho de autorização muda; a branch apagada é exclusivamente a criada e ainda não divergida por esta chamada (conferência por ponteiro exato antes do `branch -D`, tolerante a falha do Git como os demais rollbacks), sem rede, credencial real, provider ou efeito externo além do repositório local do próprio workspace. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016 Fatia 2b/3 rede/HTTP, GUB-005 distribuído, promoção do `v2`, implementação da Fase 2 do ADR-0053 e das Fases 2–3 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-07 — caçar os flakes sob carga R5/R3 (`test/runtime-restart.test.ts`) + B11 (`test/runtime-real-bridge.test.ts`) sem afrouxar asserção nem timeout (evidência/id na fila `.Codex/coord/fila-auto.md`, inventário nº 2).
+
+## Frente 189-AUTO — AUTO-07: flakes R5/R3 e B11 sob carga eliminados na causa, sem afrouxar asserção nem timeout (GUB-017, C8-INV nº 2) — 2026-12-18
+
+- **Verificação primeiro:** o R5/R3 histórico (lock vazio do ledger) já estava fechado duas vezes (Frente 98/C3-1 e AUTO-01); restava a janela do próprio teste em `test/runtime-restart.test.ts`: entre a sessão aparecer e o SIGKILL do grupo, o controlador podia avançar até o spawn, e o worker fake nasce `detached` — sobrevivia ao kill do grupo e escrevia `host-started`/`effects.ndjson` depois da morte do controlador, furando as asserções "sem efeito" e "`starting`" sob carga. No B11, `probeSandboxTools` lia a contagem de baseline do `/proc` fora do `try`: qualquer falha nessa leitura escapava como erro em vez de `available:false`, e a segunda sondagem do adapter no `start()` derrubava o teste que a primeira sondagem tinha liberado (o título do B11 contrata "skip honesto do probe").
+- **Entrega (`test/fixtures/runtime-cli-process.ts`; `test/runtime-restart.test.ts`; `src/sandbox-runner.ts`; `test/runtime-real-bridge.test.ts`):** gate opt-in no host fake (`GUBERN_RUNTIME_RESTART_SPAWN_GATE=1` bloqueia `execute()` antes do spawn até existir `<worktree>/spawn-gate` ou o sinal abortar; sem a variável, nenhum byte muda nos demais testes do fixture) e o R5/R3 passa a segurá-lo com uma janela de observação de 1,2 s assertindo que nenhum efeito aparece antes do kill — "após a sessão, antes do efeito" vira garantia do harness, não corrida de relógio; todas as asserções originais intactas. No probe, a contagem de baseline agora é envolvida: falhou, o probe relata indisponibilidade honesta (fail-closed como antes em todos os chamadores); `getCurrentRealUidProcessCount` direto mantém o erro estável PT pinado. No B11, o adapter recebe probe injetado que embrulha a sondagem real e converte a recusa da segunda sondagem no skip honesto contratado; host, limites e asserções de sucesso inalterados.
+- **Validações:** R5/R3 vermelho pré-fix de forma determinística (efeito apareceu na janela do gate com o fixture antigo) e verde pós-fix; arquivo `runtime-restart` 5/5; `runtime-real-bridge` 11/11 em repetição (uma corrida intermediária registrou o skip honesto em uma das sondagens, verde nas isoladas seguintes 3/3); sob carga (8 hogs de CPU + 4 cópias paralelas do restart e 2 do bridge) tudo verde; vizinhos `sandbox-runner`+`runtime-adapter` 31/31; `npm run check` completo verde (2450 paralelos + 40 seriais, 0 falhas, 0 skips); blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho de autorização muda — o probe segue fail-closed (indisponível recusa em todo chamador, nunca executa), o gate existe só no fixture de teste local e nenhum limite de produção (`--nproc`, timeouts, margens) foi alterado. Sem rede, credencial real, provider ou efeito externo. Resíduo honesto: S12/E12 repetem o padrão de sonda dupla (suas falhas de segunda sondagem seguem teste vermelho, não skip) — fora do escopo nomeado do AUTO-07, para inventário futuro. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** AUTO-08 — `src/control-plane-lock.ts` somente testes (79,77% na medição da Frente 186-AUTO; módulo sob gate GUB-016, régua verificação-primeiro).

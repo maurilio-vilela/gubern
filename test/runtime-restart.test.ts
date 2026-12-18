@@ -179,10 +179,15 @@ async function waitForFile(path: string, timeoutMs = 10_000): Promise<string> {
   throw new Error('Arquivo esperado não apareceu: ' + path);
 }
 
-async function startDetached(root: string, taskId: string, env: NodeJS.ProcessEnv) {
+async function startDetached(
+  root: string,
+  taskId: string,
+  env: NodeJS.ProcessEnv,
+  extraEnv: NodeJS.ProcessEnv = {},
+) {
   const child = spawn(process.execPath, [CLI, 'runtime', 'run', taskId, '--profile', PROFILE], {
     cwd: root,
-    env: { ...env, USER: 'runtime-restart-test' },
+    env: { ...env, USER: 'runtime-restart-test', ...extraEnv },
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -247,7 +252,12 @@ test('R5/R4: reinício real após efeito do host não duplica sessão/spawn/efei
 
 test('R5/R3: encerramento abrupto após sessão e antes do efeito permite recuperação sem redispatch', { timeout: 30_000 }, async (t) => {
   const { root, taskId, worktree, env } = await setupProject(t);
-  const running = await startDetached(root, taskId, env);
+  // AUTO-07: o worker fake fica bloqueado num gate antes do spawn enquanto
+  // esta variável estiver ativa, logo "sessão persistida, efeito ainda não"
+  // é uma garantia do harness e não uma corrida de relógio entre o poll
+  // deste teste e o progresso do controlador sob carga (o worker real é
+  // destacado e sobreviveria ao SIGKILL do grupo se já tivesse nascido).
+  const running = await startDetached(root, taskId, env, { GUBERN_RUNTIME_RESTART_SPAWN_GATE: '1' });
   t.after(async () => killController(running.child));
   const sessionsDirectory = join(root, '.gubern', 'runtime-sessions');
   const deadline = Date.now() + 10_000;
@@ -262,6 +272,23 @@ test('R5/R3: encerramento abrupto após sessão e antes do efeito permite recupe
     await delay(1);
   }
   assert.equal(names.length, 1, running.output().stderr + running.output().stdout);
+  // Segura a janela inteira antes de matar: com o gate, o efeito nunca pode
+  // aparecer neste intervalo; sem ele, o worker destacado nasceria e
+  // escreveria host-started muito antes dos 1,2 s (asserção vermelha).
+  const hostStartedPath = join(worktree, 'host-started');
+  const holdDeadline = Date.now() + 1_200;
+  let seenBeforeKill = false;
+  while (Date.now() < holdDeadline) {
+    try {
+      await readFile(hostStartedPath, 'utf8');
+      seenBeforeKill = true;
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      await delay(5);
+    }
+  }
+  assert.equal(seenBeforeKill, false, 'efeito do worker apareceu antes do encerramento do controlador');
   await killController(running.child);
   await running.closed;
   await assert.rejects(readFile(join(worktree, 'host-started'), 'utf8'));
