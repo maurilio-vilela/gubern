@@ -1483,41 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 130-AUTO — C6-17: conformidade docs ↔ HELP ↔ CLI dos comandos pós-Frente 91 (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura prévia conferida antes de escrever:** `test/governance-cli-conformance.test.ts`
-  (HELP lista subcomandos de governança+coherence — sem `vault` — e recusa pré-estado via CLI),
-  `test/help-exit-conformance.test.ts` (executa o bloco `Example:`; governança só com
-  `agent register/list`, `memory write`, `ceo ask`, `routine list/tick`),
-  `test/contract-conformance.test.ts` (HELP top-level == despachados; vocabulário do README ⊆ HELP)
-  e `test/cli-governance-invocation-chaos.test.ts` (Frente 129-AUTO) — nada refeito.
-- **Lacunas reais provadas por sonda (antes do fix):** HELP sem `--as`/`--port`/`--domain`/`--kind`/
-  `--agent`/`--conversation` na seção de opções; `--as` obrigatório não anotado em
-  `agent retire` e `routine approve|pause|resume`; `vault generate` omitindo
-  `--workspace`/`--domain` obrigatórios e `memory show` omitindo `--agent`; `--file`/`--title`
-  com escopo menor que o real; `routine serve` sem `--port`/padrão 8742; README sem
-  `coherence`/`agent`/`memory`/`ceo`/`delegation`/`vault`/`routine`; docs/58 §8 declarando
-  "Pendente" a CLI `gubern memory` entregue em §10.
-- **Entrega:** só texto de HELP em `src/cli.ts` (nenhum `src/` do vault tocado; nenhum byte de
-  comportamento muda) com as anotações/opções acima e 4 exemplos executáveis novos
-  (`agent assign`, `memory show`, `ceo list`, `delegation list`) provados na fixture do
-  `help-exit-conformance` (moeda BRL da definição da fixture para o teto do agente);
-  README com os 26 comandos no vocabulário inicial; docs/57 §11 com `routine serve [--port <n>]`
-  e docs/58 §8 sem a pendência obsoleta. Suíte nova `test/help-governance-conformance.test.ts`
-  (4 testes: matriz HELP→handler dos 18 comandos da conformidade sem executar efeito, anotações de
-  opções obrigatórias e porta 8742, vault ponta-a-ponta pela CLI pública com chave em tmp fora do
-  projeto — init-key/list/generate/remove, segredo mostrado uma vez e nunca repetido no list — e
-  conformidade README/docs/57/docs/58). `governance-cli-conformance` estendido aos tokens `vault *`.
-- **Validações:** focadas 18/18 + vizinhas; `npm run check` exit 0 (2003 paralelos + 39 seriais,
-  0 falhas, 1 skip honesto de probe); `bash ./scripts/validate-blueprint.sh` verde;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; texto de ajuda e
-  documentação apenas — nenhuma opção, handler ou formato muda. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, integração CLI/vault do
-  GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Próxima frente exata desta fila:** C6-18 — sincronizar o status em `docs/11` e `docs/25` com as
-  entregas das Camadas 3–6 (só documentação, sem alegar além do que os testes provam).
-
 ## Frente 131-AUTO — C6-18: status de docs/11 e docs/25 sincronizado com as Camadas 3–6 (GUB-017, Camada 6 Bloco A, somente documentação) — 2026-12-17
 
 - **Cobertura prévia conferida antes de escrever:** as linhas de GUB-014/GUB-015 já registravam
@@ -3172,3 +3137,28 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   evidência em `.Codex/coord/fila-auto.md`, máx. 4 inventários nesta
   sprint), começando pelos menores% restantes da C7-29 já atualizados por
   esta frente.
+
+## Frente 174-AUTO — C8-00: aceite dos ADR-0048 a ADR-0053 pelo operador (GUB-017, Camada 8 Bloco 8.0, somente documentação) — 2026-12-17
+
+- **Entrega (somente documentação; nenhum `src/`/`test/` tocado):** status dos ADR-0048,
+  ADR-0049, ADR-0050, ADR-0051, ADR-0052 e ADR-0053 alterado de `Proposto` para **Aceito**,
+  com linha `Aceite: 2026-12-17, pelo operador (Camada 8, C8-00)`; títulos sem "desenho
+  proposto, implementação pendente de aprovação humana" e headings `Decisão (proposta)` →
+  `Decisão`, sem alterar o sentido dos desenhos. Escopo de implementação registrado em
+  cada ADR: ADR-0049 autorizado na Camada 8 (C8-01 a C8-06, só o par plano+ledger local) e
+  Fases 0–1 do ADR-0053 autorizadas (C8-25 a C8-30); ADR-0048, ADR-0050, ADR-0051, ADR-0052
+  e Fases 2–3 do ADR-0053 **adiados para sessão supervisionada futura**, sem código nesta
+  sprint. Índice `docs/adr/README.md` e ponteiros atualizados (ADR-0019, ADR-0040,
+  ADR-0042, ADR-0046, docs/20, docs/31, docs/32, docs/54, docs/55, docs/58 §14) e nota da
+  Camada 8 em `docs/25`. Frases "enquanto `Proposto`" substituídas pelo escopo acima.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` completo no
+  fechamento (ver registro de CI); `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento muda; o
+  aceite não promove o `v2`, não habilita grants/cofre como autoridade externa, rede ou
+  efeito externo. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção
+  do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora
+  desta sprint).
+- **Próxima frente exata desta fila:** C8-01 — ADR-0049 §2: journal de intenção do par
+  plano+ledger (formato mínimo, um arquivo por transação, publicação atômica, validação
+  pura e estrita na leitura), com testes primeiro.

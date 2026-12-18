@@ -31,6 +31,6 @@ gubern ledger freshness --stale-after 300 --workspace firmvs
 
 - O desenho da identidade verificável do produtor e do tratamento explícito do desvio de
   relógio (par declarado × local, tolerância do consumidor, classes `producer_*`/`clock_*`)
-  está em [ADR-0053](adr/ADR-0053-bridge-producer-identity-clock.md) (`Proposto`;
-  implementação `PENDENTE DE APROVAÇÃO HUMANA`, gates GUB-012/GUB-013). Nada muda
-  enquanto `Proposto`.
+  está em [ADR-0053](adr/ADR-0053-bridge-producer-identity-clock.md) (decisão aceita em
+  2026-12-17; Fases 0–1 autorizadas na Camada 8, Fases 2–3 adiadas para sessão
+  supervisionada futura, gates GUB-012/GUB-013). Nada muda fora das Fases 0–1.

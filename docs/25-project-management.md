@@ -40,7 +40,8 @@ C4-4 escritores de governança sem estado prematuro, C4-5 coerência de agentes/
 memória/delegação. **Camada 5** — C5-1 flake "status rico" corrigido no teste, C5-2 recusas
 de segunda ordem sem estado prematuro, C5-3 re-sonda somente-testes de delegação/atribuição
 persistidas (sem fail-open demonstrado), C5-4 desenho somente-documentação (ADR-0048
-**Proposto**; implementação `PENDENTE DE APROVAÇÃO HUMANA`). **Camada 6 Bloco A (C6-01 a
+**Aceito** pelo operador em 2026-12-17 (C8-00); implementação adiada para sessão
+supervisionada futura). **Camada 6 Bloco A (C6-01 a
 C6-17)** — suítes diretas de caos fail-closed sobre os módulos listados na seção equivalente
 de `docs/11`, com correções mínimas em `src/` só onde vetor provou fail-open antes do fix, e
 conformidade docs↔HELP↔CLI (C6-17). A frase "camadas locais elegíveis esgotadas" da linha
@@ -49,6 +50,17 @@ em arquivo e CLI `gubern vault` (ADR-0046) já entregues localmente; grants reai
 OAuth/MCP/API, rede/egress, P8 fora do arranjo, GUB-016, promoção do `v2` e a implementação
 do ADR-0048 permanecem `PENDENTE DE APROVAÇÃO HUMANA`. Restam C6-19 a C6-24 (Bloco B,
 somente testes) e C6-25 (rotação do handoff acima de 300 KB), se aplicável.
+
+### Camada 8 — aceite dos ADR-0048 a ADR-0053 (2026-12-17, C8-00)
+
+O operador aceitou os seis desenhos em 2026-12-17 (status **Aceito** nos ADR-0048 a
+ADR-0053, índice em `docs/adr/README.md` e ponteiros atualizados): ADR-0049 (transação
+plano+ledger) e as Fases 0–1 do ADR-0053 (produtor/relógio locais) têm implementação
+autorizada nesta sprint autônoma, nos limites de cada ADR; ADR-0048, ADR-0050, ADR-0051,
+ADR-0052 e as Fases 2–3 do ADR-0053 ficam adiados para sessão supervisionada futura, com
+seus gates preservados (`PENDENTE DE APROVAÇÃO HUMANA` para a execução). O aceite do
+desenho não promove o `v2`, não habilita grants/cofre como autoridade externa, rede ou
+efeito externo, e não muda comportamento vigente até a fatia correspondente entrar.
 
 | Fatia | Estado | Evidência |
 |---|---|---|

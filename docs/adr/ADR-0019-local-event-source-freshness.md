@@ -27,9 +27,9 @@ local usando o limite passado pelo operador. Não assume um SLA universal.
 - O ledger local pode apresentar idade observada e recebida sem acessar sistemas externos.
 - A classificação não é prova de saúde, autenticidade ou sincronização; depende da
   identidade/autorização do produtor e da correção do relógio, ainda não implementadas. O
-  desenho proposto para os dois pontos está em
-  [ADR-0053](ADR-0053-bridge-producer-identity-clock.md) (`Proposto`; implementação
-  `PENDENTE DE APROVAÇÃO HUMANA`).
+  desenho para os dois pontos está em
+  [ADR-0053](ADR-0053-bridge-producer-identity-clock.md) (decisão aceita em 2026-12-17;
+  Fases 0–1 autorizadas na Camada 8, Fases 2–3 adiadas para sessão supervisionada futura).
 - Os registros antigos seguem válidos e não aparecem na lista de fontes até que tenham os
   campos completos.
 

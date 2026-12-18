@@ -1,7 +1,8 @@
-# ADR-0049 — Transação entre registros locais: desenho proposto, implementação pendente de aprovação humana
+# ADR-0049 — Transação entre registros locais
 
-- **Status:** Proposto
+- **Status:** Aceita
 - **Data:** 2026-12-17
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
 - **Contexto:** completa ADR-0009, ADR-0022 e ADR-0025 (`docs/20` §Persistência: "cada escrita é
   atômica isoladamente, mas ainda não existe transação ACID entre eles"). Hoje cada registro local
   (arquivo de plano, Event Ledger, reservas, atribuições, revisões) é gravado com escrita atômica
@@ -10,9 +11,9 @@
   um e a do outro deixa o estado local divergente. Este ADR desenha — sem implementar — uma
   transação local com journal de intenção write-ahead para o par canônico (plano + ledger), sem
   tocar autorização, sem abranger efeitos externos e explicitando onde o desenho para.
-- **Implementação:** `PENDENTE DE APROVAÇÃO HUMANA`. Nenhum código `src/` muda por este ADR; aceitar
-  esta decisão é pré-condição de qualquer frente de implementação. O comportamento vigente
-  (ADR-0025) permanece integralmente em vigor enquanto este ADR estiver `Proposto`.
+- **Implementação:** autorizada pelo operador para a Camada 8 (C8-01 a C8-06), restrita ao par
+  plano+ledger local desenhado aqui, sem efeitos externos. O comportamento vigente (ADR-0025)
+  permanece em vigor até cada fatia entrar.
 
 ## Contexto
 
@@ -37,7 +38,7 @@ Limites honestos do estado atual, sem os quais este desenho não se justifica:
   por inferência sobre o estado atual — inferência que falha quando um terceiro escritor tocou o
   recurso no meio.
 
-## Decisão (proposta)
+## Decisão
 
 ### 1. Escopo da primeira fatia — um par, a fronteira antes de qualquer efeito externo
 
@@ -210,8 +211,8 @@ Estas decisões **não** são tomadas por este desenho; registram-se para a fren
 
 ## Documentos afetados
 
-- `docs/20-task-lifecycle-and-scheduler.md` §Persistência (ponteiro até a aceitação; reescrita
-  da seção só na implementação).
+- `docs/20-task-lifecycle-and-scheduler.md` §Persistência (ponteiro atualizado no aceite, C8-00;
+  reescrita da seção na C8-06, após a implementação correspondente).
 - ADR-0009 (lifecycle e fila), ADR-0022 (persistência durável), ADR-0025 (idempotência de
   transições — este desenho generaliza as alternativas ali adiadas), ADR-0024/`docs/35`
   (retenção), docs/37/ADR-0027 (recuperação de dispatch, complementar).

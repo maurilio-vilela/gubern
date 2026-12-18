@@ -1,7 +1,8 @@
-# ADR-0053 — Identidade do produtor e correção de relógio no Context Bridge: desenho proposto, implementação pendente de aprovação humana
+# ADR-0053 — Identidade do produtor e correção de relógio no Context Bridge
 
-- **Status:** Proposto
+- **Status:** Aceita
 - **Data:** 2026-12-17
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
 - **Contexto:** completa ADR-0019 (proveniência local e frescor do Event Ledger), cujas
   Consequências registram o limite honesto: "A classificação não é prova de saúde,
   autenticidade ou sincronização; depende da identidade/autorização do produtor e da
@@ -14,10 +15,11 @@
   tratamento explícito (nunca silencioso) de desvio de relógio. Gate: qualquer
   autenticação de produtor toca autorização/grants (**GUB-012/GUB-013**); este ADR não
   autoriza código, credencial nem superfície nova.
-- **Implementação:** `PENDENTE DE APROVAÇÃO HUMANA`. Aceitar esta decisão é pré-condição de
-  qualquer frente de implementação. O comportamento vigente permanece integral enquanto
-  este ADR estiver `Proposto`: identidade autodeclarada por formato, relógio do produtor
-  aceito como declarado e idade avaliada contra o relógio local, sem correção.
+- **Implementação:** autorizada pelo operador para as Fases 0–1 na Camada 8 (C8-25 a C8-30),
+  locais e sem autenticação de produtor; as Fases 2–3 seguem adiadas para sessão
+  supervisionada futura (gates GUB-012/GUB-013). Até lá, o comportamento vigente permanece
+  integral: identidade autodeclarada por formato, relógio do produtor aceito como declarado
+  e idade avaliada contra o relógio local, sem correção.
 
 ## Contexto
 
@@ -82,7 +84,7 @@ Limites honestos do estado atual, sem os quais este desenho não se justifica:
   tolerância de desvio sem identidade é explorável por quem nunca foi produtor. As duas
   metades deste desenho são necessárias e nenhuma cobre a outra.
 
-## Decisão (proposta)
+## Decisão
 
 ### 1. Três papéis nomeados — sujeito, produtor e fonte são coisas distintas
 
@@ -123,7 +125,7 @@ projeção e resumo — a ausência é sempre visível, nunca preenchida por inf
   antigos assinados continuam legíveis mas passam a avaliar como `producer_revoked`
   (classificação de leitura, nunca reescrita do artefato). Rotação de chave do produtor é
   emissão de novo `key_id` no registro — o desenho da rotação da chave mestra do cofre
-  (ADR-0050, Proposto) é parente, não o mesmo problema, e não é reusado por este ADR.
+  (ADR-0050, decisão aceita em 2026-12-17 com implementação adiada) é parente, não o mesmo problema, e não é reusado por este ADR.
 
 ### 3. Relógio — declarar o desvio, nunca corrigi-lo silenciosamente
 
@@ -256,7 +258,7 @@ pré-requisito nomeado para que essa conversa (docs/08, GUB-013) possa acontecer
   continua onde está (gateway/grants, gated). O que muda é que ausência de identidade e
   desvio de relógio passam a ser **visíveis** em vez de silenciosos — inclusive para os
   pacotes v1 que já existem.
-- Enquanto `Proposto`, nada muda: qualquer processo local declara qualquer identidade,
+- Fora das Fases 0–1 autorizadas, nada muda: qualquer processo local declara qualquer identidade,
   relógios divergentes produzem `future-dated` sem diagnóstico de causa, e o limite
   permanece registrado em ADR-0019/docs/31/docs/32 como conhecido e aceito.
 
@@ -279,7 +281,7 @@ pré-requisito nomeado para que essa conversa (docs/08, GUB-013) possa acontecer
   autoasserção que o problema denuncia, com cerimônia criptográfica em volta. Registro é
   a autoridade; assinatura é a prova (§2).
 - **Não fazer nada e tratar `future-dated` como curiosidades do operador:** rejeitada como
-  desenho final, aceita como estado enquanto `Proposto`. O custo já está medido: TTL de
+  desenho final, aceita como estado fora das Fases 0–1 autorizadas (C8-25 a C8-30). O custo já está medido: TTL de
   work requests encurtado/estendido por relógio alheio sem nome (C3-4), produtores
   indistinguíveis entre si, e um limite de ADR-0019 que nenhum teste pode pinar porque
   nenhuma classificação o nomeia.
@@ -307,8 +309,8 @@ pré-requisito nomeado para que essa conversa (docs/08, GUB-013) possa acontecer
 - `docs/32-context-bridge-publication-contract.md`: ponteiro nos Limites (nenhum grant
   inferido de `workspace_id`) para este desenho.
 - `docs/adr/ADR-0020-local-context-bridge-publication-contract.md`: sem mudança necessária
-  nesta frente; a ponte em ADR-0019 + docs/31/32 basta enquanto `Proposto`.
+  neste aceite; a ponte em ADR-0019 + docs/31/32 é atualizada nas Fases 0–1 (C8-30).
 - `src/context-bridge.ts`, `src/event-ledger.ts`, `src/context-bridge-access.ts`:
-  nenhuma mudança enquanto `Proposto`; as fases são a implementação futura, sob aprovação.
+  Fases 0–1 na Camada 8 (C8-25 a C8-30); Fases 2–3 adiadas para sessão supervisionada futura.
 - `docs/adr/README.md` e `scripts/validate-blueprint.sh`: índice e lista de arquivos
   esperados deste ADR, nesta frente.

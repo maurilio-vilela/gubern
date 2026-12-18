@@ -244,10 +244,11 @@ mostraram o texto, gravado em 0600. Aprovada pelo dono, virou a filha
 (sessão `6a5cbd90`, `succeeded` em 12,3 s) alterou só o `README.md` (+24 linhas); o `Bash` foi
 negado pela política do sandbox. Estado sem padrão de credencial e `gubern coherence` com 0 achados.
 
-## 14. Execução automática das filhas aprovadas (ADR-0048, desenho proposto)
+## 14. Execução automática das filhas aprovadas (ADR-0048, desenho aceito)
 
-> **Status do desenho:** Proposto (ADR-0048). **Implementação `PENDENTE DE APROVAÇÃO HUMANA`** —
-> nenhum código muda por esta seção, e o comportamento vigente segue o de ADR-0047 ("nada roda
+> **Status do desenho:** Aceito pelo operador em 2026-12-17 (ADR-0048, C8-00).
+> **Implementação adiada para sessão supervisionada futura** — nenhum código muda por esta
+> seção, e o comportamento vigente segue o de ADR-0047 ("nada roda
 > sozinho": a filha nasce `queued` e só executa pelo caminho normal do runtime, iniciado pelo
 > operador). Esta seção registra apenas o desenho para uma frente futura.
 
