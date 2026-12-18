@@ -966,72 +966,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 135-AUTO — C6-22: vetores de leases/events/frames do control plane além da nominal (GUB-016 Fatia 2a, Bloco B)
-
-- **Cobertura prévia conferida (não refeita):** `test/control-plane-leases.test.ts` (9 testes:
-  fence crescente, fence velho recusado, bordas de renovação/expiração, grant após
-  deadline+grace, recoverAfterBoot idempotente, cancelamento durável, grants concorrentes
-  na mesma instância, entrada inválida/estado corrompido), `test/control-plane-events.test.ts`
-  (8: seq único/conflito, lacuna, concorrência mesma sessão, frames/journals inválidos,
-  resumo tardio, resume/anel, janela de ack, overflow), `test/control-plane-frames.test.ts`
-  (4: heartbeat fechado, limites de lote/frame, tamanho antes do parse, complete/artefato).
-- **Entrega (somente testes, nenhum `src/` tocado):** suíte nova `test/control-plane-chaos.test.ts`
-  (17 testes) pinando o que já nega fail-closed: bordas exatas de deadline (heartbeat em
-  deadline−1 renova, em deadline → `lease_lapsed`), deadline+grace (expira/vence só em +1 ms),
-  TTL MIN/MAX exatos aceitos e abaixo/acima/fracionário/string/NaN → `invalid`; `authorize`
-  sem relógio próprio (10 dias após o prazo ainda autoriza até `expireDue` transicionar, e o
-  heartbeat já lapseia); estado persistido forjado estruturalmente quebrado (`last_fence` <
-  fence corrente, `schema_version` 2, `deadline_ms` string) rejeitado com
-  `Registro de lease inválido.`; `recoverAfterBoot` não estende lease `completed`; journal com
-  lote fora de ordem (ordenado antes de aplicar), duplicado idêntico no mesmo lote
-  (appended 1/duplicates 1), conflito no mesmo lote → `EventConflictError` sem escrever, frame
-  de exatamente `MAX_FRAME_BYTES` aceito e +1 → `Frame inválido.`; journal truncado exatamente
-  na fronteira de linha relê o prefixo e aceita re-gravar o seq perdido com conteúdo novo;
-  linha com seq forjado saltado (hash do frame válido) → `Journal de eventos corrompido.`;
-  relay aceita primeiro seq arbitrário (5) como âncora do anel, `resume` com epoch `undefined`
-  → `resync/epoch_changed`, afterSeq −1 → `resync/out_of_ring`; assinante na borda exata de
-  bytes da fila (== aceita, +1 → um `resync` e fecha); frames: corpo de exatamente
-  `MAX_BODY_BYTES` aceito (com padding de espaços), +1 → `too_large`, teto medido em bytes
-  multibyte antes do parse, frame de exatamente `MAX_FRAME_BYTES` e lote de exatamente
-  `MAX_FRAMES_PER_BATCH`; coerções de frames (`fence` 1.0 aceito, 2^53/string recusados,
-  workspace numérico recusado, uuid maiúsculo recusado, chave duplicada no JSON vence a
-  última, `type` vazio aceito, `result` array e `bundle_bytes` 1.5 recusados, 0 aceito);
-  `__proto__` no fio recusado no topo (conjunto fechado de chaves) e aceito dentro do frame
-  sem poluir `Object.prototype`.
-- **Achados `[ABERTA]` (Bloco B — NÃO corrigidos em `src/`, registrados em
-  `.Codex/coord/inbox-human.md` para decisão humana):** (1) grants concorrentes entre DUAS
-  instâncias do `ControlPlaneLeaseStore` no mesmo diretório concedem ambos `ok` com o mesmo
-  fence=1 (a serialização é por instância; o disco fica coerente e só um `lease_id` autoriza
-  depois, mas dois leases “vivos” exibem o mesmo fence — regressão de fencing observável);
-  (2) o reload de leases aceita inconsistências forjadas no arquivo (`state=active` com
-  `ended_reason=completed`/`ended_at` preenchidos, `ttl_ms`/prazo muito além do teto de 300 s
-  com heartbeat de 1 ms, `granted_at` não-data, chave top-level extra) — `parseLease` confere
-  cada campo isoladamente, sem coerência entre state/ended_*/timings; (3) `worker_id`/
-  `workspace_id` `undefined` passam no `grant` por coerção de `RegExp.test` para a string
-  `"undefined"` (ID válido), o campo some do JSON persistido e TODA leitura seguinte do
-  arquivo falha fechada com `Registro de lease inválido.` (autoenvenenamento do estado);
-  (4) superficie direta com TypeError cru: `heartbeat(null)`/`grant(null)` síncronos e
-  `authorize(null)` rejeitado, `EventJournal.append` com lote esparso/nulo/item nulo/frame
-  circular, `lateEventsSummary` esparso/nulo, `new StreamSubscriber(null)` lê `window` de null,
-  `parseHeartbeatBody(null/undefined)`; (5) `EventJournal.read` com limite negativo usa a
-  semântica crua de `slice` (limite −1 devolve tudo menos o último evento) e limite fracionário
-  trunca; (6) journal tolera linha em branco no meio e chave extra na linha sem reclamar, e a
-  truncagem na fronteira não tem âncora de cauda (hash é por frame); (7) frames:
-  aninhamento profundo (~100 mil níveis) escapa como `RangeError` cru do `JSON.stringify`
-  posterior ao parse em vez de `FrameError` — nunca é aceito, mas sem o código estável.
-  Nenhum vetor demonstrou escrita com fence alheio aceita pelo journal/frames nem concessão de
-  capacidade nova: toda anomalia nega, não grava, ou apenas envenena o próprio estado local.
-- **Validações:** focada 17/17 (3 reruns estáveis, incl. a corrida cross-instance);
-  vizinhos leases/events/frames verdes; `npm run check` exit 0; blueprint verde;
-  `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes
-  sobre o código já mergeado, sem rede, daemon, provider ou credencial real e nenhum byte de
-  `src/` alterado. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do
-  arranjo, GUB-016 além desta fatia local, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C6-23 — `src/runtime-adapter.ts` (GUB-008, Bloco B:
-  SOMENTE TESTES; respostas falsas de provider só com fakes locais).
-
 ## Frente 136-AUTO — C6-23: vetores de respostas falsas de provider no runtime adapter (GUB-008, Bloco B, somente testes)
 
 - **Cobertura prévia conferida (não refeita):** `test/runtime-adapter.test.ts` (11 testes: protocolo v1 ponta a ponta, cancelamento, campos desconhecidos/task divergente, resultado final obrigatório, envelopes inválidos, prompt pronto em perfil v1, frame após o resultado, perfil adulterado, probe de sandbox indisponível, worktree fora do gerenciado, frame sem newline final) + suítes vizinhas (`runtime-session-chaos`, `runtime-effect-identity`, `runtime-recovery`, `runtime-real-bridge`, `owner-runtime-host`) que exercitam o adapter indiretamente.
@@ -2859,3 +2793,10 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suítes novas 8/8; vizinhas help-all (107 frases) + help-exit (Example executado) + contract + command-docs 25/25; command-output 8/8; `npm run check`: paralelos 2429/2429 verdes nas duas corridas, seriais 39/40 com a única falha no flake de probe B11 (`runtime-real-bridge`, sandbox sob carga) — verde isolado 11/11 nas duas verificações, padrão já documentado das Frentes 118/133; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 134-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhuma autorização muda — o briefing é diagnóstico somente leitura sobre registros locais já verificados do próprio projeto; filtro de workspace é leitura, nunca permissão de consumo entre workspaces, e `producer_*` segue classificação diagnóstica do ADR-0053. Sem rede, credencial, efeito externo, servidor ou escrita nova. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 na sessão supervisionada e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** C8-38 — GUB-020 recorte local somente leitura: desenho curto (doc + ADR **Aceito** neste recorte) de projeção organizacional do ledger/frescor + relatório HTML estático local, SEM servidor e SEM porta.
+
+## Frente 184-AUTO — C8-38..C8-43: GUB-020 recorte local somente leitura — Organization View com HTML estático sem servidor/porta (GUB-017, Camada 8 Bloco 8H) — 2026-12-18
+
+- **Entrega (`src/organization-view.ts` novo; `src/cli.ts` comando `org-view`; ADR-0056 Aceita só neste recorte; `docs/60`; ponteiros em `docs/03` §4, `docs/11` (linha GUB-020), `docs/25`, `docs/adr/README.md`, `README.md`; suítes novas `test/organization-view.test.ts` (6) e `test/organization-view-chaos.test.ts` (3); inventários de HELP/comandos atualizados em `test/help-all-commands-conformance.test.ts` (108 frases), `test/command-output-conformance.test.ts` e `test/help-exit-conformance.test.ts` via Example executável):** projeção pura `buildOrganizationView` sobre registry ∪ observados → projeto local invocado (`local-invoked`, fonte `invoked-project`) → tarefas/agentes → frescor do ADR-0053, cada nó com `source`/`as_of` e âncora `provenance.ledger_head_hash`; workspace só observado é nomeado (`origin: observed`, `enabled: null`), fontes sem workspace ficam em `unscoped_freshness`; vazio projeta `sem_observacoes` com nós do registry zerados, futuro nomeia o desvio em segundos inteiros, e objetivo/persona/payload nunca são projetados. O renderer `renderOrganizationViewHtml` gera HTML estático autocontido (nenhum `<script>`, URL externa ou recurso referenciado; todo texto escapado) com drill-down por âncoras (índice → workspace → projeto → tarefas/agentes/frescor, volta ao topo/workspace). `gubern org-view --stale-after <s> [--workspace <id>] [--clock-tolerance-seconds <n>] [--output json]` é somente leitura sem criar estado; `--output html` exige `--output-file <path>` dentro da raiz real do projeto (pai existente, destino ausente ou arquivo regular não-symlink — fora/traversal/symlink recusam fechado antes da projeção, sem escrever nada). Ledger corrompido falha fechado sem stdout e sem gravar o HTML (árvore byte-idêntica pinada). HELP ganha a frase `org-view` (108), Example executável e `--output-file` documentado (documentadas == `ALLOWED_OPTIONS`). UI servida, tempo real por rede e drill-down multi-projeto/remoto ficam fora do recorte, `PENDENTE DE APROVAÇÃO HUMANA`.
+- **Validações:** suítes novas 9/9; conformidades help-all (108 frases) + help-exit (Example executado) + command-output + command-docs + contract + briefing 46/46 com as novas; `npm run check` completo exit 0 (paralelos + seriais 40/40, sem falhas); `bash ./scripts/validate-blueprint.sh` verde (`GUBERN documentation structure OK`); `git diff --check` limpo. Rotação mínima verbatim da Frente 135-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhuma autorização muda — a projeção é diagnóstico somente leitura sobre registros locais já verificados do próprio projeto; filtro de workspace é leitura, nunca permissão de consumo entre workspaces, e `producer_*` segue classificação diagnóstica do ADR-0053. Sem rede, credencial, efeito externo ou servidor/porta; a única escrita é o arquivo HTML explicitamente pedido dentro do projeto. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 na sessão supervisionada e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** C8-44 — `docs/25` e `docs/11`: status real de GUB-005/012/016/019/020/023 após a Camada 8; em seguida C8-45 (rotação do handoff se > 300 KB — hoje não dispara) e C8-INV (inventários AUTO nº 2, 3 e 4 em `.Codex/coord/fila-auto.md`).

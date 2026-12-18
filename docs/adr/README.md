@@ -57,3 +57,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0053 — Identidade do produtor e correção de relógio no Context Bridge (GUB-012/GUB-013)](ADR-0053-bridge-producer-identity-clock.md)
 - [ADR-0054 — Checkpoint persistido com âncora verificável para o `sync()` de grants duráveis (ADR-0051 Fase 2, GUB-012)](ADR-0054-grants-sync-persisted-checkpoint.md)
 - [ADR-0055 — Briefing executivo local somente leitura (GUB-023, recorte Camada 8)](ADR-0055-executive-briefing-local-readonly.md)
+- [ADR-0056 — Organization View local somente leitura (GUB-020, recorte Camada 8)](ADR-0056-organization-view-local-readonly.md)

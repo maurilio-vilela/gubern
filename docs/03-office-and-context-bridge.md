@@ -157,7 +157,12 @@ previsões, fontes externas e a entrega agendada seguem fora do recorte, sob gat
 ## 4. Organization View — operação ilustrada em tempo real
 
 A visão visual do escritório continua sendo um componente central e distintivo do produto.
-Ela representa departamentos, estações, gestores, especialistas, projetos, conectores e
+O recorte local somente leitura já entregue projeta essa visão a partir apenas do
+registry, dos planos persistidos, do quadro de agentes e do Event Ledger verificados,
+com fonte e timestamp em cada nó (`gubern org-view`, ADR-0056, `docs/60`), incluindo um
+relatório HTML estático autocontido gerado localmente, sem servidor e sem porta; a UI
+servida em tempo real e o drill-down multi-projeto/remoto seguem fora do recorte, sob
+gate humano. Ela representa departamentos, estações, gestores, especialistas, projetos, conectores e
 trabalho em andamento.
 
 Cada departamento pode mostrar:

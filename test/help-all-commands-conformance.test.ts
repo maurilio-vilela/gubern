@@ -29,7 +29,7 @@ import { runCli } from '../src/cli.js';
 //     (bridge capabilities/metrics, memory show, ceo list, delegation
 //     list). Correções: só texto do HELP em src/cli.ts. Nenhum handler
 //     precisou mudar — a sonda `--output yaml` recusou fechado nas
-//     107 frases (vault list valida o valor depois de abrir o cofre;
+//     108 frases (vault list valida o valor depois de abrir o cofre;
 //     coberto abaixo com chave temporária, sem tocar src/ do cofre).
 //
 // Exceções honestas da matriz de despacho: `route validate` rejeita
@@ -48,7 +48,7 @@ const FAKE_SESSION = '99999999-9999-4999-8999-999999999999';
 const EXPECTED_PHRASES: readonly string[] = [
   'init', 'doctor', 'status', 'coherence', 'workspace list', 'workspace inspect', 'workspace context',
   'workspace validate', 'ledger list', 'ledger summary', 'ledger freshness', 'ledger verify',
-  'ledger gaps', 'ledger trace', 'alerts', 'briefing', 'worktree create', 'worktree list', 'worktree remove',
+  'ledger gaps', 'ledger trace', 'alerts', 'briefing', 'org-view', 'worktree create', 'worktree list', 'worktree remove',
   'task list', 'task show', 'task ready', 'task queue', 'task cancel', 'task scheduler',
   'runner doctor', 'runner profiles', 'runner run', 'runner runs', 'gate list', 'gate check',
   'gate checks', 'integration evaluate', 'report', 'report show', 'review list', 'review run',
@@ -122,7 +122,7 @@ const EXPECTED_ADVERTISED: readonly string[] = [
   'agent list', 'alerts', 'bridge brief', 'bridge capabilities', 'bridge metrics',
   'bridge request', 'bridge request-comment', 'bridge request-comments',
   'bridge request-decision', 'bridge request-plan', 'bridge request-plan-link',
-  'bridge request-review', 'bridge requests', 'briefing', 'ceo list', 'coherence',
+  'bridge request-review', 'bridge requests', 'briefing', 'ceo list', 'coherence', 'org-view',
   'connector list', 'connector validate', 'delegation list', 'doctor',
   'gate checks', 'gate list', 'ledger freshness', 'ledger gaps', 'ledger list',
   'ledger summary', 'ledger trace', 'ledger verify', 'memory show', 'plan',
@@ -189,6 +189,7 @@ const REQUIRED_TOKENS: Record<string, readonly string[]> = {
   'ledger freshness': ['--stale-after'],
   'alerts': ['--stale-after'],
   'briefing': ['--stale-after'],
+  'org-view': ['--stale-after'],
   'plan': ['--risk', '--accept'],
   'plan decompose': ['--file'],
 };
@@ -307,7 +308,7 @@ function examplePhrase(line: string): string {
   const tokens = line.slice('gubern '.length).split(/\s+/);
   if (tokens[0] === 'runtime' && tokens[1] === 'supervisor') return tokens.slice(0, 3).join(' ');
   if (tokens[0] === 'plan') return tokens[1] !== undefined && PLAN_SUBFORMS.has(tokens[1]) ? 'plan ' + tokens[1] : 'plan';
-  if (['init', 'doctor', 'status', 'coherence', 'alerts', 'briefing', 'report', 'help'].includes(tokens[0] ?? '')) return tokens[0] ?? '';
+  if (['init', 'doctor', 'status', 'coherence', 'alerts', 'briefing', 'org-view', 'report', 'help'].includes(tokens[0] ?? '')) return tokens[0] ?? '';
   return tokens.slice(0, 2).join(' ');
 }
 
@@ -393,6 +394,7 @@ const BASE_ARGS: Record<string, readonly string[]> = {
   'init': [], 'doctor': [], 'status': ['--stale-after', '60'], 'coherence': [],
   'alerts': ['--stale-after', '60'],
   'briefing': ['--stale-after', '60'],
+  'org-view': ['--stale-after', '60'],
   'workspace list': [], 'workspace inspect': ['firmvs'],
   'workspace context': ['firmvs', '--file', 'AGENTS.md'], 'workspace validate': ['firmvs'],
   'ledger list': [], 'ledger summary': [], 'ledger freshness': ['--stale-after', '60'],
@@ -461,7 +463,7 @@ const BASE_ARGS: Record<string, readonly string[]> = {
   'plan revise': [FAKE_TASK, '--objective', 'x'], 'plan risk': [FAKE_TASK],
 };
 
-test('HELP: as 107 frases (menos help) despacham ao handler próprio — opção estrangeira sai 1 com diagnóstico da frase', async (t) => {
+test('HELP: as 108 frases (menos help) despacham ao handler próprio — opção estrangeira sai 1 com diagnóstico da frase', async (t) => {
   const fixture = await seed(t);
   assert.deepEqual(Object.keys(BASE_ARGS).sort(),
     EXPECTED_PHRASES.filter((phrase) => phrase !== 'help').sort(),
@@ -498,7 +500,7 @@ test('HELP: as 107 frases (menos help) despacham ao handler próprio — opção
   }
 });
 
-test('HELP: --output yaml recusa fechado nas 106 frases despacháveis (exceto vault list, provado com chave abaixo)', async (t) => {
+test('HELP: --output yaml recusa fechado nas 107 frases despacháveis (exceto vault list, provado com chave abaixo)', async (t) => {
   const fixture = await seed(t);
   const vaultKeyPath = join(tmpdir(), 'gubern-c731-' + process.pid + '-key.bin');
   for (const phrase of EXPECTED_PHRASES) {

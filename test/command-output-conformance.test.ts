@@ -343,6 +343,7 @@ const JSON_SUPPORTED: ReadonlyArray<readonly string[]> = [
   ['ledger', 'trace', '--correlation', 'probe90'],
   ['alerts', '--stale-after', '60'],
   ['briefing', '--stale-after', '60'],
+  ['org-view', '--stale-after', '60'],
   ['recovery', 'plan'],
   ['workspace', 'list'],
   ['worktree', 'list'],
@@ -401,7 +402,7 @@ test('comandos somente leitura com --output json: caminho íntegro lê e valor i
     }
     const firstOption = base.findIndex((arg) => arg.startsWith('--'));
     const commandName = base.slice(0, firstOption === -1 ? base.length : firstOption).join(' ');
-    await assertInvalid(fixture, [...base, '--output', 'yaml'], new RegExp('^Erro: ' + commandName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' aceita somente --output json\\.'));
+    await assertInvalid(fixture, [...base, '--output', 'yaml'], new RegExp('^Erro: ' + commandName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (commandName === 'org-view' ? ' aceita somente --output json ou --output html\\.' : ' aceita somente --output json\\.')));
     // Opção fora do vocabulário global: recusada pelo parser para todos.
     await assertInvalid(fixture, [...base, '--bogusxyz', 'x'], /^Erro: Opção desconhecida: --bogusxyz\./);
   }
@@ -548,7 +549,11 @@ test('comandos com mensagem genérica de --output: valor inválido recusa fechad
 
 test('projeto fresco sem .gubern/: vetor inválido não cria estado em nenhum comando da matriz', async (t) => {
   const vectors: ReadonlyArray<{ readonly args: readonly string[]; readonly stderr: RegExp }> = [
-    ...JSON_SUPPORTED.map((args) => ({ args: [...args, '--output', 'yaml'] as readonly string[], stderr: /aceita somente --output json\./ })),
+    ...JSON_SUPPORTED.map((args) => ({
+      args: [...args, '--output', 'yaml'] as readonly string[],
+      // org-view aceita também --output html (ADR-0056): a recusa nomeia os dois valores.
+      stderr: args[0] === 'org-view' ? /aceita somente --output json ou --output html\./ : /aceita somente --output json\./,
+    })),
     { args: ['workspace', 'validate', 'firmvs', '--output', 'yaml'], stderr: /^Erro: workspace validate aceita somente --output json\./ },
     { args: ['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs', '--output', 'yaml'], stderr: /^Erro: bridge capabilities aceita somente --output json\./ },
     { args: ['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs', '--output', 'yaml'], stderr: /^Erro: bridge metrics aceita somente --output json\./ },

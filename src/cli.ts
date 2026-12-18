@@ -41,6 +41,7 @@ import { evaluateCrossCoherence } from './coherence-diagnostic.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
 import { evaluateOperationalAlerts } from './operational-alerts.js';
 import { buildExecutiveBriefing } from './executive-briefing.js';
+import { buildOrganizationView, renderOrganizationViewHtml } from './organization-view.js';
 import { buildRuntimeCostReport } from './runtime-cost-report.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, buildTaskPlanRisk, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, reviseDraftTaskPlan, saveNewTaskPlan, transitionTask, validateNewDependencies, validateTaskEnvelope, type TaskPlan, type TaskPlanRevision, type TaskStatus } from './task-scheduler.js';
@@ -101,6 +102,7 @@ const HELP = [
   '  ledger trace             Trace verified local events by exact correlation ID, metadata-only (read-only)',
   '  alerts                   Report local operational alerts from recovery, audit gaps and source freshness (read-only; never writes or removes locks)',
   '  briefing                 Show the local executive briefing: task/ledger KPIs with source and timestamp, source freshness and executive alerts derived from operational alerts (read-only; never creates state)',
+  '  org-view                 Show the local organization view: workspaces to the invoked local project to tasks/agents and source freshness, with source and timestamp per node (read-only; --output html writes a static report file inside the project, no server or port)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
@@ -215,7 +217,8 @@ const HELP = [
   '  --confirm-rotate <yes>  Confirm vault master-key rotation after creating the new key outside the project (vault rotate only)',
   '  --key-id <id>           Public key identifier for vault master-key rotation or resumption (vault rotate only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
-  '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness, alerts, status and briefing)',
+  '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness, alerts, status, briefing and org-view)',
+  '  --output-file <path>    HTML report destination inside the project (org-view --output html only; paths outside the project are refused)',
   '  --since <iso>           Period start inclusive for briefing (recorded_at of ledger events, created_at of task plans; requires a valid ISO timestamp)',
   '  --until <iso>           Period end exclusive for briefing ([since, until); a since equal to until is an honest empty period)',
   '  --clock-tolerance-seconds <seconds> Declared-clock future tolerance declared by the evaluator (ledger freshness, briefing and bridge brief/capabilities/metrics only; absent means clock_unverified, no universal default)',
@@ -271,6 +274,7 @@ const HELP = [
   '  gubern ledger trace --correlation <task-id> [--output json]',
   '  gubern alerts --stale-after 3600 [--output json]',
   '  gubern briefing --stale-after 3600 [--workspace firmvs] [--output json]',
+  '  gubern org-view --stale-after 3600 [--workspace firmvs] [--output json]',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list [--workspace firmvs] [--output json]',
   '  gubern task list [--status draft] [--workspace firmvs] [--output json]',
@@ -379,7 +383,7 @@ const ALLOWED_OPTIONS = new Set([
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
   'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds', 'as',
   'domain', 'kind', 'agent', 'port', 'conversation', 'confirm-rotate', 'key-id', 'clock-tolerance-seconds',
-  'since', 'until',
+  'since', 'until', 'output-file',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -1473,6 +1477,139 @@ async function briefingCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     if (alert.age_seconds !== undefined) parts.push('age=' + String(alert.age_seconds) + 's');
     if (alert.reason !== undefined) parts.push('reason=' + alert.reason);
     io.stdout('    ' + parts.join(' ') + '\n');
+  }
+}
+
+// `org-view` (GUB-020 recorte local, ADR-0056, C8-38..C8-42) é somente
+// leitura: valida opções fechadas, limiar e o caminho de saída antes de
+// projetar, usa a assertiva somente leitura sem criar estado e compõe a
+// projeção pura de `buildOrganizationView` (registry ∪ observados →
+// projeto local invocado → tarefas/agentes → frescor ADR-0053). O único
+// arquivo escrito é o HTML explicitamente pedido com `--output html
+// --output-file <caminho dentro do projeto>` — estático, autocontido, sem
+// servidor e sem porta; caminho fora do projeto, symlink ou diretório
+// pai inexistente recusa fechado antes de qualquer escrita.
+function insideProjectRelative(rootReal: string, candidate: string): string | null {
+  const rel = relative(rootReal, candidate);
+  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) return null;
+  return rel;
+}
+
+async function resolveOrgViewOutputFile(
+  project: ProjectConfig, cwd: string, raw: string,
+): Promise<{ readonly target: string; readonly displayPath: string }> {
+  const refuse = (): never => {
+    throw new GubernError('--output-file precisa ser um arquivo dentro do projeto, com diretório pai existente.');
+  };
+  if (raw.trim() === '') refuse();
+  const rootReal = await realpath(project.projectRoot);
+  const lexical = isAbsolute(raw) ? resolve(raw) : resolve(cwd, raw);
+  const lexicalRel = insideProjectRelative(rootReal, lexical);
+  if (lexicalRel === null || lexicalRel === '') refuse();
+  let parentReal: string;
+  try {
+    parentReal = await realpath(dirname(lexical));
+  } catch {
+    return refuse();
+  }
+  const parentRel = insideProjectRelative(rootReal, parentReal);
+  if (parentRel === null) refuse();
+  const target = join(parentReal, basename(lexical));
+  const displayPath = relative(rootReal, target);
+  if (displayPath === '' || displayPath.startsWith('..')) refuse();
+  try {
+    const info = await lstat(target);
+    if (info.isSymbolicLink() || !info.isFile()) refuse();
+  } catch (error) {
+    if (error instanceof GubernError) throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') refuse();
+  }
+  return { target, displayPath };
+}
+
+async function orgViewCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 0
+    || [...args.options.keys()].some((key) => !['config', 'workspace', 'stale-after', 'clock-tolerance-seconds', 'output', 'output-file'].includes(key))) {
+    throw new GubernError('org-view aceita somente --config, --workspace, --stale-after, --clock-tolerance-seconds, --output json|html e --output-file.');
+  }
+  const staleAfter = option(args, 'stale-after');
+  if (staleAfter === undefined) {
+    throw new GubernError('org-view exige --stale-after <segundos>.');
+  }
+  const threshold = parseNumber(staleAfter, Number.NaN, 'stale-after');
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
+    throw new GubernError('--stale-after precisa ser um inteiro entre 1 e 31536000 segundos.');
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json' && output !== 'html') {
+    throw new GubernError('org-view aceita somente --output json ou --output html.');
+  }
+  const outputFile = option(args, 'output-file');
+  if (output === 'html' && outputFile === undefined) {
+    throw new GubernError('org-view --output html exige --output-file <caminho dentro do projeto>.');
+  }
+  if (output !== 'html' && outputFile !== undefined) {
+    throw new GubernError('--output-file só é aceito com --output html.');
+  }
+  const workspaceId = option(args, 'workspace');
+  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+    throw new GubernError('--workspace inválido para org-view.');
+  }
+  const clockTolerance = clockToleranceOption(args);
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  const workspaces = await loadWorkspaces(project);
+  if (workspaceId !== undefined && !workspaces.some((workspace) => workspace.id === workspaceId)) {
+    throw new GubernError('Workspace não consta no registry configurado.');
+  }
+  const destination = output === 'html'
+    ? await resolveOrgViewOutputFile(project, io.cwd, outputFile!)
+    : null;
+  const plans = await listTaskPlans(project.stateDirectory);
+  const records = await readEventLedger(project.stateDirectory);
+  const agents = (await DurableAgentRoster.open(project.stateDirectory)).all();
+  const view = buildOrganizationView({
+    records,
+    plans,
+    agents,
+    workspaces: workspaces.map((workspace) => ({
+      id: workspace.id, display_name: workspace.display_name, kind: workspace.kind, enabled: workspace.enabled,
+    })),
+    now: new Date(),
+    staleAfterSeconds: threshold,
+    ...(clockTolerance !== undefined ? { clockToleranceSeconds: clockTolerance } : {}),
+    ...(workspaceId !== undefined ? { workspaceId } : {}),
+  });
+  if (output === 'json') {
+    io.stdout(JSON.stringify(view, null, 2) + '\n');
+    return;
+  }
+  if (output === 'html') {
+    const html = renderOrganizationViewHtml(view);
+    await writeFile(destination!.target, html, { encoding: 'utf8', mode: 0o600 });
+    io.stdout('Relatório HTML da Organization View gravado em ' + destination!.displayPath
+      + ' (somente leitura; avaliado em ' + view.evaluated_at + ').\n');
+    return;
+  }
+  io.stdout('Organization View local (somente leitura; avaliada em ' + view.evaluated_at + '):\n');
+  if (view.observation === 'sem_observacoes') {
+    io.stdout('  Sem observações locais sob o filtro informado (nenhum plano, evento ou agente local).\n');
+  }
+  io.stdout('  Projeto local invocado (fonte invoked-project): ' + view.project.task_total
+    + ' tarefa(s), ' + view.project.agent_total + ' agente(s), '
+    + view.project.ledger_total_events + ' evento(s) no ledger.\n');
+  for (const node of view.workspaces) {
+    const projeto = node.projects[0]!;
+    io.stdout('  Workspace ' + node.workspace_id + ' (' + node.display_name + ', origem ' + node.origin
+      + ', fonte ' + node.source + '): ' + projeto.tasks.total + ' tarefa(s), '
+      + projeto.agents.total + ' agente(s), ' + node.ledger.total_events + ' evento(s); frescor fresco='
+      + node.freshness_by_status.fresh + ' stale=' + node.freshness_by_status.stale
+      + ' future-dated=' + node.freshness_by_status['future-dated'] + '.\n');
+  }
+  for (const source of view.unscoped_freshness) {
+    io.stdout('    fonte sem-workspace ' + source.source_system + ':' + source.connection_id
+      + ' status=' + source.status + ' classe=' + source.clock_classification
+      + ' desvio=' + source.observed_deviation_seconds + 's produtor=' + source.producer_classification + '.\n');
   }
 }
 
@@ -6325,6 +6462,7 @@ export async function runCli(
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
     if (command === 'alerts') { await alertsCommand(args, io); return 0; }
     if (command === 'briefing') { await briefingCommand(args, io); return 0; }
+    if (command === 'org-view') { await orgViewCommand(args, io); return 0; }
     if (command === 'worktree') { await manageWorktree(args, io); return 0; }
     if (command === 'task') { await manageTasks(args, io); return 0; }
     if (command === 'runner') { await runnerCommand(args, io); return 0; }
