@@ -160,6 +160,19 @@ persistidos, nunca sobre relógio isolado:
   (ADR-0024/`docs/35`); `prepared`/`quarantined` nunca são removidos automaticamente.
 - A limpeza, quando implementada, é ela mesma uma escrita auditável (evento no ledger) — apagar
   evidência de transação não pode ser invisível.
+- **Implementação (C8-06, 2026-12-18):** `pruneCompletedTaskTransitionIntents` implementa esta
+  seção sem valor universal nem automação: `retention_seconds` é obrigatório em cada chamada
+  (decisão explícita do operador, na linha da ADR-0024 — retenção indefinida até decisão
+  explícita; a questão §8.2 sobre encurtar a janela segue em aberto porque nenhuma chamada
+  vigente encurta nada). Sob os locks tarefa→ledger, o journal terminal só é removido quando o
+  plano confere com o hash registrado (`after_hash` com evento coerente único para
+  `committed`; `before_hash` sem evento para `aborted`) e a janela decorreu desde
+  `created_at`; plano ausente/ilegível retém como `plan_unverifiable`, divergência como
+  `resources_do_not_match`, e `prepared`/`quarantined`/corrompidos como retidos nomeados com os
+  bytes intactos. A auditoria é o evento `task.transaction_journal.removed` com os dois hashes,
+  idempotente por `tx_id`, gravado **antes** do unlink (se o arquivo mudar após a conferência,
+  a remoção inversa por `removeTaskTransitionIntentIfUnchanged` recusa e o journal fica). A
+  seção §Persistência de `docs/20` foi reescrita na mesma frente.
 
 ### 6. Limites honestos — isto não é ACID e não finge ser
 
@@ -247,7 +260,7 @@ Estas decisões **não** são tomadas por este desenho; registram-se para a fren
 ## Documentos afetados
 
 - `docs/20-task-lifecycle-and-scheduler.md` §Persistência (ponteiro atualizado no aceite, C8-00;
-  reescrita da seção na C8-06, após a implementação correspondente).
+  seção reescrita na C8-06, após a implementação correspondente).
 - ADR-0009 (lifecycle e fila), ADR-0022 (persistência durável), ADR-0025 (idempotência de
   transições — este desenho generaliza as alternativas ali adiadas), ADR-0024/`docs/35`
   (retenção), docs/37/ADR-0027 (recuperação de dispatch, complementar).

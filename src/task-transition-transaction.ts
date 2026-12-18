@@ -14,6 +14,7 @@ import {
   publishTaskTransitionIntent,
   quarantineCorruptTaskTransitionIntent,
   quarantineTaskTransitionIntent,
+  removeTaskTransitionIntentIfUnchanged,
   type TaskTransitionIntent,
   type TaskTransitionIntentInspection,
 } from './local-record-transaction.js';
@@ -490,4 +491,213 @@ export async function transitionTaskTransactional(
         ledger_duplicate: appended.duplicate,
       };
     }));
+}
+
+// C8-06 (ADR-0049 §5): retenção e limpeza dos journals. Só intenções
+// terminais `committed`/`aborted` são removíveis, e somente quando os dois
+// recursos conferem com os hashes registrados (plano em `after_hash` com o
+// evento coerente único, ou em `before_hash` sem evento, conforme o estado)
+// E a janela explícita desta chamada decorreu desde `created_at`.
+// `prepared`/`quarantined` e arquivos corrompidos nunca são removidos por
+// esta via — aparecem como retidos, com os bytes intactos. Não há valor
+// universal nem limpeza automática (ADR-0024/docs/35: retenção indefinida
+// até decisão explícita do operador): `retention_seconds` é obrigatório em
+// cada chamada, e nenhum caminho vigente invoca a poda sozinho. A remoção
+// é escrita auditável: o evento `task.transaction_journal.removed` entra
+// no ledger (idempotente por tx_id) ANTES do unlink do journal — crash
+// entre os dois deixa auditoria+pendência, e a repetição deduplica o
+// evento e conclui a remoção exatamente uma vez.
+
+export interface TaskTransitionJournalRetentionOptions {
+  /** Janela mínima de retenção em segundos, desde `created_at`; explícita por chamada. */
+  readonly retention_seconds: number;
+  /** Relógio da avaliação; padrão: agora. */
+  readonly now?: Date;
+}
+
+export type TaskTransitionJournalRetentionReason =
+  | 'not_completed'
+  | 'window_not_elapsed'
+  | 'resources_do_not_match'
+  | 'plan_unverifiable'
+  | 'corrupt_or_quarantined';
+
+export interface TaskTransitionJournalRetentionOutcome {
+  readonly tx_id: string | null;
+  /** `null` para arquivo corrompido/quarentenado: nenhum campo dele é confiável. */
+  readonly task_id: string | null;
+  /** Nome do arquivo; presente só para corrompido/quarentenado (C8-04). */
+  readonly filename?: string;
+  readonly action: 'removed' | 'retained';
+  readonly reason: TaskTransitionJournalRetentionReason | null;
+}
+
+const RETENTION_EVENT_TYPE = 'task.transaction_journal.removed';
+
+function retentionKey(txId: string): string {
+  return 'task-transaction-journal-retention:' + txId;
+}
+
+function readRetentionOptions(options: unknown): { readonly retentionMs: number; readonly now: Date } {
+  const invalidOptions = (): never => {
+    throw new Error('Opções de retenção de intenções inválidas.');
+  };
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) invalidOptions();
+  const keys = Object.keys(options as Record<string, unknown>);
+  if (keys.length === 0 || keys.length > 2
+    || keys.some((key) => key !== 'retention_seconds' && key !== 'now')) {
+    invalidOptions();
+  }
+  const record = options as { readonly retention_seconds?: unknown; readonly now?: unknown };
+  const seconds = record.retention_seconds;
+  if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 0
+    || seconds > Math.floor(Number.MAX_SAFE_INTEGER / 1000)) {
+    invalidOptions();
+  }
+  let now = new Date();
+  if (record.now !== undefined) {
+    if (!(record.now instanceof Date) || !Number.isFinite(record.now.getTime())) {
+      throw new Error('Opções de retenção de intenções inválidas: now deve ser uma data válida.');
+    }
+    now = record.now;
+  }
+  return { retentionMs: (seconds as number) * 1000, now };
+}
+
+function retainedOutcome(
+  intent: TaskTransitionIntent,
+  reason: TaskTransitionJournalRetentionReason,
+): TaskTransitionJournalRetentionOutcome {
+  return { tx_id: intent.tx_id, task_id: intent.task_id, action: 'retained', reason };
+}
+
+/** Confere os dois recursos contra o journal (§5): plano pelo hash registrado
+ * e ledger pela chave de idempotência com coerência integral do evento. */
+async function retentionResourcesMatch(
+  stateDirectory: string,
+  intent: TaskTransitionIntent,
+): Promise<'match' | 'plan_unverifiable' | 'resources_do_not_match'> {
+  let current: TaskPlan;
+  try {
+    current = await getTaskPlan(stateDirectory, intent.task_id);
+  } catch {
+    return 'plan_unverifiable';
+  }
+  if (current.workspace_id !== intent.workspace_id) return 'resources_do_not_match';
+  let currentHash: string;
+  try {
+    currentHash = hashTaskPlanContent(current);
+  } catch {
+    return 'resources_do_not_match';
+  }
+  let events: LedgerEvent[];
+  try {
+    events = (await readEventLedger(stateDirectory))
+      .filter((record) => record.event.idempotency_key === intent.idempotency_key)
+      .map((record) => record.event);
+  } catch {
+    return 'resources_do_not_match';
+  }
+  if (intent.state === 'committed') {
+    if (currentHash !== intent.after_hash || events.length !== 1) return 'resources_do_not_match';
+    return transitionEventCoherent(events[0]!, intent, current.dependencies.length)
+      ? 'match' : 'resources_do_not_match';
+  }
+  // aborted: nada pousou — plano de volta/preso em before_hash e evento ausente.
+  return currentHash === intent.before_hash && events.length === 0
+    ? 'match' : 'resources_do_not_match';
+}
+
+/**
+ * Poda um journal terminal presumindo os locks tarefa→ledger já detidos:
+ * relê o journal, reconfere os recursos e só então audita (evento durável)
+ * e remove o arquivo se ele continuar idêntico ao conferido. Journal que
+ * sumiu sob os locks só é relatado removido quando a auditoria dele já
+ * está no ledger (poda concorrente que venceu a corrida); sem auditoria,
+ * ausência não vira remoção inventada.
+ */
+async function pruneIntentLocked(
+  stateDirectory: string,
+  snapshot: TaskTransitionIntent,
+  now: Date,
+): Promise<TaskTransitionJournalRetentionOutcome> {
+  let intent: TaskTransitionIntent;
+  try {
+    intent = await loadTaskTransitionIntent(stateDirectory, snapshot.tx_id);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error;
+    const audited = (await readEventLedger(stateDirectory))
+      .some((record) => record.event.idempotency_key === retentionKey(snapshot.tx_id));
+    return audited
+      ? { tx_id: snapshot.tx_id, task_id: snapshot.task_id, action: 'removed', reason: null }
+      : retainedOutcome(snapshot, 'resources_do_not_match');
+  }
+  if (intent.state !== 'committed' && intent.state !== 'aborted') {
+    return retainedOutcome(intent, 'not_completed');
+  }
+  if (JSON.stringify(intent) !== JSON.stringify(snapshot)) {
+    return retainedOutcome(intent, 'resources_do_not_match');
+  }
+  const verdict = await retentionResourcesMatch(stateDirectory, intent);
+  if (verdict !== 'match') return retainedOutcome(intent, verdict);
+  await appendLedgerEventLocked(stateDirectory, {
+    event_type: RETENTION_EVENT_TYPE,
+    workspace_id: intent.workspace_id,
+    occurred_at: now.toISOString(),
+    correlation_id: intent.task_id,
+    idempotency_key: retentionKey(intent.tx_id),
+    payload: {
+      tx_id: intent.tx_id,
+      journal_state: intent.state,
+      before_hash: intent.before_hash,
+      after_hash: intent.after_hash,
+    },
+  });
+  const removed = await removeTaskTransitionIntentIfUnchanged(stateDirectory, intent);
+  return removed
+    ? { tx_id: intent.tx_id, task_id: intent.task_id, action: 'removed', reason: null }
+    : retainedOutcome(intent, 'resources_do_not_match');
+}
+
+/**
+ * Retenção dos journals concluídos (§5): devolve o desfecho por arquivo —
+ * intenções válidas em ordem de `tx_id`, depois corrompidos e quarentenados
+ * por nome (C8-04), sempre sem inventar `task_id` para pendência ilegível.
+ * Opções inválidas recusam antes de qualquer leitura de poda; sem diretório
+ * de journals é lista vazia, sem criar estado. Nenhum journal é apagado sem
+ * conferência de hashes, janela decorrida e auditoria prévia no ledger.
+ */
+export async function pruneCompletedTaskTransitionIntents(
+  stateDirectory: string,
+  options: TaskTransitionJournalRetentionOptions,
+): Promise<readonly TaskTransitionJournalRetentionOutcome[]> {
+  const { retentionMs, now } = readRetentionOptions(options);
+  const inspection = await inspectTaskTransitionIntents(stateDirectory);
+  const outcomes: TaskTransitionJournalRetentionOutcome[] = [];
+  for (const intent of inspection.intents) {
+    if (intent.state !== 'committed' && intent.state !== 'aborted') {
+      outcomes.push(retainedOutcome(intent, 'not_completed'));
+      continue;
+    }
+    const createdMs = Date.parse(intent.created_at);
+    if (!Number.isFinite(createdMs) || now.getTime() - createdMs < retentionMs) {
+      outcomes.push(retainedOutcome(intent, 'window_not_elapsed'));
+      continue;
+    }
+    outcomes.push(await withTaskPlanLock(stateDirectory, intent.task_id, () =>
+      withLedgerLock(stateDirectory, () => pruneIntentLocked(stateDirectory, intent, now))));
+  }
+  for (const file of inspection.corrupt_files) {
+    outcomes.push({
+      tx_id: file.tx_id, task_id: null, filename: file.filename,
+      action: 'retained', reason: 'corrupt_or_quarantined',
+    });
+  }
+  for (const file of inspection.quarantined_files) {
+    outcomes.push({
+      tx_id: file.tx_id, task_id: null, filename: file.filename,
+      action: 'retained', reason: 'corrupt_or_quarantined',
+    });
+  }
+  return Object.freeze(outcomes);
 }

@@ -731,3 +731,39 @@ export async function quarantineTaskTransitionIntent(
     'Não foi possível colocar a intenção de transação em quarentena.',
   );
 }
+
+/**
+ * Remove o arquivo do journal somente se ele ainda for exatamente a
+ * intenção esperada (C8-06, ADR-0049 §5): relê e compara campo a campo
+ * antes do unlink + fsync de diretório — qualquer divergência devolve
+ * `false` sem tocar no arquivo (quem chama já conferiu os recursos e
+ * auditou a decisão no ledger; evidence mudada entre a conferência e a
+ * remoção nunca é apagada por esta via). Arquivo já ausente devolve
+ * `true`: o estado final "journal ausente" já vale, e quem chama confere
+ * a auditoria correspondente no ledger antes de relatar a remoção.
+ */
+export async function removeTaskTransitionIntentIfUnchanged(
+  stateDirectory: string,
+  expected: unknown,
+): Promise<boolean> {
+  const wanted = parseTaskTransitionIntent(expected);
+  const state = readStateDirectory(stateDirectory);
+  const directory = join(state, 'transactions');
+  const target = join(directory, wanted.tx_id + '.json');
+  let current: TaskTransitionIntent;
+  try {
+    current = await readIntentFile(target, wanted.tx_id);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return true;
+    throw error;
+  }
+  if (JSON.stringify(current) !== JSON.stringify(wanted)) return false;
+  try {
+    await rm(target);
+    await syncDirectory(directory);
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') return true;
+    wrapOsError(error, 'Não foi possível remover a intenção de transação.');
+  }
+  return true;
+}

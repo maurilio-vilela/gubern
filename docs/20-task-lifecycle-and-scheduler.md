@@ -315,7 +315,40 @@ remoção automática.
 O Event Ledger registra apenas workspace, correlation/idempotency IDs, estado anterior e
 seguinte e quantidade de dependências. Objetivo, critérios de aceite, contexto e conteúdo
 do plano não são copiados para o ledger. Arquivo de estado e Event Ledger são dois recursos
-locais: cada escrita é atômica isoladamente, mas ainda não existe transação ACID entre eles. Um desenho de transação local com journal de intenção write-ahead para o par plano+ledger está registrado no ADR-0049, com status **Aceito** pelo operador em 2026-12-17 (C8-00) e implementação autorizada na Camada 8 (C8-01 a C8-06) — nenhum comportamento muda até cada fatia correspondente entrar; a reescrita desta seção é a C8-06.
+locais: cada escrita é atômica isoladamente, mas **não existe transação ACID entre eles** —
+o que existe é recuperação determinística e auditável dos estados intermediários visíveis
+(ADR-0049 §6), nunca atomicidade instantânea entre arquivos.
+
+A transição transacional do par plano+ledger (ADR-0049, Camada 8 C8-01 a C8-06) roda **somente
+por chamada explícita** à API `transitionTaskTransactional` — o caminho vigente
+(`transitionTask`, ADR-0025) permanece o padrão desligado e inalterado. O protocolo ordena:
+validação pura, locks em ordem fixa tarefa → ledger, intenção durável em
+`.gubern/transactions/<tx-id>.json` (`prepared`, 0600, metadata-only: ids, par de estados,
+timestamps e hashes do plano) **antes** de qualquer efeito, efeito no plano, evento no ledger
+com a mesma idempotency key e commit durável do journal como último passo — sucesso nunca é
+reportado antes dele. Na convergência (abertura da escritora e recuperações explícitas
+`recoverTaskTransitionIntent`/`recoverPendingTaskTransitionIntents`), cada janela de crash é
+reconciliada pela tabela do §4 do ADR: abort sem efeito, roll-forward re-derivado conferindo
+`after_hash`, anexo do evento faltante ou simples commit quando os dois efeitos já pousaram;
+qualquer outra combinação — inclusive journal corrompido/adulterado, quarentenado por
+renomeação preservando os bytes originais (C8-04) — é quarentena fail-closed com erro estável
+PT, sem aplicar, desfazer ou inventar estado. O comando explícito de reparo de quarentena
+segue fora de escopo (§8.4). A inspeção somente leitura
+(`inspectTaskTransitionIntents`/`listTaskTransitionIntents`) nomeia pendências e corrompidos
+sem escrever nada nem criar o diretório.
+
+**Retenção dos journals (ADR-0049 §5, C8-06):** não há limpeza automática nem valor universal —
+a retenção permanece indefinida até decisão explícita do operador (ADR-0024/`docs/35`). A
+única remoção implementada é a poda explícita `pruneCompletedTaskTransitionIntents`, que exige
+`retention_seconds` informado na chamada (sem padrão) e só remove intenções `committed`/
+`aborted` quando **os dois recursos conferem com os hashes registrados** (plano em
+`after_hash` com o evento coerente único, ou em `before_hash` sem evento) **e** a janela
+decorreu desde `created_at`; plano ausente/ilegível, divergência de hash ou de evento retêm o
+journal nomeado pelo desfecho. `prepared`, `quarantined` e arquivos corrompidos/quarentenados
+nunca são removidos por esta via. A remoção é escrita auditável: o evento
+`task.transaction_journal.removed` (idempotente por `tx_id`, com os dois hashes) é gravado no
+ledger **antes** do unlink do journal — crash entre os dois se conclui por deduplicação na
+repetição, exatamente uma auditoria.
 Cada transição real grava atomicamente no plano `updated_at` e o metadado estrito
 `last_transition` (`from`, `to`, `at`, com `at === updated_at`). A leitura valida esse
 metadado de forma fail-closed: campos exatos, estados e timestamps válidos, `to` igual ao
