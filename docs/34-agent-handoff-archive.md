@@ -10533,3 +10533,82 @@ exatamente uma vez entre o handoff e este arquivo.
   arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-03 — `src/runtime-backoff-supervisor.ts` (Bloco 7A:
   re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+## Frente 140-AUTO — C7-03: runtime-backoff-supervisor fail-closed na superfície direta, sem erro cru nem disparo duplicado (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/runtime-backoff-supervisor.test.ts`
+  (S1–S12 nominais + CLI sob sandbox real), `test/supervisor-state-chaos.test.ts` (leitura
+  persistida adulterada) e `test/routine-ticker.test.ts`. Lacuna real: superfície direta —
+  construtor/relógio/deps forjados, coleções impossíveis, resultado forjado do delegado,
+  concorrência de ticks na mesma instância e diretórios impossíveis nas funções de ciclo
+  de vida.
+- **Entrega:** hardening mínimo fail-closed em `src/runtime-backoff-supervisor.ts` provado por
+  sonda pré-fix (suíte nova vermelha antes do patch): `validateSupervisorDeps` no construtor
+  (deps não-objeto, `stateDirectory` não-string/vazio, delegado/opcionais não-função e `signal`
+  nulo/não semelhante a AbortSignal recusados com `Dependências do supervisor são inválidas.`,
+  nunca `TypeError` cru); relógio impossível (NaN/negativo/fracionário/não-número/Infinity)
+  recusado antes de delegar com `Relógio do supervisor é inválido.`; `shouldStop` que lança
+  conta como parada pedida e valor não-booleano estrito não para; coleções de registros/perfis
+  não-lista/esparsas/com entrada não-objeto falham fechadas globalmente sem delegar; resultado
+  forjado do delegado (desfecho fora do conjunto fechado `attempt`/`not-due`/`exhausted`,
+  handle ausente, `session_id` não-string/vazio ou `replayed` não-booleano) vira
+  `failed-closed` sem poluir as contagens, com os legítimos preservados; ticks concorrentes
+  serializados por instância (a ponta é delegada uma única vez e o segundo tick re-enumera);
+  `getSnapshot` forjado recusado com `Snapshot do supervisor é inválido.`; `writeSupervisorStatus`
+  valida o status persistido antes de escrever; funções de ciclo de vida com diretório impossível
+  não vazam caminho absoluto (`acquire`/`request`/`wait`/`read`), `waitForSupervisorStop` com
+  espera impossível é recusada e estado inexistente conta como parado; `run` com intervalo
+  impossível é recusado antes do primeiro tick; log indisponível no caminho global devolve o
+  resumo `failed_closed_global` sem lançar erro cru. Suíte nova
+  `test/runtime-backoff-supervisor-chaos.test.ts` (12 testes).
+- **Validações:** focados chaos 12/12 + `supervisor-state-chaos`/`routine-ticker` (84 no total
+  com a nova); suíte principal S1–S12 14/14 serial; `npm run check` exit 0 (2155 paralelos +
+  40 seriais, 0 falhas); blueprint verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas
+  da superfície direta passam a recusar fechadas em vez de coercionar identidade, vazar erros
+  crus do SO/caminhos ou redisparar a mesma ponta sob concorrência. Nenhum claimed_path da
+  Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-04 — `src/gate-registry.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 141-AUTO — C7-04: gate-registry fail-closed na superfície direta, sem traversal pelo `check_id` nem erro cru do SO (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/gate-registry.test.ts` (nominal: parser,
+  filtro válido, loader permissões/ENOENT, save+list roundtrip), `test/gate-review-chaos.test.ts`
+  (persistido via CLI: trocas de conteúdo/workspace, symlink/permissões/hardlink/diretório
+  disfarçado, doctor degrada), `test/review-integration-chaos.test.ts` e
+  `test/execution-report-chaos.test.ts` (consumidores). Lacuna real provada por sonda pré-fix:
+  `saveGateCheckRecord` com `check_id="../../outside"` escrevia fora do diretório de estado
+  (traversal confirmado em disco); `parseQualityGates` aceitava array esparso como nulls
+  silenciosos; `filterQualityGates` coagia `workspace_id` não-string via `RegExp.test`
+  (array/objeto/número virando filtro silencioso) e vazava `TypeError` cru; loaders vazavam
+  `ENOTDIR` cru com caminho absoluto.
+- **Entrega:** hardening mínimo fail-closed em `src/gate-registry.ts`:
+  `parseQualityGates` itera por índice (buraco = `Gate N precisa ser um objeto.`);
+  `filterQualityGates` exige lista, filtro objeto e `workspace_id` string exata antes do regex,
+  além de entradas-objeto com `workspace_id` string (erro estável PT, nunca coerção nem
+  `TypeError` cru); `saveGateCheckRecord` valida `check_id` como segmento único do contrato de
+  leitura (`/^[a-z0-9][a-z0-9-]{0,47}$/i`, o mesmo de `listGateCheckRecords`) antes de qualquer
+  fs e pré-serializa o registro (circular recusado sem temporário), embrulhando erros do SO em
+  erro estável PT sem caminho; `loadQualityGates`/`listGateCheckRecords` embrulham
+  `ENOTDIR`/`EACCES` em PT preservando só o contrato `ENOENT` (estado ausente = `[]`). Suíte nova
+  `test/gate-registry-chaos.test.ts` (8 testes, 7 vermelhos pré-fix; o de paridade nas bordas
+  48/caixa/UUID verde nos dois lados).
+- **Validações:** focados 125/125 (nova + `gate-registry` + `gate-review-chaos` +
+  `review-integration-chaos` + `execution-report-chaos`); suíte nova pré-fix 7/8 vermelha com o
+  `src/` revertido; `npm run check` exit 0 (2163 paralelos + 40 seriais, 0 falhas); blueprint
+  verde; `git diff --check` limpo. Nota honesta: a 1ª rodada de CI da PR falhou nos três nós no
+  teste da Frente 97 (`local-layers-reverification`), que espera `inválido` no stderr sob gate
+  checks corrompidos — o primeiro embrulho substituía também os erros estáveis PT do
+  `local-records`; corrigido para deixar passar todo `Error` estável sem código do SO e embrulhar
+  só o erro cru, com `npm run check` completo verde sobre a árvore corrigida antes do merge.
+  Rotação mínima verbatim das Frentes 105–106 ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a escrita de
+  evidência de gates não sai mais do diretório `gate-checks` do estado local sob `check_id`
+  hostil, e leituras/filtros forjados recusam fechados em vez de coercionar ou vazar erro cru.
+  Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado).
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-05 — `src/execution-report.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
