@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { link, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
 import { ControlPlaneLeaseStore, type LeaseStoreOptions } from './control-plane-leases.js';
@@ -585,56 +585,105 @@ export class ControlPlaneProcessLock {
     return await this.renameVerifiedAndPublish(cpDir, lockPath, tmpPath, first);
   }
 
+  private async acquireStealGuard(cpDir: string): Promise<string | null> {
+    const guardPath = join(cpDir, `.${LOCK_FILE_NAME}.steal`);
+    const tryCreate = async (): Promise<boolean> => {
+      let handle: Awaited<ReturnType<typeof open>> | undefined;
+      try {
+        handle = await open(guardPath, 'wx', 0o600);
+        await handle.writeFile(JSON.stringify({ pid: process.pid }) + '\n', 'utf8');
+        await handle.sync();
+        await handle.close();
+        handle = undefined;
+        return true;
+      } catch (error) {
+        if (handle) await handle.close().catch(() => undefined);
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        return false;
+      }
+    };
+    if (await tryCreate()) return guardPath;
+    // Guarda já existe: só limpa se pertencer comprovadamente a um PID morto (ESRCH).
+    try {
+      const raw = await readFile(guardPath, 'utf8');
+      const parsed = JSON.parse(raw) as { pid?: unknown };
+      if (typeof parsed.pid === 'number' && Number.isSafeInteger(parsed.pid) && parsed.pid > 0
+        && parsed.pid !== process.pid && this.#isProcessDead(parsed.pid)) {
+        const deadPath = join(cpDir, `.${LOCK_FILE_NAME}.steal.dead.${randomUUID()}`);
+        await rename(guardPath, deadPath).catch(() => undefined);
+        await rm(deadPath, { force: true }).catch(() => undefined);
+        if (await tryCreate()) return guardPath;
+      }
+    } catch {
+      // Outro contendente ainda está gravando ou já removeu a guarda.
+    }
+    return null;
+  }
+
   private async renameVerifiedAndPublish(
     cpDir: string,
     lockPath: string,
     tmpPath: string,
     expected: InspectedLock,
   ): Promise<boolean> {
-    const stalePath = join(cpDir, `.${LOCK_FILE_NAME}.stale.${randomUUID()}`);
+    // Serializa o roubo de órfão entre contendentes concorrentes: evita que um perdedor
+    // mova via `rename` o lock recém-publicado pelo vencedor durante a janela de `confirmPublished`.
+    const guardPath = await this.acquireStealGuard(cpDir);
+    if (!guardPath) return false;
     try {
-      await rename(lockPath, stalePath);
-    } catch {
-      return false;
-    }
-    let moved;
-    try {
-      moved = await lstat(stalePath);
-    } catch {
-      return false;
-    }
-    if (moved.dev !== expected.dev || moved.ino !== expected.ino) {
-      // Corrida residual: movemos o lock de outro vencedor; restaurar com link (nunca sobrescreve) e recusar.
+      let current;
       try {
-        await link(stalePath, lockPath);
-        await rm(stalePath, { force: true });
+        current = await lstat(lockPath);
       } catch {
-        // Best-effort: restauração impossível não libera esta instância.
-      }
-      return false;
-    }
-    try {
-      await link(tmpPath, lockPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        // Outro contendente venceu após o rename do órfão; limpar o órfão já movido e recusar.
-        await rm(stalePath, { force: true }).catch(() => undefined);
         return false;
       }
-      // Erro de I/O inesperado: tentar restaurar o órfão e falhar fechado.
-      try {
-        await link(stalePath, lockPath);
-        await rm(stalePath, { force: true });
-      } catch {
-        await rm(stalePath, { force: true }).catch(() => undefined);
+      if (current.dev !== expected.dev || current.ino !== expected.ino) {
+        return false;
       }
-      throw new ControlPlaneLockError(
-        'lock_io_error',
-        'Não foi possível publicar o lock de processo do Control Plane após recuperar o órfão.',
-      );
+      const stalePath = join(cpDir, `.${LOCK_FILE_NAME}.stale.${randomUUID()}`);
+      try {
+        await rename(lockPath, stalePath);
+      } catch {
+        return false;
+      }
+      let moved;
+      try {
+        moved = await lstat(stalePath);
+      } catch {
+        return false;
+      }
+      if (moved.dev !== expected.dev || moved.ino !== expected.ino) {
+        try {
+          await link(stalePath, lockPath);
+          await rm(stalePath, { force: true });
+        } catch {
+          // Best-effort: restauração impossível não libera esta instância.
+        }
+        return false;
+      }
+      try {
+        await link(tmpPath, lockPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          await rm(stalePath, { force: true }).catch(() => undefined);
+          return false;
+        }
+        try {
+          await link(stalePath, lockPath);
+          await rm(stalePath, { force: true });
+        } catch {
+          await rm(stalePath, { force: true }).catch(() => undefined);
+        }
+        throw new ControlPlaneLockError(
+          'lock_io_error',
+          'Não foi possível publicar o lock de processo do Control Plane após recuperar o órfão.',
+        );
+      }
+      await rm(stalePath, { force: true }).catch(() => undefined);
+      return true;
+    } finally {
+      await rm(guardPath, { force: true }).catch(() => undefined);
     }
-    await rm(stalePath, { force: true }).catch(() => undefined);
-    return true;
   }
 }
 

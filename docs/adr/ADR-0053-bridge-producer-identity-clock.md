@@ -16,10 +16,13 @@
   autenticação de produtor toca autorização/grants (**GUB-012/GUB-013**); este ADR não
   autoriza código, credencial nem superfície nova.
 - **Implementação:** autorizada pelo operador para as Fases 0–1 na Camada 8 (C8-25 a C8-30),
-  locais e sem autenticação de produtor; as Fases 2–3 seguem adiadas para sessão
-  supervisionada futura (gates GUB-012/GUB-013). Até lá, o comportamento vigente permanece
-  integral: identidade autodeclarada por formato, relógio do produtor aceito como declarado
-  e idade avaliada contra o relógio local, sem correção.
+  locais e sem autenticação de produtor. A **Fase 2** (assinatura Ed25519 do produtor e registro
+  como relação de grant, sob `GUB-012`) teve implementação aprovada pelo operador em 2026-12-17,
+  porém permanece **bloqueada por pré-requisito técnico** até que `C8-25..C8-30` (Fases 0–1) sejam
+  integradas à `main` (ver Frente 180). A **Fase 3** (consumo remoto autenticado) permanece
+  **bloqueada por `GUB-013`** (gateway autenticado ainda inexistente). Até lá, o comportamento
+  vigente permanece integral: identidade autodeclarada por formato, relógio do produtor aceito
+  como declarado e idade avaliada contra o relógio local, sem correção.
 
 ## Contexto
 
