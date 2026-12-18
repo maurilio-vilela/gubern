@@ -2205,7 +2205,7 @@ test('Context Bridge brief composes capabilities and metrics only with both exac
   assert.match(badOutput.output().stderr, /bridge brief aceita somente --output json/);
   const unknownOption = capture(root, env);
   assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--limit', '1'], unknownOption.io), 1);
-  assert.match(unknownOption.output().stderr, /bridge brief aceita somente --config, --workspace e --output json/);
+  assert.match(unknownOption.output().stderr, /bridge brief aceita somente --config, --workspace, --clock-tolerance-seconds e --output json/);
   const repeated = capture(root, env);
   assert.equal(await runCli(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--workspace', 'firmvs'], repeated.io), 1);
   assert.match(repeated.output().stderr, /só pode ser informada uma vez/);
