@@ -7,6 +7,7 @@ import { DelegationBook } from './agent-delegation.js';
 import { CeoConversations, assertMessage, CEO_ASKED_EVENT } from './ceo-conversation.js';
 import { readEventLedger } from './event-ledger.js';
 import { DelegationProposals, type Proposal } from './delegation-proposals.js';
+import { DelegationAutoDispatcher, isGlobalKillSwitchActive } from './delegation-auto-dispatch.js';
 import { getTaskPlan } from './task-scheduler.js';
 import { DurableRoutineRegistry, validateRoutineDefinition, type RoutineDefinition } from './routine-registry.js';
 import { RoutineEngine } from './routine-engine.js';
@@ -45,6 +46,13 @@ export interface GovernanceContext {
   readonly signal?: AbortSignal;
   /** Chamado quando o servidor está ouvindo, com a porta efetiva. */
   readonly onListening?: (port: number) => void;
+  /** Ambiente do processo da CLI (usado pelo kill switch de ADR-0048 §7). */
+  readonly env?: NodeJS.ProcessEnv;
+  /** Executor do caminho `runtime run` existente para `gubern delegation dispatch` (ADR-0048 Etapa 1). */
+  readonly dispatchDelegationChild?: (
+    taskId: string,
+    profileId: string,
+  ) => Promise<{ readonly status: string; readonly session_id: string | null }>;
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -540,7 +548,52 @@ export async function delegationCommand(args: GovernanceArgs, ctx: GovernanceCon
       : 'Proposta ' + decided.proposal_id + ' recusada (' + (decided.reason ?? 'rejected') + '); nenhuma tarefa criada.\n');
     return;
   }
-  throw new Error('Uso inválido. Execute gubern delegation list --as <dono>|show <proposta> --as <dono>|approve <proposta> --as <dono>|reject <proposta> --as <dono>.');
+  if (operation === 'dispatch') {
+    onlyOptions(args, ['config', 'as', 'profile', 'workspace', 'output'], 'delegation dispatch');
+    const isJson = jsonOutput(args);
+    const actor = owner(args);
+    const profileId = single(args, 'profile');
+    if (!profileId || !profileId.trim()) throw new Error('delegation dispatch exige --profile <id>.');
+    const workspace = single(args, 'workspace');
+    if (workspace !== undefined) assertWorkspace(ctx, workspace);
+    if (target !== undefined && !TASK_ID.test(target)) throw new Error('Task ID inválido para delegation dispatch.');
+    if (!ctx.dispatchDelegationChild) {
+      throw new Error('Executor de runtime indisponível para delegation dispatch.');
+    }
+    const dispatcher = await DelegationAutoDispatcher.open(ctx.stateDirectory, {
+      config: { global_kill_switch: false, workspaces: {} },
+      ...(ctx.env ? { env: ctx.env } : {}),
+      ...(ctx.now ? { now: ctx.now } : {}),
+      executor: async (candidate) => ctx.dispatchDelegationChild!(candidate.child_task_id, profileId.trim()),
+    });
+    const batch = await dispatcher.dispatchByOperator({
+      owner_id: actor,
+      ...(target !== undefined ? { task_id: target } : {}),
+      ...(workspace !== undefined ? { workspace_id: workspace } : {}),
+    });
+    if (isJson) {
+      ctx.stdout(JSON.stringify(batch, null, 2) + '\n');
+      return;
+    }
+    if (batch.kill_switch_active) {
+      ctx.stdout('Kill switch global ativo: nenhum despacho de delegação foi iniciado.\n');
+      return;
+    }
+    ctx.stdout(
+      'Despacho de delegação (Etapa 1): '
+      + batch.dispatched.length + ' despachada(s), '
+      + batch.replayed.length + ' replay(s), '
+      + batch.refused.length + ' recusada(s).\n',
+    );
+    for (const item of batch.dispatched) {
+      ctx.stdout('  OK ' + item.child_task_id + ' (' + item.to_agent + ') sessão ' + (item.session_id ?? '-') + ' [' + item.runtime_status + ']\n');
+    }
+    for (const item of batch.refused) {
+      ctx.stdout('  RECUSADA ' + item.child_task_id + ' (' + item.reason + ')\n');
+    }
+    return;
+  }
+  throw new Error('Uso inválido. Execute gubern delegation list --as <dono>|show <proposta> --as <dono>|approve <proposta> --as <dono>|reject <proposta> --as <dono>|dispatch [task-id] --as <dono> --profile <id> [--workspace <ws>] [--output json].');
 }
 
 function proposalLine(p: Proposal): string {
@@ -717,7 +770,18 @@ export function assertGovernanceInvocation(
       owner(args);
       return;
     }
-    throw new Error('Uso inválido. Execute gubern delegation list --as <dono>|show <proposta> --as <dono>|approve <proposta> --as <dono>|reject <proposta> --as <dono>.');
+    if (operation === 'dispatch') {
+      onlyOptions(args, ['config', 'as', 'profile', 'workspace', 'output'], 'delegation dispatch');
+      owner(args);
+      const profileId = single(args, 'profile');
+      if (!profileId || !profileId.trim()) throw new Error('delegation dispatch exige --profile <id>.');
+      const workspace = single(args, 'workspace');
+      if (workspace !== undefined) assertWorkspace(ctx, workspace);
+      if (target !== undefined && !TASK_ID.test(target)) throw new Error('Task ID inválido para delegation dispatch.');
+      jsonOutput(args);
+      return;
+    }
+    throw new Error('Uso inválido. Execute gubern delegation list --as <dono>|show <proposta> --as <dono>|approve <proposta> --as <dono>|reject <proposta> --as <dono>|dispatch [task-id] --as <dono> --profile <id> [--workspace <ws>] [--output json].');
   }
   if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
   if (operation === 'ask' && target === undefined) {
@@ -880,6 +944,10 @@ export async function assertGovernanceTargetsExist(
         throw new Error('Somente o dono patrocinador do agente decide a proposta.');
       }
       if (proposal.status !== 'pending') throw new Error('A proposta já foi decidida (' + proposal.status + ').');
+    } else if (operation === 'dispatch' && target !== undefined) {
+      if (!isGlobalKillSwitchActive(undefined, ctx.env)) {
+        await getTaskPlan(ctx.stateDirectory, target);
+      }
     }
     return;
   }

@@ -22,6 +22,7 @@ import { buildExecutionPrompt, MAX_MEMORY_SECTION_CHARS, type ExecutionMemoryNot
 import { AgentMemory } from './agent-memory.js';
 import { CeoConversations } from './ceo-conversation.js';
 import { DelegationProposals, readProposalFile, type ProposalMode } from './delegation-proposals.js';
+import { findBlockedDelegationChildrenFromRecords } from './delegation-auto-dispatch.js';
 import { loadModelRoutingConfig } from './model-routing.js';
 import { resolveLogicalRoute } from './route-resolution.js';
 import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
@@ -139,6 +140,7 @@ const HELP = [
   '  delegation show <id>    Show a delegation proposal with its objective (read-only; --as)',
   '  delegation approve <id> Approve a pending delegation proposal; it becomes a queued subtask (--as)',
   '  delegation reject <id>  Reject a pending delegation proposal (--as)',
+  '  delegation dispatch [task] Dispatch approved queued delegation child task(s) via the runtime path (--as --profile required; [--workspace <ws>] [--output json])',
   '  vault init-key <path>   Create the vault master key (0600) outside the project',
   '  vault list              List vault entries, metadata only (read-only; needs GUBERN_VAULT_KEY_FILE)',
   '  vault generate <ref>    Generate a random secret, store it encrypted and show it once (--workspace <ws> --domain <d> --as required)',
@@ -1319,6 +1321,7 @@ async function alertsCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     recovery,
     gaps: evaluateAuditGaps({ plans, records, sessions }),
     sources: summarizeSourceFreshness(records, now, threshold),
+    delegationBlocked: findBlockedDelegationChildrenFromRecords(plans, records),
     now,
     staleAfterSeconds: threshold,
   });
@@ -1353,6 +1356,7 @@ async function alertsCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     if (alert.source_system !== undefined) parts.push('source=' + alert.source_system + ':' + (alert.connection_id ?? ''));
     if (alert.observed_age_seconds !== undefined) parts.push('observed_age=' + String(alert.observed_age_seconds) + 's');
     if (alert.received_age_seconds !== undefined) parts.push('received_age=' + String(alert.received_age_seconds) + 's');
+    if (alert.reason !== undefined) parts.push('reason=' + alert.reason);
     io.stdout('  ' + parts.join(' ') + '\n');
   }
   if (report.total_alerts === 0) io.stdout('  Nenhum alerta operacional local.\n');
@@ -1402,7 +1406,12 @@ async function statusCommand(args: ParsedArgs, io: CliIO): Promise<void> {
   const gaps = evaluateAuditGaps({ plans, records, sessions });
   const sources = summarizeSourceFreshness(records, now, threshold);
   const alerts = evaluateOperationalAlerts({
-    recovery, gaps, sources, now, staleAfterSeconds: threshold,
+    recovery,
+    gaps,
+    sources,
+    delegationBlocked: findBlockedDelegationChildrenFromRecords(plans, records),
+    now,
+    staleAfterSeconds: threshold,
   });
   const cost = buildRuntimeCostReport(sessions);
   const pending = pendingRecoveryEntries(recovery);
@@ -2620,7 +2629,12 @@ async function skillCommand(args: ParsedArgs, io: CliIO): Promise<void> {
 // byte-idêntico nos caminhos íntegros (catálogo presente, vazio ou não).
 // `gubern agent` e `gubern routine` (docs/57 §11, docs/58 §9): a lógica vive em
 // `cli-governance.ts`; aqui só o projeto, o estado e o registro de workspaces.
-async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vault' | 'ceo' | 'delegation', args: ParsedArgs, io: CliIO): Promise<void> {
+async function governanceCommand(
+  command: 'agent' | 'routine' | 'memory' | 'vault' | 'ceo' | 'delegation',
+  args: ParsedArgs,
+  io: CliIO,
+  createAdapter: () => RuntimeAdapter = () => new SandboxedNdjsonRuntimeAdapter(),
+): Promise<void> {
   const project = await loadProject(io.cwd, option(args, 'config'));
   const workspaces = await loadWorkspaces(project);
   const ctx: GovernanceContext = {
@@ -2630,6 +2644,29 @@ async function governanceCommand(command: 'agent' | 'routine' | 'memory' | 'vaul
     enabledWorkspaces: new Set(workspaces.filter((item) => item.enabled).map((item) => item.id)),
     stdout: io.stdout,
     vaultKeyPath: io.env.GUBERN_VAULT_KEY_FILE,
+    env: io.env,
+    dispatchDelegationChild: async (taskId: string, profileId: string) => {
+      const prepared = await prepareRuntimeStart(project, taskId, profileId);
+      const adapter = createAdapter();
+      const handle = await adapter.start({
+        state_directory: project.stateDirectory,
+        worktree_path: prepared.worktreePath,
+        profile: prepared.profile,
+        task: prepared.runtimeTask,
+        plan_revision: prepared.planRevision,
+        ...(prepared.prompt !== undefined ? { prompt: prepared.prompt } : {}),
+      });
+      if (!handle.replayed) {
+        for await (const event of adapter.stream(handle)) {
+          if (event.type === 'result') {
+            await afterAgentResult({ stateDirectory: project.stateDirectory, prepared }, event.result);
+          }
+        }
+      }
+      const record = await adapter.status(handle);
+      await auditRuntimeSessionReplay(project.stateDirectory, record);
+      return { status: record.status, session_id: handle.session_id };
+    },
     ...(io.signal ? { signal: io.signal } : {}),
     ...(io.onListening ? { onListening: io.onListening } : {}),
   };
@@ -6154,7 +6191,7 @@ export async function runCli(
     if (command === 'review') { await reviewCommand(args, io); return 0; }
     if (command === 'skill') { await skillCommand(args, io); return 0; }
     if (command === 'connector') { await connectorCommand(args, io); return 0; }
-    if (command === 'agent' || command === 'routine' || command === 'memory' || command === 'vault' || command === 'ceo' || command === 'delegation') { await governanceCommand(command, args, io); return 0; }
+    if (command === 'agent' || command === 'routine' || command === 'memory' || command === 'vault' || command === 'ceo' || command === 'delegation') { await governanceCommand(command, args, io, createRuntimeAdapter); return 0; }
     if (command === 'integration') { await integrationCommand(args, io); return 0; }
     if (command === 'route') { await routeCommand(args, io); return 0; }
     if (command === 'bridge') { await contextBridgeCommand(args, io); return 0; }

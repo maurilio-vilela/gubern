@@ -89,7 +89,7 @@ async function assertInvalid(root: string, argv: readonly string[], stderrPatter
 
 const COMMANDS_UNDER_CONFORMITY = [
   'coherence', 'routine serve',
-  'delegation list', 'delegation show', 'delegation approve', 'delegation reject',
+  'delegation list', 'delegation show', 'delegation approve', 'delegation reject', 'delegation dispatch',
   'ceo ask', 'ceo list', 'ceo thread',
   'memory write', 'memory show', 'memory remove',
   'agent assign',

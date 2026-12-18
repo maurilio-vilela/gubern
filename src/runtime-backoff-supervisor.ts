@@ -90,6 +90,12 @@ export interface RuntimeBackoffSupervisorDeps {
   readonly signal?: AbortSignal;
   /** Gancho opcional pós-tick (usado pelo ciclo de vida para persistir status). */
   readonly onTick?: (summary: SupervisorTickSummary) => void | Promise<void>;
+  /**
+   * Fase opcional do ADR-0048 (Etapa 2): despacho automático de filhas de delegação aprovadas.
+   * Desligada por padrão (undefined); quando fornecida, executa no fim de ticks saudáveis sem
+   * alterar o ciclo de backoff/rotinas e falha fechada em caso de erro.
+   */
+  readonly delegationAutoDispatch?: () => Promise<void>;
 }
 
 interface Candidate {
@@ -304,6 +310,7 @@ export class RuntimeBackoffSupervisor {
   private readonly signal: AbortSignal | undefined;
   private readonly sleep: ((ms: number) => Promise<void>) | undefined;
   private readonly onTick: ((summary: SupervisorTickSummary) => void | Promise<void>) | undefined;
+  private readonly delegationAutoDispatch: (() => Promise<void>) | undefined;
 
   private readonly stopPromise: Promise<void>;
   private resolveStop: () => void = () => undefined;
@@ -327,6 +334,7 @@ export class RuntimeBackoffSupervisor {
     this.signal = deps.signal;
     this.sleep = deps.sleep;
     this.onTick = deps.onTick;
+    this.delegationAutoDispatch = deps.delegationAutoDispatch;
     this.stopPromise = new Promise<void>((resolve) => { this.resolveStop = resolve; });
     deps.signal?.addEventListener('abort', () => this.stop(), { once: true });
   }
@@ -548,6 +556,13 @@ export class RuntimeBackoffSupervisor {
         }
       } catch {
         entries.push(await this.logOutcome(tickAt, tip.dispatch_id, tip.session_id, 'failed-closed'));
+      }
+    }
+    if (!stopped && !this.isStopRequested() && this.delegationAutoDispatch) {
+      try {
+        await this.delegationAutoDispatch();
+      } catch {
+        entries.push(await this.logOutcome(tickAt, null, null, 'failed-closed'));
       }
     }
     if (!stopped && this.isStopRequested()) stopped = true;

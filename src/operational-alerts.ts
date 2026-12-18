@@ -27,7 +27,16 @@ export type OperationalAlertCode =
   | 'local_lock_stale'
   | 'audit_gaps_present'
   | 'source_stale'
-  | 'source_future_dated';
+  | 'source_future_dated'
+  | 'delegation_dispatch_blocked';
+
+export interface DelegationBlockedAlertInput {
+  readonly workspace_id: string;
+  readonly task_id: string;
+  readonly proposal_id?: string | null;
+  readonly reason: string;
+  readonly recorded_at?: string;
+}
 
 export interface OperationalAlert {
   readonly code: OperationalAlertCode;
@@ -50,6 +59,7 @@ export interface OperationalAlert {
   readonly observed_age_seconds?: number;
   readonly received_age_seconds?: number;
   readonly source_status?: string;
+  readonly reason?: string;
 }
 
 export interface OperationalAlertsReport {
@@ -70,6 +80,7 @@ export interface OperationalAlertsInput {
   readonly recovery: RecoveryInspection;
   readonly gaps: AuditGapsReport;
   readonly sources: readonly SourceFreshnessEntry[];
+  readonly delegationBlocked?: readonly DelegationBlockedAlertInput[];
   readonly now: Date;
   readonly staleAfterSeconds: number;
 }
@@ -150,6 +161,16 @@ function validateOperationalAlertsInput(input: OperationalAlertsInput): void {
       || !Number.isSafeInteger(source.observed_age_seconds)
       || !Number.isSafeInteger(source.received_age_seconds)) failInput();
   }
+  if (input.delegationBlocked !== undefined) {
+    if (!Array.isArray(input.delegationBlocked)) failInput();
+    for (const item of input.delegationBlocked) {
+      if (!isRecord(item)
+        || !isString(item.workspace_id)
+        || !isString(item.task_id)
+        || !isString(item.reason)
+        || !isOptionalString(item.recorded_at)) failInput();
+    }
+  }
 }
 
 function ageSeconds(startedAt: string | undefined, nowMs: number): number | null {
@@ -189,6 +210,7 @@ function compareAlerts(left: OperationalAlert, right: OperationalAlert): number 
     (alert) => alert.observed_at ?? '',
     (alert) => alert.received_at ?? '',
     (alert) => alert.source_status ?? '',
+    (alert) => alert.reason ?? '',
   ];
   for (const key of keys) {
     const a = key(left);
@@ -307,6 +329,17 @@ export function evaluateOperationalAlerts(input: OperationalAlertsInput): Operat
       observed_age_seconds: source.observed_age_seconds,
       received_age_seconds: source.received_age_seconds,
       source_status: source.status,
+    });
+  }
+
+  for (const blocked of input.delegationBlocked ?? []) {
+    alerts.push({
+      code: 'delegation_dispatch_blocked',
+      workspace_id: blocked.workspace_id,
+      task_id: blocked.task_id,
+      status: 'queued',
+      reason: blocked.reason,
+      ...(blocked.recorded_at !== undefined ? { observed_at: blocked.recorded_at } : {}),
     });
   }
 

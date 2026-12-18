@@ -117,6 +117,8 @@ test('writers reject invalid options/identity on a fresh project without creatin
   await assertInvalid(root, ['ceo', 'ask', '--workspace', 'gubern', '--file', 'msg.md', '--as', 'owner-user', '--output', 'json'], /ceo ask não aceita --output/);
   await assertInvalid(root, ['delegation', 'approve', 'prop-any'], /--as <owner-id>/);
   await assertInvalid(root, ['delegation', 'reject', 'prop-any', '--as', 'owner-user', '--output', 'json'], /delegation reject não aceita --output/);
+  await assertInvalid(root, ['delegation', 'dispatch', '--as', 'owner-user'], /delegation dispatch exige --profile/);
+  await assertInvalid(root, ['delegation', 'dispatch', '--as', 'owner-user', '--profile', 'local-v2', '--output', 'yaml'], /--output aceita somente json/);
 });
 
 test('unknown governance subcommands and malformed shapes fail closed without creating state', async (t) => {
