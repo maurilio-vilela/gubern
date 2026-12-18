@@ -9533,3 +9533,48 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Próxima frente exata desta fila:** C6-15 — `src/coherence-diagnostic.ts`
   (entradas malformadas/corrompidas de cada fonte — nunca lança erro cru,
   nunca escreve, achados estáveis; verificar as suítes de coerência existentes).
+
+## Frente 128-AUTO — C6-15: diagnóstico de coerência com superfície direta fail-closed, erro estável PT e projeção tolerante do ledger (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/coherence-diagnostic.test.ts`
+  (Frente 102, nominal/determinismo/sem-vazamento, 16 testes) e
+  `test/coherence-cli.test.ts` (3) já cobriam registros válidos e CLI — nada
+  refeito. Lacuna: nenhum teste exercitava a entrada direta forjada.
+- **Lacunas reais provadas por sonda (antes do fix):** `TypeError` cru para
+  entrada nula, coleção não-lista/esparsa, entrada nula, `budget` nulo de
+  plano/reserva, registro/evento nulo do ledger, `payload` nulo e
+  `knownWorkspaceIds` não-iterável; coerção silenciosa aceita: `task_id`
+  numérico, `link` com ids numéricos vazando tipados como string nos achados,
+  `record_hash` numérico como `head_hash`, `evaluatedAt`/`workspaceId`
+  numéricos no relatório e `status` objeto de release classificado como
+  refund pelo fallthrough.
+- **Entrega:** correção mínima fail-closed — `src/coherence-diagnostic.ts`
+  (`validateCoherenceInput` na entrada: objeto, escalares com tipo exato,
+  coleções por índice sem esparsos e entradas-objeto, campos projetados
+  string exata por fonte, `budget` objeto, status exato por grupo de rota,
+  registros com `event`/`event_type`/`sequence` válidos — tudo com erro
+  estável PT `Entrada de coerência inválida: ...`; `payloadString` tolera
+  payload não-objeto como ausência; ator de memória malformado é contado e
+  ignorado sem forjar achado; `head_hash` só projeta string, senão `null`).
+  Suíte nova `test/coherence-diagnostic-chaos.test.ts` (10 testes; pré-fix
+  8/10 vermelhos por reversão do `src/`, 2 pinavam pós-fix comportamento
+  válido: relatório idêntico/sem mutação e determinismo sob permutação).
+  Nenhum byte muda para registros válidos vindos dos loaders; o avaliador
+  segue puro, somente leitura, sem escrever nem vazar conteúdo de payload.
+- **Validações:** focadas nova + `coherence-diagnostic` + `coherence-cli`:
+  29/29; `npm run check` exit 0 (1988 paralelos + 40 seriais, 0 falhas,
+  0 skips); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check`
+  limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo;
+  o diagnóstico segue somente leitura e não autoriza nada. As mudanças
+  fecham vias diretas de forja em memória (erro cru, coerção de ids/status,
+  `head_hash` forjado) que só existiam para quem chama o avaliador sem
+  passar pelos carregadores. Sem mudança de formato de arquivo, de wire ou
+  de semântica para registros válidos. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016,
+  promoção do `v2`).
+- **Próxima frente exata desta fila:** C6-16 — `src/cli-governance.ts`
+  (testes unitários diretos da validação prévia `assertGovernanceInvocation`,
+  matriz de subcomandos/opções). Nota: `docs/34` segue abaixo de 300 KB;
+  a rotação integral da C6-25 continua na fila.

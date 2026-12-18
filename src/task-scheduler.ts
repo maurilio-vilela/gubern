@@ -345,7 +345,7 @@ export async function validateNewDependencies(
   }
 }
 
-async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<void> {
+async function savePlanAtomically(directory: string, plan: TaskPlan, exclusive = false): Promise<void> {
   const target = join(directory, plan.task_id + '.json');
   const temporary = join(directory, '.' + plan.task_id + '.' + randomUUID() + '.tmp');
   let handle: Awaited<ReturnType<typeof open>> | undefined;
@@ -355,11 +355,21 @@ async function savePlanAtomically(directory: string, plan: TaskPlan): Promise<vo
     await handle.sync();
     await handle.close();
     handle = undefined;
-    await rename(temporary, target);
+    if (exclusive) {
+      // AUTO-02: publicação de plano novo via link — EEXIST atômico entre
+      // processos; rename sobrescreveria silenciosamente o plano alheio.
+      await link(temporary, target);
+      await rm(temporary, { force: true });
+    } else {
+      await rename(temporary, target);
+    }
     await syncDirectory(dirname(target));
   } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
     await rm(temporary, { force: true }).catch(() => undefined);
+    if (exclusive && (error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+      throw new Error('Plano já existe e não será sobrescrito: ' + plan.task_id + '.');
+    }
     wrapOsError(error, 'Não foi possível gravar o plano.');
   }
 }
@@ -636,16 +646,9 @@ export async function saveNewTaskPlan(stateDirectory: string, plan: TaskPlan): P
 }
 
 async function saveNewTaskPlanLockedDirectory(directory: string, plan: TaskPlan): Promise<void> {
-  const target = join(directory, plan.task_id + '.json');
-  let exists = false;
-  try {
-    await lstat(target);
-    exists = true;
-  } catch (error) {
-    if (!isMissing(error)) wrapOsError(error, 'Não foi possível verificar o plano.');
-  }
-  if (exists) throw new Error('Plano já existe e não será sobrescrito: ' + plan.task_id + '.');
-  await savePlanAtomically(directory, plan);
+  // Sem lstat prévio: a exclusividade é o link atômico em savePlanAtomically
+  // (checagem+rename entre processos era corrida TOCTOU — AUTO-02).
+  await savePlanAtomically(directory, plan, true);
 }
 
 async function saveNewTaskPlanLocked(stateDirectory: string, plan: TaskPlan): Promise<void> {
