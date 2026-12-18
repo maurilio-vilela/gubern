@@ -10927,3 +10927,47 @@ exatamente uma vez entre o handoff e este arquivo.
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-14 — `src/agent-roster.ts` + `src/agent-assignment.ts`
   (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 151-AUTO — C7-14: roster e atribuição de agentes fail-closed na superfície direta (GUB-017, Camada 7 Bloco 7A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/agent-roster.test.ts` (nominal),
+  `test/agent-assignment.test.ts` (nominal + CLI + rotina), `test/agent-state-chaos.test.ts`
+  (CEO/memória — não é roster), `test/delegation-assignment-chaos.test.ts` (C5-3, persistido) e
+  `test/delegation-proposals.test.ts`. A superfície direta forjada não era exercitada.
+- **Sonda pré-fix provou:** `get`/`active`/`all` devolviam os objetos **vivos** do quadro — mutar o
+  retorno escalava `max_risk_level` L2→L4, trocava `sponsor_id` e aposentava o agente na instância;
+  `validateAgentProfile(null)` e `register`/`retire` com ator `null` vazavam `TypeError` cru;
+  `currency: ['USD']` passava pela coerção do `RegExp.test` como se fosse a moeda legítima;
+  `ingest(null)`/`ingest({})`, `open(123)`, `ceilingRejection` com plano/orçamento `null` e
+  `responsibleAgent(state, null)` vazavam `TypeError` cru; custo `NaN` escapava do teto porque
+  `NaN > teto` é falso; `riskRank` ecoava o valor forjado na mensagem (`[object Object]`);
+  `requested_by` em array casava o regex do dono de rotina por coerção e nomeava o agente errado.
+  Registro concorrente idêntico resolvia dos dois lados com um só evento (idempotente — pinado).
+- **Entrega:** hardening mínimo fail-closed em `src/agent-roster.ts` e `src/agent-assignment.ts`
+  (nenhum byte de ledger muda para entradas válidas). Roster: `validateAgentProfile` recusa perfil
+  não-objeto e confere `currency` como string exata antes do regex; `riskRank` exige string exata e
+  falha com mensagem estável sem ecoar o valor; `register`/`retire` validam o ator (objeto com
+  `type`/`id` strings) antes de qualquer leitura/escrita; `get`/`active`/`all` devolvem snapshots
+  congelados destacados; `ingest` recusa registro estruturalmente impossível (sequência não inteira
+  segura, evento ausente) com erro estável sem avançar o cursor; construtor recusa diretório de estado
+  não-string/vazio. Atribuição: `assign` exige `typeof` string exata nos três ids antes dos regexes;
+  `ceilingRejection` recusa plano/agente/orçamento impossíveis com erro estável e trata custo
+  não-finito/não-numérico como `budget_above_agent_ceiling` (nunca passa pelo teto);
+  `responsibleAgent` recusa plano impossível antes de abrir os livros e `routineOwner` só casa
+  `requested_by` string exata. Suíte nova `test/agent-roster-assignment-direct-chaos.test.ts`
+  (9 testes, 8 vermelhos pré-fix com o `src/` original; o de concorrência idêntica já era verde e
+  foi pinado).
+- **Validações:** focados 49/49 (nova + roster + assignment + state-chaos + delegation-assignment);
+  vizinhos agent-delegation/delegation-proposals/ceo/agent-memory/execution-prompt 40/40;
+  `npm run check` exit 0 (2252+40); blueprint verde; `git diff --check` limpo. Rotação mínima
+  verbatim da Frente 115-AUTO ao archive (teto de 256 KiB; `docs/34` ~257 KB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; mutar o perfil devolvido
+  por uma leitura não escala mais risco, orçamento nem patrocinador do agente na instância viva,
+  identidade forjada por array/objeto não aliasa ids, moeda, ator nem dono de rotina legítimos, e
+  custo impossível não escorrega pelo teto do agente. Nenhuma regra de hierarquia, patente ou teto
+  mudou para entradas válidas. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-15 — `src/event-ledger.ts` (leitura/reescrita concorrente
+  além da Frente 98; Bloco 7A).
