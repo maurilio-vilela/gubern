@@ -10612,3 +10612,37 @@ exatamente uma vez entre o handoff e este arquivo.
   GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-05 — `src/execution-report.ts` (Bloco 7A: re-sonda de
   entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 142-AUTO — C7-05: execution-report fail-closed na superfície direta, sem erro cru do SO nem coerção de `kind`/identidades (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/execution-report-chaos.test.ts`
+  (Frente 80 via CLI: persistido corrompido/trocado, symlink/permissões/hardlink, vínculo
+  `report_id`×arquivo, integration evaluate) e o `report create` nominal em `cli.test.ts`.
+  Lacuna real provada por sonda pré-fix na superfície direta: `executionReportFingerprint(null)`
+  hasheava `"null"`, snapshot/`undefined` vazavam `TypeError` cru (circular idem); `list/save/read`
+  com diretório `null`/número vazavam `TypeError` cru e estado ausente vazava `ENOENT` com caminho
+  absoluto; `read` com JSON corrompido vazava `SyntaxError` cru; `collect(null)`/worktree
+  impossível vazava `TypeError`/`ENOENT` cru, `base_commit` em array era coagido pelo regex até o
+  git, e o erro do git vazava comando/stderr com caminho; `kind` em array passava por `String()`
+  no parser e podia ser persistido coagido.
+- **Entrega:** hardening mínimo fail-closed em `src/execution-report.ts`: `kind` exige string exata
+  (`typeof` antes do conjunto fechado) e `files` é varrido por índice (esparso recusado); helper
+  `wrapOsError` converte erro cru do SO em erro estável PT sem caminho absoluto em
+  collect/describe/save/read/list, preservando só o código `ENOENT` (contrato do CLI
+  "não encontrado" e o `[]` de listagem sem estado); `collectExecutionReport` valida a entrada
+  antes de qualquer efeito (task/workspace/branch/base/worktree sem coerção), embrulha a falha do
+  git em `Comando Git falhou; relatório bloqueado.` e devolve o relatório pelo parser fechado;
+  `read` embrulha `JSON.parse` em `Relatório inválido.`; fingerprints recusam não-objeto/circular
+  com erro estável PT. Suíte nova `test/execution-report-direct-chaos.test.ts` (7 testes, 6
+  vermelhos pré-fix; o de esparso já fechava e foi pinado). Nenhum byte muda para entradas válidas.
+- **Validações:** focados 57/57 (nova + `execution-report-chaos` + `review-adapter`);
+  `npm run check` exit 0 (2170 paralelos + 40 seriais, 0 falhas); blueprint verde;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 106-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas da
+  superfície direta passam a recusar fechadas em vez de coercionar `kind`/identidades, hashear
+  `null` ou vazar caminhos/erros crus do SO e do git. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-06 — `src/review-adapter.ts` (Bloco 7A: re-sonda de
+  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
