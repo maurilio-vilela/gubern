@@ -966,86 +966,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 140-AUTO — C7-03: runtime-backoff-supervisor fail-closed na superfície direta, sem erro cru nem disparo duplicado (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/runtime-backoff-supervisor.test.ts`
-  (S1–S12 nominais + CLI sob sandbox real), `test/supervisor-state-chaos.test.ts` (leitura
-  persistida adulterada) e `test/routine-ticker.test.ts`. Lacuna real: superfície direta —
-  construtor/relógio/deps forjados, coleções impossíveis, resultado forjado do delegado,
-  concorrência de ticks na mesma instância e diretórios impossíveis nas funções de ciclo
-  de vida.
-- **Entrega:** hardening mínimo fail-closed em `src/runtime-backoff-supervisor.ts` provado por
-  sonda pré-fix (suíte nova vermelha antes do patch): `validateSupervisorDeps` no construtor
-  (deps não-objeto, `stateDirectory` não-string/vazio, delegado/opcionais não-função e `signal`
-  nulo/não semelhante a AbortSignal recusados com `Dependências do supervisor são inválidas.`,
-  nunca `TypeError` cru); relógio impossível (NaN/negativo/fracionário/não-número/Infinity)
-  recusado antes de delegar com `Relógio do supervisor é inválido.`; `shouldStop` que lança
-  conta como parada pedida e valor não-booleano estrito não para; coleções de registros/perfis
-  não-lista/esparsas/com entrada não-objeto falham fechadas globalmente sem delegar; resultado
-  forjado do delegado (desfecho fora do conjunto fechado `attempt`/`not-due`/`exhausted`,
-  handle ausente, `session_id` não-string/vazio ou `replayed` não-booleano) vira
-  `failed-closed` sem poluir as contagens, com os legítimos preservados; ticks concorrentes
-  serializados por instância (a ponta é delegada uma única vez e o segundo tick re-enumera);
-  `getSnapshot` forjado recusado com `Snapshot do supervisor é inválido.`; `writeSupervisorStatus`
-  valida o status persistido antes de escrever; funções de ciclo de vida com diretório impossível
-  não vazam caminho absoluto (`acquire`/`request`/`wait`/`read`), `waitForSupervisorStop` com
-  espera impossível é recusada e estado inexistente conta como parado; `run` com intervalo
-  impossível é recusado antes do primeiro tick; log indisponível no caminho global devolve o
-  resumo `failed_closed_global` sem lançar erro cru. Suíte nova
-  `test/runtime-backoff-supervisor-chaos.test.ts` (12 testes).
-- **Validações:** focados chaos 12/12 + `supervisor-state-chaos`/`routine-ticker` (84 no total
-  com a nova); suíte principal S1–S12 14/14 serial; `npm run check` exit 0 (2155 paralelos +
-  40 seriais, 0 falhas); blueprint verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; entradas forjadas
-  da superfície direta passam a recusar fechadas em vez de coercionar identidade, vazar erros
-  crus do SO/caminhos ou redisparar a mesma ponta sob concorrência. Nenhum claimed_path da
-  Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-04 — `src/gate-registry.ts` (Bloco 7A: re-sonda de
-  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
-
-## Frente 141-AUTO — C7-04: gate-registry fail-closed na superfície direta, sem traversal pelo `check_id` nem erro cru do SO (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/gate-registry.test.ts` (nominal: parser,
-  filtro válido, loader permissões/ENOENT, save+list roundtrip), `test/gate-review-chaos.test.ts`
-  (persistido via CLI: trocas de conteúdo/workspace, symlink/permissões/hardlink/diretório
-  disfarçado, doctor degrada), `test/review-integration-chaos.test.ts` e
-  `test/execution-report-chaos.test.ts` (consumidores). Lacuna real provada por sonda pré-fix:
-  `saveGateCheckRecord` com `check_id="../../outside"` escrevia fora do diretório de estado
-  (traversal confirmado em disco); `parseQualityGates` aceitava array esparso como nulls
-  silenciosos; `filterQualityGates` coagia `workspace_id` não-string via `RegExp.test`
-  (array/objeto/número virando filtro silencioso) e vazava `TypeError` cru; loaders vazavam
-  `ENOTDIR` cru com caminho absoluto.
-- **Entrega:** hardening mínimo fail-closed em `src/gate-registry.ts`:
-  `parseQualityGates` itera por índice (buraco = `Gate N precisa ser um objeto.`);
-  `filterQualityGates` exige lista, filtro objeto e `workspace_id` string exata antes do regex,
-  além de entradas-objeto com `workspace_id` string (erro estável PT, nunca coerção nem
-  `TypeError` cru); `saveGateCheckRecord` valida `check_id` como segmento único do contrato de
-  leitura (`/^[a-z0-9][a-z0-9-]{0,47}$/i`, o mesmo de `listGateCheckRecords`) antes de qualquer
-  fs e pré-serializa o registro (circular recusado sem temporário), embrulhando erros do SO em
-  erro estável PT sem caminho; `loadQualityGates`/`listGateCheckRecords` embrulham
-  `ENOTDIR`/`EACCES` em PT preservando só o contrato `ENOENT` (estado ausente = `[]`). Suíte nova
-  `test/gate-registry-chaos.test.ts` (8 testes, 7 vermelhos pré-fix; o de paridade nas bordas
-  48/caixa/UUID verde nos dois lados).
-- **Validações:** focados 125/125 (nova + `gate-registry` + `gate-review-chaos` +
-  `review-integration-chaos` + `execution-report-chaos`); suíte nova pré-fix 7/8 vermelha com o
-  `src/` revertido; `npm run check` exit 0 (2163 paralelos + 40 seriais, 0 falhas); blueprint
-  verde; `git diff --check` limpo. Nota honesta: a 1ª rodada de CI da PR falhou nos três nós no
-  teste da Frente 97 (`local-layers-reverification`), que espera `inválido` no stderr sob gate
-  checks corrompidos — o primeiro embrulho substituía também os erros estáveis PT do
-  `local-records`; corrigido para deixar passar todo `Error` estável sem código do SO e embrulhar
-  só o erro cru, com `npm run check` completo verde sobre a árvore corrigida antes do merge.
-  Rotação mínima verbatim das Frentes 105–106 ao archive (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a escrita de
-  evidência de gates não sai mais do diretório `gate-checks` do estado local sob `check_id`
-  hostil, e leituras/filtros forjados recusam fechados em vez de coercionar ou vazar erro cru.
-  Nenhum claimed_path da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado).
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
-  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-05 — `src/execution-report.ts` (Bloco 7A: re-sonda de
-  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
-
 ## Frente 142-AUTO — C7-05: execution-report fail-closed na superfície direta, sem erro cru do SO nem coerção de `kind`/identidades (GUB-017, Camada 7 Bloco 7A)
 
 - **Cobertura prévia conferida (não refeita):** `test/execution-report-chaos.test.ts`
@@ -2756,3 +2676,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 19/19 (repetições sob carga de CPU verdes após alargar as margens dos pins temporais — um flake em corrida inicial foi corrigido por margem maior, nunca por afrouxar asserção); vizinhas `control-plane-lock`+`-chaos` verdes; `npm run check` completo verde (exit 0); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 139-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o módulo do lock; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (sem roubo de PID vivo, sem publicação parcial, sem apagar posse alheia). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016 Fatia 2b/3 rede/HTTP, GUB-005 distribuído, promoção do `v2`, implementação da Fase 2 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-09 — `src/delegation-auto-dispatch.ts` somente testes (86,80% na medição da Frente 186-AUTO; régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
+
+## Frente 191-AUTO — AUTO-09: ramos não cobertos de `delegation-auto-dispatch.ts` pinados diretamente, somente testes (GUB-017, C8-INV nº 2) — 2026-12-18
+
+- **Verificação primeiro:** medição com as suítes existentes do módulo (`delegation-auto-dispatch` + `help-all-commands-conformance`, 11 testes verdes) confirmou os 86,80% de linhas da Frente 186-AUTO, com as 31 faixas não cobertas mapeadas linha a linha no JS compilado antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint-auto` relidos idle antes de editar/push/merge; módulo sob gate ADR-0048/GUB-012-013 — régua somente testes, **nenhum `src/` tocado**.
+- **Entrega (suíte nova `test/delegation-auto-dispatch-cov.test.ts`, 12 testes):** política pura (kill switch por config e por ambiente vence workspace habilitado; `invalid_policy` para limites 0/11/1.5/NaN nos dois tetos; defaults 2/2); guardas do operador (dono inválido — vazio/caixa/espaço/65 chars/não-string — com erro estável PT antes de qualquer efeito, `task_not_found` com e sem filtro de workspace, `not_delegated_child` por `requested_by` adulterado, `status_not_queued` com evento de recusa auditável, `workspace_mismatch` pelo workspace do plano); tetos rechecados no despacho (`ceiling_risk_exceeded` L2×destinatário L1 e pela mãe rebaixada para L1 após delegação L2 legítima, `ceiling_currency_mismatch`, `ceiling_cost_exceeded`, `ceiling_runtime_exceeded`); `authority_domain_mismatch` por destinatário registrado legitimamente com outro patrocinador; replay anti-forja do livro (`batch_index` 0 e `currency` ausente → `malformed`, proposta de outra filha → `proposal_not_applied`, despacho válido achado por `getByDispatchId` com stage/ator/lote conferidos); filha criada direto pelo `DelegationBook` sem proposta → `proposal_not_applied` sem nomear proposta; proposta forjada com `digest` vazio → `proposal_not_applied` nomeando a proposta; integridade estrutural do texto (arquivo 0644, ausente, diretório no lugar e oversized → `proposal_text_tampered` nas quatro filhas); sessão prévia `succeeded` sem reivindicação → replay sem executar; reivindicação já presente com mesmo conteúdo (`duplicate:true`, ator forjado rejeitado no replay) e com conteúdo divergente (erro de idempotência) → replay sem executar nos dois casos; falha não-idempotente no append da reivindicação (diretório de eventos somente leitura via gancho determinístico do quota gate) sobe como erro sem executar nem reivindicar; ledger truncado na cauda → `sync()` do livro diverge com erro estável. Cobertura do módulo nas 3 suítes: 86,80% → 98,62% de linhas.
+- **Resíduo honesto (não pinado de propósito):** restam 5 faixas sem caminho determinístico lícito — divergência `lstat`→`stat` na inspeção do texto (296-297, corrida entre duas leituras sem gancho), `delegator_not_found` (648-649; o livro só aceita delegação cujo delegante está ativo no mesmo replay do ledger, logo a entrada sempre existe para o dispatcher), `ceiling_risk_invalid` (664-665; o parser do plano e `validateAgentProfile` já recusam risco fora de L0–L4 a montante das duas entradas do `try`), `ceiling_fanout_exceeded` (678-679; o livro capa filhas em 10 e a guarda é `> 10`) e `ceiling_parent_budget_exceeded` (682-683; a aceitação no livro garante soma das filhas ≤ `parent_max_cost` registrado). Piná-las exigiria afrouxar invariante de outro módulo ou loop de corrida — flake (lição do AUTO-07); ficam registradas como defesas em profundidade já cobertas pelas invariantes a montante.
+- **Validações:** suíte nova 12/12 (com repetição verde); cobertura re-medida 98,62% (23 testes nas 3 suítes, 0 falhas); vizinhas `delegation-auto-dispatch` + `delegation-assignment-chaos` + `agent-delegation` 17/17; `npm run check` completo verde (2481 paralelos + 40 seriais, exit 0); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 140-AUTO e 141-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o módulo de despacho; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (forjas rejeitadas no replay com razões estáveis, tetos e autoridade rechecados no instante do despacho, idempotência sem reexecução). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** AUTO-10 — `src/local-record-transaction.ts` (92,46% na medição da Frente 186-AUTO; núcleo do ADR-0049, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
