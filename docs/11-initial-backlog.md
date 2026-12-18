@@ -77,8 +77,9 @@ nenhum status novo é alegado além do que essas suítes provaram.
   (rotação de chave mestra do cofre + `gubern vault rotate`), `ADR-0051` Fases 0–2 + `ADR-0054`
   (`sync()` incremental e checkpoint descartável verificado de grants) e `ADR-0048` §§1–7
   (despacho automático opt-in de filhas aprovadas, desligado por padrão, provado com runtime FAKE).
-  A Fase 2 do `ADR-0053` permanece **bloqueada por pré-requisito** aguardando `C8-25..C8-30` na
-  `main`, e a Fase 3 permanece **bloqueada por `GUB-013`**. Permanecem `PENDENTE DE APROVAÇÃO HUMANA`
+  O pré-requisito técnico da Fase 2 do `ADR-0053` foi satisfeito com a integração de
+  `C8-25..C8-30` (PRs `#251`/`#252`); sua implementação segue `PENDENTE DE APROVAÇÃO HUMANA`
+  sob `GUB-012`/`GUB-013`, e a Fase 3 permanece **bloqueada por `GUB-013`**. Permanecem `PENDENTE DE APROVAÇÃO HUMANA`
   (sem mudança nesta sincronização): Portão P8 fora do arranjo provado, GUB-012 (grants reais/OAuth/MCP/API/cofre
   como autoridade externa), integração CLI/vault e gateway autenticado do GUB-013 além do já
   entregue localmente, GUB-008 fora do arranjo provado, GUB-016 (Fatia 2b/Fatia 3 servidor HTTP,
