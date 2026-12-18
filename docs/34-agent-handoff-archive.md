@@ -11667,3 +11667,34 @@ exatamente uma vez entre o handoff e este arquivo.
   novos com evidência (menores coberturas da C7-29, flakes novos,
   resíduos honestos, promessas não-gated), seguido dos itens AUTO um
   por iteração (Bloco 7E).
+## Frente 169-AUTO — C7-INV: inventário AUTO com evidência (4 itens) e C7-32 verificado sem rotação integral (GUB-017, Camada 7 Blocos 7D/7E) — 2026-12-17
+
+- **C7-32 verificado:** `docs/34-agent-handoff.md` abriu esta frente com
+  260.714 bytes (< 300 KB) — a rotação integral NÃO dispara. Rotação mínima
+  verbatim da Frente 127-AUTO para `docs/34-agent-handoff-archive.md` pelo
+  teto de 256 KiB do teste de rotação (handoff em 256.870 bytes antes do
+  registro desta frente).
+- **Inventário C7-INV** (`.Codex/coord/fila-auto.md`, 4 itens com evidência
+  direta, nenhum sob gate além da régua própria): AUTO-01 — janela
+  `wx`→`writeFile` do lock do Event Ledger (`src/event-ledger.ts:506-512`,
+  `:632-656`; lock vazio após SIGKILL nunca roubável, resíduo da Frente
+  154-AUTO) espelhando a publicação via `link` da C7-17; AUTO-02 —
+  `saveNewTaskPlan` cross-process (`src/task-scheduler.ts:638-649` +
+  `rename` na `:358`; resíduo da Frente 146-AUTO/C7-09); AUTO-03 —
+  `readdir(procRoot)` cru da sonda do sandbox
+  (`src/sandbox-runner.ts:328` vs `:347-359` da C7-28); AUTO-04 — ramos não
+  cobertos de `src/worktree-manager.ts` (87,75%, menor da C7-29). Promessas
+  de docs sob gate já desenhadas (ADR-0049..0053) ficaram fora pela régua;
+  nenhum `src/` ou teste tocado nesta frente.
+- **Validações:** `npm run check` exit 0; `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
+  inventário, registro e rotação mínima verbatim do handoff. Gates humanos
+  preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do
+  arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** AUTO-01 — `src/event-ledger.ts`:
+  fechar a janela `wx`→`writeFile` do lock do ledger (publicar o dono via
+  `link(tmp,payload)`; roubar lock vazio estável após grace com
+  reconferência; suíte direta nova provando lock vazio órfão recuperado e
+  lock vivo/instável fail-closed), marcando `- [x]` com o PR.
