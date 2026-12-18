@@ -65,6 +65,8 @@ gubern ledger gaps [--workspace <id>] [--output json]
 gubern ledger trace --correlation <id> [--output json]
 gubern alerts --stale-after <seconds> [--output json]
 gubern briefing --stale-after <seconds> [--workspace <id>] [--since <iso>] [--until <iso>] [--output json]
+gubern org-view --stale-after <seconds> [--workspace <id>] [--output json]
+gubern org-view --stale-after <seconds> --output html --output-file <path-inside-project>
 gubern plan <objective> [--output json]
 gubern plan show <task-id>
 gubern plan list [--status <status>] [--workspace <id>]

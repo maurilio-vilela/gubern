@@ -90,6 +90,14 @@ integradas à `main` nas Frentes 175–179:
   seção, filtros fail-closed de workspace/período `[since, until)` e nenhuma
   escrita de estado. Metas, previsões, fontes externas e briefing agendado
   seguem `PENDENTE DE APROVAÇÃO HUMANA`.
+- **GUB-020 recorte local somente leitura (ADR-0056, `docs/60`, C8-38..C8-43):**
+  `gubern org-view` projeta workspaces (registry ∪ observados) → projeto local
+  invocado → tarefas/agentes → frescor de fontes (ADR-0053), só de registros locais
+  verificados, com `source`/`as_of` em cada nó e filtros fail-closed; com
+  `--output html --output-file <path-dentro-do-projeto>` grava um relatório HTML
+  estático autocontido (sem servidor, porta, script ou recurso externo), escapando
+  todo texto e navegável por âncoras. UI servida, tempo real por rede e drill-down
+  multi-projeto/remoto seguem `PENDENTE DE APROVAÇÃO HUMANA`.
 - **ADR-0053 (Fases 2 e 3 — bloqueadas):** a Fase 2 (assinatura Ed25519 do produtor no
   Context Bridge) foi aprovada pelo operador em 2026-12-17, mas permanece **bloqueada por
   pré-requisito** aguardando a integração de `C8-25..C8-30` (Fases 0–1 da Trilha A) na
