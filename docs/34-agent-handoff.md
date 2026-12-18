@@ -1483,55 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 129-AUTO — C6-16: validação prévia de governança com superfície direta fail-closed, comando fechado e sem coerção (GUB-017, Camada 6 Bloco A) — 2026-12-17
-
-- **Cobertura prévia conferida antes de escrever:** `test/cli-governance.test.ts`
-  (9 testes via handlers/CLI) e `test/governance-cli-conformance.test.ts` (C4-1/C5-2 via CLI)
-  já cobriam a validação prévia indiretamente com argumentos do parser real — nada refeito.
-  Nenhum teste chamava `assertGovernanceInvocation` diretamente.
-- **Lacunas reais provadas por sonda (antes do fix):** (1) comando fora da união
-  (`vault`, `bogus`, `null`) caía no ramo final `ceo` e uma invocação com forma de
-  `ceo list` passava — fail-open direto; (2) `TypeError` cru para `args` nulo,
-  `positionals` nulo, `options` objeto comum/nulo e `enabledWorkspaces` não-`Set`;
-  (3) coerção aceita: `--as` numérico/objeto com `toString()` passava no `ID.test`
-  coagido e `--port` numérico/objeto passava no regex coagido; (4) posicionais
-  esparsos (`['list', <hole>]`) passavam como alvo ausente.
-- **Entrega:** correção mínima fail-closed — `src/cli-governance.ts`
-  (`GOVERNANCE_COMMANDS` fechado no topo de `assertGovernanceInvocation`;
-  `assertGovernanceArgsShape` exige objeto, `positionals` denso de strings,
-  `options` `Map` com chaves string e valores densos de strings, e
-  `enabledWorkspaces` `Set` — tudo com erro estável PT
-  `Invocação de governança inválida: argumentos malformados.`;
-  guardas `typeof` em `owner`/`domainValue`/`webhookPort`). Suíte nova
-  `test/cli-governance-invocation-chaos.test.ts` (11 testes; pré-fix 4/11 vermelhos
-  por reversão do `src/`, 7 pinavam comportamento já correto: matriz nominal
-  completa dos 5 comandos, matriz de opções/opção duplicada/`--output`, ids de
-  dono 1–64, aridade posicional, domínio fechado da memória, bordas de porta
-  0/65535 e pureza sem mutação). Contrato de camada pinado honestamente:
-  `--file` ausente e `kind`/`title` ausentes passam nesta sonda pura por desenho
-  (C4-1) e são recusados antes do estado pela sonda somente leitura seguinte
-  (`readProjectFile`/`assertNoteAllowed`, C4-4/C5-2) — não é fail-open.
-  Nenhum byte muda para invocações do parser real (sempre strings densas).
-- **Validações:** focada nova + `cli-governance` + `governance-cli-conformance`:
-  29/29; `npm run check` exit 0 (1999 paralelos + 40 seriais, 0 falhas, 0 skips —
-  corrida repetida por erro de tipo corrigido na suíte nova, verde nas duas);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a
-  validação prévia segue sem E/S e sem autorizar nada. As mudanças fecham o
-  fallthrough direto para o ramo `ceo`, erros crus e coerções que só existiam
-  para quem chama a função sem passar pelo parser/CLI. Sem mudança de wire,
-  de formato ou de semântica para invocações válidas. Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
-  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
-- **Rotação do handoff:** registro desta frente excederia o teto de 256 KiB do
-  teste de rotação; a Frente 99 foi movida verbatim para
-  `docs/34-agent-handoff-archive.md` (nenhum registro perdido; a rotação
-  integral da C6-25 segue na fila quando o arquivo passar de 300 KB).
-- **Próxima frente exata desta fila:** C6-17 — conformidade docs ↔ HELP ↔ CLI dos
-  comandos acrescentados depois da Frente 91 (`coherence`, `routine serve`,
-  `delegation`, `ceo`, `memory`, `agent assign`, `vault` — para o `vault` só
-  HELP/texto, sem tocar `src/` dele).
-
 ## Frente 130-AUTO — C6-17: conformidade docs ↔ HELP ↔ CLI dos comandos pós-Frente 91 (GUB-017, Camada 6 Bloco A) — 2026-12-17
 
 - **Cobertura prévia conferida antes de escrever:** `test/governance-cli-conformance.test.ts`
@@ -3148,3 +3099,36 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** AUTO-03 — `src/sandbox-runner.ts`:
   embrulhar o `readdir(procRoot)` da sonda de contagem de processos em erro
   estável PT (:328), marcando `- [x]` em `.Codex/coord/fila-auto.md`.
+
+## Frente 172-AUTO — AUTO-03: readdir da raiz do /proc embrulhado em erro estável PT no baseline de processos (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
+
+- **Entrega (`src/sandbox-runner.ts`):** em `getCurrentRealUidProcessCount`,
+  o `readdir(procRoot)` da varredura de baseline (`RLIMIT_NPROC`) escapava
+  cru (`ENOENT`/`ENOTDIR`/`EACCES` com caminho absoluto) para os chamadores
+  (`probeSandboxTools` e o caminho de execução); agora qualquer erro do SO
+  na raiz vira o erro estável PT "Não foi possível enumerar os processos do
+  sistema para calcular o baseline; limite de processos não pode ser
+  aplicado com segurança.", sem código nem caminho. O `throw error` final
+  por-processo recebeu a mesma régua: códigos crus restantes (p.ex.
+  `ENOTDIR` de `task/` como arquivo, provado por sonda pré-fix) viram o
+  erro estável PT já usado no ramo `EACCES` do próprio UID; erros do
+  próprio módulo sem código (UID não identificado, contagem inválida)
+  passam intactos. Sonda pré-fix provou os três vazamentos (raiz
+  inexistente, raiz-arquivo e `task` regular); teste novo em
+  `test/sandbox-runner.test.ts` (1 teste, vermelho pré-fix) pina mensagem
+  estável, ausência de código/caminho e falha fechada nos três cenários.
+  Comportamento para `/proc` saudável inalterado (sonda B11 e suíte
+  existente verdes).
+- **Validações:** focada `sandbox-runner` 20/20; `npm run check` completo
+  exit 0; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check`
+  limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; só a
+  taxonomia do erro do probe de baseline, que segue fail-closed. Gates
+  humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo
+  provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora
+  do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** AUTO-04 — `src/worktree-manager.ts`:
+  re-sondar os ramos não cobertos da menor cobertura de `src/` (87,75% na
+  C7-29), cobrindo só lacunas reais de comportamento (régua
+  verificação-primeiro; sem lacuna, anotar e passar), marcando `- [x]` em
+  `.Codex/coord/fila-auto.md`.

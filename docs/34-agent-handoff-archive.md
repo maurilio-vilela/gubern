@@ -9578,3 +9578,53 @@ exatamente uma vez entre o handoff e este arquivo.
   (testes unitários diretos da validação prévia `assertGovernanceInvocation`,
   matriz de subcomandos/opções). Nota: `docs/34` segue abaixo de 300 KB;
   a rotação integral da C6-25 continua na fila.
+
+## Frente 129-AUTO — C6-16: validação prévia de governança com superfície direta fail-closed, comando fechado e sem coerção (GUB-017, Camada 6 Bloco A) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/cli-governance.test.ts`
+  (9 testes via handlers/CLI) e `test/governance-cli-conformance.test.ts` (C4-1/C5-2 via CLI)
+  já cobriam a validação prévia indiretamente com argumentos do parser real — nada refeito.
+  Nenhum teste chamava `assertGovernanceInvocation` diretamente.
+- **Lacunas reais provadas por sonda (antes do fix):** (1) comando fora da união
+  (`vault`, `bogus`, `null`) caía no ramo final `ceo` e uma invocação com forma de
+  `ceo list` passava — fail-open direto; (2) `TypeError` cru para `args` nulo,
+  `positionals` nulo, `options` objeto comum/nulo e `enabledWorkspaces` não-`Set`;
+  (3) coerção aceita: `--as` numérico/objeto com `toString()` passava no `ID.test`
+  coagido e `--port` numérico/objeto passava no regex coagido; (4) posicionais
+  esparsos (`['list', <hole>]`) passavam como alvo ausente.
+- **Entrega:** correção mínima fail-closed — `src/cli-governance.ts`
+  (`GOVERNANCE_COMMANDS` fechado no topo de `assertGovernanceInvocation`;
+  `assertGovernanceArgsShape` exige objeto, `positionals` denso de strings,
+  `options` `Map` com chaves string e valores densos de strings, e
+  `enabledWorkspaces` `Set` — tudo com erro estável PT
+  `Invocação de governança inválida: argumentos malformados.`;
+  guardas `typeof` em `owner`/`domainValue`/`webhookPort`). Suíte nova
+  `test/cli-governance-invocation-chaos.test.ts` (11 testes; pré-fix 4/11 vermelhos
+  por reversão do `src/`, 7 pinavam comportamento já correto: matriz nominal
+  completa dos 5 comandos, matriz de opções/opção duplicada/`--output`, ids de
+  dono 1–64, aridade posicional, domínio fechado da memória, bordas de porta
+  0/65535 e pureza sem mutação). Contrato de camada pinado honestamente:
+  `--file` ausente e `kind`/`title` ausentes passam nesta sonda pura por desenho
+  (C4-1) e são recusados antes do estado pela sonda somente leitura seguinte
+  (`readProjectFile`/`assertNoteAllowed`, C4-4/C5-2) — não é fail-open.
+  Nenhum byte muda para invocações do parser real (sempre strings densas).
+- **Validações:** focada nova + `cli-governance` + `governance-cli-conformance`:
+  29/29; `npm run check` exit 0 (1999 paralelos + 40 seriais, 0 falhas, 0 skips —
+  corrida repetida por erro de tipo corrigido na suíte nova, verde nas duas);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; a
+  validação prévia segue sem E/S e sem autorizar nada. As mudanças fecham o
+  fallthrough direto para o ramo `ceo`, erros crus e coerções que só existiam
+  para quem chama a função sem passar pelo parser/CLI. Sem mudança de wire,
+  de formato ou de semântica para invocações válidas. Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012,
+  integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
+- **Rotação do handoff:** registro desta frente excederia o teto de 256 KiB do
+  teste de rotação; a Frente 99 foi movida verbatim para
+  `docs/34-agent-handoff-archive.md` (nenhum registro perdido; a rotação
+  integral da C6-25 segue na fila quando o arquivo passar de 300 KB).
+- **Próxima frente exata desta fila:** C6-17 — conformidade docs ↔ HELP ↔ CLI dos
+  comandos acrescentados depois da Frente 91 (`coherence`, `routine serve`,
+  `delegation`, `ceo`, `memory`, `agent assign`, `vault` — para o `vault` só
+  HELP/texto, sem tocar `src/` dele).
+
