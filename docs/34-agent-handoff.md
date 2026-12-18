@@ -382,202 +382,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   aberta. Reavaliar esta regra quando a janela de 5h for
   restabelecida.
 
-### Registro da Frente 93 (ergonomia e observabilidade da CLI local: `status` composto e `--output json` no connector, GUB-017)
-
-- Branch: `feat/gub-017-cli-ergonomics-observability`; worktree:
-  `.Codex/worktrees/feat-gub-017-cli-ergonomics-observability`, a partir da
-  `main` integrada então vigente (`53cedce`, Frente 92). Nenhum
-  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
-  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
-  e este handoff somente no fechamento sob rebase + merge lock;
-  `src/cli.ts` e `src/connector-registry.ts` reivindicados no claim da
-  Trilha A.
-- Inventário handler a handler delegado ao `explore` free
-  (`deepseek-v4.1-flash-free`) em sessão nova e sondas sobre a CLI
-  compilada (projetos fresco e rico em diretório temporário) antes de
-  qualquer escrita: (i) não existia visão única somente leitura —
-  `doctor` não cobre ledger/gaps/custo, `alerts` exige `--stale-after` e
-  relê sessões de runtime além da inspeção, e `ledger gaps|freshness` e
-  `runtime cost` cada um relê fontes sobrepostas; (ii) `connector
-  list|validate` eram os únicos leitores estruturados somente em texto e
-  o caminho válido criava `.gubern/` via `ensureStateInsideProject` antes
-  de o loader falhar por catálogo ausente (demonstrado em projeto
-  fresco); (iii) os comandos já-JSON que rejeitam `--output`
-  (`plan list|show`, `task show`, `review show`, `report show`,
-  `runtime status`) seguem pinados como controle das Frentes 75/90 —
-  divergência cosmética sem lacuna demonstrada, não alterados.
-- Entrega em `src/cli.ts`: (a) novo comando de topo `gubern status
-  --stale-after <s> [--output json]`, somente leitura, que valida opções
-  fechadas e limiar antes de ler, usa `assertStateInsideProjectReadOnly`
-  e lê cada fonte existente uma única vez — registry/workspaces como o
-  `doctor`, uma inspeção de recuperação cujas sessões são reusadas (sem
-  a segunda leitura de sessões que `alerts` faz), planos, ledger
-  verificado e sessões — compondo os mesmos avaliadores puros de
-  `ledger gaps`, `ledger freshness`, `alerts` e `runtime cost`, mais
-  contadores de tarefas por status e o resumo/head do ledger já
-  verificados; achados são exit 0, opção ou fonte inválida falha fechado
-  sem stdout parcial (tudo é computado antes de imprimir), projeto sem
-  estado relata zeros com `state_present: false`, JSON com
-  `read_only: true` e custo herdado do relatório de origem
-  (`unverified`, nunca billing oficial); nenhum evento, transição ou
-  lock é criado/alterado/removido. (b) `connector list|validate` com
-  conjunto fechado `--config`/`--output`, mensagem própria por operação,
-  assertiva somente leitura no lugar de `ensureStateInsideProject` e
-  projeção JSON aditiva dos mesmos valores (`connectors[]` /
-  `entries`, `read_only: true`); texto padrão byte-idêntico nos caminhos
-  íntegros. Em `src/connector-registry.ts`: diretório de estado ausente
-  devolve o mesmo diagnóstico amigável de catálogo ausente, nunca o
-  ENOENT cru do `realpath` (o loader agora é alcançável sem o antigo
-  `mkdir` prévio do handler).
-- Suíte nova `test/cli-ergonomics-observability.test.ts` (6 testes):
-  `status` fresco com zeros exatos (chaves JSON fechadas, `by_status`
-  com os 8 estados, nenhuma criação de estado), matriz de vetor
-  inválido do `status` em projeto fresco (exit não-zero, `stdout` vazio,
-  árvore byte-idêntica), `status` rico com valores conferidos contra os
-  comandos irmãos (`ledger gaps`, `runtime cost`, `ledger summary`,
-  `alerts` salvo `evaluated_at`, `doctor`), fonte corrompida (ledger e
-  plano) fechando sem stdout parcial, connector com texto byte-idêntico
-  ao contrato anterior (strings capturadas da CLI pré-edição), JSON
-  aditivo, catálogo vazio e projeto fresco sem criar estado. A matriz
-  da Frente 90 (`test/command-output-conformance.test.ts`) foi
-  atualizada: connector entra em `JSON_SUPPORTED`, sai de
-  `OUTPUT_REJECTED` e o vetor fresco passa a esperar o diagnóstico do
-  loader sem criação de estado. Exemplos `status` e `connector` foram
-  acrescentados ao HELP e são executados pela suíte da Frente 91;
-  `README.md` (vocabulário e prosa), `docs/11` (GUB-017) e `docs/25`
-  (GUB-017/GUB-012) atualizados como ponteiros.
-- Validações: suítes focadas (`cli-ergonomics-observability`,
-  `command-output-conformance`, `help-exit-conformance`,
-  `contract-conformance`) 28/28; `npm run check` verde com 1467 testes
-  na fase paralela + 40 na serial (1507 no total, 0 falhas, 0 skips;
-  baseline pré-frente 1501); `bash ./scripts/validate-blueprint.sh` e
-  `git diff --check` verdes no worktree dedicado; `package-lock.json`
-  do `npm install` local removido sem commit.
-- Impacto de segurança/autorização e multi-workspace: entrega somente
-  leitura sobre o estado do projeto configurado, exatamente como
-  `doctor`/`alerts`/`ledger gaps`/`runtime cost`; nenhum grant,
-  credencial, rede, provider, evento ou host externo foi usado ou
-  criado; nenhum filtro de workspace foi adicionado e nenhum acesso
-  cross-workspace novo existe (o `status` não resolve raízes de
-  workspace além do `stat` já feito pelo `doctor`). O custo composto é
-  o relatório `worker_reported`/`unverified` de origem, sem nenhuma
-  verificação nova de preço ou billing.
-- Orquestração: sessão autônoma da Trilha A — leitura direta do
-  handoff (Frente 93 já exatamente definida), estado git/PRs e coord;
-  inventário delegado ao `explore` free em sessão nova, sem leitura de
-  segredos; sondas e implementação sequenciais do agente principal no
-  worktree dedicado (duas correções mínimas em `src/cli.ts`, uma no
-  loader do connector, suíte nova, atualização da matriz da Frente 90
-  e ponteiros), auditoria do diff e gates pelo agente principal.
-- Riscos residuais: `alerts` segue relendo sessões além da inspeção
-  (o `status` não corrige o comando irmão, apenas não repete o
-  padrão); `alerts.evaluated_at` embutido no JSON composto é o
-  instante da composição, como no comando de origem; leitores
-  `plan decompose --file` e fontes de `workspace inspect|context`
-  seguem sem caos dedicado (definidos como Frente 94); o vetor de
-  entidade inexistente após a preparação do estado em escritores
-  segue o comportamento pinado da Frente 92; condições de corrida e
-  artefato coerentemente re-forjado seguem os resíduos das Frentes
-  72–92; frentes gated seguem pendentes de aprovação própria.
-
-### Registro da Frente 94 (caos offline dos leitores `plan decompose --file` e das fontes de `workspace inspect|context`, GUB-004/GUB-015/GUB-017)
-
-- Branch: `feat/gub-017-decompose-workspace-chaos`; worktree:
-  `.Codex/worktrees/feat-gub-017-decompose-workspace-chaos`, a partir da
-  `main` integrada então vigente (`d627256`, Frente 93). Nenhum
-  `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
-  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`, `docs/25`
-  e este handoff somente no fechamento sob rebase + merge lock;
-  `src/cli.ts` não foi alterado.
-- Inventário handler a handler delegado ao `explore` free
-  (`deepseek-v4.1-flash-free`) em sessão nova e sondas sobre a CLI
-  compilada (projeto/workspace temporários) antes de qualquer escrita:
-  mapa fonte→leitor→escrita-só-no-válido dos dois leitores refeito sem
-  presumir a cobertura das Frentes 72–93. Ordem confirmada nos handlers:
-  opções fechadas antes de ler, descoberta/leitura completa antes de
-  snapshot/evento/stdout, e nenhum estado criado pelo `plan decompose`
-  sem `--apply`.
-- Fail-opens demonstrados por sonda e corrigidos nos donos:
-  `src/plan-decomposition.ts` — o loader aceitava (exit 0, com
-  emissão) proposta com chave JSON duplicada no topo ou no `budget`,
-  proposta com byte UTF-8 inválido dentro de string (decodificação com
-  substituição silenciosa) e não reconferia o tamanho lido contra o
-  `stat` do handle; agora lê bytes, exige `byteLength` igual ao
-  `stat`, decodifica com `TextDecoder` fatal e re-parseia com
-  `uniqueKeys: true` do YAML após o `JSON.parse` (padrão do loader de
-  artefatos do Context Bridge, Frente 89), recusando fechado.
-  `src/workspace-discovery.ts` — fonte não-UTF-8 entrava no inventário
-  (o contexto jamais a leria de volta) e agora é classificada
-  `skipped_unsupported`; arquivo ilegível (leitura) e subdiretório
-  ilegível (varredura) eram engolidos com `truncated: false` e agora
-  marcam `truncated: true` (contrato de `docs/14`: degradar relatando,
-  como os demais limites — nunca inventário completo silencioso);
-  `MAX_CANDIDATES` só era checado na entrada de cada diretoria e uma
-  única diretoria com 10.050 candidatos terminava com
-  `candidate_files: 10052` e `truncated: false` — o laço agora para ao
-  exceder o teto e marca truncamento; crescimento entre `stat` e
-  leitura vira `skipped_unsupported` + `truncated` (corrida, sem prova
-  determinística offline — resíduo registrado).
-- Controles pinados como comportamento por desenho, não corrigidos:
-  modo do arquivo de proposta (`0644` de entrada do operador; só
-  regular/não-symlink/`nlink=1`/teto//raiz são contrato do leitor);
-  hardlink dentro da árvore do workspace legível em discovery e
-  context (árvore do próprio operador delimitada pela raiz, conteúdo
-  re-vinculado por SHA-256 no contexto — distinto dos artefatos de
-  estado `nlink=1` das Frentes 72–93); `workspace context` valida a
-  seleção só após rodar a descoberta inteira (sem escrita nesse
-  caminho — resíduo de ordem); corrida `realpath`→`open` no discovery
-  sem reconferência de inode (resíduo); falha de evento via
-  `recordLocalEvent` best-effort segue aviso em `stderr` com exit 0
-  (padrão compartilhado de escritores desde a Frente 91).
-  `src/workspace-context.ts` já era estrito (UTF-8 fatal, SHA/tamanho
-  pós-leitura, inode antes/depois) e não foi alterado.
-- Suíte nova `test/plan-decompose-workspace-chaos.test.ts` (24
-  testes): 11 vetores no loader da proposta via CLI (chave duplicada
-  no topo e no `budget`, UTF-8 inválido, truncado, vazio, hardlink,
-  symlink, oversize, campo extra, dependência desconhecida, 101
-  passos) com exit não-zero, `stdout` vazio e árvore byte-idêntica,
-  mais ausente/fora-da-raiz e o mesmo vetor duplicado sob `--apply`
-  (nenhum plano/estado criado); discovery com fonte não-UTF-8 fora do
-  inventário sem vazar sentinela, ilegível/subdiretório ilegível
-  truncados (skip honesto sob uid 0), 10.050 candidatos em uma
-  diretoria parados no teto com truncamento, controles de hardlink/
-  arquivo grande/symlink de diretório e raiz não-diretório recusando
-  sem estado; contexto saudável com evento e seleção inválida
-  (não-UTF-8, duplicada, fora do inventário, >64 KiB, ausência de
-  `--file`) recusando sem estado, e hardlink na árvore pinado como
-  controle. Ponteiros em `docs/11` (GUB-004/GUB-015/GUB-017) e
-  `docs/25` (GUB-004/GUB-015/GUB-017) atualizados como cláusulas.
-- Validações: suítes focadas (`plan-decompose-workspace-chaos` 24/24;
-  `plan-decomposition` + `cli` 106/106); `npm run check` verde com
-  1491 testes na fase paralela + 40 na serial (1531 no total, 0
-  falhas, 0 skips; baseline pré-frente 1507);
-  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
-  no worktree dedicado; `package-lock.json` do `npm install` local
-  removido sem commit.
-- Impacto de segurança/autorização e multi-workspace: nenhum acesso
-  cross-workspace novo, nenhum grant, credencial, rede ou provider;
-  as correções apenas fecham leituras locais antes ambíguas ou
-  silenciosas sobre o próprio projeto/workspace configurado. A
-  seleção por `--file` segue exigindo presença no inventário da
-  descoberta fresca, e arquivo não-UTF-8 nem chega ao inventário.
-- Orquestração: sessão autônoma da Trilha A — leitura direta do
-  handoff (Frente 94 já exatamente definida), estado git/PRs e coord;
-  inventário delegado ao `explore` free em sessão nova, sem leitura de
-  segredos; sondas e implementação sequenciais do agente principal no
-  worktree dedicado (duas correções mínimas nos módulos donos, suíte
-  nova e ponteiros), auditoria do diff e gates pelo agente principal.
-- Riscos residuais: corridas stat→leitura e `realpath`→`open` sem
-  prova determinística seguem resíduos pinados (com reconferência de
-  tamanho pós-leitura adicionada nos dois donos); artefato
-  coerentemente re-forjado segue indistinguível por desenho local;
-  ordem de validação do contexto (descoberta completa antes da
-  seleção) e o `recordLocalEvent` best-effort seguem pinados;
-  escritores que preparam `.gubern/` antes de recusar entidade
-  inexistente seguem o resíduo nomeado nas Frentes 92/93 (definido
-  como Frente 95); frentes gated seguem pendentes de aprovação
-  própria.
-
 ### Registro da Frente 95 (nenhum escritor local cria estado sob entidade inexistente ou pré-condição ausente, GUB-017)
 
 - Branch: `feat/gub-017-writers-no-state-on-missing-entity`; worktree:
@@ -3067,6 +2871,7 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   foi tocado. Gates humanos preservados (`PENDENTE DE APROVAÇÃO HUMANA`).
 - **Próxima frente desta sessão:** ADR-0048 (execução automática das filhas de delegação
   aprovadas §1–§7, com runtime/worker FAKE dos testes).
+
 ## Frente 178-AUTO — C8-04: journal corrompido/adulterado em quarentena fail-closed (ADR-0049 §4/§8.4) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
 
 - **Entrega (`src/local-record-transaction.ts`, `src/task-transition-transaction.ts`; suíte nova `test/transaction-journal-quarantine.test.ts`, 10 testes):**
@@ -3110,3 +2915,18 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 8/8 em 4 corridas repetidas; vizinhas do par + quarentena 51/51 com a nova; `npm run check` completo verde (2391 paralelos + 40 seriais, 0 falhas, skips honestos de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes novos e nota no ADR; nenhum caminho vigente muda de comportamento. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** C8-06 — ADR-0049 §5: retenção dos journals (remoção só com hashes conferidos + janela ADR-0024/docs/35, escrita auditável) e reescrita da seção Persistência de `docs/20`.
+
+## Frente 179 — ADR-0048 §§1–7: execução automática das filhas de delegação aprovadas (implementação aprovada pelo operador em 2026-12-17)
+
+- **Branch / worktree:** `feat/adr-0048-delegation-auto-dispatch` em `.Codex/worktrees/adrs-0048-delegation-auto-dispatch` (a partir da `main` `c55cc7d`, Frente 178).
+- **Aprovação:** implementação aprovada pelo operador em 2026-12-17 (incluindo `GUB-012`/`GUB-016` no recorte autorizado). Escopo completo de ADR-0048 §§1–7, exclusivamente com runtime/worker FAKE nos testes — sem nenhuma chamada a provider real, rede, porta ou aprovação automática de propostas/L3/L4.
+- **Entrega:**
+  - `src/delegation-auto-dispatch.ts`: `DelegationAutoDispatcher`, `DelegationDispatchLedger` (replay anti-forja de `agent.delegation_dispatched` validando ator, delegação, proposta aplicada, tetos de risco/custo/moeda e unicidade), `delegationDispatchId(proposalId, childTaskId)`, `isGlobalKillSwitchActive` (`GUBERN_DELEGATION_AUTO_DISPATCH_KILL=1` ou `config.global_kill_switch`), `resolveWorkspaceAutoDispatchPolicy` (desligado por padrão), rechecagem fail-closed de elegibilidade (somente `queued`, `requested_by: agent:<from>`, proposta `delegated` com integridade de texto verificada, destinatário ativo no mesmo workspace/domínio, tetos de risco/custo/tempo/soma/fan-out, `DurableOwnerQuotaGate` com normalização de `task_id` para slug `[a-z0-9-]`, limites `max_dispatches_per_tick` e `max_concurrent_children`), reivindicação idempotente no ledger antes da execução (`agent.delegation_dispatched`) e auditoria de recusas (`agent.delegation_dispatch_refused`), mais projeção `findBlockedDelegationChildrenFromRecords`.
+  - Etapa 1 na CLI (`src/cli.ts`, `src/cli-governance.ts`, `README.md`): `gubern delegation dispatch [task] --as <owner-id> --profile <id> [--workspace <ws>] [--output json]`, reusando integralmente o caminho `runtime run` existente (`prepareRuntimeStart` + adapter + `afterAgentResult` + `auditRuntimeSessionReplay`).
+  - Etapa 2 no supervisor (`src/runtime-backoff-supervisor.ts`): gancho opt-in `delegationAutoDispatch` em `RuntimeBackoffSupervisorDeps` (desligado por padrão), chamado ao fim de ticks saudáveis com captura fail-closed.
+  - Observabilidade (`src/operational-alerts.ts`, `src/cli.ts`): novo alerta `delegation_dispatch_blocked` com `reason` exposto em `gubern status` e `gubern alerts` sem alterar as chaves de topo de `gubern status --output json`.
+  - Documentação: `docs/adr/ADR-0048-approved-delegation-auto-execution.md` (status Implementada §§1–7) e `docs/58-persistent-agents-and-delegation.md` §14.
+  - Rotação do handoff: `### Registro da Frente 93` movido verbatim para `docs/34-agent-handoff-archive.md` para manter `docs/34-agent-handoff.md` abaixo de 256 KiB.
+- **Validações:** suíte nova `test/delegation-auto-dispatch.test.ts` (5 testes cobrindo §§1–7, caos de replay forjado, crash entre reivindicar e iniciar, quota pausada, limites por tick/concorrência, `status`/`alerts` e ponta-a-ponta CLI Etapa 1 + supervisor Etapa 2 com runtime FAKE), conformidades CLI/HELP/README/governança, `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree dedicado.
+- **Impacto de segurança/autorização e multi-workspace:** Etapa 2 desligada por padrão; kill switch global interrompe Etapas 1 e 2 sem apagar auditoria nem cancelar tarefas `running`; nenhuma proposta nem gate L3/L4 é aprovado automaticamente; somente o dono patrocinador pode executar `gubern delegation dispatch`; `agent.delegation_dispatched` grava apenas metadados (sem texto livre). Gates humanos preservados (`PENDENTE DE APROVAÇÃO HUMANA`).
+- **Próxima etapa desta sessão:** verificar pré-requisito da ADR-0053 Fase 2 (C8-25..C8-30 na `main`) e executar o fechamento de status e coordenação.

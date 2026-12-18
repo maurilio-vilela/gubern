@@ -1,14 +1,21 @@
 # ADR-0048 — Execução automática das filhas de delegação aprovadas
 
-- **Status:** Aceita
+- **Status:** Implementada (Etapas 1 e 2, §§1–7 — `src/delegation-auto-dispatch.ts`, `gubern delegation dispatch`, gancho opt-in em `RuntimeBackoffSupervisor` e visibilidade em `gubern status`/`gubern alerts`)
 - **Data:** 2026-12-17
-- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00).
-- **Contexto:** completa ADR-0045/ADR-0047 (docs/58 §3 e §13). Hoje a filha de delegação nasce `queued` e
-  só executa quando um operador a despacha manualmente pelo caminho normal do runtime; o supervisor
-  local trata backoff e ticks de rotina, mas nunca inicia tarefas da fila (ADR-0047, "Nada roda
-  sozinho"). Este ADR desenha — sem implementar — como uma filha aprovada poderia ser despachada
-  automaticamente, mantendo patrocínio, tetos e aprovação humana exatamente onde estão.
-- **Implementação:** decisão aceita pelo operador em 2026-12-17; **implementação adiada para sessão supervisionada futura** (recorte da Camada 8). Nenhum código `src/` muda por este aceite; o desenho é a pré-condição registrada para a frente futura.
+- **Aceite:** 2026-12-17, pelo operador (Camada 8, C8-00); implementação aprovada pelo operador em 2026-12-17 (Frente 179).
+- **Contexto:** completa ADR-0045/ADR-0047 (docs/58 §3 e §13). A filha de delegação nasce `queued`
+  e agora pode ser despachada em duas etapas opt-in desligadas por padrão — mantendo patrocínio,
+  tetos, `DurableOwnerQuotaGate` e aprovação humana exatamente onde estão.
+- **Implementação:** implementação aprovada pelo operador em 2026-12-17 (Frente 179, §§1–7):
+  `src/delegation-auto-dispatch.ts` (`DelegationAutoDispatcher`, `DelegationDispatchLedger`,
+  `delegationDispatchId`, `resolveWorkspaceAutoDispatchPolicy`, `findBlockedDelegationChildrenFromRecords`),
+  Etapa 1 na CLI (`gubern delegation dispatch [task] --as <owner> --profile <id> [--workspace <ws>] [--output json]`,
+  reusando integralmente o caminho `runtime run` existente), gancho opt-in da Etapa 2 em
+  `src/runtime-backoff-supervisor.ts` (desligado por padrão), kill switch global via
+  `GUBERN_DELEGATION_AUTO_DISPATCH_KILL=1` ou `config.global_kill_switch`, visibilidade de recusas
+  em `src/operational-alerts.ts` (`delegation_dispatch_blocked`) exposta em `gubern status` e
+  `gubern alerts`, e suíte ponta-a-ponta offline em `test/delegation-auto-dispatch.test.ts` (apenas
+  runtime/worker FAKE, sem chamada de provider real).
 
 ## Contexto
 
@@ -115,8 +122,12 @@ que continua existindo sem mudanças.
 - **Risco novo principal:** volume — filhas aprovadas em lote virando execuções sem um humano no
   meio. Mitigado por desligado-por-padrão, limites por tick/concorrência (§4), rechecagem de tetos
   (§2) e pelo fato de a Etapa 2 exigir prova prévia da Etapa 1.
-- **Nada muda com o aceite:** a implementação segue adiada para sessão supervisionada futura, e o comportamento permanece o de
-  ADR-0047 ("nada roda sozinho").
+- **Desligado por padrão preservado:** com a configuração padrão (`workspaces: {}`) ou com o kill
+  switch global (`GUBERN_DELEGATION_AUTO_DISPATCH_KILL=1` / `global_kill_switch: true`), o
+  comportamento segue exatamente o de ADR-0047 ("nada roda sozinho").
+- **Implementado em 2026-12-17 (Frente 179):** §§1–7 entregues e provados offline com runtime FAKE;
+  nenhum provider real é chamado fora do caminho `runtime run` existente, nenhuma proposta ou gate
+  L3/L4 é aprovado automaticamente.
 
 ## Alternativas consideradas
 
@@ -139,7 +150,7 @@ que continua existindo sem mudanças.
 
 ## Documentos afetados
 
-- `docs/58-persistent-agents-and-delegation.md` §3 (delegação), §13 (propostas) e §14 (este desenho, decisão aceita em 2026-12-17; implementação adiada para sessão supervisionada futura).
+- `docs/58-persistent-agents-and-delegation.md` §3 (delegação), §13 (propostas) e §14 (implementação aprovada pelo operador em 2026-12-17, Frente 179).
 - ADR-0045 (agentes persistentes e delegação), ADR-0047 (propostas do agente em execução).
 - Docs de runtime citados: 37 (dispatch recovery), 40–42 (retry/backoff/supervisor), 56/ADR-0043
   (aprovação interativa).

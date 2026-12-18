@@ -111,6 +111,7 @@ gubern delegation list --as <owner-id> [--output json]
 gubern delegation show <id> --as <owner-id> [--output json]
 gubern delegation approve <id> --as <owner-id>
 gubern delegation reject <id> --as <owner-id>
+gubern delegation dispatch [task-id] --as <owner-id> --profile <id> [--workspace <ws>] [--output json]
 gubern vault init-key <absolute-path-outside-project>
 gubern vault list [--output json]
 gubern vault generate <ref> --workspace <ws> --domain <d> --as <owner-id>

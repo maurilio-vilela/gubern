@@ -247,10 +247,12 @@ negado pela política do sandbox. Estado sem padrão de credencial e `gubern coh
 ## 14. Execução automática das filhas aprovadas (ADR-0048, desenho aceito)
 
 > **Status do desenho:** Aceito pelo operador em 2026-12-17 (ADR-0048, C8-00).
-> **Implementação adiada para sessão supervisionada futura** — nenhum código muda por esta
-> seção, e o comportamento vigente segue o de ADR-0047 ("nada roda
-> sozinho": a filha nasce `queued` e só executa pelo caminho normal do runtime, iniciado pelo
-> operador). Esta seção registra apenas o desenho para uma frente futura.
+> **Implementado em 2026-12-17 (Frente 179, ADR-0048 §§1–7; implementação aprovada pelo operador em 2026-12-17)** —
+> desligado por padrão na Etapa 2 (`workspaces: {}`) e subordinado ao kill switch global
+> (`GUBERN_DELEGATION_AUTO_DISPATCH_KILL=1` / `global_kill_switch: true`). Com a Etapa 2 desligada,
+> o comportamento segue idêntico ao ADR-0047 ("nada roda sozinho"). A Etapa 1 é acionada pelo dono
+> patrocinador via `gubern delegation dispatch [task-id] --as <owner-id> --profile <id> [--workspace <ws>] [--output json]`,
+> reusando integralmente o caminho `runtime run` existente.
 
 - **Quem dispara (proposto, em duas etapas desligadas por padrão):** primeiro um comando explícito
   do operador que despacha filhas elegíveis sob demanda, reusando o caminho `runtime run` atual;
@@ -285,7 +287,11 @@ negado pela política do sandbox. Estado sem padrão de credencial e `gubern coh
   provider fora do caminho atual. Aprovação automática de propostas ou de portões L3/L4: fora,
   sempre.
 
-Critérios de aceite de uma futura implementação (quando aprovada): suíte de caos offline do
-despacho (replay forjado, duplicado, teto divergente, kill switch, crash entre reivindicar e
-iniciar), zero mudança de comportamento com o interruptor desligado, e prova de que nenhuma
-superfície nova chama provider fora do caminho vigente.
+Critérios de aceite verificados (Frente 179, `test/delegation-auto-dispatch.test.ts`): suíte de caos
+offline do despacho (replay forjado, duplicado, teto divergente, proposta pendente/adulterada,
+`waiting_approval` L3/L4 intocada, destinatário aposentado, `DurableOwnerQuotaGate` pausado, tetos
+por tick e concorrência por workspace, kill switch global, crash entre reivindicar e iniciar), zero
+mudança de comportamento com a Etapa 2 desligada, visibilidade de recusas em `gubern status` e
+`gubern alerts` (`delegation_dispatch_blocked`), e execução ponta-a-ponta nas Etapas 1 e 2 usando
+exclusivamente runtime/worker FAKE de teste sem nenhuma chamada nova de provider fora do caminho
+`runtime run` vigente.
