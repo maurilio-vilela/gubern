@@ -967,50 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 151-AUTO — C7-14: roster e atribuição de agentes fail-closed na superfície direta (GUB-017, Camada 7 Bloco 7A) — 2026-12-17
-
-- **Cobertura prévia conferida antes de escrever:** `test/agent-roster.test.ts` (nominal),
-  `test/agent-assignment.test.ts` (nominal + CLI + rotina), `test/agent-state-chaos.test.ts`
-  (CEO/memória — não é roster), `test/delegation-assignment-chaos.test.ts` (C5-3, persistido) e
-  `test/delegation-proposals.test.ts`. A superfície direta forjada não era exercitada.
-- **Sonda pré-fix provou:** `get`/`active`/`all` devolviam os objetos **vivos** do quadro — mutar o
-  retorno escalava `max_risk_level` L2→L4, trocava `sponsor_id` e aposentava o agente na instância;
-  `validateAgentProfile(null)` e `register`/`retire` com ator `null` vazavam `TypeError` cru;
-  `currency: ['USD']` passava pela coerção do `RegExp.test` como se fosse a moeda legítima;
-  `ingest(null)`/`ingest({})`, `open(123)`, `ceilingRejection` com plano/orçamento `null` e
-  `responsibleAgent(state, null)` vazavam `TypeError` cru; custo `NaN` escapava do teto porque
-  `NaN > teto` é falso; `riskRank` ecoava o valor forjado na mensagem (`[object Object]`);
-  `requested_by` em array casava o regex do dono de rotina por coerção e nomeava o agente errado.
-  Registro concorrente idêntico resolvia dos dois lados com um só evento (idempotente — pinado).
-- **Entrega:** hardening mínimo fail-closed em `src/agent-roster.ts` e `src/agent-assignment.ts`
-  (nenhum byte de ledger muda para entradas válidas). Roster: `validateAgentProfile` recusa perfil
-  não-objeto e confere `currency` como string exata antes do regex; `riskRank` exige string exata e
-  falha com mensagem estável sem ecoar o valor; `register`/`retire` validam o ator (objeto com
-  `type`/`id` strings) antes de qualquer leitura/escrita; `get`/`active`/`all` devolvem snapshots
-  congelados destacados; `ingest` recusa registro estruturalmente impossível (sequência não inteira
-  segura, evento ausente) com erro estável sem avançar o cursor; construtor recusa diretório de estado
-  não-string/vazio. Atribuição: `assign` exige `typeof` string exata nos três ids antes dos regexes;
-  `ceilingRejection` recusa plano/agente/orçamento impossíveis com erro estável e trata custo
-  não-finito/não-numérico como `budget_above_agent_ceiling` (nunca passa pelo teto);
-  `responsibleAgent` recusa plano impossível antes de abrir os livros e `routineOwner` só casa
-  `requested_by` string exata. Suíte nova `test/agent-roster-assignment-direct-chaos.test.ts`
-  (9 testes, 8 vermelhos pré-fix com o `src/` original; o de concorrência idêntica já era verde e
-  foi pinado).
-- **Validações:** focados 49/49 (nova + roster + assignment + state-chaos + delegation-assignment);
-  vizinhos agent-delegation/delegation-proposals/ceo/agent-memory/execution-prompt 40/40;
-  `npm run check` exit 0 (2252+40); blueprint verde; `git diff --check` limpo. Rotação mínima
-  verbatim da Frente 115-AUTO ao archive (teto de 256 KiB; `docs/34` ~257 KB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; mutar o perfil devolvido
-  por uma leitura não escala mais risco, orçamento nem patrocinador do agente na instância viva,
-  identidade forjada por array/objeto não aliasa ids, moeda, ator nem dono de rotina legítimos, e
-  custo impossível não escorrega pelo teto do agente. Nenhuma regra de hierarquia, patente ou teto
-  mudou para entradas válidas. Nenhum claimed_path da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-15 — `src/event-ledger.ts` (leitura/reescrita concorrente
-  além da Frente 98; Bloco 7A).
-
 ## Frente 152-AUTO — C7-15: Event Ledger fail-closed na superfície direta (sem envenenamento por coerção, sem erro cru do SO) (GUB-017, Camada 7 Bloco 7A) — 2026-12-17
 
 - **Cobertura prévia conferida antes de escrever:** `test/event-ledger.test.ts` (nominal, lock da
@@ -2458,3 +2414,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** focados S12+E12 2/2 e arquivos vizinhos completos 29/29 (`runtime-effect-identity` + `runtime-backoff-supervisor`, incluindo B11 na fase serial); `npm run check` completo verde (exit 0; 2537 paralelos + 40 seriais, 0 falhas, 0 skips nesta corrida); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Somente testes (`test/runtime-backoff-supervisor.test.ts`, `test/runtime-effect-identity.test.ts`); docs/34 abaixo do teto de 262144 (sem rotação nesta frente).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; o probe segue fail-closed em produção e nenhum comportamento, autorização ou contrato muda. Os pins mantidos provam que a recusa da segunda sondagem nunca cria sessão nem efeito e que o caminho feliz com bwrap/prlimit reais continua integralmente asserido. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-18 — `src/runtime-adapter.ts` somente testes com fakes locais (93,00% na medição da Frente 196-AUTO; régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
+
+## Frente 201-AUTO — AUTO-18: ramos não cobertos de `runtime-adapter.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 3) — 2026-12-18
+- **Verificação primeiro:** evidência do item AUTO-18 em `.Codex/coord/fila-auto.md` (inventário nº 3) e re-medição completa antes de escrever: `node --experimental-test-coverage --test dist/test/*.test.js` sobre a árvore limpa — 2577 testes, 0 falhas, `runtime-adapter.js` em **92,63%** de linhas (faixas residuais do item + 247-252/568-569/596-597/772-776/789/801-802/807-811/822-823/994-995/1057-1058/1073). Claims `claim-human`/`claim-sprint`/`claim-sprint-auto` relidos idle antes de editar/push/merge; módulo GUB-008 sob gate — régua somente testes, **nenhum `src/` tocado**.
+- **Entrega:** suíte nova `test/runtime-adapter-cov.test.ts` (26 testes) — `parseEffectKeys` v2 (ausente/não-lista/membro malformado/>1024/duplicada → protocol_error sem result); catch de `automaticRetryPoliciesMatch` (política com campo desconhecido); getter de política que lança exatamente na leitura do `createRetryAttempt` (2 leituras anteriores sondadas: match + identidade) embrulhado em erro estável PT; `mapRunnerStatus` default via runner `failed`; host padrão do adapter com ferramentas inutilizáveis (`/usr/bin/true` como bwrap/prlimit) → `spawn_error` terminal; worktree symlink/arquivo e sem metadados recusados antes de sessão; envelope >256 KiB → `protocol_error` persistido + rejeição estável; stream/status/cancel/getSession com handle adulterado ou de outra instância (inclui replay não-terminal exigindo recuperação explícita e stream de replay vazio); janelas sob o lock com **sincronia observável** — lock vazio do runner pré-criado + `fs.watch` na primeira publicação do tmp (início da grace de roubo de 250 ms+30 ms) para mutar o registro antes da releitura: dispatch concorrente no `start` (replay sem executar), fingerprint divergente só na releitura, tentativa manual inserida bloqueando o automático na ponta, `recovered_at` futuro → `not-due` na releitura; `finish` com terminal persistido vencendo o resultado tardio do host, identidade divergente bloqueando a finalização (aviso de fence, nenhum terminal presumido), ledger corrompido no append → aviso de auditoria pendente com terminal preservado, e lock de mutação adulterado durante a espera do lock do ledger (dono vivo) → aviso de lock não removido, lock alheio nunca removido.
+- **Resíduos honestos (documentados no cabeçalho da suíte, com prova):** JS 491-492 (outcome manual ≠ 'attempt' é guarda defensiva; o caminho manual só retorna 'attempt' ou lança); 519-520 (filename≠session_id é rejeitado na leitura antes da resolução da cadeia — pinado); 568-569 (`recovered_at` ausente/inválido é rejeitado pelo parser de `runtime-session.ts` antes do retry — pinado); 618-625 (exhausted sob o lock: a contagem só cresce com descendentes, mas a checagem de concorrência precede e devolve replay; sem concorrente a contagem é a da checagem pré-lock já coberta em A2/A3); 1073 (catch do release do runner lock no `finally` do finish: o release do AUTO-05 nunca lança — close com catch e remoção com catch interno).
+- **Validações:** nova 26/26 ×3 (janelas de grace estáveis); focados 104/104 (adapter+chaos+cov+automatic-retry+effect-identity); `npm run check` exit 0 (2563 paralelos + seriais 39/40, 1 skip honesto de probe); blueprint verde; `git diff --check` limpo. Cobertura do módulo **92,63% → 98,62%** de linhas na união completa pós-suíte (2603 testes na medição; única falha da rodada foi o flake conhecido AUTO-08 do `control-plane-lock-cov`, módulo intocado, verde isolado 19/19) — restam só as 5 faixas residuais acima (491-492, 519-520, 568-569, 618-625, 1073).
+- **Próxima frente exata desta fila:** AUTO-19 — `src/context-bridge-work-request.ts` (93,55% na medição da Frente 196-AUTO; régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 3).
+- **Gates humanos preservados:** PENDENTE DE APROVAÇÃO HUMANA (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo — esta frente é somente testes com fakes locais, nenhum `src/` tocado, GUB-016 além da fatia local, promoção do v2, implementação dos ADR-0048..0053 fora do escopo da sprint).
