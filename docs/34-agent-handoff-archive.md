@@ -9818,3 +9818,50 @@ exatamente uma vez entre o handoff e este arquivo.
   segue flaky sob carga paralela (classe documentada); condições de
   corrida e artefato coerentemente re-forjado seguem os resíduos das
   Frentes 72–89; frentes gated seguem pendentes de aprovação própria.
+
+## Frente 132-AUTO — C6-19: authorization-gateway além de X1–X12, somente testes (GUB-013 Fatia 1, Camada 6 Bloco B) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** `test/authorization-gateway.test.ts` (X1–X12,
+  escrita controlada, L3/L4 e binding de aprovação, auto-aprovação, ferramentas genéricas,
+  auto-política, segredos em claro e auditoria) — nada refeito. Sonda pré-suíte sobre a superfície
+  direta (grant/policy/request forjados, esparsos, coerção por `toString()`, relógio impossível,
+  hash de payload) antes de pinar qualquer vetor.
+- **Entrega (somente testes, nenhum `src/` tocado):** suíte nova
+  `test/authorization-gateway-chaos.test.ts` (12 testes) pinando o que já nega fail-closed:
+  grant malformado (status fora do conjunto, `secret_ref` com espaço, janela vazia, timestamps
+  com offset/sem ms/dia inexistente, escopos duplicados/vazios/maiúsculos, chave extra/ausente,
+  entrada `null`/texto, lista não-array), id duplicado invalidando a lista, fronteiras de lista
+  512 concede/513 nega e de tempo (`not_before` == agora concede, `expires_at` == agora nega);
+  ids com caixa/unicode/espaço/comprimento nascem inválidos sem casar por normalização (64 chars é
+  o teto válido, 65 é parse inválido) e texto livre com borda suja ou segredo embutido nega;
+  combinações cruzadas de tenant/domínio/produto nos três lados e cada campo de vínculo com sua
+  razão; capacidade desconhecida/parcial (tool, purpose, escopo só no grant ou só na regra,
+  operação/risco sem regra exata, política vazia, >256 regras); estruturas impossíveis e objetos
+  com `toString()` negam sem lançar; relógio inválido/não-Date/que lança vira `internal_error`;
+  aprovação nas bordas (`approved_at` == agora concede, `expires_at` == agora expira, aprovação em
+  L0/extra/`null` nega); NFC×NFD negam por bytes e NFD idêntico concede; payload `__proto__`/
+  `constructor` é dado sem poluir protótipo nem vazar à auditoria; hash direto nas bordas exatas de
+  64 KiB em bytes (ASCII e `é` 2 bytes), ciclo, BigInt, `undefined`, esparso, profundidade e
+  segredo camelCase aninhado; `authorizationBindingHash`/`revokeGrant` com Error estável PT;
+  cache não atravessa pedido alterado na mesma instância.
+- **Achados `[ABERTA]` (Bloco B — NÃO corrigidos em `src/`, registrados em
+  `.Codex/coord/inbox-human.md` para decisão humana):** (1) `authorize` escapa `TypeError` cru
+  (sem decisão nem auditoria) quando `grants` é array esparso — o `map` pula o buraco e o `find`
+  lê `grant_id` de `undefined` fora dos blocos `try`; (2) `rules` esparsas da política são
+  aceitas (hole ignorado, regra válida concede) — sem capacidade extra além da regra presente,
+  mas viola a estrutura densa exigida nas demais superfícies; (3) `createHumanApproval(null)` e
+  `new AuthorizationGateway(null)` lançam `TypeError` cru em vez do Error estável PT das demais
+  validações diretas. Os demais esparsos/coerções sondados negam (alguns via `internal_error`,
+  fail-closed) e estão pinados pelo desfecho.
+- **Validações:** focadas nova + `authorization-gateway` 36/36; `npm run check` exit 0; blueprint
+  verde; `git diff --check` limpo. (Números finais da corrida completa no corpo do commit/PR.)
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; somente testes sobre
+  o código já mergeado, sem rede, provider ou credencial real. Os três achados `[ABERTA]` são
+  robustez de superfície direta (entrada que só existe sem passar por JSON/CLI), não concessão de
+  capacidade nova provada. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do arranjo,
+  GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C6-20 — `src/connector-grants.ts` +
+  `src/durable-connector-grants.ts` + `src/approver-signature.ts` (GUB-012/013, Bloco B: SOMENTE
+  TESTES; replay, forja, expiração, ledger adulterado, assinatura Ed25519 inválida; fail-open
+  demonstrado registra `[ABERTA]` e não se corrige em `src/`).
