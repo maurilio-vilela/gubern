@@ -967,73 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 168-AUTO — C7-31: conformidade de HELP de TODOS os comandos (exemplos executáveis, exit codes e --output json) (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
-
-- **Cobertura prévia verificada (não refeita):** `help-exit`
-  (Examples existentes executados, `runtime retry|auto-retry` pulados
-  nomeados, `runner doctor` tolerado pelo probe), `command-output`
-  (readers com `--output json` + rejeitadas), `contract` (top-level do
-  HELP == despachados, exit 1 selecionados), `help-governance`
-  (governança + vault), `writer-option`/`writer-missing` (escritores) e
-  `governance-cli` C6-17/C5-2.
-- **Lacunas provadas por sonda de texto+execução:** (1) cinco opções
-  aceitas pelo parser fora da seção de opções do HELP (`--directory`,
-  `--report`, `--reviewer`, `--output`, `--amount`) e `--workspace`
-  descrito só para `plan`, embora exigido por bridge, `memory write`,
-  `ceo ask` e `vault generate`; (2) obrigatórios sem anotação na linha
-  do comando nem em Example — `runner run`/`runtime run` (`--profile`),
-  `review run` (`--reviewer`/`--report`), `route
-  resolve|reserve|release|consume|refund|budget` (`--task`;
-  consume/refund também `--amount`/`--currency`), `workspace context`
-  (`--file`) e `routine create` (`--file`); (3) nenhum inventário
-  fechado frase a frase (o contract só conferia o top-level) nem matriz
-  de despacho/`--output yaml` para todas as frases; (4) leitores que
-  aceitam `--output json` sem anunciá-lo (`bridge capabilities|metrics`,
-  `memory show`, `ceo list`, `delegation list`).
-- **Entrega (só texto do HELP em `src/cli.ts`; nenhum handler tocado):**
-  cinco linhas de opção com escopo fiel ao handler, `--workspace` com
-  escopo corrigido (plan: fallback de `default_workspace`; bridge/
-  memory write/ceo ask/vault generate: required; filtro opcional onde a
-  linha do comando diz), anotações de obrigatórios nas 11 frases acima,
-  `[--output json]` anunciado nos 5 Examples (executados expandidos
-  pelo `help-exit`) e nota **Exit codes** (0 sucesso; 1 recusa/falha com
-  diagnóstico em stderr sem stdout — exceto comandos de execução que já
-  imprimiram o resultado, como `runner run`/`gate check`/`review run`,
-  e o `integration evaluate`, que imprime o veredito antes do exit 1).
-  Suíte nova `test/help-all-commands-conformance.test.ts` (6 testes):
-  inventário fechado de 106 frases == HELP e opções documentadas ==
-  `ALLOWED_OPTIONS` (39); matriz de obrigatórios anotados;
-  Example-ou-exceção nomeada (39 frases sem Example, cada uma com suíte
-  existente que menciona seus tokens); publicidade de `[--output json]`
-  == inventário de 54 frases e disjunta das 41 que rejeitam `--output`;
-  matriz de despacho nas 105 frases despacháveis (opção estrangeira →
-  exit 1, stdout vazio, diagnóstico da própria frase, nunca
-  `Comando desconhecido`; exceção honesta `route validate`, cujo
-  handler responde com o uso combinado do `route` — o ramo próprio é
-  provado pela matriz `--output`, específica); matriz `--output yaml`
-  nas 105 (nenhum handler aceita `yaml` silenciosamente — sonda pré-fix
-  idêntica à suíte). `vault list` à parte, com chave temporária fora do
-  projeto: `yaml` recusa `--output aceita somente json.` e `json`
-  projeta `{entries, read_only}` (só CLI pública; nenhum `src/` do
-  cofre tocado).
-- **Validações:** focada 6/6 (3 vermelhos pré-fix: opções, anotações,
-  publicidade); vizinhos 37/37 + 33/33;
-  `npm run check` exit 0; `bash ./scripts/validate-blueprint.sh`
-  verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum;
-  somente texto de HELP e testes sobre a CLI pública com fixture
-  temporária. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
-  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro,
-  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do
-  `v2`, implementação dos ADR-0048..0053).
-- **Próxima frente exata desta fila:** C7-32 — rotação integral só se
-  `docs/34` passar de 300 KB ao abrir a frente (hoje ~256 KB, não
-  dispara; conferir o tamanho e declarar verificado); não disparando,
-  **C7-INV** — inventário em `.Codex/coord/fila-auto.md` de até 10 itens
-  novos com evidência (menores coberturas da C7-29, flakes novos,
-  resíduos honestos, promessas não-gated), seguido dos itens AUTO um
-  por iteração (Bloco 7E).
-
 ## Frente 169-AUTO — C7-INV: inventário AUTO com evidência (4 itens) e C7-32 verificado sem rotação integral (GUB-017, Camada 7 Blocos 7D/7E) — 2026-12-17
 
 - **C7-32 verificado:** `docs/34-agent-handoff.md` abriu esta frente com
@@ -1893,3 +1826,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 10/10 em execuções repetidas; vizinhos 108/108; `npm run check` com 2674/2676 paralelos + 39/40 seriais (1 skip honesto de probe) — as 2 falhas são os flakes sob carga conhecidos AUTO-08 (`control-plane-lock-cov` vazio removido na graça) e AUTO-18 (`runtime-adapter-cov` spawn_error), módulos intocados pelo diff, verdes isolados 45/45 na reexecução; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 166-AUTO e 167-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erros estáveis PT nos caminhos pinados como estáveis, nenhuma escrita parcial, exatamente um vencedor nas corridas) e nomeiam honestamente os dois vazamentos de erro cru da superfície direta como decisão humana pendente. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-30 — `src/skill-integrity.ts` (95,49%) + `src/context-bridge-access.ts` (95,65%) somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 214-AUTO — AUTO-30: ramos não cobertos de `context-bridge-access.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição inicial nas suítes diretas (`context-bridge-access-chaos` + `context-bridge`; 31 testes verdes) mediu `src/context-bridge-access.ts` em 94,57% de linhas no JS compilado (faixas 145-146, 156-157, 163-164, 168-171) e `src/skill-integrity.ts` em 95,49% nas suas suítes diretas (`skill-integrity-direct-chaos` + `skill-tree-chaos` + `skill-registry`; faixas JS 23, 27, 109), com todas as faixas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; **nenhum `src/` tocado**, nenhum fail-open provado.
+- **Entrega (suíte nova `test/context-bridge-access-cov.test.ts`, 2 testes):** o `lstat` de `<estado>/bridge-access.yaml` falhando com erro não-`ENOENT` (ENOTDIR com o diretório de estado sendo um arquivo regular) é embrulhado no erro estável PT de `policyReadFailure` — sem código cru do SO, sem caminho absoluto e sem criar estado (JS 145-146); a policy somente-escrita (`0200`, passa na pré-checagem de arquivo privado) falha fechada no `open(O_RDONLY)` com o mesmo erro estável, sem mutar o arquivo, e carrega intacta após restaurar `0600` (JS 156-157; skip honesto sob uid 0, que ignora permissões). Cobertura na união direta: 94,57% → 96,74% de linhas (31 → 33 testes). `src/skill-integrity.ts`: verificado sem modificação — as três faixas restantes são da mesma classe de resíduo abaixo.
+- **Resíduo honesto (não pinado de propósito, documentado no cabeçalho da suíte):** em `context-bridge-access.ts`, "mudou durante a leitura" (JS 163-164) e o catch interno (JS 168-171) exigem substituir a policy entre o `lstat` e o `open`/`stat` da mesma leitura; em `skill-integrity.ts`, "cresceu durante a verificação" (JS 23), "mudou durante a verificação" pós-leitura (JS 27) e no `stat` do handle aberto (JS 109) exigem mutar o arquivo entre duas chamadas de fs — substituição concorrente sem gancho de sincronia determinístico, mesmo padrão dos resíduos AUTO-25/26/27. Pin por loop de mutação seria flake de timing (lição AUTO-07), não cobertura.
+- **Validações:** suíte nova 2/2; união direta 33/33; `npm run check` exit 0 de primeira (2678 paralelos + 40 seriais, 3 skips honestos de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 168-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Os pins confirmam a recusa fail-closed (erro estável PT sem caminho absoluto nem código cru do SO, nenhuma mutação sob falha de leitura). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-31 — `src/review-adapter.ts` somente testes (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).

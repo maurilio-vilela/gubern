@@ -11601,3 +11601,69 @@ exatamente uma vez entre o handoff e este arquivo.
   `--output json` coerentes (Bloco 7D). CSV: docs/34 abaixo do teto de
   262144 bytes após esta frente; rotação integral C6-25/C7-32 não dispara
   (< 300 KB).
+## Frente 168-AUTO — C7-31: conformidade de HELP de TODOS os comandos (exemplos executáveis, exit codes e --output json) (GUB-017, Camada 7 Bloco 7D) — 2026-12-17
+
+- **Cobertura prévia verificada (não refeita):** `help-exit`
+  (Examples existentes executados, `runtime retry|auto-retry` pulados
+  nomeados, `runner doctor` tolerado pelo probe), `command-output`
+  (readers com `--output json` + rejeitadas), `contract` (top-level do
+  HELP == despachados, exit 1 selecionados), `help-governance`
+  (governança + vault), `writer-option`/`writer-missing` (escritores) e
+  `governance-cli` C6-17/C5-2.
+- **Lacunas provadas por sonda de texto+execução:** (1) cinco opções
+  aceitas pelo parser fora da seção de opções do HELP (`--directory`,
+  `--report`, `--reviewer`, `--output`, `--amount`) e `--workspace`
+  descrito só para `plan`, embora exigido por bridge, `memory write`,
+  `ceo ask` e `vault generate`; (2) obrigatórios sem anotação na linha
+  do comando nem em Example — `runner run`/`runtime run` (`--profile`),
+  `review run` (`--reviewer`/`--report`), `route
+  resolve|reserve|release|consume|refund|budget` (`--task`;
+  consume/refund também `--amount`/`--currency`), `workspace context`
+  (`--file`) e `routine create` (`--file`); (3) nenhum inventário
+  fechado frase a frase (o contract só conferia o top-level) nem matriz
+  de despacho/`--output yaml` para todas as frases; (4) leitores que
+  aceitam `--output json` sem anunciá-lo (`bridge capabilities|metrics`,
+  `memory show`, `ceo list`, `delegation list`).
+- **Entrega (só texto do HELP em `src/cli.ts`; nenhum handler tocado):**
+  cinco linhas de opção com escopo fiel ao handler, `--workspace` com
+  escopo corrigido (plan: fallback de `default_workspace`; bridge/
+  memory write/ceo ask/vault generate: required; filtro opcional onde a
+  linha do comando diz), anotações de obrigatórios nas 11 frases acima,
+  `[--output json]` anunciado nos 5 Examples (executados expandidos
+  pelo `help-exit`) e nota **Exit codes** (0 sucesso; 1 recusa/falha com
+  diagnóstico em stderr sem stdout — exceto comandos de execução que já
+  imprimiram o resultado, como `runner run`/`gate check`/`review run`,
+  e o `integration evaluate`, que imprime o veredito antes do exit 1).
+  Suíte nova `test/help-all-commands-conformance.test.ts` (6 testes):
+  inventário fechado de 106 frases == HELP e opções documentadas ==
+  `ALLOWED_OPTIONS` (39); matriz de obrigatórios anotados;
+  Example-ou-exceção nomeada (39 frases sem Example, cada uma com suíte
+  existente que menciona seus tokens); publicidade de `[--output json]`
+  == inventário de 54 frases e disjunta das 41 que rejeitam `--output`;
+  matriz de despacho nas 105 frases despacháveis (opção estrangeira →
+  exit 1, stdout vazio, diagnóstico da própria frase, nunca
+  `Comando desconhecido`; exceção honesta `route validate`, cujo
+  handler responde com o uso combinado do `route` — o ramo próprio é
+  provado pela matriz `--output`, específica); matriz `--output yaml`
+  nas 105 (nenhum handler aceita `yaml` silenciosamente — sonda pré-fix
+  idêntica à suíte). `vault list` à parte, com chave temporária fora do
+  projeto: `yaml` recusa `--output aceita somente json.` e `json`
+  projeta `{entries, read_only}` (só CLI pública; nenhum `src/` do
+  cofre tocado).
+- **Validações:** focada 6/6 (3 vermelhos pré-fix: opções, anotações,
+  publicidade); vizinhos 37/37 + 33/33;
+  `npm run check` exit 0; `bash ./scripts/validate-blueprint.sh`
+  verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum;
+  somente texto de HELP e testes sobre a CLI pública com fixture
+  temporária. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro,
+  GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do
+  `v2`, implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** C7-32 — rotação integral só se
+  `docs/34` passar de 300 KB ao abrir a frente (hoje ~256 KB, não
+  dispara; conferir o tamanho e declarar verificado); não disparando,
+  **C7-INV** — inventário em `.Codex/coord/fila-auto.md` de até 10 itens
+  novos com evidência (menores coberturas da C7-29, flakes novos,
+  resíduos honestos, promessas não-gated), seguido dos itens AUTO um
+  por iteração (Bloco 7E).
