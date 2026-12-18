@@ -10786,3 +10786,46 @@ exatamente uma vez entre o handoff e este arquivo.
   GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
 - **Próxima frente exata desta fila:** C7-09 — `src/task-scheduler.ts` (Bloco 7A: re-sonda de
   entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
+
+## Frente 146-AUTO — C7-09: task-scheduler fail-closed na superfície direta, sem esparso silencioso, sem coerção de identidade/status e sem sobrescrita concorrente (GUB-017, Camada 7 Bloco 7A)
+
+- **Cobertura prévia conferida (não refeita):** `test/task-envelope.test.ts` (envelope nominal,
+  DAG/risco nominais, filtros nominais), `test/task-plan-chaos.test.ts` (persistido via CLI) e as
+  suítes consumidoras (delegação, coerência, rotinas) — todas com entradas bem-tipadas. Lacuna
+  real provada por sonda pré-fix na superfície direta: listas esparsas aceitas no envelope
+  (buraco em `acceptance_criteria`/`context_refs`/`constraints`/`dependencies` passava pelo
+  `.some` e serializava `null`); `transitionTask` com `nextStatus` em array persistia
+  `status:["ready"]`; `saveNewTaskPlan` concorrente do mesmo id cumpria duas vezes e a segunda
+  sobrescrevia a primeira; `filterTaskPlans`/`filterSchedulerQueue` coercionavam `workspace_id`
+  em array para `[]` silencioso; DAG/risco/filtros vazavam `TypeError` cru para coleções,
+  entradas ou campos impossíveis (`null`, `created_at` numérico, `task_id` em array projetado
+  no DAG); estado em arquivo vazava `ENOTDIR` cru com caminho absoluto.
+- **Entrega:** hardening mínimo fail-closed em `src/task-scheduler.ts` (`typeof` string exata em
+  `validateTaskId` e nos ids de dependências — sem aliasing por coerção; `listHasHole` recusa
+  esparsos no envelope em vez de descartar buracos; guarda de `nextStatus` ∈
+  {ready, queued, cancelled} antes de lock/IO em `transitionTask`; guardas estruturais com erro
+  estável PT em `filterTaskPlans`/`filterSchedulerQueue`/`validateNewDependencies`/
+  `buildTaskPlanDag`/`buildTaskPlanRisk` — coleções, entradas, `workspace_id`, `created_at`,
+  `dependencies` e `deadline` conferidos antes de uso, mensagens existentes preservadas;
+  `saveNewTaskPlan` valida sem ler `plan.task_id` antes do parser e serializa por
+  diretório+id (mesma cadeia de `review-adapter`) — concorrentes do mesmo id: exatamente um
+  vence, o outro recebe "já existe"; erros do SO embrulhados em PT sem caminho absoluto nem
+  código cru, preservando `ENOENT` do diretório de estado e os erros estáveis do módulo).
+  Suíte nova `test/task-scheduler-direct-chaos.test.ts` (9 testes, 9 vermelhos pré-fix com o
+  `src/` revertido). Resíduo honesto: a corrida entre **processos** distintos no
+  `saveNewTaskPlan` ainda pode sobrescrever via `rename` — a serialização é por instância,
+  como nas cadeias das Frentes C7-06/C7-07; lock cross-process só existe em
+  transição/revisão, e a recuperação de lock órfão é a C7-16 da fila.
+- **Validações:** focados 25/25 (nova 9 + `task-envelope` 16); vizinhos 117/117
+  (`task-plan-chaos`, `recovery-locks-chaos`, `coherence-diagnostic`, `routine-engine`);
+  `npm run check` exit 0; blueprint verde; `git diff --check` limpo. Rotação mínima verbatim
+  da Frente 109-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidades e
+  status forjados por coerção não executam mais transição nem aliasam planos, o envelope
+  direto não aceita mais buracos que virariam `null` persistido, e a criação concorrente não
+  sobrescreve mais um plano já gravado. Nenhum claimed_path da Trilha B tocado
+  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
+  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
+  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
+- **Próxima frente exata desta fila:** C7-10 — `src/model-routing.ts` + `src/route-resolution.ts`
+  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
