@@ -1483,37 +1483,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
   esgotada, Antigravity.
 
-## Frente 131-AUTO — C6-18: status de docs/11 e docs/25 sincronizado com as Camadas 3–6 (GUB-017, Camada 6 Bloco A, somente documentação) — 2026-12-17
-
-- **Cobertura prévia conferida antes de escrever:** as linhas de GUB-014/GUB-015 já registravam
-  C3-2/C3-3/C3-4 nas frentes próprias; a cauda de GUB-017 em docs/11/docs/25 parava no inventário
-  da Frente 97 (Camadas 1/2) e GUB-012 ainda declarava o cofre cifrado pendente — lacunas reais
-  de status, nenhuma suíte refeita (nenhum `src/`/`test/` tocado).
-- **Entrega:** seção "Camadas 3–6 — sincronização de status (2026-12-17, C6-18)" em
-  `docs/11-initial-backlog.md` e nota equivalente em `docs/25-project-management.md` (Camada 3
-  C3-1..C3-7, Camada 4 C4-1..C4-5, Camada 5 C5-0..C5-4 com ADR-0048 Proposto e implementação
-  pendente, Camada 6 Bloco A C6-01..C6-17 com PRs #138–#194 e a régua de correção mínima só
-  onde vetor provou fail-open); frase obsoleta "camadas locais elegíveis esgotadas" de
-  GUB-017 em docs/25 reescrita como inventário da Frente 97; GUB-012 corrigido nos dois docs
-  (cofre cifrado em arquivo e CLI `gubern vault`, ADR-0046, caos offline C4-3 já entregues
-  localmente; grants reais/OAuth/MCP/API seguem gated). Nenhuma alegação além das suítes das
-  frentes registradas; nenhum status de gate humano alterado.
-- **Validações:** `npm run check` exit 0 (2003 paralelos + 40 seriais, 0 falhas);
-  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente documentação.
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
-  GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016,
-  promoção do `v2`, implementação do ADR-0048).
-- **Rotação do handoff:** registro desta frente excederia o teto de 256 KiB do teste de
-  rotação; a Frente 100 foi movida verbatim para `docs/34-agent-handoff-archive.md` (nenhum
-  registro perdido; a rotação integral da C6-25 segue na fila quando o arquivo passar de
-  300 KB — segue abaixo desse patamar).
-- **Próxima frente exata desta fila:** C6-19 — `src/authorization-gateway.ts` (GUB-013 Fatia 1,
-  Bloco B: SOMENTE TESTES sobre o código já mergeado, sem rede/provider/credencial real;
-  vetores além de X1–X12 — grant malformado, capacidade desconhecida, ids com caixa/unicode/
-  espaço, combinações de tenant; fail-open demonstrado NÃO se corrige em `src/`, registra-se
-  `[ABERTA]` no handoff e em `.Codex/coord/inbox-human.md`).
-
 ## Frente 132-AUTO — C6-19: authorization-gateway além de X1–X12, somente testes (GUB-013 Fatia 1, Camada 6 Bloco B) — 2026-12-17
 
 - **Cobertura prévia conferida antes de escrever:** `test/authorization-gateway.test.ts` (X1–X12,
@@ -3162,3 +3131,54 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Próxima frente exata desta fila:** C8-01 — ADR-0049 §2: journal de intenção do par
   plano+ledger (formato mínimo, um arquivo por transação, publicação atômica, validação
   pura e estrita na leitura), com testes primeiro.
+
+## Frente 175-AUTO — C8-01: journal de intenção do par plano+ledger (ADR-0049 §2) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
+
+- **Entrega (`src/local-record-transaction.ts`, módulo novo; nenhum caminho
+  existente alterado):** o registro de intenção do ADR-0049 §2 como peça
+  isolada — `buildTaskTransitionIntent` (puro, esquema de entrada fechado de
+  9 campos, `state: prepared`), `parseTaskTransitionIntent` (puro e estrito:
+  12 campos exatos de `tx_id, kind, task_id, workspace_id, from, to, at,
+  idempotency_key, before_hash, after_hash, state, created_at`, tipos/formatos
+  sem coerção, timestamps canônicos, hashes `^[0-9a-f]{64}$` distintos,
+  estados no conjunto fechado e `tx_id` conferido contra a derivação),
+  `deriveTaskTransitionTxId` (`tx_` + sha256 da tupla `(kind, task_id, from,
+  to, at, idempotency_key)` do §2 — os hashes ficam fora de propósito: mesmo
+  `tx_id` com hash divergente é conflito, não segunda intenção),
+  `hashTaskPlanContent` (sha256 dos bytes canônicos `JSON.stringify(plan,
+  null, 2) + '\n'` que `savePlanAtomically` grava; recusa valor não-JSON puro
+  ou acima de 1 MiB), `publishTaskTransitionIntent` (valida puro antes de
+  tocar o disco; diretório `transactions/` 0700 criado/sem symlink/sem
+  permissões amplas; arquivo 0600 com fsync publicado via `link(tmp,target)`
+  + fsync de diretório; repetição idêntica idempotente; divergente =
+  conflito fail-closed com o original preservado) e
+  `loadTaskTransitionIntent` (leitura limitada a 16 KiB, `O_NOFOLLOW`,
+  identidade dev/ino conferida antes/depois, `nlink` e modo 0600 exigidos;
+  ausente preserva só o código `ENOENT`, demais erros viram mensagem
+  estável PT sem caminho nem código do SO). Suíte nova
+  `test/local-record-transaction.test.ts` (10 testes: determinismo e
+  esquema fechado, recusas puras sem TypeError cru, adulteração da tupla,
+  hash canônico independente, publicação 0600/0700 sem resíduo e
+  metadata-only, conflito divergente, inválido sem tocar o disco,
+  concorrência idêntica/divergente com um vencedor, load corrompido/amplo/
+  acima do teto e diretório hostil). O protocolo ordenado (§3/C8-02), a
+  recuperação (§4/C8-03), a quarentena (§4/C8-04) e a retenção (§5/C8-06)
+  não foram tocados nesta frente.
+- **Validações:** focada 10/10 (1 vermelha pré-fix no hash de escalares,
+  corrigida exigindo registro no topo) + vizinhos 20/20; `npm run check`
+  completo com 2326 paralelos verdes e seriais 39/40 (S12, flake de probe
+  sob carga — verde isolado 1/1 na reexecução sobre a mesma árvore);
+  `bash ./scripts/validate-blueprint.sh` verde;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 131-AUTO ao
+  archive pelo teto de 256 KiB (handoff em 257714 bytes antes desta entrada).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; módulo
+  novo sem chamadores, sem rede, sem credencial e sem efeito externo — só
+  persiste metadados (ids, par de estados, timestamps, hashes) sob o estado
+  local do workspace. Gates humanos preservados `PENDENTE DE APROVAÇÃO
+  HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008
+  fora do arranjo, GUB-016, promoção do `v2`, implementação dos
+  ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** C8-02 — ADR-0049 §3: protocolo
+  ordenado no par plano+ledger (validar puro, travar em ordem fixa
+  tarefa→ledger, intenção durável antes dos efeitos, efeitos, commit),
+  atrás da habilitação que a C8-02 definir conforme o §7/Fase 1 do ADR.

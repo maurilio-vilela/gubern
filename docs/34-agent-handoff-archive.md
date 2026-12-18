@@ -9662,3 +9662,34 @@ exatamente uma vez entre o handoff e este arquivo.
   GUB-013, GUB-008 fora do arranjo, GUB-016, promoção do `v2`).
 - **Próxima frente exata desta fila:** C6-18 — sincronizar o status em `docs/11` e `docs/25` com as
   entregas das Camadas 3–6 (só documentação, sem alegar além do que os testes provam).
+
+## Frente 131-AUTO — C6-18: status de docs/11 e docs/25 sincronizado com as Camadas 3–6 (GUB-017, Camada 6 Bloco A, somente documentação) — 2026-12-17
+
+- **Cobertura prévia conferida antes de escrever:** as linhas de GUB-014/GUB-015 já registravam
+  C3-2/C3-3/C3-4 nas frentes próprias; a cauda de GUB-017 em docs/11/docs/25 parava no inventário
+  da Frente 97 (Camadas 1/2) e GUB-012 ainda declarava o cofre cifrado pendente — lacunas reais
+  de status, nenhuma suíte refeita (nenhum `src/`/`test/` tocado).
+- **Entrega:** seção "Camadas 3–6 — sincronização de status (2026-12-17, C6-18)" em
+  `docs/11-initial-backlog.md` e nota equivalente em `docs/25-project-management.md` (Camada 3
+  C3-1..C3-7, Camada 4 C4-1..C4-5, Camada 5 C5-0..C5-4 com ADR-0048 Proposto e implementação
+  pendente, Camada 6 Bloco A C6-01..C6-17 com PRs #138–#194 e a régua de correção mínima só
+  onde vetor provou fail-open); frase obsoleta "camadas locais elegíveis esgotadas" de
+  GUB-017 em docs/25 reescrita como inventário da Frente 97; GUB-012 corrigido nos dois docs
+  (cofre cifrado em arquivo e CLI `gubern vault`, ADR-0046, caos offline C4-3 já entregues
+  localmente; grants reais/OAuth/MCP/API seguem gated). Nenhuma alegação além das suítes das
+  frentes registradas; nenhum status de gate humano alterado.
+- **Validações:** `npm run check` exit 0 (2003 paralelos + 40 seriais, 0 falhas);
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente documentação.
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado,
+  GUB-012 grants reais, integração CLI/vault do GUB-013, GUB-008 fora do arranjo, GUB-016,
+  promoção do `v2`, implementação do ADR-0048).
+- **Rotação do handoff:** registro desta frente excederia o teto de 256 KiB do teste de
+  rotação; a Frente 100 foi movida verbatim para `docs/34-agent-handoff-archive.md` (nenhum
+  registro perdido; a rotação integral da C6-25 segue na fila quando o arquivo passar de
+  300 KB — segue abaixo desse patamar).
+- **Próxima frente exata desta fila:** C6-19 — `src/authorization-gateway.ts` (GUB-013 Fatia 1,
+  Bloco B: SOMENTE TESTES sobre o código já mergeado, sem rede/provider/credencial real;
+  vetores além de X1–X12 — grant malformado, capacidade desconhecida, ids com caixa/unicode/
+  espaço, combinações de tenant; fail-open demonstrado NÃO se corrige em `src/`, registra-se
+  `[ABERTA]` no handoff e em `.Codex/coord/inbox-human.md`).
