@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCli } from '../../src/cli.js';
 import {
@@ -16,6 +17,30 @@ class LocalFakeWorkerHost implements RuntimeExecutionHost {
     onStdout: (chunk: Buffer) => void,
   ): Promise<RunnerResult> {
     const started = Date.now();
+    // AUTO-07: gate opt-in do harness. Com GUBERN_RUNTIME_RESTART_SPAWN_GATE=1,
+    // execute() bloqueia antes do spawn até o teste criar <worktree>/spawn-gate
+    // (ou o sinal abortar), tornando determinístico o estado "sessão e evento
+    // started persistidos, nenhum efeito ainda" que o R5/R3 mata no meio.
+    // Sem a variável, nenhum byte muda para os demais testes deste fixture.
+    if (process.env.GUBERN_RUNTIME_RESTART_SPAWN_GATE === '1') {
+      const gatePath = join(options.worktree_path, 'spawn-gate');
+      while (!existsSync(gatePath)) {
+        if (signal.aborted) {
+          return {
+            status: 'cancelled',
+            exit_code: null,
+            signal: null,
+            duration_ms: Date.now() - started,
+            stdout: '',
+            stderr: '',
+            stdout_bytes: 0,
+            stderr_bytes: 0,
+            command_sha256: runnerCommandFingerprint(options.profile),
+          };
+        }
+        await new Promise((resolve) => { setTimeout(resolve, 5); });
+      }
+    }
     const args = options.profile.args.map((argument) => argument.startsWith('/workspace/')
       ? join(options.worktree_path, argument.slice('/workspace/'.length)) : argument);
     return new Promise<RunnerResult>((resolve, reject) => {

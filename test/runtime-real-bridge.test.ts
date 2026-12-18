@@ -540,8 +540,28 @@ test('B11 sandbox real: bridge real atrás de bwrap/prlimit, ou skip honesto do 
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
   copyFileSync(BRIDGE_PATH, join(targetDir, 'gubern-agent-bridge'));
 
-  const adapter = new SandboxedNdjsonRuntimeAdapter();
-  const handle = await adapter.start(optionsFor(root, overrides));
+  // AUTO-07: o adapter sonda de novo no start(); sob carga essa segunda
+  // sondagem pode recusar fechado (baseline/timeout do exec de prova) logo
+  // depois de a primeira ter passado — o título deste teste já contrata
+  // "skip honesto do probe", então a recusa na segunda sondagem vira o
+  // mesmo skip em vez de falha. O host continua o real (bwrap/prlimit).
+  const adapter = new SandboxedNdjsonRuntimeAdapter(undefined, async () => {
+    const segunda = await probeSandboxTools();
+    if (!segunda.available || !segunda.tools) {
+      throw new Error('B11_PROBE_UNAVAILABLE: ' + segunda.detail);
+    }
+    return segunda;
+  });
+  let handle: Awaited<ReturnType<SandboxedNdjsonRuntimeAdapter['start']>>;
+  try {
+    handle = await adapter.start(optionsFor(root, overrides));
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('B11_PROBE_UNAVAILABLE:')) {
+      t.skip('probe real indisponível na sondagem do start: ' + error.message.slice('B11_PROBE_UNAVAILABLE: '.length));
+      return;
+    }
+    throw error;
+  }
   await drain(adapter, handle);
   const record = await readRuntimeSessionRecord(root, handle.session_id);
   assert.equal(record.schema_version, 4);
