@@ -649,8 +649,27 @@ sys.stdout.write(json.dumps({'type': 'tool', 'name': 'charge', 'status': 'comple
 sys.stdout.write(json.dumps({'type': 'result', 'result': result, 'effect_scope': scope, 'effect_keys': [key]}) + '\n')
 sys.stdout.flush()
 `, { mode: 0o600 });
-  const adapter = new SandboxedNdjsonRuntimeAdapter();
-  const handle = await adapter.start(optionsFor(root, 2, profileOverrides));
+  // AUTO-17: espelha o B11 do AUTO-07 — o adapter sonda de novo no start();
+  // sob carga essa segunda sondagem pode recusar fechado logo depois de a
+  // primeira ter passado, e vira o mesmo skip honesto em vez de falha. O
+  // host continua o real (bwrap/prlimit); nenhuma asserção de sucesso muda.
+  const adapter = new SandboxedNdjsonRuntimeAdapter(undefined, async () => {
+    const segunda = await probeSandboxTools();
+    if (!segunda.available || !segunda.tools) {
+      throw new Error('E12_PROBE_UNAVAILABLE: ' + segunda.detail);
+    }
+    return segunda;
+  });
+  let handle: Awaited<ReturnType<SandboxedNdjsonRuntimeAdapter['start']>>;
+  try {
+    handle = await adapter.start(optionsFor(root, 2, profileOverrides));
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('E12_PROBE_UNAVAILABLE:')) {
+      t.skip('probe real indisponível na sondagem do start: ' + error.message.slice('E12_PROBE_UNAVAILABLE: '.length));
+      return;
+    }
+    throw error;
+  }
   await drain(adapter, handle);
   const record = await readRuntimeSessionRecord(root, handle.session_id);
   assert.equal(record.schema_version, 4);
