@@ -148,6 +148,36 @@ test('nproc baseline tolerates short-lived processes dying during the /proc scan
   }
 });
 
+test('nproc baseline wraps raw OS errors from the /proc root and per-process reads in a stable PT error (AUTO-03)', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'gubern-fake-proc-root-'));
+  t.after(async () => rm(base, { recursive: true, force: true }));
+  const capture = async (promise: Promise<number>): Promise<NodeJS.ErrnoException> => {
+    try {
+      await promise;
+    } catch (error) {
+      return error as NodeJS.ErrnoException;
+    }
+    throw new Error('esperava rejeição do baseline');
+  };
+  const assertStable = (error: NodeJS.ErrnoException): void => {
+    assert.equal(error.code, undefined);
+    assert.match(error.message, /Não foi possível (enumerar|contar).*limite de processos não pode ser aplicado com segurança/);
+    assert.ok(!error.message.includes(base), `caminho absoluto vazou: ${error.message}`);
+    assert.ok(!/ENOENT|ENOTDIR|EACCES|ESRCH/.test(error.message), `código cru vazou: ${error.message}`);
+  };
+  // Raiz inexistente (ENOENT cru) e raiz que é arquivo (ENOTDIR cru) viram
+  // o mesmo erro estável PT, sem código nem caminho absoluto.
+  assertStable(await capture(getCurrentRealUidProcessCount(join(base, 'missing'), 1000)));
+  await writeFile(join(base, 'file'), 'x');
+  assertStable(await capture(getCurrentRealUidProcessCount(join(base, 'file'), 1000)));
+  // task/ como arquivo regular: ENOTDIR por-processo também não vaza cru.
+  const proc = join(base, 'proc');
+  await mkdir(join(proc, '111'), { recursive: true });
+  await writeFile(join(proc, '111', 'status'), 'Uid:\t1000\t1000\t1000\t1000\n');
+  await writeFile(join(proc, '111', 'task'), 'not-a-dir');
+  assertStable(await capture(getCurrentRealUidProcessCount(proc, 1000)));
+});
+
 test('sandbox arguments disable network, keep system files read-only and bind only the managed worktree writable', () => {
   const args = buildSandboxArguments('/state/worktrees/firmvs/task_example', profile());
   assert.ok(args.includes('--unshare-net'));

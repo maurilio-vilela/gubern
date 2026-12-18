@@ -325,7 +325,15 @@ export async function getCurrentRealUidProcessCount(
   if (uid === undefined || uid === 0 || (uidOverride === undefined && process.geteuid?.() === 0)) {
     throw new Error('O runner exige usuário sem privilégios: UID e EUID devem ser diferentes de zero.');
   }
-  const entries = await readdir(procRoot);
+  // AUTO-03: erro cru do SO na raiz (ENOENT/EACCES/ENOTDIR com caminho
+  // absoluto) vira erro estável PT; sem baseline confiável o probe falha
+  // fechado em vez de vazar o detalhe do sistema ao usuário.
+  let entries: string[];
+  try {
+    entries = await readdir(procRoot);
+  } catch {
+    throw new Error('Não foi possível enumerar os processos do sistema para calcular o baseline; limite de processos não pode ser aplicado com segurança.');
+  }
   let count = 0;
   for (const name of entries) {
     if (!/^\d+$/.test(name)) continue;
@@ -356,7 +364,11 @@ export async function getCurrentRealUidProcessCount(
         }
         continue;
       }
-      throw error;
+      // AUTO-03: códigos crus restantes do SO (ENOTDIR/EIO/…) viram o mesmo
+      // erro estável PT do ramo EACCES próprio; erros nossos sem código
+      // (UID não identificado, contagem inválida) passam intactos.
+      if (code === undefined) throw error;
+      throw new Error('Não foi possível contar as tarefas do próprio usuário; limite de processos não pode ser aplicado com segurança.');
     }
     count += tasks;
   }
