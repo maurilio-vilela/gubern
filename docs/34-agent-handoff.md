@@ -967,52 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 158-AUTO — C7-21: ADR-0013 sincronizado — a leitura de conteúdo para review já existe como etapa separada (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
-
-- **Resíduo conferido (`docs/adr/ADR-0013-local-worktree-change-reports.md:32-34`):** o bullet de Consequências dizia que "a leitura do conteúdo para review é uma etapa separada e ainda não implementada" — falso hoje. Evidência: `gubern review run` (src/cli.ts) monta o worktree gerenciado somente-leitura em `/workspace` (`workspace_access: 'read-only'`; `--ro-bind` em `src/sandbox-runner.ts`, pinado em `test/sandbox-runner.test.ts` "reviewer sandbox mounts the task worktree read-only"), falha fechado sem sandbox disponível (probe) e o pedido `gubern.review.v1` (`src/review-adapter.ts`) referencia caminhos/tamanhos/hashes sem copiar conteúdo; `docs/10` marca [x] o protocolo de revisão de conteúdo. A decisão do ADR (relatório metadata-only, sem conteúdo persistido centralmente) não muda.
-- **Entrega (somente `docs/adr/ADR-0013-local-worktree-change-reports.md`):** bullet substituído pela descrição fiel da etapa separada já implementada, com o limite honesto preservado: identidade autenticada do worker reviewer e enforcement de findings na integração continuam pendentes (docs/10, sem alegar além do provado). Nenhum `src/` ou teste tocado.
-- **Validações:** focados 20/20 (`agent-handoff-rotation` + `sandbox-runner` via `dist/test`); `npm run check` exit 0 (2282 paralelos + 40 seriais, 0 falhas); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 121-AUTO ao archive (teto de 256 KiB; docs/34 em ~255 KB após a entrada).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; só documentação de um comportamento já existente e provado por suíte. Nenhum `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-22 — `docs/40-runtime-automatic-retry.md` §4.6 ("operação proposta, não implementada"): conferir se é local (GUB-005 local) ou distribuída (gated); só implementar se local e sem gate, senão registrar (Bloco 7B).
-## Frente 159-AUTO — C7-22: docs/40 §4.6 sincronizada — a operação de retry automático local já existe (Frente 11/13); só o P8 em perfil real segue gated (só documentação) (GUB-017, Camada 7 Bloco 7B) — 2026-12-17
-
-- **Resíduo conferido (`docs/40-runtime-automatic-retry.md` §4.6):** a seção
-  dizia "Operação proposta (não implementada nesta frente)" e "`gubern runtime
-  auto-retry` — **não existe no código atual**". Verdade apenas como foto da
-  Frente 10/13 (desenho): a operação foi implementada na Frente 11/13 somente
-  sobre o worker fake contratual local (registro na própria seção 12 do
-  documento; `src/runtime-adapter.ts` núcleo `autoRetry`/`createRetryAttempt`,
-  `src/cli.ts` despacho, política `automatic_retry` em `src/sandbox-runner.ts`,
-  suíte `test/runtime-automatic-retry.test.ts`) e o supervisor da Frente 14/14
-  delega ao mesmo núcleo (seção 13). Classificação do resíduo: a parte local
-  (GUB-005 local) já está implementada e provada sobre o fake — nada faltava
-  codar; a parte distribuída/real (habilitar `automatic_retry` em perfil real
-  fora do arranjo provado, Portão P8) permanece gated e **não** foi tocada.
-- **Entrega (somente `docs/40-runtime-automatic-retry.md`):** título e
-  parágrafo de abertura da §4.6 reescritos descrevendo o comando real
-  (`--config`/`--profile`, confirmações manuais rejeitadas, supervisor
-  delegando), com os limites honestos no mesmo parágrafo (P8 fora do arranjo
-  provado `PENDENTE DE APROVAÇÃO HUMANA`, GUB-005 parcial); referências
-  presentes no §4.3 (nome `automatic_retry` já fixado) e no §4.8 (trio de
-  origem já implementado) e as menções "operação proposta" ajustadas. As
-  seções históricas (Frentes 10/13 e 11/13, §§9/11/12) ficam intactas. Nenhum
-  `src/` ou teste tocado; nenhuma alegação além do provado sobre o fake.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check`
-  exit 0 na reexecução (2282 paralelos + 39 seriais, 1 skip honesto; a 1ª
-  corrida falhou só no S12 de probe sob carga, verde isolado 14/14);
-  `git diff --check` limpo.
-  Rotação mínima verbatim da Frente 122-AUTO ao archive (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; só
-  documentação de comportamento já existente e provado por suíte. Nenhum
-  `claimed_path` da Trilha B tocado (`scripts/validate-blueprint.sh` apenas
-  executado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8
-  fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do
-  ADR-0048).
-- **Próxima frente exata desta fila:** C7-23 — desenho (só documentação, ADR
-  com status **Proposto**, implementação `PENDENTE DE APROVAÇÃO HUMANA`, zero
-  código) da transação/consistência entre registros locais (`docs/20`
-  ~linha 318: "ainda não existe transação ACID entre eles") (Bloco 7C).
 ## Frente 160-AUTO — C7-23: transação entre registros locais desenhada no ADR-0049 (Proposto, zero código) (GUB-017, Camada 7 Bloco 7C) — 2026-12-17
 
 - **Resíduo conferido (`docs/20` §Persistência, ~linha 318):** "cada escrita é atômica
@@ -2191,3 +2145,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** medição de cobertura verde nas duas fases (2615+40); `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` na frente (ver texto da PR).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente inventário e handoff; nenhum comportamento, autorização ou contrato muda. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além do recorte local, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** AUTO-24 — `src/sandbox-runner.ts` somente testes (93,33% na medição da Frente 207-AUTO; módulo GUB-008 sob gate, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
+
+## Frente 208-AUTO — AUTO-24: ramos não cobertos de `sandbox-runner.ts` pinados diretamente, SOMENTE TESTES (GUB-017, C8-INV nº 4) — 2026-12-18
+
+- **Verificação primeiro:** medição prévia com 15 suítes exercitantes do módulo (231 testes verdes) mediu `src/sandbox-runner.ts` em 84,19% de linhas no JS compilado, com as faixas do inventário nº 4 mapeadas linha a linha antes de escrever qualquer teste (284-289 EACCES do nproc, 391-392 modo de acesso, 405-406 teto prlimit, 567-575 fingerprint/stdout, 595-606 fallback de sinal, 683-705 save de registros, 225-228/421-433/447-448/823-839). Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; módulo sob gate GUB-008 — régua somente testes, **nenhum `src/` tocado**.
+- **Entrega (suíte nova `test/sandbox-runner-cov.test.ts`, 18 testes):** baseline nproc sobre `/proc` falso — `status` ilegível (EACCES) do próprio UID falha fechado com erro estável PT sem caminho/código, EACCES de terceiro é ignorado e a entrada válida conta, entrada numérica como arquivo (ENOTDIR) e `status` como diretório (EISDIR) viram o mesmo erro estável; `buildSandboxArguments` recusa modo de acesso fora do conjunto fechado e caminho relativo; `runnerCommandFingerprint` direto (determinístico, sensível a executável/args); `runSandboxedCommand` com fakes locais — teto de processos acima da faixa recusado antes do spawn (spawn nunca invocado), filho sem stdout e canal stdin ausente mortos por SIGKILL com mensagens estáveis, abort após o início termina `cancelled` com fallback para `kill` direto (grupo sinalizador lançante e filho sem pid), erro do filho e erro de stdin classificados `spawn_error`, `owner_plan` de outro usuário recusado antes do spawn; `loadRunnerProfiles` — executável ausente, fora de `/usr|/bin|/sbin` e não-regular recusados por nome, YAML inválido nomeado, registry symlink e com hardlink (`nlink=2`) recusados como arquivo inválido; `assertRunnerWorkspaceSafe` — profundidade >32 recusada e preview de achados além de oito com `…`; `saveRunnerRunRecord` — `runs/` permissivo ou symlink recusados sem escrever e `.tmp` limpo nas falhas de escrita (diretório 0500 e registro circular); `listRunnerRunRecords` em estado inexistente devolve `[]` sem criar estado. Cobertura do módulo na união exercitante: 84,19% → 88,28% de linhas (231 → 249 testes, 0 falhas); todas as faixas-alvo alcançáveis do inventário nº 4 cobertas.
+- **Achados [ABERTA] para decisão humana (gate GUB-008 proíbe corrigir `src/` nesta frente; registrados em `.Codex/coord/inbox-human.md`):** (1) `saveRunnerRunRecord` não valida `run_id` — id forjado com `../../` grava o JSON fora do diretório de estado (pin contido em sandbox temporário; o caminho de produção usa `createRunnerRunId()`, a superfície direta aceita o escape); (2) `loadRunnerProfiles` com estado sob arquivo regular propaga ENOTDIR cru com caminho absoluto, em vez de erro estável PT como os demais ramos do registry.
+- **Resíduo honesto (não pinado de propósito):** guarda "registry mudou durante a leitura" (JS 184-185, corrida `lstat`/`open`/`stat` sem gancho); `findSystemExecutable` catch/retorno vazio e ramos do probe para root/não-Linux/dependências ausentes/falha de baseline (JS 225-228, 421-433, 447-448 — diretórios de sistema fixos e condições do host); recuperações de corrida do roubo do lock vazio (JS 830-839); teto de 50.000 entradas da varredura do worktree (exigiria 50.001 arquivos por execução; sonda local mediu ~2,7 s só de criação); `isWithinRoot` do registry pré-emptado pela rejeição de symlink no `lstat`.
+- **Validações:** suíte nova 18/18 em três execuções; união exercitante 249/249; `npm run check` com 2632/2633 paralelos + 39/40 seriais (1 skip honesto de probe) — única falha o flake conhecido sob carga da suíte AUTO-18 ("default sandbox host with unusable tools fails closed as spawn_error", duas corridas completas locais), verde isolado 26/26 em três execuções, módulo intocado pelo diff (mesmo regime registrado na Frente 206-AUTO; item AUTO-33); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 158-AUTO e 159-AUTO ao archive (teto de 256 KiB).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o runner sandbox; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (erros estáveis PT sem caminho/código do SO, recusas antes de spawn/escrita, nenhuma escrita parcial) e nomeiam os dois escapes atuais da superfície direta como [ABERTA]. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 além do recorte local, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
+- **Próxima frente exata desta fila:** AUTO-25 — `src/event-ledger.ts` (94,02% na medição da Frente 207-AUTO; re-sonda pós-AUTO-01, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 4).
