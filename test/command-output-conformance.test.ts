@@ -342,6 +342,7 @@ const JSON_SUPPORTED: ReadonlyArray<readonly string[]> = [
   ['ledger', 'gaps'],
   ['ledger', 'trace', '--correlation', 'probe90'],
   ['alerts', '--stale-after', '60'],
+  ['briefing', '--stale-after', '60'],
   ['recovery', 'plan'],
   ['workspace', 'list'],
   ['worktree', 'list'],

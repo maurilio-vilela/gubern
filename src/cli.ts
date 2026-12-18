@@ -40,6 +40,7 @@ import { evaluateAuditGaps } from './audit-gaps.js';
 import { evaluateCrossCoherence } from './coherence-diagnostic.js';
 import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
 import { evaluateOperationalAlerts } from './operational-alerts.js';
+import { buildExecutiveBriefing } from './executive-briefing.js';
 import { buildRuntimeCostReport } from './runtime-cost-report.js';
 import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
 import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, buildTaskPlanRisk, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, reviseDraftTaskPlan, saveNewTaskPlan, transitionTask, validateNewDependencies, validateTaskEnvelope, type TaskPlan, type TaskPlanRevision, type TaskStatus } from './task-scheduler.js';
@@ -99,6 +100,7 @@ const HELP = [
   '  ledger gaps              Report legacy audit gaps across plans, ledger and runtime sessions (read-only; never backfills evidence)',
   '  ledger trace             Trace verified local events by exact correlation ID, metadata-only (read-only)',
   '  alerts                   Report local operational alerts from recovery, audit gaps and source freshness (read-only; never writes or removes locks)',
+  '  briefing                 Show the local executive briefing: task/ledger KPIs with source and timestamp, source freshness and executive alerts derived from operational alerts (read-only; never creates state)',
   '  worktree create <task>   Create an isolated Git worktree for a draft plan',
   '  worktree list            List worktrees managed by GUBERN, optionally filtered by --workspace (read-only)',
   '  worktree remove <task>   Remove a clean managed worktree (keeps its branch)',
@@ -213,8 +215,10 @@ const HELP = [
   '  --confirm-rotate <yes>  Confirm vault master-key rotation after creating the new key outside the project (vault rotate only)',
   '  --key-id <id>           Public key identifier for vault master-key rotation or resumption (vault rotate only)',
   '  --interval-ms <n>       Supervisor tick interval in milliseconds (runtime supervisor start only; default: 30000)',
-  '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness, alerts and status)',
-  '  --clock-tolerance-seconds <seconds> Declared-clock future tolerance declared by the evaluator (ledger freshness and bridge brief/capabilities/metrics only; absent means clock_unverified, no universal default)',
+  '  --stale-after <seconds> Mark stale observations/runs/locks above this age (required for ledger freshness, alerts, status and briefing)',
+  '  --since <iso>           Period start inclusive for briefing (recorded_at of ledger events, created_at of task plans; requires a valid ISO timestamp)',
+  '  --until <iso>           Period end exclusive for briefing ([since, until); a since equal to until is an honest empty period)',
+  '  --clock-tolerance-seconds <seconds> Declared-clock future tolerance declared by the evaluator (ledger freshness, briefing and bridge brief/capabilities/metrics only; absent means clock_unverified, no universal default)',
   '  --event-type <type>     Filter ledger list by exact event type (e.g. task.plan.created)',
   '  --correlation <id>      Trace ledger events by exact correlation ID (required by ledger trace)',
   '  --max-cost <number>     Maximum estimated cost (default: 0)',
@@ -266,6 +270,7 @@ const HELP = [
   '  gubern ledger gaps [--workspace firmvs] [--output json]',
   '  gubern ledger trace --correlation <task-id> [--output json]',
   '  gubern alerts --stale-after 3600 [--output json]',
+  '  gubern briefing --stale-after 3600 [--workspace firmvs] [--output json]',
   '  gubern worktree create task_11111111-1111-4111-8111-111111111111',
   '  gubern worktree list [--workspace firmvs] [--output json]',
   '  gubern task list [--status draft] [--workspace firmvs] [--output json]',
@@ -374,6 +379,7 @@ const ALLOWED_OPTIONS = new Set([
   'task', 'status', 'output', 'confirm-process-stopped', 'confirm-unknown-effects', 'interval-ms', 'event-type', 'correlation',
   'apply', 'objective', 'amount', 'title', 'request', 'decision', 'comment', 'ttl-seconds', 'as',
   'domain', 'kind', 'agent', 'port', 'conversation', 'confirm-rotate', 'key-id', 'clock-tolerance-seconds',
+  'since', 'until',
 ]);
 
 // Options that may be given as a bare flag (`--apply`); a value is still
@@ -1380,6 +1386,94 @@ async function alertsCommand(args: ParsedArgs, io: CliIO): Promise<void> {
     io.stdout('  ' + parts.join(' ') + '\n');
   }
   if (report.total_alerts === 0) io.stdout('  Nenhum alerta operacional local.\n');
+}
+
+// `briefing` (GUB-023 recorte local, ADR-0055, C8-33) é somente leitura:
+// valida opções fechadas e limiar antes de ler, usa a assertiva somente
+// leitura sem criar estado e compõe a projeção pura de
+// `buildExecutiveBriefing` sobre os mesmos avaliadores de `alerts`
+// (recuperação, lacunas e frescor). Nenhum evento é anexado e nenhum plano
+// é transicionado; ledger corrompido falha fechado sem stdout parcial.
+async function briefingCommand(args: ParsedArgs, io: CliIO): Promise<void> {
+  if (args.positionals.length !== 0
+    || [...args.options.keys()].some((key) => !['config', 'workspace', 'stale-after', 'since', 'until', 'clock-tolerance-seconds', 'output'].includes(key))) {
+    throw new GubernError('briefing aceita somente --config, --workspace, --stale-after, --since, --until, --clock-tolerance-seconds e --output json.');
+  }
+  const staleAfter = option(args, 'stale-after');
+  if (staleAfter === undefined) {
+    throw new GubernError('briefing exige --stale-after <segundos>.');
+  }
+  const threshold = parseNumber(staleAfter, Number.NaN, 'stale-after');
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 31_536_000) {
+    throw new GubernError('--stale-after precisa ser um inteiro entre 1 e 31536000 segundos.');
+  }
+  const output = jsonOutputOption(args, 'briefing');
+  const workspaceId = option(args, 'workspace');
+  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+    throw new GubernError('--workspace inválido para briefing.');
+  }
+  const clockTolerance = clockToleranceOption(args);
+  const project = await loadProject(io.cwd, option(args, 'config'));
+  await assertStateInsideProjectReadOnly(project);
+  if (workspaceId !== undefined) {
+    const workspaces = await loadWorkspaces(project);
+    if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+      throw new GubernError('Workspace não consta no registry configurado.');
+    }
+  }
+  const inspection = await loadRecoveryDiagnosis(project.stateDirectory);
+  const recovery: RecoveryInspection = inspection ?? { runtime: [], runner: [], gates: [], reviews: [], locks: [] };
+  const plans = await listTaskPlans(project.stateDirectory);
+  const records = await readEventLedger(project.stateDirectory);
+  const sessions = await listRuntimeSessionRecords(project.stateDirectory);
+  const now = new Date();
+  const alerts = evaluateOperationalAlerts({
+    recovery,
+    gaps: evaluateAuditGaps({ plans, records, sessions }),
+    sources: summarizeSourceFreshness(records, now, threshold),
+    delegationBlocked: findBlockedDelegationChildrenFromRecords(plans, records),
+    now,
+    staleAfterSeconds: threshold,
+  });
+  const since = option(args, 'since');
+  const until = option(args, 'until');
+  const briefing = buildExecutiveBriefing({
+    records,
+    plans,
+    alerts,
+    now,
+    staleAfterSeconds: threshold,
+    ...(clockTolerance !== undefined ? { clockToleranceSeconds: clockTolerance } : {}),
+    ...(workspaceId !== undefined ? { workspaceId } : {}),
+    ...(since !== undefined ? { since } : {}),
+    ...(until !== undefined ? { until } : {}),
+  });
+  if (output === 'json') {
+    io.stdout(JSON.stringify(briefing, null, 2) + '\n');
+    return;
+  }
+  io.stdout('Briefing executivo local (somente leitura; avaliado em ' + briefing.evaluated_at + '):\n');
+  if (briefing.observation === 'sem_observacoes') {
+    io.stdout('  Sem observações locais sob o filtro informado (nenhum plano, evento ou alerta local).\n');
+  }
+  const statusParts = TASK_ENVELOPE_STATUSES.map((status) => status + '=' + briefing.tasks.by_status[status]);
+  io.stdout('  Tarefas (fonte task-plans): ' + briefing.tasks.total + ' (' + statusParts.join(', ') + ').\n');
+  io.stdout('  Event Ledger (fonte event-ledger): ' + briefing.ledger.total_events + ' evento(s)'
+    + (briefing.ledger.last_recorded_at !== null ? '; último registro em ' + briefing.ledger.last_recorded_at : '') + '.\n');
+  io.stdout('  Fontes verificadas: ' + briefing.freshness.length + '.\n');
+  for (const source of briefing.freshness) {
+    io.stdout('    fonte ' + (source.workspace_id ?? 'unscoped') + ':' + source.source_system + ':' + source.connection_id
+      + ' status=' + source.status + ' classe=' + source.clock_classification
+      + ' desvio=' + source.observed_deviation_seconds + 's produtor=' + source.producer_classification + '.\n');
+  }
+  io.stdout('  Alertas executivos (fonte operational-alerts): ' + briefing.executive_alerts.total + '.\n');
+  for (const alert of briefing.executive_alerts.alerts) {
+    const parts = [alert.code, 'workspace=' + (alert.workspace_id ?? 'unscoped')];
+    if (alert.task_id !== undefined) parts.push('task=' + alert.task_id);
+    if (alert.age_seconds !== undefined) parts.push('age=' + String(alert.age_seconds) + 's');
+    if (alert.reason !== undefined) parts.push('reason=' + alert.reason);
+    io.stdout('    ' + parts.join(' ') + '\n');
+  }
 }
 
 // `status` (GUB-017, Frente 93 — Camada 2 item h) é a visão composta
@@ -6230,6 +6324,7 @@ export async function runCli(
     }
     if (command === 'ledger') { await ledgerCommand(args, io); return 0; }
     if (command === 'alerts') { await alertsCommand(args, io); return 0; }
+    if (command === 'briefing') { await briefingCommand(args, io); return 0; }
     if (command === 'worktree') { await manageWorktree(args, io); return 0; }
     if (command === 'task') { await manageTasks(args, io); return 0; }
     if (command === 'runner') { await runnerCommand(args, io); return 0; }
