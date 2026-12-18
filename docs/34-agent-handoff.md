@@ -967,92 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 144-AUTO — C7-07: context-bridge e work-requests fail-closed na superfície direta, sem coerção de enum, sem esparso silencioso, sem erro cru do SO nem leitura na janela do link (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/context-bridge.test.ts` (nominal +
-  leitura de publicação), `test/context-bridge-chaos.test.ts` (via CLI),
-  `test/context-bridge-work-request.test.ts` + `test/bridge-work-request-ttl(-chaos).test.ts`
-  (persistido/TTL), `test/context-bridge-access-chaos.test.ts` (C6-10, módulo irmão, não
-  refeito). Lacuna real provada por sonda pré-fix na superfície direta:
-  `classification`/`status` de métrica em array ou objeto com `toString` passavam por
-  `String()` e eram devolvidos com o tipo trocado; `metrics` esparsa era aceita (buracos
-  viraram `null`); `readPublished*` vazava `ENOENT` cru com caminho absoluto e `TypeError`
-  cru para raiz não-string; builders/fingerprints/seletores/criações com entrada `null`
-  vazavam `TypeError` cru (e fingerprint de campos ausentes hasheava `undefined` em
-  silêncio); `contextBridgeWorkRequestExpiredAt` com `expires_at` forjado em array era
-  coercionado por `Date.parse`; duas criações concorrentes idênticas falhavam porque o
-  perdedor lia o registro na janela entre o `link` e o `rm` do temporário (nlink=2).
-- **Entrega:** hardening mínimo fail-closed em `src/context-bridge.ts` (classification e
-  status de métrica como string exata sem `String()`; capabilities/metrics por índice
-  recusando buracos; `readPublishedArtifact` valida raiz/workspace como string não-vazia
-  e embrulha todo erro do SO em PT sem caminho absoluto preservando só o código `ENOENT`,
-  contrato da CLI) e em `src/context-bridge-work-request.ts` (guardas estruturais com
-  erro estável PT em builders, fingerprints — nenhum campo ausente é hasheado —, seletores
-  por índice recusando coleção impossível/esparsa/entrada não-objeto, `expiredAt` com
-  `expires_at` timestamp exato, diretório de estado validado e erros do SO embrulhados
-  preservando só `ENOENT`; criações serializadas por diretório+espécie via cadeia de
-  promessas no mesmo padrão da C7-06 — concorrentes idênticas produzem exatamente um
-  registro, uma vencedora e um replay limpo). Suíte nova
-  `test/context-bridge-direct-chaos.test.ts` (8 testes, 8 vermelhos pré-fix).
-- **Validações:** focada 8/8 (3 rodadas); vizinhos 284/284 (context-bridge, -chaos,
-  work-request, TTL, TTL-chaos, access-chaos, coherence, published-artifacts);
-  `npm run check` exit 0 (2189 paralelos + 40 seriais, 0 falhas); blueprint verde;
-  `git diff --check` limpo. Rotação mínima verbatim da Frente 107-AUTO ao archive
-  (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; enums de
-  publicação forjados não são mais coercionados a valores válidos, a superfície direta
-  não vaza mais erro cru com caminho absoluto nem aceita ausência como fingerprint, e a
-  criação concorrente não quebra mais na janela do link. Nenhum claimed_path da Trilha B
-  tocado (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-08 — `src/route-budget-reservation.ts`
-  (Bloco 7A: re-sonda de entradas corrompidas/hostis, concorrência, bordas e erro cru;
-  inclui o resíduo do histórico com intercalação temporal impossível).
-
-## Frente 145-AUTO — C7-08: route-budget-reservation fail-closed na superfície direta, sem coerção de identidade nos ids, sem TypeError cru e com recusa keyless do histórico temporalmente impossível (GUB-017, Camada 7 Bloco 7A)
-
-- **Cobertura prévia conferida (não refeita):** `test/route-budget-reservation.test.ts` (19),
-  `test/route-budget-chaos.test.ts` (30), `test/route-budget-refund.test.ts` (9),
-  `test/route-budget-refund-chaos.test.ts` (15), `test/route-budget-ttl-chaos.test.ts` (8) —
-  todos via CLI/persistido com entradas bem-tipadas. Lacuna real provada por sonda pré-fix na
-  superfície direta: `RegExp.test` coercionava array/objeto/`undefined` nos ids (aliasing da
-  chave legítima por coerção); builders, fingerprint, `expiredAt` e stores vazavam `TypeError`
-  cru para input/resolução/reserva/coleções `null`, listas esparsas e diretório não-string; a
-  projeção aceitava consumo antes de `created_at`, timestamps decrescentes na cadeia e estorno
-  intercalado antes do consumo que reverte.
-- **Entrega:** hardening mínimo fail-closed em `src/route-budget-reservation.ts` (`typeof`
-  string antes dos regexes nos quatro ids e nos campos interpolados — sem aliasing por coerção;
-  guardas estruturais com erro estável PT em builders/fingerprint/`expiredAt`/stores/listagens —
-  nunca `TypeError` cru; cadeias parseadas por índice, esparso recusado em vez de descartado em
-  silêncio; diretório de estado validado e erros do SO embrulhados em PT sem caminho absoluto
-  preservando só o `ENOENT` do diretório de estado; `assertTemporalHistory` keyless — evento
-  anterior a `created_at`, timestamps decrescentes na cadeia e cumulativo estornado maior que o
-  consumido em qualquer instante recusam na projeção, nos escritores de consumo/estorno e na
-  baixa (`released_at < created_at`); instantes iguais seguem legítimos, com o consumo contando
-  antes do estorno no mesmo milissegundo; teto e expiração mantêm precedência de mensagem sobre
-  a checagem temporal nos builders). Suíte nova
-  `test/route-budget-reservation-direct-chaos.test.ts` (7 testes, 7 vermelhos pré-fix com o
-  `src/` revertido).
-- **Resíduo do histórico (item C7-08):** a intercalação temporal impossível **é recusável sem
-  chave** — os timestamps persistidos são conferidos entre si (`created_at` ≤ consumos,
-  cadeias monotônicas, cumulativo de estornos nunca acima do consumido em qualquer instante).
-  O que não se prova sem assinatura é a autoria de um histórico temporalmente coerente forjado;
-  isso continua dependendo da integridade do diretório de estado privado, ameaça fora do modelo
-  local — nenhum poder novo criado.
-- **Validações:** focados 124/124 (nova + as cinco suítes pré-existentes + coerência);
-  suíte nova pré-fix 7/7 vermelha com o `src/` revertido; `npm run check` exit 0; blueprint
-  verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 108-AUTO ao archive
-  (teto de 256 KiB).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum poder novo; identidades
-  forjadas por coerção não aliasam mais chaves legítimas de reserva/consumo/estorno, a
-  superfície direta não vaza mais erro cru com caminho, e históricos temporalmente impossíveis
-  recusam fechados na projeção e nos escritores. Nenhum claimed_path da Trilha B tocado
-  (`scripts/validate-blueprint.sh` apenas executado). Gates humanos preservados
-  `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault,
-  GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048).
-- **Próxima frente exata desta fila:** C7-09 — `src/task-scheduler.ts` (Bloco 7A: re-sonda de
-  entradas corrompidas/hostis, concorrência, bordas e erro cru vazando).
 ## Frente 146-AUTO — C7-09: task-scheduler fail-closed na superfície direta, sem esparso silencioso, sem coerção de identidade/status e sem sobrescrita concorrente (GUB-017, Camada 7 Bloco 7A)
 
 - **Cobertura prévia conferida (não refeita):** `test/task-envelope.test.ts` (envelope nominal,
@@ -2618,3 +2532,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova 11/11 em sete execuções (incluindo quatro cópias paralelas sob carga, todas verdes); vizinhas 89/89 nas 8 suítes do módulo; cobertura re-medida 99,61% (89 testes); `npm run check` completo verde (exit 0; serial 40/40 na cauda); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim da Frente 143-AUTO ao archive (teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o protocolo transacional; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (quarentena sem aplicar nem desfazer, reconciliação só com hashes conferidos, poda só com os dois recursos conferindo). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
 - **Próxima frente exata desta fila:** AUTO-12 — `src/execution-report.ts` (91,10% na medição da Frente 186-AUTO; re-sonda dos ramos não cobertos após o hardening da C7-05, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
+
+## Frente 194-AUTO — AUTO-12: ramos não cobertos de `execution-report.ts` pinados diretamente, somente testes (GUB-017, C8-INV nº 2) — 2026-12-18
+
+- **Verificação primeiro:** medição prévia com as 8 suítes exercitantes do módulo (`execution-report-chaos`, `execution-report-direct-chaos`, `gate-review-chaos`, `integration-evaluation`, `review-integration-chaos`, `cli`, `command-output-conformance`, `cli-raw-error-sweep`; 242 testes verdes) mediu `src/execution-report.ts` em 90,72% de linhas no JS compilado (faixa 91,10% da união da suíte completa na Frente 186-AUTO), com 23 faixas não cobertas mapeadas linha a linha antes de escrever qualquer teste. Claims `claim-human`/`claim-sprint` relidos idle antes de editar/push/merge; módulo local sem gate (relatórios de worktree) — régua verificação-primeiro; **nenhum `src/` tocado** porque nenhum fail-open foi provado (a suíte nova nasceu verde sobre o comportamento vigente, com uma exceção honesta de desenho registrada abaixo: dois ramos provaram-se inalcançáveis pela superfície pública).
+- **Entrega (suíte nova `test/execution-report-cov.test.ts`, 12 testes):** `collectExecutionReport` direto sobre repositório git local real em diretório temporário — arquivo rastreado apagado do worktree inventariado como `deleted` com hash nulo; arquivo esparso acima de 64 MiB recusado pelo limite de tamanho antes de ser lido; arquivo alterado modo 000 recusado com erro estável PT de leitura sem vazar caminho; `worktree_path` como arquivo, symlink para o repo e caminho atrás de pai symlink recusados como "diretório real" exigido. `saveExecutionReport`: diretório `reports` permissivo (0755), symlink e arquivo comum recusados fechados sem escrever nada; diretório sem escrita (0500) falha com a mensagem estável própria e não deixa `.tmp` nem alvo. `readExecutionReport`: diretório `reports` permissivo ou symlink recusado antes de tocar o relatório; arquivo afrouxado para 0644 recusado como inválido por permissões amplas com bytes intactos; arquivo modo 000 que passa pela guarda de modo e falha estável no `open`; caminho através de subdiretório 000 falha estável no `lstat` sem vazar caminho; conteúdo renomeado para o nome de outro `report_id` recusado pela vinculação id×arquivo (e o caminho original segue ENOENT, sem mutação dos bytes renomeados).
+- **Sonda honesta que mudou o desenho (não pinada como sucesso):** os ramos de caminho inválido em `parsePorcelain` (JS 84-85) e `parseDiffNames` (JS 99-100) provaram-se **inalcançáveis** através de `collectExecutionReport`: os dois gatilhos (caminho > 4096 bytes e nome com U+FFFD pós-decodificação) são pré-emptados por `assertRunnerWorkspaceSafe`, que roda antes de qualquer chamada git — para nomes inválidos, o `lstat` do nome decodificado falha; para árvores profundas, a varredura por caminhos absolutos morre em `ENAMETOOLONG` (PATH_MAX) antes do git. O pin correspondente registra o comportamento real da superfície (recusa estável na inspeção de segurança, antes do git, com nome de byte 0xFF criado/removido por subprocesso com caminhos Buffer). Os parsers seguem como defesa em profundidade.
+- **Resíduo honesto (não pinado de propósito):** além dos JS 84-85/99-100 acima, restam o guarda lexical de saída do worktree em `describePath` (189-190, inalcançável após `validateRelativePath` + raiz realpath), os dois guardas de "arquivo mudou durante a leitura" de `describePath` (215-216, 223-224, corrida sem gancho), o `catch` do `realpath(gitRoot)` (284-285) e o regex de `HEAD` inválido (290-291) — ambos exigiriam um `git` falso, impossível sem escrever em `/usr/bin` porque `safeGitEnvironment` fixa o PATH; o `catch` do `realpath(path)` no leitor (413-414, corrida entre `lstat` e `realpath`); o "relatório mudou durante a leitura" (430-431, corrida); e o `catch` pós-`open` do leitor (435-436, sem injeção de falha). Cobertura do módulo nas suítes exercitantes: 90,72% → 96,13% de linhas (254 testes, 0 falhas).
+- **Validações:** suíte nova 12/12 em quatro execuções (incluindo três repetições); vizinhas do módulo 140/140; `npm run check` completo verde (2517 paralelos + 39/40 seriais, 1 skip honesto de probe, exit 0); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação mínima verbatim das Frentes 144-AUTO e 145-AUTO ao archive (teto de 256 KiB; docs/34 em 258830 bytes).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes sobre o relatório de execução; nenhum comportamento, autorização ou contrato muda. Os pins confirmam o comportamento fail-closed vigente (recusas estáveis PT sem caminho/código do SO, nenhuma escrita parcial, remoção só do esperado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 grants reais/OAuth/MCP/API, GUB-013 integração CLI/vault/gateway, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação do ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** AUTO-13 — `src/workspace-discovery.ts` (91,27% na medição da Frente 186-AUTO; re-sonda após C7-02/C7-18, régua verificação-primeiro; evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2).
