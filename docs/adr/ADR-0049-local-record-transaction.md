@@ -138,6 +138,20 @@ persistidos, nunca sobre relógio isolado:
   `recoverPendingTaskTransitionIntents` (o lote reconcilia os válidos no mesmo passo) e,
   sob os locks, na abertura da escritora transacional. `load`/`list` estritos seguem
   fail-closed como antes.
+- **Implementação (C8-05, 2026-12-17):** suíte de caos
+  `test/transaction-chaos.test.ts` (8 testes, somente testes — nenhum `src/`
+  mudou) fecha os critérios da Fase 1 do §7: crash antes da intenção
+  (resíduo `.tmp` ignorado, escrita seguinte converge uma vez), crash
+  depois do commit com lock de pid morto (replay puro não toca disco; a
+  escrita seguinte rouba o lock morto com ESRCH comprovado), crash
+  durante a recuperação e recuperação repetida byte-idempotente nos
+  terminais, corrida real entre processos — quatro escritoras na mesma
+  transição e três recuperações da mesma intenção produzem um journal
+  `committed` e um evento —, falha real no efeito 2 em um processo
+  recuperada por outro processo, e paridade de bytes (o caminho válido
+  muda só `status`/`updated_at`/`last_transition` do plano, apende uma
+  linha prefixo-fiel ao ledger e cria o journal; o replay não muda um
+  byte na árvore inteira).
 
 ### 5. Retenção e limpeza do journal
 
