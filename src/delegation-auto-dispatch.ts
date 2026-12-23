@@ -19,7 +19,8 @@ import { getTaskPlan, listTaskPlans, type TaskPlan } from './task-scheduler.js';
  *   - Etapa 2 (`dispatchTick`): fase opcional do tick do `RuntimeBackoffSupervisor`, habilitada
  *     apenas por configuração explícita do workspace e limitada por lote (`max_dispatches_per_tick`)
  *     e concorrência (`max_concurrent_children`).
- * - Kill switch global (`GUBERN_DELEGATION_AUTO_DISPATCH_DISABLED` ou `global_kill_switch`) desliga
+ * - Kill switch global (`GUBERN_DELEGATION_AUTO_DISPATCH_KILL` — nome documentado no ADR-0048 —
+ *   ou o nome legado `GUBERN_DELEGATION_AUTO_DISPATCH_DISABLED`, ou `global_kill_switch`) desliga
  *   qualquer despacho sem cancelar filhas já `running` nem apagar auditoria (§7).
  * - Elegibilidade e tetos rechecados fail-closed no instante do despacho (§2–§4): nunca aprova
  *   propostas pendentes nem portões L3/L4 (`waiting_approval`).
@@ -31,6 +32,8 @@ import { getTaskPlan, listTaskPlans, type TaskPlan } from './task-scheduler.js';
 export const DELEGATION_DISPATCHED_EVENT = 'agent.delegation_dispatched';
 export const DELEGATION_DISPATCH_REFUSED_EVENT = 'agent.delegation_dispatch_refused';
 export const DELEGATION_AUTO_DISPATCH_KILL_ENV = 'GUBERN_DELEGATION_AUTO_DISPATCH_DISABLED';
+/** Nome documentado no ADR-0048 (§7/Consequências), docs/58 §14 e docs/25; honrado junto do nome legado acima (C9-01). */
+export const DELEGATION_AUTO_DISPATCH_DOCUMENTED_KILL_ENV = 'GUBERN_DELEGATION_AUTO_DISPATCH_KILL';
 export const DEFAULT_MAX_DISPATCHES_PER_TICK = 2;
 export const DEFAULT_MAX_CONCURRENT_AUTO_CHILDREN = 2;
 export const MAX_AUTO_DISPATCH_LIMIT = 10;
@@ -146,16 +149,22 @@ export function delegationDispatchId(proposalId: string, childTaskId: string): s
   return 'disp-' + hash.slice(0, 24);
 }
 
+function envFlagActive(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+}
+
 /** Verifica o interruptor global do processo (flag de config ou variável de ambiente, ADR-0048 §7). */
 export function isGlobalKillSwitchActive(
   config: DelegationAutoDispatchConfig | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
   if (config?.global_kill_switch === true) return true;
-  const raw = env[DELEGATION_AUTO_DISPATCH_KILL_ENV];
-  if (typeof raw !== 'string') return false;
-  const normalized = raw.trim().toLowerCase();
-  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+  // C9-01: o nome documentado (GUBERN_DELEGATION_AUTO_DISPATCH_KILL) e o nome legado do código
+  // valem juntos — qualquer um ligado desliga; um operador seguindo o ADR nunca monta kill inerte.
+  return envFlagActive(env[DELEGATION_AUTO_DISPATCH_KILL_ENV])
+    || envFlagActive(env[DELEGATION_AUTO_DISPATCH_DOCUMENTED_KILL_ENV]);
 }
 
 /** Resolve a política de Etapa 2 para um workspace: desligada por padrão, kill switch vence sempre. */
@@ -881,13 +890,22 @@ export class DelegationAutoDispatcher {
       return refuse('ceiling_parent_budget_exceeded', proposal.proposal_id);
     }
     const parentPlan = input.planById.get(delegation.parent_task_id);
-    if (parentPlan) {
-      if (planRisk > riskRank(parentPlan.risk_level)) {
-        return refuse('ceiling_risk_exceeded', proposal.proposal_id);
-      }
-      if (plan.budget.max_runtime_seconds > parentPlan.budget.max_runtime_seconds) {
-        return refuse('ceiling_runtime_exceeded', proposal.proposal_id);
-      }
+    if (!parentPlan) {
+      // C9-01: sem o plano da mãe não há como rechecar risco/tempo dela (§2) — recusa fechada,
+      // nunca um despacho que pula a rechecagem por ausência do estado conferido.
+      return refuse('ceiling_parent_not_found', proposal.proposal_id);
+    }
+    let parentRisk: number;
+    try {
+      parentRisk = riskRank(parentPlan.risk_level);
+    } catch {
+      return refuse('ceiling_risk_invalid', proposal.proposal_id);
+    }
+    if (planRisk > parentRisk) {
+      return refuse('ceiling_risk_exceeded', proposal.proposal_id);
+    }
+    if (plan.budget.max_runtime_seconds > parentPlan.budget.max_runtime_seconds) {
+      return refuse('ceiling_runtime_exceeded', proposal.proposal_id);
     }
 
     // 7. Concorrência simultânea por workspace na Etapa 2 (§4)
