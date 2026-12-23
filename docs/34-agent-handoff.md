@@ -967,43 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 178-AUTO — C8-04: journal corrompido/adulterado em quarentena fail-closed (ADR-0049 §4/§8.4) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
-
-- **Entrega (`src/local-record-transaction.ts`, `src/task-transition-transaction.ts`; suíte nova `test/transaction-journal-quarantine.test.ts`, 10 testes):**
-  inspeção somente leitura `inspectTaskTransitionIntents` nomeia por arquivo — sem inventar
-  `task_id` nem expor conteúdo — intenções válidas, `corrupt_files` (JSON ilegível,
-  esquema/`tx_id` adulterados, nome fora do padrão, modo permissivo, symlink, tamanho
-  excessivo) e `quarantined_files` (evidência `<nome>.json.quarantined`, nunca relida como
-  intenção); diretório hostil segue fail-closed para a inspeção inteira e resíduo `.tmp` é
-  ignorado. `quarantineCorruptTaskTransitionIntent(s)`: marcação por renomeação no mesmo
-  diretório **preservando os bytes originais** (link+unlink para arquivo regular,
-  rename para symlink/outro tipo sem seguir o alvo; fsync de diretório), idempotente para
-  arquivo já quarentenado e fail-closed sem sobrescrita quando já existe quarentena com o
-  mesmo nome-base — nunca aplica, apaga nem reescreve evidência; o comando de reparo §8.4
-  segue fora de escopo. Integração: `recoverTaskTransitionIntent` devolve
-  `{action: 'quarantined', task_id: null, filename}` para journal ilegível (tx_id inválido
-  do chamador continua recusado antes de qualquer marcação — regressão pinada da C8-03
-  corrigida na frente) e `recoverPendingTaskTransitionIntents` quarentena os corrompidos e
-  reconcilia os `prepared` válidos no mesmo lote; a abertura de
-  `transitionTaskTransactional` recusa com erro estável PT (`...corrompida em quarentena:
-  <arquivo>`) enquanto houver corrompido ou já quarentenado — como o `task_id` de arquivo
-  adulterado não é confiável, a pendência não é atribuída a tarefa nenhuma e bloqueia a
-  escrita transacional até reparo humano, sem tocar plano/ledger; sob os locks a escritora
-  marca a quarentena antes de recusar. `load`/`list` estritos inalterados (fail-closed).
-  Nota de implementação no ADR-0049 §4. Caminhos vigentes (`transitionTask`/CLI) inalterados.
-- **Validações:** suíte nova 10/10; vizinhas local-record-transaction +
-  task-transition-transaction + task-transition-recovery 43/43 com a nova; `npm run check`
-  completo verde; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho vigente muda de
-  comportamento sem a chamada explícita às APIs transacionais/de recuperação; a quarentena
-  só nomeia e preserva evidência local sob o estado, sem rede, credencial, efeito externo
-  ou mudança de autorização. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
-  (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016,
-  promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053
-  fora desta sprint).
-- **Próxima frente exata desta fila:** C8-05 — ADR-0049 suíte de caos: crash simulado em
-  cada janela do protocolo §3 + concorrência entre processos, idempotência preservada.
-
 ## Frente 179-AUTO — C8-05: suíte de caos por janela de crash e entre processos do par plano+ledger (ADR-0049 §7, GUB-017, Camada 8 Bloco 8A) — 2026-12-18
 
 - **Entrega (`test/transaction-chaos.test.ts` nova, 8 testes; nota de implementação no ADR-0049 §4; somente testes — nenhum `src/` mudou):** fecha os critérios de aceite da Fase 1 (§7) que as suítes C8-01..C8-04 ainda não provavam: W0 crash antes da intenção (resíduo `.tmp` de publish interrompido ignorado pela inspeção/recuperação vazias sem escrever nada, e a transição seguinte converge uma vez com o mesmo `tx_id`); W4 crash após o commit com lock de pid morto plantado (replay puro não toca disco — nem no lock — e a escrita seguinte rouba o lock morto com ESRCH comprovado, liberando ao fim); W5 crash durante a recuperação (evento já anexado, commit-mark pendente) e recuperação repetida idempotente/byte-estável nos terminais `committed`/`aborted`, com retry de instante novo após abort produzindo exatamente um evento; paridade de bytes do caminho válido (só `status`/`updated_at`/`last_transition` mudam no plano, ledger apende uma linha prefixo-fiel, único arquivo novo é o journal, sem lock/tmp residual) e do replay (árvore inteira byte-idêntica); concorrência real entre processos com handshake READY/stdin como no lock do control plane — 4 escritoras sincronizadas na mesma transição = 1 journal `committed`, 1 evento, 1 vencedor `replay:none` e perdedores replay puro; 3 recuperações concorrentes da mesma intenção = 1 commit-mark, 1 evento; e filho real que falha no efeito 2 (ledger permissivo, erro estável PT sem caminho, journal `prepared`, plano no estado novo) recuperado por outro processo até o mesmo ponto (`after_hash` conferido).
@@ -1450,3 +1413,15 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Aprovação:** operador 2026-12-22 (sem CLI/porta/rede).
 - **Entrega:** `src/control-plane-worker-leases.ts` + aditivos `listActive`/`findByLeaseId`/`expireWorkerLeases` em `src/control-plane-leases.ts` + `test/control-plane-worker-leases.test.ts` (A3/A9/F8/F9).
 - **Checks:** focados 44/44, `npm run check`, blueprint, `diff --check`. Próx: AG-05.
+
+## Frente 221-AUTO — C9-04: revisão adversarial do lock de processo do CP × ADR-0052 (correções mínimas fail-closed) — 2026-12-23
+
+- **Verificação primeiro:** leitura integral do ADR-0052 (Decisão §§1–5, Recuperação, Fases 1–3) e das 734 linhas de `src/control-plane-lock.ts`, das suítes `control-plane-lock`/`control-plane-lock-cov` e dos consumidores (`control-plane-leases.ts`, `control-plane-events.ts`, `control-plane-worker-registry.ts`: `assertHeldFor` na abertura e `assertHeld` síncrono nas operações). Claims relidos antes de editar: Trilha B ativa (`scripts/owner-runtime-task.mjs`, `docs/58`, `docs/34`) e Antigravity AG-04 ativa (`src/control-plane-leases.ts`, `src/control-plane-worker-leases.ts` ainda não mergeada, `docs/34`) — nenhum caminho reivindicado tocado; `docs/34` apenas acréscimo da própria seção + rotação verbatim. Nenhuma porta/rede: o módulo não importa `net`/`http` (grep limpo, conforme o gate da Fatia 3).
+- **Achado 1 — CORRIGIDO (erro cru vazando + prova de morte frouxa):** a sonda injetável `isProcessDead` era chamada sem proteção: sonda que lançava fazia o erro cru escapar de `acquire()` no meio do roubo, e sonda retornando truthy não-booleano (ex.: `1`) era aceita como prova de morte, roubando o lock de um dono potencialmente vivo — violação direta do ADR-0052 §3 ("roubar somente se `kill(pid, 0)` lança `ESRCH`"). Correção mínima: `#probeDead` embrulha a sonda — exceção vira "dono vivo" e somente o literal `true` prova morte; os três pontos de chamada (dupla inspeção do roubo e limpeza da guarda) passam por ela.
+- **Achado 2 — CORRIGIDO (erro cru do relógio injetado):** `acquired_at` era montado com `new Date(this.#now()).toISOString()` sem validar a sonda de relógio: `now()` retornando `NaN`/data inválida vazava `RangeError` cru de `acquire()`, e `now`/`isProcessDead` não-função só explodiriam como `TypeError` cru no uso. Correção mínima: o construtor recusa opções não-função com `invalid_state_directory` (mesmo código das demais opções inválidas) e `acquire()` valida o instante (finito e data válida) antes de publicar qualquer lock.
+- **Achado 3 — CORRIGIDO (corrida na limpeza da guarda de roubo):** `acquireStealGuard` lia a guarda de um PID morto e a removia por `rename` sem conferir a identidade lida: um concorrente que recriasse a guarda entre a leitura e o rename tinha a guarda **viva** movida para o nome `.dead` e apagada, e o perdedor seguia acreditando deter a serialização do roubo (duas posses da guarda; o roubo do lock alheio de vencedor ficava contido pela reconferência dev/ino em `renameVerifiedAndPublish`, mas a exclusão mútua do roubo estava quebrada). Correção mínima no mesmo esqueleto já usado para o lock: `lstat` da guarda antes da leitura, conferência de `dev`/`ino` no arquivo movido; divergindo, restaura com `link` (nunca sobrescreve), remove só o link extra e recusa o roubo (`lock_held`). A liberação da guarda no `finally` também passou a conferir a identidade publicada antes do `rm`.
+- **Verificado sem lacuna:** publicação completa via `link(tmp, lock)` (nunca nasce vazio; temporário `wx`+fsync+`0600`), contenção recusa seca sem enfileirar e sem roubar de PID vivo em nenhuma das duas inspeções (PID reutilizado bloqueia sempre, testado), roubo de órfão só com `ESRCH` nas duas inspeções com identidade idêntica + `rename` verificado + restauração do órfão se a publicação falha, lock vazio estável só após graça + reconferência, adulterações (symlink, permissão ampla, `nlink>1` persistente, payload malformado, diretório `control-plane` inválido) fail-closed sem mutação, segunda instância no mesmo processo recusada (PID próprio vivo), `openControlPlaneCore` adquire o lock antes de abrir leases/journal/cunhar epoch e libera em caso de falha, liberação confere `dev`/`ino`/`token`/`pid` antes de remover. Provado por suíte nova `test/control-plane-lock-c9-04.test.ts` (5 testes, todos vermelhos antes da correção: erro cru da sonda, roubo com sonda `1`, `RangeError` do relógio, ausência de recusa do construtor e guarda viva deletada no cenário do concorrente simulado por `renameSync` dentro da sonda).
+- **Resíduos honestos (sem correção nesta frente):** (a) a liberação confere posse por inspeção seguida de `rm` não-atômico — substituição externa do arquivo entre as duas chamadas ainda é a janela residual conhecida dos locks por arquivo do projeto (mesmo padrão registrado na C9-02 para o cofre; fechar exige desenho próprio); (b) falha de escrita/sync da guarda recém-criada deixa arquivo vazio permanente — futuros roubos recusam `lock_held` sem limpar (fail-closed, disponibilidade; remoção manual do resíduo pelo operador); (c) `release()` durante `acquiring` é no-op e a aquisição em curso conclui normalmente (nenhum fluxo atual chama `release()` nesse estado).
+- **Validações:** suíte nova 5/5 (vermelha antes da correção); focados `control-plane-lock-c9-04` + `control-plane-lock` + `control-plane-lock-cov` + `control-plane-leases` + `control-plane-events` + `control-plane-worker-registry` + `agent-handoff-rotation` 55/55; `npm run check` exit 0 (cadeia completa até a fase serial: 38 pass + 2 skips honestos de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação verbatim da Frente 178-AUTO ao archive (docs/34 em 259361 bytes).
+- **Impacto de segurança/autorização e multi-workspace:** as correções só estreitam o comportamento (sonda que falha/não prova morte recusa o roubo; relógio inválido recusa a subida; guarda alheia nunca é removida); nenhum caminho é afrouxado, nenhuma semântica de lease/journal/epoch muda, nenhuma porta é aberta. Módulo sob o gate GUB-016 (Fases 1–2 aprovadas; servidor HTTP da Fatia 3 segue fora). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016 restante incl. Fatia 3/servidor, promoção do `v2`, ADR-0053 Fases 2–3).
+- **Próxima frente exata desta fila:** C9-05 — `src/local-record-transaction.ts` + `src/task-transition-transaction.ts` × ADR-0049 (crash em cada janela, quarentena, retenção).

@@ -244,11 +244,29 @@ export class ControlPlaneProcessLock {
     if (!Number.isSafeInteger(stableDelayMs) || stableDelayMs < 0) {
       throw new ControlPlaneLockError('invalid_state_directory', 'Intervalo de reconferência do lock inválido.');
     }
+    if (options.now !== undefined && typeof options.now !== 'function') {
+      throw new ControlPlaneLockError('invalid_state_directory', 'Relógio do lock inválido.');
+    }
+    if (options.isProcessDead !== undefined && typeof options.isProcessDead !== 'function') {
+      throw new ControlPlaneLockError('invalid_state_directory', 'Sonda de morte do processo do lock inválida.');
+    }
     this.#rawStateDirectory = stateDirectory;
     this.#emptyGraceMs = emptyGraceMs;
     this.#stableDelayMs = stableDelayMs;
     this.#now = options.now ?? (() => Date.now());
     this.#isProcessDead = options.isProcessDead ?? defaultIsProcessDead;
+  }
+
+  /**
+   * Prova de morte fail-closed (C9-04): somente o literal `true` prova que o dono
+   * morreu; sonda que lança ou devolve valor não-booleano trata o dono como vivo.
+   */
+  #probeDead(pid: number): boolean {
+    try {
+      return this.#isProcessDead(pid) === true;
+    } catch {
+      return false;
+    }
   }
 
   public static async acquire(
@@ -292,10 +310,17 @@ export class ControlPlaneProcessLock {
       const resolvedStateDir = await resolveStateDirectory(this.#rawStateDirectory);
       const cpDir = await ensurePrivateControlPlaneDir(resolvedStateDir);
       const lockPath = join(cpDir, LOCK_FILE_NAME);
+      const nowMs = this.#now();
+      const acquiredDate = typeof nowMs === 'number' && Number.isFinite(nowMs)
+        ? new Date(nowMs)
+        : null;
+      if (!acquiredDate || !Number.isFinite(acquiredDate.getTime())) {
+        throw new ControlPlaneLockError('invalid_state_directory', 'Relógio do lock inválido.');
+      }
       const owner: ControlPlaneLockOwner = Object.freeze({
         pid: process.pid,
         token: randomUUID(),
-        acquired_at: new Date(this.#now()).toISOString(),
+        acquired_at: acquiredDate.toISOString(),
       });
       const payload = JSON.stringify(owner) + '\n';
       const acquired = await this.publishOrRecover(resolvedStateDir, cpDir, lockPath, owner, payload);
@@ -537,7 +562,7 @@ export class ControlPlaneProcessLock {
 
     if (first.kind === 'valid_owner') {
       const currentOwner = first.owner!;
-      if (currentOwner.pid === process.pid || !this.#isProcessDead(currentOwner.pid)) {
+      if (currentOwner.pid === process.pid || !this.#probeDead(currentOwner.pid)) {
         return false;
       }
       if (this.#stableDelayMs > 0) await delay(this.#stableDelayMs);
@@ -552,7 +577,7 @@ export class ControlPlaneProcessLock {
       ) {
         return false;
       }
-      if (!this.#isProcessDead(currentOwner.pid)) {
+      if (!this.#probeDead(currentOwner.pid)) {
         return false;
       }
       return await this.renameVerifiedAndPublish(cpDir, lockPath, tmpPath, first);
@@ -585,34 +610,55 @@ export class ControlPlaneProcessLock {
     return await this.renameVerifiedAndPublish(cpDir, lockPath, tmpPath, first);
   }
 
-  private async acquireStealGuard(cpDir: string): Promise<string | null> {
+  private async acquireStealGuard(
+    cpDir: string,
+  ): Promise<{ readonly path: string; readonly dev: number; readonly ino: number } | null> {
     const guardPath = join(cpDir, `.${LOCK_FILE_NAME}.steal`);
-    const tryCreate = async (): Promise<boolean> => {
+    const tryCreate = async (): Promise<{ readonly dev: number; readonly ino: number } | null> => {
       let handle: Awaited<ReturnType<typeof open>> | undefined;
       try {
         handle = await open(guardPath, 'wx', 0o600);
         await handle.writeFile(JSON.stringify({ pid: process.pid }) + '\n', 'utf8');
         await handle.sync();
+        const stats = await handle.stat();
         await handle.close();
         handle = undefined;
-        return true;
+        return { dev: stats.dev, ino: stats.ino };
       } catch (error) {
         if (handle) await handle.close().catch(() => undefined);
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-        return false;
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return null;
+        return null;
       }
     };
-    if (await tryCreate()) return guardPath;
-    // Guarda já existe: só limpa se pertencer comprovadamente a um PID morto (ESRCH).
+    const created = await tryCreate();
+    if (created) return { path: guardPath, ...created };
+    // Guarda já existe: só limpa se pertencer comprovadamente a um PID morto (ESRCH),
+    // conferindo a identidade (dev/ino) lida antes do rename — um concorrente que
+    // recrie a guarda entre a leitura e o rename nunca tem a guarda viva removida (C9-04).
     try {
+      const before = await lstat(guardPath);
       const raw = await readFile(guardPath, 'utf8');
       const parsed = JSON.parse(raw) as { pid?: unknown };
       if (typeof parsed.pid === 'number' && Number.isSafeInteger(parsed.pid) && parsed.pid > 0
-        && parsed.pid !== process.pid && this.#isProcessDead(parsed.pid)) {
+        && parsed.pid !== process.pid && this.#probeDead(parsed.pid)) {
         const deadPath = join(cpDir, `.${LOCK_FILE_NAME}.steal.dead.${randomUUID()}`);
-        await rename(guardPath, deadPath).catch(() => undefined);
+        let renamed = true;
+        await rename(guardPath, deadPath).catch(() => { renamed = false; });
+        if (!renamed) return null;
+        let moved;
+        try {
+          moved = await lstat(deadPath);
+        } catch {
+          return null;
+        }
+        if (moved.dev !== before.dev || moved.ino !== before.ino) {
+          await link(deadPath, guardPath).catch(() => undefined);
+          await rm(deadPath, { force: true }).catch(() => undefined);
+          return null;
+        }
         await rm(deadPath, { force: true }).catch(() => undefined);
-        if (await tryCreate()) return guardPath;
+        const recreated = await tryCreate();
+        if (recreated) return { path: guardPath, ...recreated };
       }
     } catch {
       // Outro contendente ainda está gravando ou já removeu a guarda.
@@ -628,8 +674,9 @@ export class ControlPlaneProcessLock {
   ): Promise<boolean> {
     // Serializa o roubo de órfão entre contendentes concorrentes: evita que um perdedor
     // mova via `rename` o lock recém-publicado pelo vencedor durante a janela de `confirmPublished`.
-    const guardPath = await this.acquireStealGuard(cpDir);
-    if (!guardPath) return false;
+    const guard = await this.acquireStealGuard(cpDir);
+    if (!guard) return false;
+    const guardPath = guard.path;
     try {
       let current;
       try {
@@ -682,7 +729,15 @@ export class ControlPlaneProcessLock {
       await rm(stalePath, { force: true }).catch(() => undefined);
       return true;
     } finally {
-      await rm(guardPath, { force: true }).catch(() => undefined);
+      // Só remove a guarda se ela ainda for a nossa (mesma identidade publicada).
+      try {
+        const current = await lstat(guardPath);
+        if (current.dev === guard.dev && current.ino === guard.ino) {
+          await rm(guardPath, { force: true });
+        }
+      } catch {
+        // Guarda já removida por outro caminho: nada a fazer.
+      }
     }
   }
 }
