@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -203,6 +203,35 @@ test('AUTO-05: dono vivo do supervisor segue recusado; dono morto comprovado seg
   const payload = JSON.parse(await readFile(dead.lockPath, 'utf8')) as Record<string, unknown>;
   assert.equal(payload.pid, process.pid);
   await release();
+});
+
+// AUTO-41: a janela `link(tmp, lock) -> rm(tmp)` do vencedor deixa o lock
+// válido com nlink=2 por microssegundos. A leitura de classificação da
+// contenção reconfere após espera curta (padrão `transient_link` do
+// control-plane-lock); o elo extra é removido enquanto a aquisição do
+// perdedor ainda está em curso e o desfecho é o de dono vivo, com o
+// payload do vencedor intacto. Hardlink persistente (nlink=2 estável)
+// segue ilegível fail-closed, sem mutação (nunca fail-open).
+test('AUTO-41: lock do supervisor válido com nlink=2 transitório classifica o perdedor como dono vivo', { timeout: 30_000 }, async (t) => {
+  const livePayload = JSON.stringify({ pid: process.pid, started_at: '2026-01-01T00:00:00.000Z' }) + '\n';
+  const { state, lockPath } = await seedSupervisorLock(t, livePayload);
+  const extra = join(state, 'runtime-backoff-supervisor.lock.extra');
+  await link(lockPath, extra);
+  const unlinking = delay(30).then(() => rm(extra, { force: true }));
+  await assert.rejects(acquireSupervisorLifeLock(state), SUPERVISOR_RUNNING);
+  await unlinking;
+  assert.equal(await readFile(lockPath, 'utf8'), livePayload, 'payload do dono intacto');
+});
+
+test('AUTO-41: hardlink persistente no lock do supervisor segue ilegível fail-closed intacto', { timeout: 30_000 }, async (t) => {
+  const livePayload = JSON.stringify({ pid: process.pid, started_at: '2026-01-01T00:00:00.000Z' }) + '\n';
+  const { state, lockPath } = await seedSupervisorLock(t, livePayload);
+  const extra = join(state, 'runtime-backoff-supervisor.lock.extra');
+  await link(lockPath, extra);
+  await assert.rejects(acquireSupervisorLifeLock(state), SUPERVISOR_UNREADABLE);
+  assert.equal(await readFile(lockPath, 'utf8'), livePayload, 'payload intacto');
+  assert.equal((await lstat(lockPath)).nlink, 2, 'hardlink persistente não removido');
+  assert.equal((await lstat(extra)).nlink, 2);
 });
 
 test('AUTO-05: remoção de worktree com lock vazio estável residual prossegue e limpa', { timeout: 60_000 }, async (t) => {

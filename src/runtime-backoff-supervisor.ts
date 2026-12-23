@@ -36,6 +36,11 @@ export const SUPERVISOR_TICK_INTERVAL_MS = 30_000;
 export const SUPERVISOR_LOG_MAX_BYTES = 1_048_576;
 
 const SUPERVISOR_LOCK_FILE = 'runtime-backoff-supervisor.lock';
+// AUTO-41: reconferências da janela `link(tmp, lock) -> rm(tmp)` do lock de
+// vida (padrão `transient_link` do control-plane-lock); persistindo nlink>1
+// após as tentativas, a leitura segue recusando fail-closed sem mutação.
+const SUPERVISOR_LOCK_TRANSIENT_LINK_ATTEMPTS = 4;
+const SUPERVISOR_LOCK_TRANSIENT_LINK_MS = 20;
 const SUPERVISOR_STATUS_FILE = 'runtime-backoff-supervisor.json';
 const SUPERVISOR_LOG_FILE = 'runtime-backoff-supervisor.log';
 const MAX_SUPERVISOR_LOCK_BYTES = 4 * 1024;
@@ -230,35 +235,65 @@ function parseSupervisorLifeLock(value: unknown): SupervisorLifeLock {
   return { pid: value.pid as number, started_at: value.started_at as string };
 }
 
-/** Lê o lock de vida do supervisor do estado; lança quando ausente, ilegível, linkado ou com formato inválido. */
+/**
+ * Lê o lock de vida do supervisor do estado; lança quando ausente, ilegível, linkado ou com formato inválido.
+ * AUTO-41: quando `nlink > 1` é a única anomalia, pode ser a micro-janela
+ * legítima entre o `link(tmp, lock)` e o `rm(tmp)` de um vencedor ainda
+ * publicando; reconfere após espera curta (padrão `transient_link` do
+ * control-plane-lock e a janela do local-record-transaction) em vez de
+ * classificar o payload válido recém-publicado como ilegível. Persistindo
+ * `nlink > 1` (hardlink forjado), lança as mesmas mensagens fail-closed
+ * sem mutação alguma — nenhum desfecho vira fail-open.
+ */
 async function readSupervisorLifeLock(stateRoot: string): Promise<SupervisorLifeLock> {
   const lockPath = join(stateRoot, SUPERVISOR_LOCK_FILE);
-  const info = await lstat(lockPath);
-  if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1
-    || info.size > MAX_SUPERVISOR_LOCK_BYTES || (info.mode & 0o077) !== 0) {
-    throw new Error('Lock do supervisor inválido ou com permissões amplas.');
-  }
-  const handle = await open(lockPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
-  let content: string;
-  try {
-    const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino || opened.nlink !== 1
-      || opened.size > MAX_SUPERVISOR_LOCK_BYTES || (opened.mode & 0o077) !== 0) {
-      throw new Error('Lock do supervisor mudou durante a leitura.');
+  for (let attempt = 0; ; attempt += 1) {
+    const info = await lstat(lockPath);
+    if (!info.isFile() || info.isSymbolicLink()
+      || info.size > MAX_SUPERVISOR_LOCK_BYTES || (info.mode & 0o077) !== 0) {
+      throw new Error('Lock do supervisor inválido ou com permissões amplas.');
     }
-    content = await handle.readFile('utf8');
-  } finally {
-    await handle.close();
+    if (info.nlink !== 1) {
+      if (attempt >= SUPERVISOR_LOCK_TRANSIENT_LINK_ATTEMPTS) {
+        throw new Error('Lock do supervisor inválido ou com permissões amplas.');
+      }
+      await delaySupervisorLock(SUPERVISOR_LOCK_TRANSIENT_LINK_MS);
+      continue;
+    }
+    const handle = await open(lockPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    let content = '';
+    let transientLink = false;
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino
+        || opened.size > MAX_SUPERVISOR_LOCK_BYTES || (opened.mode & 0o077) !== 0) {
+        throw new Error('Lock do supervisor mudou durante a leitura.');
+      }
+      if (opened.nlink !== 1) {
+        transientLink = true;
+      } else {
+        content = await handle.readFile('utf8');
+      }
+    } finally {
+      await handle.close();
+    }
+    if (transientLink) {
+      if (attempt >= SUPERVISOR_LOCK_TRANSIENT_LINK_ATTEMPTS) {
+        throw new Error('Lock do supervisor mudou durante a leitura.');
+      }
+      await delaySupervisorLock(SUPERVISOR_LOCK_TRANSIENT_LINK_MS);
+      continue;
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(content); }
+    catch { throw new Error('Lock do supervisor contém JSON inválido.'); }
+    // Ida-e-volta canônica do escritor compacto (Frente 85, padrão da Frente 84):
+    // fecha chaves duplicadas, espaçamento e escapes não-canônicos.
+    if (JSON.stringify(parsed) !== content.trim()) {
+      throw new Error('Lock do supervisor não está na forma canônica do escritor.');
+    }
+    return parseSupervisorLifeLock(parsed);
   }
-  let parsed: unknown;
-  try { parsed = JSON.parse(content); }
-  catch { throw new Error('Lock do supervisor contém JSON inválido.'); }
-  // Ida-e-volta canônica do escritor compacto (Frente 85, padrão da Frente 84):
-  // fecha chaves duplicadas, espaçamento e escapes não-canônicos.
-  if (JSON.stringify(parsed) !== content.trim()) {
-    throw new Error('Lock do supervisor não está na forma canônica do escritor.');
-  }
-  return parseSupervisorLifeLock(parsed);
 }
 
 function parseSupervisorStatus(value: unknown): RuntimeBackoffSupervisorStatus {
