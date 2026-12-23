@@ -17,12 +17,24 @@
   autoriza código, credencial nem superfície nova.
 - **Implementação:** autorizada pelo operador para as Fases 0–1 na Camada 8 (C8-25 a C8-30),
   locais e sem autenticação de produtor. A **Fase 2** (assinatura Ed25519 do produtor e registro
-  como relação de grant, sob `GUB-012`) teve implementação aprovada pelo operador em 2026-12-17,
-  porém permanece **bloqueada por pré-requisito técnico** até que `C8-25..C8-30` (Fases 0–1) sejam
-  integradas à `main` (ver Frente 180). A **Fase 3** (consumo remoto autenticado) permanece
-  **bloqueada por `GUB-013`** (gateway autenticado ainda inexistente). Até lá, o comportamento
-  vigente permanece integral: identidade autodeclarada por formato, relógio do produtor aceito
-  como declarado e idade avaliada contra o relógio local, sem correção.
+  como relação de grant, sob `GUB-012`) teve **implementação aprovada pelo operador em 2026-12-22**
+  (com `C8-25..C8-30` e `C9-06` já integradas à `main`) e foi **entregue nas Frentes 228-AG..230-AG**
+  (AG-11..AG-13): assinatura Ed25519 por `key_id` (`src/context-bridge-signature.ts`, schemas JSON
+  em `contracts/`), registro durável de produtores como relação de grant no Event Ledger
+  (`src/bridge-producer-registry.ts`) e classificação `producer_revoked` em leitura sem reescrita
+  de artefatos (`test/bridge-phase2-regression.test.ts`), mantendo 100% de compatibilidade com
+  pacotes v1 sem assinatura (`producer_unverified`/`producer_declared`). A **Fase 3** (consumo
+  remoto autenticado) permanece **bloqueada** e `PENDENTE DE APROVAÇÃO HUMANA` (depende do gateway
+  autenticado completo e transporte remoto).
+- **Nota de implementação — Fase 2 (2026-12-23, AG-11..AG-13, aprovação do operador em 2026-12-22):**
+  campos aditivos opcionais `key_id` e `signature` nos pacotes do bridge (`capabilities.json`,
+  `metrics.json`, publicação consolidada) sobre `gubern.context-bridge.v1:<key_id>:<sha256 canônico>`,
+  verificados estritamente por `key_id` contra `DurableBridgeProducerRegistry` (replay de
+  `bridge.producer.registered` e `bridge.producer.revoked` no Event Ledger, grants assinados por
+  aprovadores do `ApproverRegistry`, sem autoaprovação). Revogar um `key_id` aposenta a chave no
+  registro sem reescrever artefatos em disco, avaliando `producer_revoked` na leitura.
+  `producerClassificationFor` (caminho sem assinatura) continua emitindo apenas
+  `producer_unverified`/`producer_declared`, nunca `producer_verified`.
 - **Nota de implementação — Fase 1 (2026-12-18, C8-28..C8-30):** `producer_id` opcional e
   aditivo nos três pacotes do bridge (schemas JSON sincronizados) e como campo de
   proveniência do Event Ledger (independente do grupo `source_*`, coberto pela hash,
