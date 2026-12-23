@@ -334,6 +334,7 @@ export async function runCli(
     stderr: overrides.stderr ?? ((value) => process.stderr.write(value)),
     ...(overrides.signal ? { signal: overrides.signal } : {}),
     ...(overrides.onListening ? { onListening: overrides.onListening } : {}),
+    ...(overrides.ownerQuota ? { ownerQuota: overrides.ownerQuota } : {}),
   };
   try {
     if (argv.length === 0 || argv.includes('--help') || argv[0] === 'help') { io.stdout(HELP); return 0; }

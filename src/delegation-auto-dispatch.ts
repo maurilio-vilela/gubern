@@ -152,6 +152,8 @@ export interface DelegationAutoDispatcherOptions {
   readonly executor: DelegationDispatchExecutor;
   readonly quotaGate?: DurableOwnerQuotaGate;
   readonly quotaProfileId?: string;
+  /** Parada graciosa do supervisor: conferida antes de cada filha, nunca durante uma execução. */
+  readonly stopRequested?: () => boolean;
   readonly now?: () => Date;
 }
 
@@ -543,6 +545,7 @@ export class DelegationAutoDispatcher {
   readonly #executor: DelegationDispatchExecutor;
   readonly #quotaGate: DurableOwnerQuotaGate | undefined;
   readonly #quotaProfileId: string | undefined;
+  readonly #stopRequested: () => boolean;
   readonly #now: () => Date;
 
   private constructor(stateDirectory: string, options: DelegationAutoDispatcherOptions) {
@@ -552,6 +555,7 @@ export class DelegationAutoDispatcher {
     this.#executor = options.executor;
     this.#quotaGate = options.quotaGate;
     this.#quotaProfileId = options.quotaProfileId;
+    this.#stopRequested = options.stopRequested ?? (() => false);
     this.#now = options.now ?? (() => new Date());
   }
 
@@ -733,6 +737,7 @@ export class DelegationAutoDispatcher {
     const refused: DelegationDispatchRefusal[] = [];
 
     for (const plan of candidates) {
+      if (this.#stopRequested()) break;
       if (params.workspaceFilter !== undefined && plan.workspace_id !== params.workspaceFilter) continue;
 
       let batchLimit = candidatesPerWorkspace.get(plan.workspace_id) ?? 1;

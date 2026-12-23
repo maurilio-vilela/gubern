@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
+import type { CliIO } from './cli-shared.js';
 import { DurableAgentRoster, validateAgentProfile, type AgentProfile } from './agent-roster.js';
 import { AgentAssignments, ceilingRejection } from './agent-assignment.js';
 import { DelegationBook } from './agent-delegation.js';
@@ -44,6 +45,7 @@ export interface GovernanceContext {
   readonly onListening?: (port: number) => void;
   /** Ambiente do processo da CLI (usado pelo kill switch de ADR-0048 §7). */
   readonly env?: NodeJS.ProcessEnv;
+  readonly ownerQuota?: CliIO['ownerQuota'];
   /** Executor do caminho `runtime run` existente para `gubern delegation dispatch` (ADR-0048 Etapa 1). */
   readonly dispatchDelegationChild?: (
     taskId: string,

@@ -13,10 +13,39 @@ import {
   resolveTaskWorkspace,
   type CliIO,
   type ParsedArgs,
+  type ProjectConfig,
   type Workspace,
 } from '../cli-shared.js';
 
 /** Comando `worktree` da CLI local (movido de `src/cli.ts` na C9-11, sem mudança de comportamento). */
+
+/** Cria e audita o worktree da tarefa; usado por `worktree create` e pelo despacho automático. */
+async function createTaskWorktree(
+  project: ProjectConfig, taskId: string, workspace: Workspace, rootPath: string, io: CliIO,
+): Promise<Awaited<ReturnType<typeof createManagedWorktree>>> {
+  const record = await createManagedWorktree({
+    state_directory: project.stateDirectory,
+    workspace_id: workspace.id,
+    workspace_root: rootPath,
+    task_id: taskId,
+    base_branch: workspace.default_branch,
+  });
+  await recordLocalEvent(project, {
+    event_type: 'task.worktree.created',
+    workspace_id: workspace.id,
+    correlation_id: taskId,
+    idempotency_key: 'worktree:create:' + taskId,
+    payload: { branch: record.branch, base_branch: record.base_branch, base_commit: record.base_commit },
+  }, io);
+  return record;
+}
+
+/** Garante o worktree de uma filha despachada pelo supervisor: não há operador para criá-lo antes. */
+export async function ensureTaskWorktree(project: ProjectConfig, taskId: string, workspaceId: string, io: CliIO): Promise<void> {
+  if ((await listManagedWorktrees(project.stateDirectory)).some((item) => item.task_id === taskId)) return;
+  const { workspace, rootPath } = await resolveTaskWorkspace(project, workspaceId, io);
+  await createTaskWorktree(project, taskId, workspace, rootPath, io);
+}
 
 export async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void> {
   const operation = args.positionals[0];
@@ -86,20 +115,7 @@ export async function manageWorktree(args: ParsedArgs, io: CliIO): Promise<void>
     // Frente 95 (GUB-017): estado só é preparado após plano/workspace.
     await ensureStateInsideProject(project);
     if (operation === 'create') {
-      const record = await createManagedWorktree({
-        state_directory: project.stateDirectory,
-        workspace_id: workspace.id,
-        workspace_root: rootPath,
-        task_id: plan.task_id,
-        base_branch: workspace.default_branch,
-      });
-      await recordLocalEvent(project, {
-        event_type: 'task.worktree.created',
-        workspace_id: workspace.id,
-        correlation_id: taskId,
-        idempotency_key: 'worktree:create:' + taskId,
-        payload: { branch: record.branch, base_branch: record.base_branch, base_commit: record.base_commit },
-      }, io);
+      const record = await createTaskWorktree(project, plan.task_id, workspace, rootPath, io);
       io.stdout('Worktree criado para ' + taskId + '\n');
       io.stdout('Workspace: ' + workspace.id + ' | Branch: ' + record.branch + '\n');
       io.stdout('Diretório isolado: ' + record.worktree_path + '\n');

@@ -325,7 +325,34 @@ Build `8288010`, anterior à correção acima, com o worker de assinatura real p
 | Repetir o mesmo `dispatch` | 0 despachadas, 1 replay, sem sessão nova e sem uso de quota |
 | `gubern coherence` | 0 achados |
 
-O worktree da filha foi criado à mão antes do despacho, que não o cria. A quota conferida foi a do
-host de dono, injetada pelo script e em memória por processo: a CLI não passa `quotaGate` ao
-despachante. A Etapa 2 não foi exercitada com worker real e continua desligada; ligá-la é decisão do
-dono.
+O worktree da filha foi criado à mão antes do despacho, que não o cria. A quota conferida nesse build
+foi a do host de dono, em memória por processo; a ligação abaixo passou a usá-la no despachante. A Etapa 2 não foi exercitada com worker real e continua desligada; ligá-la é decisão do dono.
+
+### Etapa 2 ligada ao supervisor, desligada por padrão
+
+O tick de `gubern runtime supervisor run` despacha filhas elegíveis dos workspaces ligados em
+`.gubern/delegation-auto-dispatch.yaml` (modelo: `config/delegation-auto-dispatch.example.yaml`):
+
+```yaml
+version: 1
+global_kill_switch: false
+workspaces:
+  - id: gubern
+    enabled: false
+    runner_profile: claude-owner
+    max_dispatches_per_tick: 1
+    max_concurrent_children: 1
+```
+
+- **Como iniciar com assinatura:** `scripts/owner-runtime-task.mjs supervise <manifesto> <perfil>
+  <runner> [janelas]`, em primeiro plano; SIGTERM para depois da execução em curso. Todos os
+  workspaces do perfil precisam ser `gubern_owner`. `gubern runtime supervisor start` puro recusa
+  iniciar com algum workspace ligado, porque não tem o controle de cota.
+- **Cota:** o script usa o `DurableOwnerQuotaGate` em todos os comandos. Execuções manuais e do
+  supervisor dividem as janelas, inclusive após reinício. As do supervisor contam como automáticas
+  (`max_auto_turns`). Uma execução cujo processo caiu ocupa a vaga por até 75 minutos.
+- **Desligar:** `enabled: false` ou `global_kill_switch: true` valem no tick seguinte, sem reiniciar.
+  A variável `GUBERN_DELEGATION_AUTO_DISPATCH_KILL` só é lida na partida do processo.
+- **Execução em série:** o tick espera cada filha terminar; rotinas e backoff aguardam nesse tempo.
+- **Provado até aqui:** testes com adapter falso (`test/supervisor-delegation-dispatch.test.ts`). O
+  despacho automático ainda não rodou com worker real.
