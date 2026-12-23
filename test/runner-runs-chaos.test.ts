@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -118,9 +118,24 @@ interface ChaosFixture {
 // with the running RUN_A is the addressed side; dialogix TASK_B with the
 // completed RUN_B is the other workspace whose records must never be exposed
 // by firmvs readings.
-async function seed(t: test.TestContext): Promise<ChaosFixture> {
+// AUTO-44 (inventário nº 2, GUB-017): fixture compartilhada única do arquivo
+// (padrão C9-22/AUTO-34/AUTO-42/AUTO-43) — o seed por vetor custava ~60 ms
+// (4 escritas via as APIs do store) × 52 testes sem ganho de cobertura: todo
+// vetor restaura os bytes originais via assertChaosCloses (que re-prova a
+// leitura saudável após cada restauração, pegando resíduo anterior) e os
+// vetores fora dela removem/restauram os próprios arquivos ao fim.
+let sharedSeed: Promise<ChaosFixture> | undefined;
+after(async () => {
+  if (sharedSeed) await rm((await sharedSeed).root, { recursive: true, force: true });
+});
+
+function sharedFixture(): Promise<ChaosFixture> {
+  sharedSeed ??= seed();
+  return sharedSeed;
+}
+
+async function seed(): Promise<ChaosFixture> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-runner-runs-chaos-'));
-  t.after(async () => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'config'));
   await mkdir(join(root, 'firmvs'));
   await mkdir(join(root, 'dialogix'));
@@ -243,13 +258,13 @@ async function rewriteRaw(path: string, content: string): Promise<() => Promise<
   return async () => { await writeFile(path, original, { mode: 0o600 }); };
 }
 
-test('healthy runner-run readings are readable and workspace-isolated', async (t) => {
-  const fixture = await seed(t);
+test('healthy runner-run readings are readable and workspace-isolated', async () => {
+  const fixture = await sharedFixture();
   for (const reader of Object.keys(HEALTHY)) await assertReaderHealthy(fixture, reader);
 });
 
-test('runner runs filtered by an absent task fails soft without writing state', async (t) => {
-  const fixture = await seed(t);
+test('runner runs filtered by an absent task fails soft without writing state', async () => {
+  const fixture = await sharedFixture();
   const before = await snapshotTree(fixture.state);
   const run = capture(fixture.root, fixture.env);
   const code = await runCli(['runner', 'runs', '--workspace', 'firmvs', '--task', TASK_ABSENT], run.io);
@@ -314,14 +329,14 @@ const runVectors: Record<string, (fixture: ChaosFixture) => Promise<() => Promis
 };
 
 for (const [name, corrupt] of Object.entries(runVectors)) {
-  test('runner-runs chaos closes readings: ' + name, async (t) => {
-    const fixture = await seed(t);
+  test('runner-runs chaos closes readings: ' + name, async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, corrupt);
   });
 }
 
-test('runner-runs chaos: conteúdos trocados entre arquivos fecham todas as leituras', async (t) => {
-  const fixture = await seed(t);
+test('runner-runs chaos: conteúdos trocados entre arquivos fecham todas as leituras', async () => {
+  const fixture = await sharedFixture();
   const originalA = await readFile(fixture.runAPath, 'utf8');
   const originalB = await readFile(fixture.runBPath, 'utf8');
   await assertChaosCloses(fixture, async () => {
@@ -334,8 +349,8 @@ test('runner-runs chaos: conteúdos trocados entre arquivos fecham todas as leit
   });
 });
 
-test('filesystem chaos: symlink, permissões amplas, hardlink, diretório disfarçado e diretório amplo fecham as leituras', async (t) => {
-  const fixture = await seed(t);
+test('filesystem chaos: symlink, permissões amplas, hardlink, diretório disfarçado e diretório amplo fecham as leituras', async () => {
+  const fixture = await sharedFixture();
   const twinPath = join(fixture.state, 'runs', RUN_TWIN + '.json');
   const runsDir = join(fixture.state, 'runs');
 
@@ -375,8 +390,8 @@ test('filesystem chaos: symlink, permissões amplas, hardlink, diretório disfar
   });
 });
 
-test('arquivos alheios ignorados não quebram nem são expostos pelas leituras', async (t) => {
-  const fixture = await seed(t);
+test('arquivos alheios ignorados não quebram nem são expostos pelas leituras', async () => {
+  const fixture = await sharedFixture();
   const junkRun = join(fixture.state, 'runs', 'junk_file.json');
   await writeFile(junkRun, JSON.stringify({ marker: JUNK_MARKER }), { mode: 0o600 });
   await writeFile(join(fixture.state, 'runs', 'notes.txt'), JUNK_MARKER, { mode: 0o600 });
@@ -396,8 +411,8 @@ test('arquivos alheios ignorados não quebram nem são expostos pelas leituras',
 // is that the exact filters follow the persisted fields: the relabeled run
 // leaves the firmvs filter and appears under dialogix, never leaking into a
 // reading that does not ask for it.
-test('relabel semanticamente válido é resíduo documentado: filtros exatos seguem os campos persistidos', async (t) => {
-  const fixture = await seed(t);
+test('relabel semanticamente válido é resíduo documentado: filtros exatos seguem os campos persistidos', async () => {
+  const fixture = await sharedFixture();
   await assertReaderHealthy(fixture, 'runsFirmvs');
 
   const restore = await rewriteJson(fixture.runAPath, (v) => {
