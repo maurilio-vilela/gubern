@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -226,9 +226,24 @@ const ROUTING_FAMILY: Family = {
 };
 const FAMILIES: readonly Family[] = [CONNECTORS_FAMILY, BRIDGE_FAMILY, ROUTING_FAMILY];
 
-async function seed(t: test.TestContext): Promise<ChaosFixture> {
+// C9-22: one shared fixture for the whole file instead of a fresh seed per
+// vector. Top-level tests in this file run sequentially and every vector
+// restores the bytes it corrupted (assertClosed + the controls), so the
+// healthy pass that opens each vector re-proves the previous restore; the
+// file-level after() hook removes the tree once at the end.
+let sharedSeed: Promise<ChaosFixture> | undefined;
+after(async () => {
+  const fixture = await sharedSeed?.catch(() => undefined);
+  if (fixture) await rm(fixture.root, { recursive: true, force: true });
+});
+
+function sharedFixture(): Promise<ChaosFixture> {
+  sharedSeed ??= seed();
+  return sharedSeed;
+}
+
+async function seed(): Promise<ChaosFixture> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-remaining-catalogs-chaos-'));
-  t.after(async () => rm(root, { recursive: true, force: true }));
   const configDir = join(root, 'config');
   const stateDir = join(root, '.gubern');
   const producerBridgeDir = join(root, 'dialogix', '.gubern', 'bridge');
@@ -301,31 +316,33 @@ async function runArgs(fixture: ChaosFixture, args: readonly string[]) {
 }
 
 async function assertHealthy(fixture: ChaosFixture, family: Family): Promise<void> {
+  // C9-22: single pass over the readers (C9-20 technique) — the content
+  // markers below are read from the very outputs this loop already fetched,
+  // instead of re-running the same reader a second time.
+  const outputs = new Map<string, string>();
   for (const args of family.readers) {
     const { run, code } = await runArgs(fixture, args);
     assert.equal(code, 0, args.join(' ') + ' saudável recusou: ' + run.output().stderr);
     assert.equal(run.output().stdout.includes(SENTINEL), false);
+    outputs.set(args.join(' '), run.output().stdout);
   }
+  const outputOf = (args: readonly string[]): string => outputs.get(args.join(' '))!;
   if (family === CONNECTORS_FAMILY) {
-    const list = await runArgs(fixture, ['connector', 'list']);
-    assert.ok(list.run.output().stdout.includes('firmvs-projects'), list.run.output().stdout);
-    const validate = await runArgs(fixture, ['connector', 'validate']);
-    assert.ok(validate.run.output().stdout.includes('válido: 1'), validate.run.output().stdout);
+    assert.ok(outputOf(['connector', 'list']).includes('firmvs-projects'), outputOf(['connector', 'list']));
+    assert.ok(outputOf(['connector', 'validate']).includes('válido: 1'), outputOf(['connector', 'validate']));
   } else if (family === BRIDGE_FAMILY) {
-    const capabilities = await runArgs(fixture, ['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs']);
-    assert.ok(capabilities.run.output().stdout.includes('"ticketing"'), capabilities.run.output().stdout);
-    const metrics = await runArgs(fixture, ['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs']);
-    assert.ok(metrics.run.output().stdout.includes('open-issues'), metrics.run.output().stdout);
-    const brief = await runArgs(fixture, ['bridge', 'brief', 'dialogix', '--workspace', 'firmvs']);
-    assert.ok(brief.run.output().stdout.includes('Context Bridge brief: consumer=firmvs producer=dialogix'), brief.run.output().stdout);
+    const capabilities = outputOf(['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs']);
+    assert.ok(capabilities.includes('"ticketing"'), capabilities);
+    const metrics = outputOf(['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs']);
+    assert.ok(metrics.includes('open-issues'), metrics);
+    const brief = outputOf(['bridge', 'brief', 'dialogix', '--workspace', 'firmvs']);
+    assert.ok(brief.includes('Context Bridge brief: consumer=firmvs producer=dialogix'), brief);
   } else {
-    const list = await runArgs(fixture, ['route', 'list']);
-    assert.ok(list.run.output().stdout.includes('routine-engineering'), list.run.output().stdout);
-    const validate = await runArgs(fixture, ['route', 'validate', '--output', 'json']);
-    assert.ok(validate.run.output().stdout.includes('"profiles": 5'), validate.run.output().stdout);
-    const resolve = await runArgs(fixture, ['route', 'resolve', 'routine-engineering', '--output', 'json']);
-    assert.ok(resolve.run.output().stdout.includes('provider/model-id@version'), resolve.run.output().stdout);
-    assert.ok(resolve.run.output().stdout.includes('resolved_unverified'), resolve.run.output().stdout);
+    assert.ok(outputOf(['route', 'list']).includes('routine-engineering'), outputOf(['route', 'list']));
+    assert.ok(outputOf(['route', 'validate', '--output', 'json']).includes('"profiles": 5'), outputOf(['route', 'validate', '--output', 'json']));
+    const resolve = outputOf(['route', 'resolve', 'routine-engineering', '--output', 'json']);
+    assert.ok(resolve.includes('provider/model-id@version'), resolve);
+    assert.ok(resolve.includes('resolved_unverified'), resolve);
   }
 }
 
@@ -427,7 +444,7 @@ function structuralCorrupts(): ReadonlyArray<readonly [string, Corrupt]> {
 for (const family of FAMILIES) {
   for (const [label, corrupt] of structuralCorrupts()) {
     test('remaining catalogs chaos ' + family.file + ': ' + label + ' fecha a leitura', async (t) => {
-      const fixture = await seed(t);
+      const fixture = await sharedFixture();
       await assertClosed(fixture, family, corrupt);
     });
   }
@@ -436,7 +453,7 @@ for (const family of FAMILIES) {
 // State-root catalogs are written 0600 by init and their loaders require it.
 for (const family of [CONNECTORS_FAMILY, BRIDGE_FAMILY]) {
   test('remaining catalogs chaos ' + family.file + ': permissões 0644 fecham a leitura', async (t) => {
-    const fixture = await seed(t);
+    const fixture = await sharedFixture();
     await assertClosed(fixture, family, async (fix, fam) => {
       const path = fam.pathOf(fix);
       await chmod(path, 0o644);
@@ -446,7 +463,7 @@ for (const family of [CONNECTORS_FAMILY, BRIDGE_FAMILY]) {
 }
 
 test('remaining catalogs chaos config/model-routing.yaml: diretório config como symlink fecha a leitura', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   await assertClosed(fixture, ROUTING_FAMILY, async (fix) => {
     const realDir = join(fix.root, 'config-real88');
     await rename(fix.configDir, realDir);
@@ -499,7 +516,7 @@ const connectorVectors: ReadonlyArray<readonly [string, Corrupt]> = [
 // The connector references a workspace the registry now disables: the CLI
 // cross-check (enabled + authority_domain) must close both readers.
 test('remaining catalogs chaos .gubern/connectors.yaml: workspace de referência desabilitado no registry fecha a leitura', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const at = HEALTHY_REGISTRY.indexOf('enabled: true');
   assert.ok(at > 0);
   const disabled = HEALTHY_REGISTRY.slice(0, at) + 'enabled: false' + HEALTHY_REGISTRY.slice(at + 'enabled: true'.length);
@@ -508,7 +525,7 @@ test('remaining catalogs chaos .gubern/connectors.yaml: workspace de referência
 
 for (const [label, corrupt] of connectorVectors) {
   test('remaining catalogs chaos .gubern/connectors.yaml: ' + label + ' fecha a leitura', async (t) => {
-    const fixture = await seed(t);
+    const fixture = await sharedFixture();
     await assertClosed(fixture, CONNECTORS_FAMILY, corrupt);
   });
 }
@@ -570,7 +587,7 @@ const bridgeVectors: ReadonlyArray<readonly [string, Corrupt]> = [
 // The producer workspace is disabled in the registry: even with an exact
 // approved grant, every bridge reader resolves workspaces first and denies.
 test('remaining catalogs chaos .gubern/bridge-access.yaml: producer desabilitado no registry fecha a leitura', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const at = HEALTHY_REGISTRY.lastIndexOf('enabled: true');
   assert.ok(at > 0);
   const disabled = HEALTHY_REGISTRY.slice(0, at) + 'enabled: false' + HEALTHY_REGISTRY.slice(at + 'enabled: true'.length);
@@ -579,7 +596,7 @@ test('remaining catalogs chaos .gubern/bridge-access.yaml: producer desabilitado
 
 for (const [label, corrupt] of bridgeVectors) {
   test('remaining catalogs chaos .gubern/bridge-access.yaml: ' + label + ' fecha a leitura', async (t) => {
-    const fixture = await seed(t);
+    const fixture = await sharedFixture();
     await assertClosed(fixture, BRIDGE_FAMILY, corrupt);
   });
 }
@@ -631,7 +648,7 @@ const routingVectors: ReadonlyArray<readonly [string, Corrupt]> = [
 
 for (const [label, corrupt] of routingVectors) {
   test('remaining catalogs chaos config/model-routing.yaml: ' + label + ' fecha a leitura', async (t) => {
-    const fixture = await seed(t);
+    const fixture = await sharedFixture();
     await assertClosed(fixture, ROUTING_FAMILY, corrupt);
   });
 }
@@ -639,13 +656,13 @@ for (const [label, corrupt] of routingVectors) {
 // ---- controls: honest semantics that must keep reading normally ----
 
 test('remaining catalogs chaos config/model-routing.yaml: arquivo 0644 versionado lê normalmente (sem regra 0600)', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   assert.equal((await lstat(fixture.routingPath)).mode & 0o777, 0o644);
   await assertHealthy(fixture, ROUTING_FAMILY);
 });
 
 test('remaining catalogs chaos .gubern/connectors.yaml: catálogo vazio e ações vazias leem normalmente (forma descritiva do exemplo)', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const emptyRestore = await writeAt((fix) => fix.connectorsPath, 'version: 1\nconnectors: []\n', 0o600)(fixture, CONNECTORS_FAMILY);
   const empty = await runArgs(fixture, ['connector', 'list']);
   assert.equal(empty.code, 0, empty.run.output().stderr);
@@ -663,7 +680,7 @@ test('remaining catalogs chaos .gubern/connectors.yaml: catálogo vazio e açõe
 });
 
 test('remaining catalogs chaos .gubern/connectors.yaml: mesmo id em dois workspaces lê normalmente (escopo por workspace)', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const twoWorkspaces = HEALTHY_CONNECTORS +
     '  - id: firmvs-projects\n    workspace_id: dialogix\n    system_id: dialogix\n    display_name: Dialogix projects\n    interface: api\n    authority_domain: product_workspace\n    data_classification: public\n    risk_level: L0\n    declared_read_actions: []\n    declared_write_actions: []\n    requires_human_approval: false\n    status: proposed\n';
   const restore = await writeAt((fix) => fix.connectorsPath, twoWorkspaces, 0o600)(fixture, CONNECTORS_FAMILY);
@@ -675,7 +692,7 @@ test('remaining catalogs chaos .gubern/connectors.yaml: mesmo id em dois workspa
 });
 
 test('remaining catalogs chaos .gubern/bridge-access.yaml: grant fantasma extra junto aos reais não quebra o par real (resíduo shape-only)', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const withGhost = HEALTHY_BRIDGE +
     '  - consumer_workspace_id: ghost-ws88\n    producer_workspace_id: dialogix\n    permission: project.capabilities.read\n    status: approved\n';
   const restore = await writeAt((fix) => fix.bridgePath, withGhost, 0o600)(fixture, BRIDGE_FAMILY);
@@ -685,7 +702,7 @@ test('remaining catalogs chaos .gubern/bridge-access.yaml: grant fantasma extra 
 });
 
 test('remaining catalogs chaos config/model-routing.yaml: candidates vazio degrada explicitamente como unresolved, sem forjar resolução', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const shipped = HEALTHY_ROUTING.replace('candidates: [provider/model-id@version]', 'candidates: []');
   const restore = await writeAt((fix) => fix.routingPath, shipped, 0o644)(fixture, ROUTING_FAMILY);
   const list = await runArgs(fixture, ['route', 'list']);
@@ -699,7 +716,7 @@ test('remaining catalogs chaos config/model-routing.yaml: candidates vazio degra
 });
 
 test('remaining catalogs chaos .gubern/connectors.yaml: catálogo coerentemente re-forjado é configuração do operador (resíduo)', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const forged = mutated(CONNECTORS_FAMILY, 'display_name: FIRMVS project metadata', 'display_name: FIRMVS project metadata renomeado');
   const restore = await writeAt((fix) => fix.connectorsPath, forged, 0o600)(fixture, CONNECTORS_FAMILY);
   const validate = await runArgs(fixture, ['connector', 'validate']);
