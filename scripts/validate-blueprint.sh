@@ -90,6 +90,7 @@ required = [
     "src/durable-owner-quota.ts", "test/durable-owner-quota.test.ts",
     "docs/56-interactive-approval-flow.md", "docs/adr/ADR-0043-interactive-approval-flow.md", "src/approval-flow.ts",
     "test/approval-flow.test.ts",
+    "docs/61-authorization-gateway-cli-map.md",
     "scripts/owner-runtime-task.mjs",
     "docs/53-owner-runtime-phase-proof.md",
     "contracts/context-bridge-work-request.schema.json", "config/bridge-work-request.example.json", "src/context-bridge-work-request.ts", "test/context-bridge-work-request.test.ts",
