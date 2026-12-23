@@ -63,7 +63,7 @@ export function validateClockToleranceSeconds(value: unknown): number | null {
 // fevereiro) são recusados pelo round-trip, nunca rolados em silêncio.
 const DECLARED_INSTANT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2}))?$/;
 
-function declaredInstantMs(value: unknown): number | null {
+export function parseUnambiguousInstantMs(value: unknown): number | null {
   if (typeof value !== 'string') return null;
   const match = DECLARED_INSTANT_PATTERN.exec(value);
   if (!match) return null;
@@ -102,7 +102,7 @@ export function classifyDeclaredClock(
   if (!(localNow instanceof Date) || !Number.isFinite(localNow.getTime())) {
     throw new Error(INVALID_CLOCK_INPUT);
   }
-  const declaredMs = declaredInstantMs(declaredAt);
+  const declaredMs = parseUnambiguousInstantMs(declaredAt);
   if (declaredMs === null) throw new Error(INVALID_CLOCK_INPUT);
   const localMs = localNow.getTime();
   const truncated = Math.trunc((declaredMs - localMs) / 1000);
