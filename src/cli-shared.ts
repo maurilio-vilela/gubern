@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
 import { appendLedgerEvent } from './event-ledger.js';
+import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
 
 /**
  * Compartilhados da CLI local (Camada 9, C9-10): tipos, erro público, parser
@@ -414,4 +415,27 @@ export function selectHistory<T extends { readonly task_id: string; readonly sta
     && (!filters.status || record.status === filters.status)
     && (!filters.workspace_id || record.workspace_id === filters.workspace_id));
   return { rows: selected.slice(0, filters.limit), matching: selected.length };
+}
+
+export type RecoveryEntry = { readonly kind: string; readonly id: string; readonly task_id: string; readonly status: string };
+export function pendingRecoveryEntries(state: RecoveryInspection): readonly RecoveryEntry[] {
+  const runtimeNonterminal = new Set(['starting', 'running', 'waiting']);
+  return [
+    ...state.runtime.filter((record) => runtimeNonterminal.has(record.status))
+      .map((record) => ({ kind: 'runtime', id: record.session_id, task_id: record.task_id, status: record.status })),
+    ...state.runner.filter((record) => record.status === 'running')
+      .map((record) => ({ kind: 'runner', id: record.run_id, task_id: record.task_id, status: record.status })),
+    ...state.gates.filter((record) => record.status === 'running')
+      .map((record) => ({ kind: 'gate', id: record.check_id, task_id: record.task_id, status: record.status })),
+    ...state.reviews.filter((record) => record.status === 'running')
+      .map((record) => ({ kind: 'review', id: record.review_id, task_id: record.task_id, status: record.status })),
+  ];
+}
+
+export async function loadRecoveryDiagnosis(stateDirectory: string): Promise<RecoveryInspection | undefined> {
+  try { return await inspectRecoveryState(stateDirectory); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
