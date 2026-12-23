@@ -1,3 +1,4 @@
+import type { ApprovalReason, DurableApprovalFlow } from './approval-flow.js';
 import {
   AuthorizationGateway,
   type AuthorizationAuditEvent,
@@ -31,6 +32,10 @@ export interface AuthorizationVaultAdapterOptions {
   readonly grants: DurableConnectorGrantStore;
   readonly vault?: SecretVault;
   readonly gateway?: AuthorizationGateway;
+  /** Fluxo durável de aprovação vinculada L3/L4 (uso único via Event Ledger, ADR-0043). */
+  readonly approvals?: DurableApprovalFlow;
+  /** Identifica atores que são agentes (ex.: roster): agentes NUNCA podem aprovar L3/L4. */
+  readonly isAgentIdentity?: (actorId: string) => boolean;
   readonly now?: () => Date;
 }
 
@@ -40,11 +45,18 @@ export interface AuthorizeGrantInput {
   readonly approval?: HumanApproval;
 }
 
+export type AdapterApprovalReason =
+  | ApprovalReason
+  | 'agent_approval_forbidden'
+  | 'approval_required';
+
 export interface AuthorizedVaultExecution<T> {
   readonly allowed: boolean;
   readonly decision: AuthorizationDecision;
   readonly vault_resolved: boolean;
   readonly vault_reason: SecretVaultErrorReason | 'grant_not_active' | null;
+  readonly approval_consumed: boolean;
+  readonly approval_reason: AdapterApprovalReason | null;
   readonly value: T | undefined;
 }
 
@@ -52,14 +64,32 @@ export class AuthorizationVaultAdapter {
   readonly #grants: DurableConnectorGrantStore;
   readonly #vault: SecretVault;
   readonly #gateway: AuthorizationGateway;
+  readonly #approvals: DurableApprovalFlow | undefined;
+  readonly #isAgentIdentity: ((actorId: string) => boolean) | undefined;
 
   public constructor(options: AuthorizationVaultAdapterOptions) {
     this.#grants = options.grants;
     this.#vault = options.vault ?? new UnavailableSecretVault();
     this.#gateway = options.gateway ?? new AuthorizationGateway(options.now ? { now: options.now } : {});
+    this.#approvals = options.approvals;
+    this.#isAgentIdentity = options.isAgentIdentity;
     this.#grants.onInvalidate((grantId) => {
       this.#gateway.revokeGrant(grantId);
     });
+  }
+
+  private isAgentApprover(approval: HumanApproval | undefined, request: AuthorizationRequest | undefined): boolean {
+    if (!approval) return false;
+    if (approval.approver_type !== 'human') return true;
+    const approverId = approval.approved_by;
+    if (typeof approverId !== 'string' || approverId.length === 0) return true;
+    if (request && approverId === request.agent_id) return true;
+    if (this.#isAgentIdentity?.(approverId)) return true;
+    return false;
+  }
+
+  private requiresBoundApproval(request: AuthorizationRequest | undefined, approval: HumanApproval | undefined): boolean {
+    return request?.risk_level === 'L3' || request?.risk_level === 'L4' || approval !== undefined;
   }
 
   public get auditLog(): readonly AuthorizationAuditEvent[] {
@@ -76,32 +106,80 @@ export class AuthorizationVaultAdapter {
       ? input.request.workspace_id
       : '';
     const grants = workspaceId.length > 0 ? this.#grants.gatewayGrants(workspaceId) : [];
+    const effectiveApproval = this.isAgentApprover(input?.approval, input?.request)
+      ? ({ ...input.approval!, approver_type: 'agent' } as unknown as HumanApproval)
+      : input?.approval;
     return this.#gateway.authorize({
       version: 1,
       policy: input.policy,
       grants,
       request: input.request,
-      ...(input.approval !== undefined ? { approval: input.approval } : {}),
+      ...(effectiveApproval !== undefined ? { approval: effectiveApproval } : {}),
     });
   }
 
   /**
-   * Decide via gateway e, SOMENTE quando autorizado (`allowed: true`), resolve o `SecretLease` no
-   * cofre para o escopo exato do grant, executa `callback` e zera o segredo em `finally`.
+   * Decide via gateway, consome aprovação humana vinculada (uso único em L3/L4 via
+   * `DurableApprovalFlow`, nunca aprovada por agente) e, SOMENTE então, resolve o
+   * `SecretLease` no cofre para o escopo exato do grant e zera o segredo em `finally`.
    */
   public async authorizeAndUseSecret<T>(
     input: AuthorizeGrantInput,
     callback: (secret: Buffer, decision: AuthorizationDecision) => T | Promise<T>,
   ): Promise<AuthorizedVaultExecution<T>> {
+    const agentApproverBlocked = this.isAgentApprover(input?.approval, input?.request);
     const decision = await this.authorize(input);
+    if (agentApproverBlocked) {
+      return Object.freeze({
+        allowed: false,
+        decision,
+        vault_resolved: false,
+        vault_reason: null,
+        approval_consumed: false,
+        approval_reason: 'agent_approval_forbidden',
+        value: undefined,
+      });
+    }
     if (!decision.allowed) {
       return Object.freeze({
         allowed: false,
         decision,
         vault_resolved: false,
         vault_reason: null,
+        approval_consumed: false,
+        approval_reason: null,
         value: undefined,
       });
+    }
+
+    let approvalConsumed = false;
+    let approvalReason: AdapterApprovalReason | null = null;
+    if (this.#approvals && this.requiresBoundApproval(input.request, input.approval)) {
+      if (!input.approval) {
+        return Object.freeze({
+          allowed: false,
+          decision,
+          vault_resolved: false,
+          vault_reason: null,
+          approval_consumed: false,
+          approval_reason: 'approval_required',
+          value: undefined,
+        });
+      }
+      const consumed = await this.#approvals.consume(input.approval.approval_id, input.approval.action_hash);
+      if (!consumed.ok) {
+        return Object.freeze({
+          allowed: false,
+          decision,
+          vault_resolved: false,
+          vault_reason: null,
+          approval_consumed: false,
+          approval_reason: consumed.reason,
+          value: undefined,
+        });
+      }
+      approvalConsumed = true;
+      approvalReason = 'consumed';
     }
 
     const grant = this.#grants.get(input.request.grant_id);
@@ -113,6 +191,8 @@ export class AuthorizationVaultAdapter {
         decision,
         vault_resolved: false,
         vault_reason: 'grant_not_active',
+        approval_consumed: approvalConsumed,
+        approval_reason: approvalReason,
         value: undefined,
       });
     }
@@ -134,6 +214,8 @@ export class AuthorizationVaultAdapter {
         decision,
         vault_resolved: false,
         vault_reason: reason,
+        approval_consumed: approvalConsumed,
+        approval_reason: approvalReason,
         value: undefined,
       });
     }
@@ -145,6 +227,8 @@ export class AuthorizationVaultAdapter {
         decision,
         vault_resolved: true,
         vault_reason: null,
+        approval_consumed: approvalConsumed,
+        approval_reason: approvalReason,
         value,
       });
     } finally {

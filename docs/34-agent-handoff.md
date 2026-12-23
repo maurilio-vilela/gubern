@@ -1449,3 +1449,8 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 
 - **Aprovação:** operador em 2026-12-22 (GUB-013 local).
 - **Entrega (`src/authorization-vault-adapter.ts`, `test/authorization-vault-adapter.test.ts`):** `AuthorizationVaultAdapter` sincroniza `DurableConnectorGrantStore`, invalida cache do gateway via `onInvalidate`, decide antes de tocar o cofre e só resolve `SecretLease` quando `allowed: true` (zerando buffer no `dispose()`, fallback `UnavailableSecretVault`). Matriz completa X1–X12 provada com 0 chamadas ao cofre em negações. Próx: AG-19 (L3/L4 vinculados com `DurableApprovalFlow`, nunca aprovados por agente).
+
+## Frente 236-AG — AG-19: L3/L4 com aprovação humana vinculada (`DurableApprovalFlow` + Ed25519), uso único e proibição absoluta de agente (GUB-013) — 2026-12-23
+
+- **Aprovação:** operador em 2026-12-22 (GUB-013 local — fechamento dos módulos antes da CLI).
+- **Entrega (`src/authorization-vault-adapter.ts`, `test/authorization-l3-l4-approval.test.ts`):** consumo atômico de uso único via `DurableApprovalFlow.consume(id, action_hash)` antes de resolver o cofre em L3/L4 (L4 exige assinatura Ed25519 via `ApproverRegistry`), recusa imediata `agent_approval_forbidden` para autoaprovação, qualquer agente do `DurableAgentRoster` (inclusive CEO) ou `approver_type !== 'human'`, e disputa concorrente com exatamente 1 vencedor. Próx: AG-20 (cabeamento CLI após `C9-18` na `main`) / AG-21 (fechamento documental).
