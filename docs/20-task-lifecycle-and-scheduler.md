@@ -131,6 +131,11 @@ ecoado apenas como teto declarado (`cost_verification: unverified`,
 `reservation: none`). `--output json` emite
 `{objective, workspace_id, overall_risk_level, total_steps, level_count, levels, steps, dispatch_authorized: false, envelope_persisted: false, task_ids_minted: false}`.
 
+Desenho futuro, **não implementado**: um roteiro estruturado com `defaults`
+declarados pelo operador expandindo deterministicamente para esta proposta v1 está
+desenhado em [ADR-0058](adr/ADR-0058-deterministic-script-decomposition.md) (**Proposto**),
+com implementação `PENDENTE DE APROVAÇÃO HUMANA`. Até lá, nada além desta seção existe.
+
 ### Materialização validada (`plan decompose --apply`, Frente 56)
 
 Decisões de entrada fixadas antes da escrita: **(1) validação completa antes
