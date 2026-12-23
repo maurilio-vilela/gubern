@@ -137,7 +137,7 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
 
 ## 11. CLI `gubern routine` (Fatia 4, entregue)
 
-`src/cli-governance.ts`, ligado ao `src/cli.ts` só pelo despacho e pelo HELP:
+`src/commands/routine.ts` (o handler `routineCommand`, extraído de `src/cli-governance.ts` na C9-16, Frente 233-AUTO), despachado por `governanceCommand` em `src/commands/governance.ts` e ligado ao `src/cli.ts` só pelo despacho e pelo HELP; os auxiliares compartilhados de governança e as sondas `assertGovernance*` seguem em `src/cli-governance.ts`:
 
 - `routine list [--output json]` é somente leitura: não cria `.gubern/` num projeto novo e devolve
   `read_only: true`, com as rejeições do replay para auditoria.
