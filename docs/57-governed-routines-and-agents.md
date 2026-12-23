@@ -125,8 +125,15 @@ Eventos previstos no ledger: `routine.created`, `routine.approved`, `routine.pau
   entra no prompt de agente por esta via.
 - `webhookHttpStatus`: 202 disparado, 429 ocupado/limitado, 413 corpo grande, 401 para todo o resto —
   a resposta pública não distingue rotina inexistente de assinatura inválida.
-- O endpoint HTTP é `gubern routine serve` (§13), com o cofre `FileSecretVault` (ADR-0046); o
+- O endpoint HTTP é `gubern routine serve` (§13), com o cofre `FileSecretVault` (ADR-0046/0050); o
   segredo do webhook usa o domínio `tenant` no escopo.
+- **Cofre padrão fail-closed (AG-14, implementação aprovada pelo operador em 2026-12-22):**
+  `openRoutineWebhookVault` e `handleRoutineWebhookWithVault` (`src/routine-webhook.ts`) conectam
+  o webhook diretamente ao `FileSecretVault` cifrado (v1 e v2 pós-rotação de chave mestra,
+  ADR-0046/0050) quando `GUBERN_VAULT_KEY_FILE`/`keyPath` está configurado, zerando a chave em
+  memória ao encerrar (`dispose()`). Quando a chave não está configurada, tem permissão insegura,
+  está dentro do projeto, aponta para symlink ou o cofre está em rotação/adulterado, cai em
+  `UnavailableSecretVault` e recusa toda entrega com `secret_unavailable` (HTTP 401 genérico).
 
 ## 11. CLI `gubern routine` (Fatia 4, entregue)
 
