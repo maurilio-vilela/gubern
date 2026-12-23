@@ -1575,3 +1575,11 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova `file-secret-vault-c9-02.test.ts` 2/2 (vermelha antes da correção com o TypeError cru); focados `file-secret-vault-c9-02` + `vault-key-rotation` + `vault-rotate-cli` + `file-secret-vault` + `file-secret-vault-cov` + `secret-vault` 29/29; `npm run check` exit 0 (2700 paralelos + 40 seriais, de primeira); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
 - **Impacto de segurança/autorização e multi-workspace:** a única mudança em `src/` só estreita a superfície de erro (TypeError cru de cripto → `vault_unavailable` estável já contratado); nenhum caminho é afrouxado, nenhuma autorização, escopo por workspace/domínio ou contrato de formato muda. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 restante incl. taxonomia de erro do cofre fora do Achado 1, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, ADR-0053 Fases 2–3).
 - **Próxima frente exata desta fila:** C9-03 — `src/durable-connector-grants.ts` sync incremental + checkpoint × ADR-0051/0054 (paridade com o replay completo, checkpoint adulterado).
+
+
+## Frente 220-AG — AG-03: requisição assinada do worker (GUB-016 Fatia 2b) — 2026-12-22
+
+- **Aprovação:** operador em 2026-12-22 (GUB-016 Fatia 2b; sem CLI/porta/rede).
+- **Entrega (`src/control-plane-request-auth.ts`, `test/control-plane-request-auth.test.ts`):** forma canônica Ed25519 (`gubern.worker-request.v1`, `docs/55` §5); `WorkerRequestAuthenticator` fail-closed (limite 1 MiB, janela ±120 s, worker/chave revogada/rotacionada, assinatura, `nonce` único por worker gravado só após assinatura válida em cache limitado); helpers `signWorkerRequest` e cabeçalhos HTTP.
+- **Validações:** focados 15/15 + `agent-handoff-rotation` 3/3; `npm run check` exit 0 (2706+40); blueprint e `diff --check` verdes.
+- **Impacto:** módulo novo sem rede/CLI/credenciais reais; cobre A2 (`docs/55` §12). Próxima: AG-04 (worker × lease, A3/A9).
