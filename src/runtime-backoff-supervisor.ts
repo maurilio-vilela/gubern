@@ -100,7 +100,7 @@ export interface RuntimeBackoffSupervisorDeps {
    * Desligada por padrão (undefined); quando fornecida, executa no fim de ticks saudáveis sem
    * alterar o ciclo de backoff/rotinas e falha fechada em caso de erro.
    */
-  readonly delegationAutoDispatch?: () => Promise<void>;
+  readonly delegationAutoDispatch?: (stopRequested: () => boolean) => Promise<void>;
 }
 
 interface Candidate {
@@ -345,7 +345,7 @@ export class RuntimeBackoffSupervisor {
   private readonly signal: AbortSignal | undefined;
   private readonly sleep: ((ms: number) => Promise<void>) | undefined;
   private readonly onTick: ((summary: SupervisorTickSummary) => void | Promise<void>) | undefined;
-  private readonly delegationAutoDispatch: (() => Promise<void>) | undefined;
+  private readonly delegationAutoDispatch: ((stopRequested: () => boolean) => Promise<void>) | undefined;
 
   private readonly stopPromise: Promise<void>;
   private resolveStop: () => void = () => undefined;
@@ -595,7 +595,7 @@ export class RuntimeBackoffSupervisor {
     }
     if (!stopped && !this.isStopRequested() && this.delegationAutoDispatch) {
       try {
-        await this.delegationAutoDispatch();
+        await this.delegationAutoDispatch(() => this.isStopRequested());
       } catch {
         entries.push(await this.logOutcome(tickAt, null, null, 'failed-closed'));
       }

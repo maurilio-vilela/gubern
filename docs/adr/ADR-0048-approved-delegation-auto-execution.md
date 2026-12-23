@@ -36,6 +36,12 @@ existentes é o objetivo deste desenho.
   do supervisor local (`runtime supervisor start`, já single-instance e iniciado pelo operador)
   ganha uma fase de despacho de filhas elegíveis, limitada por lote e pelo kill switch (§7).
   A Etapa 2 nunca liga sozinha: exige desligar o padrão (§7) por configuração explícita do workspace.
+- **Ligação no supervisor (2026-12-23):** a fase roda em `runtime supervisor run`, depois do backoff.
+  A configuração é `.gubern/delegation-auto-dispatch.yaml` (0600, escrita só pelo operador; modelo em
+  `config/delegation-auto-dispatch.example.yaml`), com perfil de runner e limites por workspace.
+  Arquivo ausente = desligado; inválido = o supervisor não inicia. O arquivo é relido a cada tick.
+  Com algum workspace ligado, o controle de cota do dono é obrigatório (§2): sem ele o supervisor
+  recusa iniciar. O tick cria o worktree da filha quando falta, porque não há operador para fazê-lo.
 
 ### 2. De qual estado — elegibilidade rechecada no despacho, fail-closed
 

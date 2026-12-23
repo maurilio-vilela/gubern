@@ -2,6 +2,7 @@ import { constants as fsConstants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse } from 'yaml';
+import type { DurableOwnerQuotaGate } from './durable-owner-quota.js';
 import { appendLedgerEvent } from './event-ledger.js';
 import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
 import { MAX_CLOCK_TOLERANCE_SECONDS } from './producer-clock.js';
@@ -37,6 +38,8 @@ export interface CliIO {
   /** Para comandos de longa duração em testes; na CLI real, SIGTERM/SIGINT. */
   signal?: AbortSignal;
   onListening?: (port: number) => void;
+  /** Controle de cota do dono, injetado pelo host de assinatura (scripts/owner-runtime-task.mjs). */
+  ownerQuota?: { readonly gate: DurableOwnerQuotaGate; readonly profileId: string };
 }
 export interface Workspace {
   id: string;

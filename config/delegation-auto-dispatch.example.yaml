@@ -1,0 +1,11 @@
+# Despacho automático de filhas de delegação pelo supervisor (ADR-0048 Etapa 2).
+# Copie para .gubern/delegation-auto-dispatch.yaml com permissão 0600. Sem o arquivo, fica desligado.
+# O supervisor relê o arquivo a cada tick: desligar aqui vale sem reiniciar.
+version: 1
+global_kill_switch: false
+workspaces:
+  - id: gubern
+    enabled: false
+    runner_profile: claude-owner
+    max_dispatches_per_tick: 1
+    max_concurrent_children: 1

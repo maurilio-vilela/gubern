@@ -17,28 +17,30 @@
 //
 // Executar como o usuário dedicado do perfil. Recusa workspace fora de `gubern_owner` (ADR-0039).
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { runCli } from '../dist/src/cli.js';
 import { parseOwnerRuntimeProfiles } from '../dist/src/owner-runtime-profile.js';
 import { ownerRuntimeExecutionPlan } from '../dist/src/owner-runtime-home.js';
-import { OwnerQuotaGate } from '../dist/src/owner-runtime-quota.js';
+import { DurableOwnerQuotaGate } from '../dist/src/durable-owner-quota.js';
 import { OwnerRuntimeExecutionHost } from '../dist/src/owner-runtime-host.js';
 import { SandboxedNdjsonRuntimeAdapter } from '../dist/src/runtime-adapter.js';
 
 const WORKER = { executable: '/usr/local/bin/gubern-claude-worker' };
 const [command, manifestPath, profileId, runnerId, taskId, ...rest] = process.argv.slice(2);
-// `dispatch` leva o dono antes das janelas; os demais comandos, só as janelas.
+// `dispatch` leva o dono antes das janelas; `supervise` não tem tarefa; os demais, só as janelas.
 const ownerId = command === 'dispatch' ? rest[0] : undefined;
-const windowsText = command === 'dispatch' ? rest[1] : rest[0];
+const windowsText = command === 'dispatch' ? rest[1] : command === 'supervise' ? taskId : rest[0];
+// Acima da duração máxima de uma sessão (3600 s): só libera a vaga de um processo que caiu.
+const STALE_EXECUTION_MS = 75 * 60 * 1000;
 
 function fail(message) {
   console.error(message);
   process.exit(2);
 }
 
-if (!['runner-profile', 'run', 'retry', 'dispatch'].includes(command) || !manifestPath || !profileId || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(runnerId ?? '')) {
-  fail('uso: owner-runtime-task.mjs runner-profile|run|retry|dispatch <manifesto.yaml> <profile-id> <runner-id> [<task-id> [<owner-id>] [janelas]]');
+if (!['runner-profile', 'run', 'retry', 'dispatch', 'supervise'].includes(command) || !manifestPath || !profileId || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(runnerId ?? '')) {
+  fail('uso: owner-runtime-task.mjs runner-profile|run|retry|dispatch <manifesto.yaml> <profile-id> <runner-id> [<task-id> [<owner-id>] [janelas]]\n     owner-runtime-task.mjs supervise <manifesto.yaml> <profile-id> <runner-id> [janelas]');
 }
 const profile = parseOwnerRuntimeProfiles(parse(await readFile(manifestPath, 'utf8'))).find((p) => p.id === profileId);
 if (!profile) fail('Perfil não encontrado no manifesto.');
@@ -67,17 +69,23 @@ if (command === 'runner-profile') {
 
 const config = parse(await readFile('gubern.yaml', 'utf8'));
 const registry = parse(await readFile(join(config.workspace_registry), 'utf8'));
-let planTaskId = taskId;
-if (command === 'retry') {
-  if (!/^[0-9a-f-]{36}$/.test(taskId ?? '')) fail('session-id inválido.');
-  planTaskId = JSON.parse(await readFile(join(config.state_dir, 'runtime-sessions', `${taskId}.json`), 'utf8')).task_id;
+// O supervisor pode iniciar qualquer tarefa dos workspaces do perfil; os demais comandos, só a da tarefa.
+let workspaceIds = profile.workspace_ids;
+if (command !== 'supervise') {
+  let planTaskId = taskId;
+  if (command === 'retry') {
+    if (!/^[0-9a-f-]{36}$/.test(taskId ?? '')) fail('session-id inválido.');
+    planTaskId = JSON.parse(await readFile(join(config.state_dir, 'runtime-sessions', `${taskId}.json`), 'utf8')).task_id;
+  }
+  if (!/^task_[0-9a-f-]{36}$/.test(planTaskId ?? '')) fail('task-id inválido.');
+  if (command === 'dispatch' && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(ownerId ?? '')) fail('owner-id inválido.');
+  const plan = parse(await readFile(join(config.state_dir, 'plans', `${planTaskId}.json`), 'utf8'));
+  workspaceIds = [plan.workspace_id];
 }
-if (!/^task_[0-9a-f-]{36}$/.test(planTaskId ?? '')) fail('task-id inválido.');
-if (command === 'dispatch' && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(ownerId ?? '')) fail('owner-id inválido.');
-const plan = parse(await readFile(join(config.state_dir, 'plans', `${planTaskId}.json`), 'utf8'));
-const workspace = registry.workspaces.find((item) => item.id === plan.workspace_id);
-if (!workspace || workspace.authority_domain !== 'gubern_owner') {
-  fail('O perfil de dono só executa em workspace com authority_domain gubern_owner (ADR-0039).');
+for (const id of workspaceIds) {
+  if (registry.workspaces.find((item) => item.id === id)?.authority_domain !== 'gubern_owner') {
+    fail('O perfil de dono só executa em workspace com authority_domain gubern_owner (ADR-0039).');
+  }
 }
 
 const windows = (windowsText ?? 'five-hours=18000:20').split(',').map((entry) => {
@@ -85,14 +93,18 @@ const windows = (windowsText ?? 'five-hours=18000:20').split(',').map((entry) =>
   if (!match) fail('Janela de quota inválida: ' + entry);
   return { window_id: match[1], window_ms: Number(match[2]) * 1000, max_executions: Number(match[3]) };
 });
-const quota = new OwnerQuotaGate();
-quota.register(profile, windows);
-const host = new OwnerRuntimeExecutionHost({ profile, worker: WORKER, quota });
-const cliArgs = command === 'run'
+// Cota no Event Ledger: vale entre processos e reinícios, então execução manual e supervisor dividem o limite.
+const quota = await DurableOwnerQuotaGate.open(resolve(config.state_dir), { registrations: [{ profile, windows }] });
+await quota.recoverStale(STALE_EXECUTION_MS, 'owner-runtime-task');
+const auditedBefore = quota.auditLog.length;
+const host = new OwnerRuntimeExecutionHost({ profile, worker: WORKER, quota, automatic: command === 'supervise' });
+const cliArgs = command === 'supervise'
+  ? ['runtime', 'supervisor', 'run']
+  : command === 'run'
   ? ['runtime', 'run', taskId, '--profile', runnerId]
   : command === 'dispatch'
     ? ['delegation', 'dispatch', taskId, '--as', ownerId, '--profile', runnerId]
     : ['runtime', 'retry', taskId, '--profile', runnerId, '--confirm-process-stopped', 'yes', '--confirm-unknown-effects', 'yes'];
-const code = await runCli(cliArgs, {}, () => new SandboxedNdjsonRuntimeAdapter(host));
-process.stdout.write(JSON.stringify({ quota_audit: quota.auditLog.map(({ event, reason }) => ({ event, reason })) }) + '\n');
+const code = await runCli(cliArgs, { ownerQuota: { gate: quota, profileId: profile.id } }, () => new SandboxedNdjsonRuntimeAdapter(host));
+process.stdout.write(JSON.stringify({ quota_audit: quota.auditLog.slice(auditedBefore).map(({ event, reason }) => ({ event, reason })) }) + '\n');
 process.exit(code);

@@ -10,6 +10,8 @@ import { responsibleAgent } from '../agent-assignment.js';
 import { DurableAgentRoster, type AgentProfile } from '../agent-roster.js';
 import { AgentMemory } from '../agent-memory.js';
 import { CeoConversations } from '../ceo-conversation.js';
+import { DelegationAutoDispatcher, type DelegationDispatchExecutionResult } from '../delegation-auto-dispatch.js';
+import { enabledAutoDispatchWorkspaces, loadDelegationAutoDispatchConfig, type ConfiguredAutoDispatch } from '../delegation-auto-dispatch-config.js';
 import { DelegationProposals, readProposalFile, type ProposalMode } from '../delegation-proposals.js';
 import { buildExecutionPrompt, MAX_MEMORY_SECTION_CHARS, type ExecutionMemoryNote } from '../execution-prompt.js';
 import { RoutineTicker } from '../routine-ticker.js';
@@ -27,6 +29,8 @@ import {
   SUPERVISOR_TICK_INTERVAL_MS, readSupervisorStatus, requestSupervisorStop,
   runSupervisorLoop, waitForSupervisorStop,
 } from '../runtime-backoff-supervisor.js';
+
+import { ensureTaskWorktree } from './worktree.js';
 
 export interface PreparedRuntimeStart {
   readonly runtimeTask: RuntimeAgentTask;
@@ -198,6 +202,72 @@ async function streamRuntimeEvents(adapter: RuntimeAdapter, handle: RuntimeSessi
           + ' | aprovados: ' + event.result.checks.filter((item) => item.status === 'passed').length + '\n');
       }
     }
+  }
+}
+
+/** Executa uma filha de delegação pelo mesmo preparo de `runtime run` (ADR-0048), até o término. */
+export async function runDelegationChild(
+  project: ProjectConfig,
+  adapter: RuntimeAdapter,
+  taskId: string,
+  profileId: string,
+): Promise<DelegationDispatchExecutionResult> {
+  const prepared = await prepareRuntimeStart(project, taskId, profileId);
+  const handle = await adapter.start({
+    state_directory: project.stateDirectory,
+    worktree_path: prepared.worktreePath,
+    profile: prepared.profile,
+    task: prepared.runtimeTask,
+    plan_revision: prepared.planRevision,
+    ...(prepared.prompt !== undefined ? { prompt: prepared.prompt } : {}),
+  });
+  if (!handle.replayed) {
+    for await (const event of adapter.stream(handle)) {
+      if (event.type === 'result') await afterAgentResult({ stateDirectory: project.stateDirectory, prepared }, event.result);
+    }
+  }
+  const record = await adapter.status(handle);
+  await auditRuntimeSessionReplay(project.stateDirectory, record);
+  return { status: record.status, session_id: handle.session_id };
+}
+
+/**
+ * Configuração da Etapa 2 pronta para uso (ADR-0048 §2/§7). Ligar exige workspace habilitado no
+ * registro e o controle de cota do dono: sem ele o supervisor recusa, em vez de despachar sem cota.
+ */
+async function loadUsableAutoDispatch(project: ProjectConfig, io: CliIO): Promise<ConfiguredAutoDispatch> {
+  const config = await loadDelegationAutoDispatchConfig(project.stateDirectory);
+  const enabled = enabledAutoDispatchWorkspaces(config);
+  if (enabled.length === 0) return config;
+  const known = new Set((await loadWorkspaces(project)).filter((item) => item.enabled).map((item) => item.id));
+  const unknown = enabled.find((id) => !known.has(id));
+  if (unknown !== undefined) throw new GubernError('Despacho automático ligado para workspace ausente ou desabilitado no registro: ' + unknown + '.');
+  if (!io.ownerQuota) {
+    throw new GubernError('O despacho automático de delegações exige o controle de cota do dono; inicie o supervisor com'
+      + ' scripts/owner-runtime-task.mjs supervise ou desligue-o em .gubern/delegation-auto-dispatch.yaml.');
+  }
+  return config;
+}
+
+/** Fase de despacho do tick (ADR-0048 Etapa 2). Relê a configuração: desligar vale sem reiniciar. */
+async function autoDispatchTick(project: ProjectConfig, adapter: RuntimeAdapter, io: CliIO, stopRequested: () => boolean): Promise<void> {
+  const config = await loadUsableAutoDispatch(project, io);
+  if (enabledAutoDispatchWorkspaces(config).length === 0) return;
+  const { gate, profileId } = io.ownerQuota!;
+  const dispatcher = await DelegationAutoDispatcher.open(project.stateDirectory, {
+    config,
+    env: io.env,
+    quotaGate: gate,
+    quotaProfileId: profileId,
+    stopRequested,
+    executor: async ({ child_task_id: taskId, plan }) => {
+      await ensureTaskWorktree(project, taskId, plan.workspace_id, io);
+      return runDelegationChild(project, adapter, taskId, config.workspaces[plan.workspace_id]!.runner_profile);
+    },
+  });
+  const batch = await dispatcher.dispatchTick();
+  for (const item of batch.dispatched) {
+    io.stdout('Despacho automático: ' + item.child_task_id + ' (' + item.to_agent + ') sessão ' + (item.session_id ?? '-') + ' [' + item.runtime_status + ']\n');
   }
 }
 
@@ -767,6 +837,7 @@ export async function runtimeCommand(
 
     const intervalMs = parseSupervisorIntervalMs(args);
     await ensureStateInsideProject(project);
+    await loadUsableAutoDispatch(project, io);
 
     if (subOperation === 'start') {
       const existing = await readSupervisorStatus(project.stateDirectory);
@@ -806,6 +877,7 @@ export async function runtimeCommand(
       stateDirectory: project.stateDirectory,
       intervalMs,
       delegate: (previous) => delegateSupervisorAutoRetry(project, adapter, previous),
+      delegationAutoDispatch: (stopRequested) => autoDispatchTick(project, adapter, io, stopRequested),
       onReady: (pid) => { io.stdout('SUPERVISOR_READY ' + pid + '\n'); },
       onTick: async () => { await routineTicker.tick(); },
     });

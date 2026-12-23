@@ -60,6 +60,7 @@ export async function delegationCommand(args: GovernanceArgs, ctx: GovernanceCon
       config: { global_kill_switch: false, workspaces: {} },
       ...(ctx.env ? { env: ctx.env } : {}),
       ...(ctx.now ? { now: ctx.now } : {}),
+      ...(ctx.ownerQuota ? { quotaGate: ctx.ownerQuota.gate, quotaProfileId: ctx.ownerQuota.profileId } : {}),
       executor: async (candidate) => ctx.dispatchDelegationChild!(candidate.child_task_id, profileId.trim()),
     });
     const batch = await dispatcher.dispatchByOperator({
