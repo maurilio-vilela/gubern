@@ -1737,3 +1737,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suítes focadas 45/45 em três execuções e em 12 execuções sob carga (6 cópias paralelas × 2 rodadas, 0 falhas); `npm run check` com 2687/2688 paralelos + 40/40 seriais na 1ª corrida — única falha no flake sob carga da suíte AUTO-24 (`sandbox-runner-cov`, módulo intocado pelo diff; verde isolado 18/18 em três execuções) — e exit 0 (2688+40) na reexecução; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo; suíte de rotação do handoff verde dentro do `check`. Rotação mínima verbatim das Frentes 171-AUTO e 172-AUTO ao archive (docs/34 em 262108 bytes após este registro; teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Nenhum fail-open provado; nenhuma mensagem nova em `inbox-human.md` nesta frente. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** nenhuma — AUTO-33 era o último item do inventário nº 4; com ele concluído, a reposição C8-INV está encerrada (inventários nº 2, 3 e 4 executados integralmente) e a Camada 8 (C8-00..C8-06, C8-25..C8-45, C8-INV) está completa. Itens futuros exigem nova definição do operador.
+
+## Trilha B — ADR-0048 Etapa 1 no host de dono (2026-12-22)
+
+- **Entrega:** branch `feat/human-dispatch-owner`. `scripts/owner-runtime-task.mjs dispatch` chama
+  `gubern delegation dispatch <task> --as <dono> --profile <runner>` com o `OwnerRuntimeExecutionHost`
+  injetado (mesma quota e mesma recusa fora de `gubern_owner` de `run`/`retry`); docs/58 §14.
+- **Por quê:** a Etapa 2 da ADR-0048 exige a Etapa 1 provada em uso real; no VPS o runtime de
+  assinatura só entra pelo script.
+- **Validações:** `npm run check` verde (2688 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Próxima frente:** prova real da Etapa 1 no firmvs (exige aprovação do dono).
