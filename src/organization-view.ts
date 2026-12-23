@@ -3,7 +3,7 @@ import {
   type LedgerRecord, type SourceFreshnessEntry,
 } from './event-ledger.js';
 import type { AgentState } from './agent-roster.js';
-import { validateClockToleranceSeconds } from './producer-clock.js';
+import { parseUnambiguousInstantMs, validateClockToleranceSeconds } from './producer-clock.js';
 import { TASK_ENVELOPE_STATUSES, TASK_ENVELOPE_RISK_LEVELS, type TaskPlan, type TaskStatus } from './task-scheduler.js';
 
 // GUB-020 recorte local somente leitura (ADR-0056, C8-38..C8-42): projeção
@@ -168,7 +168,7 @@ function validatePlans(plans: unknown): readonly TaskPlan[] {
       || typeof entry.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(entry.workspace_id)
       || typeof entry.status !== 'string' || !STATUSES.has(entry.status)
       || typeof entry.risk_level !== 'string' || !RISK_LEVELS.has(entry.risk_level)
-      || typeof entry.created_at !== 'string' || !Number.isFinite(Date.parse(entry.created_at))
+      || parseUnambiguousInstantMs(entry.created_at) === null
       || (entry.requested_by !== undefined && entry.requested_by !== null && typeof entry.requested_by !== 'string')) {
       fail(INVALID_PLANS);
     }
@@ -256,11 +256,32 @@ export function buildOrganizationView(input: OrganizationViewInput): Organizatio
   const workspaceId = input.workspaceId;
 
   const recordEntries = assertDenseArray(input.records, INVALID_INPUT);
+  // C9-08: todo campo que vira contagem, âncora ou timestamp na projeção
+  // é conferido na entrada — os resumos do ledger classificam forma
+  // inválida como 'invalid'/'unscoped' e pulam timestamp/hash inválidos
+  // para uso tolerante legado, o que aqui apresentaria contagem e
+  // `ledger_head_hash` sobre registro nunca verificado (ADR-0056 §§1–3;
+  // mesmo espelho da C9-07 no briefing). Registros do CLI vêm do leitor
+  // verificado, cujos invariantes são exatamente estes.
   for (const entry of recordEntries) {
     if (!isRecord(entry) || !isRecord(entry.event)) fail(INVALID_INPUT);
-    const eventWorkspace: unknown = entry.event.workspace_id;
-    if (eventWorkspace !== undefined && eventWorkspace !== null
-      && (typeof eventWorkspace !== 'string' || !WORKSPACE_PATTERN.test(eventWorkspace))) {
+    const event = entry.event;
+    if (typeof entry.sequence !== 'number' || !Number.isSafeInteger(entry.sequence) || entry.sequence < 1
+      || typeof entry.record_hash !== 'string' || !/^[0-9a-f]{64}$/i.test(entry.record_hash)
+      || typeof event.event_type !== 'string'
+      || !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9_]*){1,4}$/.test(event.event_type)
+      || (event.workspace_id !== undefined
+        && (typeof event.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(event.workspace_id)))
+      || parseUnambiguousInstantMs(event.recorded_at) === null) {
+      fail(INVALID_INPUT);
+    }
+    for (const field of ['source_observed_at', 'source_received_at'] as const) {
+      if (event[field] !== undefined && parseUnambiguousInstantMs(event[field]) === null) {
+        fail(INVALID_INPUT);
+      }
+    }
+    if (event.producer_id !== undefined
+      && (typeof event.producer_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(event.producer_id))) {
       fail(INVALID_INPUT);
     }
   }
@@ -431,6 +452,36 @@ function reqCount(value: unknown): number {
   return value;
 }
 
+// C9-08: timestamp rotulado no HTML precisa ser instante inequívoco
+// (o mesmo predicado do builder) — string ambígua jamais é apresentada
+// como o instante de avaliação/observação de um nó.
+function reqInstant(value: unknown): string {
+  const text = reqString(value);
+  if (parseUnambiguousInstantMs(text) === null) viewFail();
+  return text;
+}
+
+const FRESHNESS_STATUSES = new Set<string>(['fresh', 'stale', 'future-dated']);
+const CLOCK_CLASSIFICATIONS = new Set<string>(['clock_ok', 'future-dated', 'clock_unverified']);
+const PRODUCER_CLASSIFICATIONS = new Set<string>(['producer_unverified', 'producer_declared']);
+
+function reqFreshnessEntry(value: unknown): SourceFreshnessEntry {
+  const entry = reqRecord(value);
+  if (typeof entry.source_system !== 'string' || typeof entry.connection_id !== 'string'
+    || typeof entry.status !== 'string' || !FRESHNESS_STATUSES.has(entry.status)
+    || typeof entry.clock_classification !== 'string' || !CLOCK_CLASSIFICATIONS.has(entry.clock_classification)
+    || typeof entry.producer_classification !== 'string' || !PRODUCER_CLASSIFICATIONS.has(entry.producer_classification)
+    || typeof entry.observed_deviation_seconds !== 'number'
+    || !Number.isSafeInteger(entry.observed_deviation_seconds)
+    || (entry.producer_id !== null
+      && (typeof entry.producer_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(entry.producer_id)))) {
+    viewFail();
+  }
+  reqInstant(entry.observed_at);
+  reqInstant(entry.evaluated_at);
+  return entry as unknown as SourceFreshnessEntry;
+}
+
 function reqDense(value: unknown): readonly unknown[] {
   if (!Array.isArray(value)) viewFail();
   for (let index = 0; index < value.length; index += 1) {
@@ -454,7 +505,7 @@ function freshnessLine(entry: SourceFreshnessEntry): string {
 export function renderOrganizationViewHtml(view: OrganizationViewReport): string {
   const root = reqRecord(view);
   if (root.id !== 'gubern.organization-view.v1' || root.read_only !== true) viewFail();
-  const evaluatedAt = reqString(root.evaluated_at);
+  const evaluatedAt = reqInstant(root.evaluated_at);
   const project = reqRecord(root.project);
   const projectTaskTotal = reqCount(project.task_total);
   const projectAgentTotal = reqCount(project.agent_total);
@@ -491,9 +542,13 @@ export function renderOrganizationViewHtml(view: OrganizationViewReport): string
 
   lines.push('<nav>', '<h2>Workspaces</h2>', '<ul>');
   const nodeRecords: Record<string, unknown>[] = [];
+  // C9-08: workspace duplicado geraria âncoras HTML duplicadas.
+  const seenWorkspaceIds = new Set<string>();
   for (const raw of workspaceNodes) {
     const node = reqRecord(raw);
     const workspaceId = reqString(node.workspace_id);
+    if (seenWorkspaceIds.has(workspaceId)) viewFail();
+    seenWorkspaceIds.add(workspaceId);
     const displayName = reqString(node.display_name);
     const projects = reqDense(node.projects);
     const firstProject = reqRecord(projects[0]);
@@ -516,13 +571,12 @@ export function renderOrganizationViewHtml(view: OrganizationViewReport): string
     const displayName = reqString(node.display_name);
     const origin = reqString(node.origin);
     const source = reqString(node.source);
-    const asOf = reqString(node.as_of);
+    const asOf = reqInstant(node.as_of);
     const enabled = node.enabled;
     if (enabled !== null && typeof enabled !== 'boolean') viewFail();
     const ledger = reqRecord(node.ledger);
     const ledgerTotal = reqCount(ledger.total_events);
-    const lastRecorded = ledger.last_recorded_at;
-    if (lastRecorded !== null && typeof lastRecorded !== 'string') viewFail();
+    const lastRecorded = ledger.last_recorded_at === null ? null : reqInstant(ledger.last_recorded_at);
     const firstProject = reqRecord(reqDense(node.projects)[0]);
     const tasks = reqRecord(firstProject.tasks);
     const agents = reqRecord(firstProject.agents);
@@ -542,7 +596,7 @@ export function renderOrganizationViewHtml(view: OrganizationViewReport): string
     lines.push('<h3>Projeto local invocado <a href="#ws-' + escapeHtml(workspaceId) + '">↑ workspace</a></h3>');
 
     lines.push('<h4 id="ws-' + escapeHtml(workspaceId) + '-tarefas">Tarefas (fonte task-plans, em '
-      + escapeHtml(reqString(tasks.as_of)) + ')</h4>');
+      + escapeHtml(reqInstant(tasks.as_of)) + ')</h4>');
     const taskItems = reqDense(tasks.items);
     if (taskItems.length === 0) {
       lines.push('<p>Nenhuma tarefa neste workspace.</p>');
@@ -553,7 +607,7 @@ export function renderOrganizationViewHtml(view: OrganizationViewReport): string
         lines.push('<li id="ws-' + escapeHtml(workspaceId) + '-tarefa-' + String(index + 1) + '">'
           + '<code>' + escapeHtml(reqString(item.task_id)) + '</code> — estado '
           + escapeHtml(reqString(item.status)) + ', risco ' + escapeHtml(reqString(item.risk_level))
-          + ', criado em ' + escapeHtml(reqString(item.created_at))
+          + ', criado em ' + escapeHtml(reqInstant(item.created_at))
           + (typeof item.requested_by === 'string'
             ? ', solicitado por ' + escapeHtml(item.requested_by) : '')
           + ' <a href="#ws-' + escapeHtml(workspaceId) + '">↑ workspace</a></li>');
@@ -562,7 +616,7 @@ export function renderOrganizationViewHtml(view: OrganizationViewReport): string
     }
 
     lines.push('<h4 id="ws-' + escapeHtml(workspaceId) + '-agentes">Agentes (fonte agent-roster, em '
-      + escapeHtml(reqString(agents.as_of)) + ')</h4>');
+      + escapeHtml(reqInstant(agents.as_of)) + ')</h4>');
     const agentItems = reqDense(agents.items);
     if (agentItems.length === 0) {
       lines.push('<p>Nenhum agente neste workspace.</p>');
@@ -596,13 +650,7 @@ export function renderOrganizationViewHtml(view: OrganizationViewReport): string
     } else {
       lines.push('<ul>');
       for (const raw of wsFreshness) {
-        const entry = reqRecord(raw) as unknown as SourceFreshnessEntry;
-        if (typeof entry.source_system !== 'string' || typeof entry.connection_id !== 'string'
-          || typeof entry.status !== 'string' || typeof entry.clock_classification !== 'string'
-          || typeof entry.producer_classification !== 'string' || typeof entry.observed_at !== 'string'
-          || typeof entry.evaluated_at !== 'string' || typeof entry.observed_deviation_seconds !== 'number'
-          || (entry.producer_id !== null && typeof entry.producer_id !== 'string')) viewFail();
-        lines.push(freshnessLine(entry));
+        lines.push(freshnessLine(reqFreshnessEntry(raw)));
       }
       lines.push('</ul>');
     }
@@ -612,13 +660,7 @@ export function renderOrganizationViewHtml(view: OrganizationViewReport): string
   if (unscoped.length > 0) {
     lines.push('<section id="sem-workspace">', '<h2>Fontes sem workspace <a href="#topo">↑ topo</a></h2>', '<ul>');
     for (const raw of unscoped) {
-      const entry = reqRecord(raw) as unknown as SourceFreshnessEntry;
-      if (typeof entry.source_system !== 'string' || typeof entry.connection_id !== 'string'
-        || typeof entry.status !== 'string' || typeof entry.clock_classification !== 'string'
-        || typeof entry.producer_classification !== 'string' || typeof entry.observed_at !== 'string'
-        || typeof entry.evaluated_at !== 'string' || typeof entry.observed_deviation_seconds !== 'number'
-        || (entry.producer_id !== null && typeof entry.producer_id !== 'string')) viewFail();
-      lines.push(freshnessLine(entry));
+      lines.push(freshnessLine(reqFreshnessEntry(raw)));
     }
     lines.push('</ul>', '</section>');
   }
