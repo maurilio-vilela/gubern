@@ -51,10 +51,11 @@ test('handoff enxuto: abaixo do teto e com as seções de retomada', async () =>
 test('rotação sem perda: cada frente aparece exatamente uma vez entre handoff e arquivo', async () => {
   const [handoff, archive] = await Promise.all([read(HANDOFF), read(ARCHIVE)]);
   // Rótulo completo: sessões paralelas numeraram a mesma base com sufixo distinto
-  // (Frente 106 da C4-2 interativa e Frente 106-AUTO da C4-3 headless são registros
-  // diferentes); duplicidade é por rótulo, e a cobertura numérica 2..maior segue exigida.
+  // (Frente 106 da C4-2 interativa, Frente 106-AUTO da C4-3 headless e Frente NNN-AG da
+  // rodada Antigravity são registros diferentes); duplicidade é por rótulo, e a cobertura
+  // numérica 2..maior segue exigida.
   const frontLabels = (text: string): string[] =>
-    [...text.matchAll(/^#{2,3} (?:Registro da )?Frente (\d+(?:-AUTO)?)/gm)].map((match) => String(match[1]));
+    [...text.matchAll(/^#{2,3} (?:Registro da )?Frente (\d+(?:-(?:AUTO|AG))?)/gm)].map((match) => String(match[1]));
   const counts = new Map<string, number>();
   for (const label of [...frontLabels(handoff), ...frontLabels(archive)]) {
     counts.set(label, (counts.get(label) ?? 0) + 1);
