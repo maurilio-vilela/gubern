@@ -366,3 +366,52 @@ export async function resolveTaskWorkspace(project: ProjectConfig, workspaceId: 
   if (!workspace) throw new GubernError('Workspace ' + workspaceId + ' não encontrado ou desabilitado.');
   return { workspace, rootPath: await resolveWorkspace(workspace, io.env) };
 }
+
+export interface HistoryFilters {
+  readonly task_id?: string;
+  readonly status?: string;
+  readonly workspace_id?: string;
+  readonly limit: number;
+}
+export function parseHistoryFilters(
+  args: ParsedArgs, statuses: readonly string[], command: string,
+  options: { readonly allowWorkspace?: boolean } = {},
+): HistoryFilters {
+  const accepted = ['--config', '--task', '--status', '--limit', '--output', ...(options.allowWorkspace ? ['--workspace'] : [])];
+  for (const key of args.options.keys()) {
+    if (!accepted.includes('--' + key)) {
+      throw new GubernError(command + ' aceita somente '
+        + accepted.join(', ').replace(/, ([^,]+)$/, ' e $1') + '.');
+    }
+  }
+  const output = option(args, 'output');
+  if (output !== undefined && output !== 'json') {
+    throw new GubernError(command + ' aceita somente --output json.');
+  }
+  const taskId = option(args, 'task');
+  if (taskId !== undefined && !/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(taskId)) {
+    throw new GubernError('--task precisa ser um Task ID válido.');
+  }
+  const status = option(args, 'status');
+  if (status !== undefined && !statuses.includes(status)) {
+    throw new GubernError('--status inválido para ' + command + ': ' + statuses.join(', ') + '.');
+  }
+  const workspaceId = option(args, 'workspace');
+  if (workspaceId !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workspaceId)) {
+    throw new GubernError('--workspace inválido para ' + command + '.');
+  }
+  const limit = parseNumber(option(args, 'limit'), 200, 'limit');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new GubernError('--limit precisa ser inteiro entre 1 e 200.');
+  return {
+    ...(taskId ? { task_id: taskId } : {}), ...(status ? { status } : {}),
+    ...(workspaceId ? { workspace_id: workspaceId } : {}), limit,
+  };
+}
+export function selectHistory<T extends { readonly task_id: string; readonly status: string; readonly workspace_id?: string }>(
+  records: readonly T[], filters: HistoryFilters,
+): { readonly rows: readonly T[]; readonly matching: number } {
+  const selected = records.filter((record) => (!filters.task_id || record.task_id === filters.task_id)
+    && (!filters.status || record.status === filters.status)
+    && (!filters.workspace_id || record.workspace_id === filters.workspace_id));
+  return { rows: selected.slice(0, filters.limit), matching: selected.length };
+}
