@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -169,9 +169,25 @@ interface ChaosFixture {
 // one non-blocking finding) <- gate passed (10:20, required ok, optional
 // lint failed) is the addressed pair; dialogix GATE_B/REV_B are the other
 // workspace whose records must never be exposed by firmvs readings.
-async function seed(t: test.TestContext): Promise<ChaosFixture> {
+// C9-22: one shared fixture for the whole file instead of a fresh seed per
+// vector. Top-level tests in this file run sequentially and every vector
+// restores the bytes it corrupted (assertChaosCloses + the doctor/junk/
+// semantic-tamper tests), so the healthy pass that opens each vector
+// re-proves the previous restore; the file-level after() hook removes the
+// tree once at the end.
+let sharedSeed: Promise<ChaosFixture> | undefined;
+after(async () => {
+  const fixture = await sharedSeed?.catch(() => undefined);
+  if (fixture) await rm(fixture.root, { recursive: true, force: true });
+});
+
+function sharedFixture(): Promise<ChaosFixture> {
+  sharedSeed ??= seed();
+  return sharedSeed;
+}
+
+async function seed(): Promise<ChaosFixture> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-gate-review-chaos-'));
-  t.after(async () => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'config'));
   await mkdir(join(root, 'firmvs'));
   await mkdir(join(root, 'dialogix'));
@@ -305,7 +321,7 @@ async function rewriteRaw(path: string, content: string): Promise<() => Promise<
 }
 
 test('healthy gate/review readings are readable and workspace-isolated', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   for (const reader of Object.keys(HEALTHY)) await assertReaderHealthy(fixture, reader);
 });
 
@@ -351,7 +367,7 @@ const gateVectors: Record<string, (fixture: ChaosFixture) => Promise<() => Promi
 
 for (const [name, corrupt] of Object.entries(gateVectors)) {
   test('gate check chaos closes readings: ' + name, async (t) => {
-    const fixture = await seed(t);
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, GATE_READERS, corrupt);
   });
 }
@@ -382,13 +398,13 @@ const reviewVectors: Record<string, (fixture: ChaosFixture) => Promise<() => Pro
 
 for (const [name, corrupt] of Object.entries(reviewVectors)) {
   test('review chaos closes readings: ' + name, async (t) => {
-    const fixture = await seed(t);
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, REVIEW_READERS, corrupt);
   });
 }
 
 test('review chaos: conteúdos trocados entre arquivos fecham listagem e show', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const originalA = await readFile(fixture.reviewAPath, 'utf8');
   const originalB = await readFile(fixture.reviewBPath, 'utf8');
   await assertChaosCloses(fixture, REVIEW_READERS, async () => {
@@ -402,7 +418,7 @@ test('review chaos: conteúdos trocados entre arquivos fecham listagem e show', 
 });
 
 test('gate chaos: arquivo trocado com o outro workspace fecha as leituras', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const originalA = await readFile(fixture.gateAPath, 'utf8');
   const originalB = await readFile(fixture.gateBPath, 'utf8');
   await assertChaosCloses(fixture, GATE_READERS, async () => {
@@ -416,7 +432,7 @@ test('gate chaos: arquivo trocado com o outro workspace fecha as leituras', asyn
 });
 
 test('filesystem chaos: symlink, permissões amplas, hardlink e diretório disfarçado fecham as leituras', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const twinPath = join(fixture.state, 'gate-checks', GATE_TWIN + '.json');
 
   // Symlink no lugar do registro endereçado.
@@ -450,7 +466,7 @@ test('filesystem chaos: symlink, permissões amplas, hardlink e diretório disfa
 });
 
 test('doctor degrada para não-inspecionado sem emitir registros sobre gate/review corrompidos', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   await assertReaderHealthy(fixture, 'doctor');
 
   for (const path of [fixture.gateAPath, fixture.reviewAPath]) {
@@ -470,7 +486,7 @@ test('doctor degrada para não-inspecionado sem emitir registros sobre gate/revi
 });
 
 test('arquivos alheios ignorados não quebram nem são expostos pelas leituras', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const junkGate = join(fixture.state, 'gate-checks', 'junk_file.json');
   const junkReview = join(fixture.state, 'reviews', 'lixo.json');
   await writeFile(junkGate, JSON.stringify({ sentinel: FIRMVS_SENTINEL }), { mode: 0o600 });
@@ -488,7 +504,7 @@ test('arquivos alheios ignorados não quebram nem são expostos pelas leituras',
 });
 
 test('adulteração cruzada semanticamente válida bloqueia integration evaluate (nunca libera)', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   await assertReaderHealthy(fixture, 'integration');
 
   const cases: { name: string; path: string; mutate: (v: Record<string, any>) => void; reason: string }[] = [
