@@ -10,12 +10,9 @@ import { DelegationProposals, type Proposal } from './delegation-proposals.js';
 import { DelegationAutoDispatcher, isGlobalKillSwitchActive } from './delegation-auto-dispatch.js';
 import { getTaskPlan } from './task-scheduler.js';
 import { DurableRoutineRegistry, validateRoutineDefinition, type RoutineDefinition } from './routine-registry.js';
-import { RoutineEngine } from './routine-engine.js';
-import { readRoutineTickerStatus } from './routine-ticker.js';
 import { AgentMemory, assertNoteAllowed, MEMORY_DELETED_EVENT, MEMORY_WRITTEN_EVENT, SHARED_DEPARTMENT } from './agent-memory.js';
 import type { AuthorityDomain } from './authorization-gateway.js';
 import { FileSecretVault, VAULT_KEY_ENV, createVaultKey } from './file-secret-vault.js';
-import { createRoutineWebhookServer, listenLoopback } from './routine-webhook-server.js';
 
 /**
  * Comandos de governança da CLI local (docs/57 §11, docs/58 §9): `gubern agent ...` e
@@ -56,29 +53,30 @@ export interface GovernanceContext {
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const DEFAULT_WEBHOOK_PORT = 8742;
 const MAX_FILE_BYTES = 64 * 1024;
 
-function single(args: GovernanceArgs, name: string): string | undefined {
+const DEFAULT_WEBHOOK_PORT = 8742;
+
+export function single(args: GovernanceArgs, name: string): string | undefined {
   const values = args.options.get(name);
   if (!values?.length) return undefined;
   if (values.length > 1) throw new Error('A opção --' + name + ' só pode ser informada uma vez.');
   return values[0];
 }
 
-function onlyOptions(args: GovernanceArgs, allowed: readonly string[], usage: string): void {
+export function onlyOptions(args: GovernanceArgs, allowed: readonly string[], usage: string): void {
   for (const key of args.options.keys()) {
     if (!allowed.includes(key)) throw new Error(usage + ' não aceita --' + key + '.');
   }
 }
 
-function owner(args: GovernanceArgs): string {
+export function owner(args: GovernanceArgs): string {
   const id = single(args, 'as');
   if (typeof id !== 'string' || !id || !ID.test(id)) throw new Error('Informe o dono que executa a ação com --as <owner-id>.');
   return id;
 }
 
-function jsonOutput(args: GovernanceArgs): boolean {
+export function jsonOutput(args: GovernanceArgs): boolean {
   const output = single(args, 'output');
   if (output !== undefined && output !== 'json') throw new Error('--output aceita somente json.');
   return output === 'json';
@@ -108,7 +106,7 @@ async function readProjectFile(ctx: GovernanceContext, path: string | undefined)
 }
 
 /** Lê um arquivo YAML/JSON de definição com as regras de `readProjectFile`. */
-async function readDefinitionFile(ctx: GovernanceContext, path: string | undefined): Promise<Record<string, unknown>> {
+export async function readDefinitionFile(ctx: GovernanceContext, path: string | undefined): Promise<Record<string, unknown>> {
   const text = await readProjectFile(ctx, path);
   let value: unknown;
   try { value = parse(text) as unknown; }
@@ -117,13 +115,13 @@ async function readDefinitionFile(ctx: GovernanceContext, path: string | undefin
   return value as Record<string, unknown>;
 }
 
-function assertWorkspace(ctx: Pick<GovernanceContext, 'enabledWorkspaces'>, workspaceId: unknown): void {
+export function assertWorkspace(ctx: Pick<GovernanceContext, 'enabledWorkspaces'>, workspaceId: unknown): void {
   if (typeof workspaceId !== 'string' || !ctx.enabledWorkspaces.has(workspaceId)) {
     throw new Error('Workspace inexistente ou desabilitado no registro do projeto: ' + String(workspaceId) + '.');
   }
 }
 
-function pick<T>(value: Record<string, unknown>, keys: readonly string[], label: string): T {
+export function pick<T>(value: Record<string, unknown>, keys: readonly string[], label: string): T {
   const extra = Object.keys(value).filter((key) => !keys.includes(key));
   if (extra.length) throw new Error(label + ' com campo desconhecido: ' + extra.join(', ') + '.');
   return value as T;
@@ -187,120 +185,9 @@ export async function agentCommand(args: GovernanceArgs, ctx: GovernanceContext)
   throw new Error('Uso inválido. Execute gubern agent list|register --file <f> --as <dono>|retire <id> --as <dono>|assign <task-id> <agent-id> --as <dono>.');
 }
 
-const ROUTINE_KEYS = ['routine_id', 'workspace_id', 'schedule', 'time_zone', 'webhook_secret_ref', 'template'];
-const TEMPLATE_KEYS = ['objective', 'acceptance_criteria', 'constraints', 'context_refs', 'risk_level', 'budget', 'runtime_profile'];
 
-export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
-  const [operation, target, ...rest] = args.positionals;
-  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
-  const now = ctx.now ?? (() => new Date());
-  if (operation === 'list' && target === undefined) {
-    onlyOptions(args, ['config', 'output'], 'routine list');
-    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
-    const routines = registry.routines();
-    const ticker = await readRoutineTickerStatus(ctx.stateDirectory);
-    if (jsonOutput(args)) {
-      ctx.stdout(JSON.stringify({
-        routines: routines.map((r) => ({
-          routine_id: r.definition.routine_id, workspace_id: r.definition.workspace_id, status: r.status,
-          pause_reason: r.pause_reason, schedule: r.definition.schedule, time_zone: r.definition.time_zone,
-          webhook: Boolean(r.definition.webhook_secret_ref), created_by: r.definition.created_by,
-          runs: r.runs.length, open_runs: r.runs.filter((run) => run.outcome === null).length,
-        })),
-        rejections: registry.rejections,
-        supervisor_ticks: ticker,
-        read_only: true,
-      }, null, 2) + '\n');
-      return;
-    }
-    if (!routines.length) { ctx.stdout('Nenhuma rotina registrada.\n'); return; }
-    ctx.stdout('ROUTINE             WORKSPACE       STATUS            SCHEDULE          TIME_ZONE            RUNS\n');
-    for (const r of routines) {
-      ctx.stdout(r.definition.routine_id.padEnd(19) + ' ' + r.definition.workspace_id.padEnd(15) + ' '
-        + (r.status + (r.pause_reason ? '/' + r.pause_reason : '')).padEnd(17) + ' ' + (r.definition.schedule ?? 'webhook').padEnd(17) + ' '
-        + r.definition.time_zone.padEnd(20) + ' ' + r.runs.length + '\n');
-    }
-    ctx.stdout(ticker.last_tick_at
-      ? 'Supervisor: último tick ' + ticker.last_tick_at + ', ' + ticker.tick_count + ' tick(s), ' + ticker.fired + ' disparo(s), '
-        + ticker.failures + ' falha(s)' + (ticker.last_failure_at ? ' (última ' + ticker.last_failure_at + ')' : '') + '.\n'
-      : 'Supervisor: nenhum tick de rotina registrado; inicie com gubern runtime supervisor start.\n');
-    return;
-  }
-  if (operation === 'create' && target === undefined) {
-    onlyOptions(args, ['config', 'file', 'as'], 'routine create');
-    const actor = owner(args);
-    const raw = pick<Record<string, unknown>>(await readDefinitionFile(ctx, single(args, 'file')), ROUTINE_KEYS, 'Rotina');
-    assertWorkspace(ctx, raw.workspace_id);
-    if (typeof raw.template !== 'object' || raw.template === null || Array.isArray(raw.template)) throw new Error('Rotina sem template.');
-    const template = pick<RoutineDefinition['template']>({ constraints: [], context_refs: [], ...(raw.template as Record<string, unknown>) }, TEMPLATE_KEYS, 'Template');
-    const definition: RoutineDefinition = {
-      routine_id: raw.routine_id as string,
-      workspace_id: raw.workspace_id as string,
-      schedule: (raw.schedule ?? null) as string | null,
-      time_zone: raw.time_zone as string,
-      webhook_secret_ref: (raw.webhook_secret_ref ?? null) as string | null,
-      // Pela CLI, quem cria é o dono; rotinas de agente nascem pelo runtime e ficam pendentes.
-      created_by_type: 'owner',
-      created_by: actor,
-      template,
-    };
-    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
-    await registry.create(definition);
-    ctx.stdout('Rotina criada e ativa: ' + definition.routine_id + '. Disparos só a partir de agora; nenhum retroativo.\n');
-    return;
-  }
-  if (['approve', 'pause', 'resume'].includes(operation ?? '') && target !== undefined) {
-    onlyOptions(args, ['config', 'as'], 'routine ' + operation);
-    const actor = owner(args);
-    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
-    if (operation === 'approve') await registry.approve(target, actor);
-    if (operation === 'pause') await registry.pause(target, actor);
-    if (operation === 'resume') await registry.resume(target, actor);
-    ctx.stdout('Rotina ' + target + ': ' + ({ approve: 'aprovada e ativa', pause: 'pausada', resume: 'retomada' } as Record<string, string>)[operation!] + '.\n');
-    return;
-  }
-  if (operation === 'tick' && target === undefined) {
-    onlyOptions(args, ['config', 'output'], 'routine tick');
-    const outputJson = jsonOutput(args);
-    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
-    const report = await new RoutineEngine(registry).tick(now());
-    if (outputJson) { ctx.stdout(JSON.stringify(report, null, 2) + '\n'); return; }
-    ctx.stdout('Tick: ' + report.fired.length + ' disparo(s), ' + report.skipped.length + ' pulado(s), '
-      + report.finished.length + ' desfecho(s) registrado(s), ' + report.paused.length + ' rotina(s) pausada(s).\n');
-    for (const f of report.fired) ctx.stdout('  disparada ' + f.routine_id + ' → ' + f.task_id + ' (agendada ' + f.scheduled_at + ', queued)\n');
-    for (const p of report.paused) ctx.stdout('  pausada ' + p + ' após falhas seguidas; retome com gubern routine resume ' + p + ' --as <dono>\n');
-    return;
-  }
-  if (operation === 'serve' && target === undefined) {
-    onlyOptions(args, ['config', 'port'], 'routine serve');
-    const rawPort = String(webhookPort(args));
-    const vault = await FileSecretVault.open(ctx.stateDirectory, { keyPath: ctx.vaultKeyPath ?? '', projectRoot: ctx.projectRoot });
-    const registry = await DurableRoutineRegistry.open(ctx.stateDirectory, { now });
-    const server = createRoutineWebhookServer({
-      registry, vault, now,
-      // Log local do operador: rotina, desfecho e motivo; nunca corpo, assinatura ou segredo.
-      onResult: (routineId, result) => ctx.stdout(now().toISOString() + ' ' + routineId + ' '
-        + (result.status === 'fired' ? 'fired ' + result.task_id : 'rejected ' + result.reason) + '\n'),
-    });
-    try {
-      const port = await listenLoopback(server, Number(rawPort));
-      ctx.stdout('Webhook de rotinas ouvindo em http://127.0.0.1:' + port + '/routines/<routine-id>/webhook (só loopback).\n'
-        + 'Para receber da internet, use um proxy reverso com TLS apontando para esta porta.\n');
-      ctx.onListening?.(port);
-      await new Promise<void>((resolve) => {
-        if (ctx.signal?.aborted) { resolve(); return; }
-        ctx.signal?.addEventListener('abort', () => resolve(), { once: true });
-      });
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      server.closeAllConnections();
-      vault.dispose();
-    }
-    ctx.stdout('Webhook de rotinas encerrado.\n');
-    return;
-  }
-  throw new Error('Uso inválido. Execute gubern routine list|create --file <f> --as <dono>|approve|pause|resume <id> --as <dono>|tick|serve [--port <n>].');
-}
+export const ROUTINE_KEYS = ['routine_id', 'workspace_id', 'schedule', 'time_zone', 'webhook_secret_ref', 'template'];
+export const TEMPLATE_KEYS = ['objective', 'acceptance_criteria', 'constraints', 'context_refs', 'risk_level', 'budget', 'runtime_profile'];
 
 const DOMAINS: readonly AuthorityDomain[] = ['tenant', 'product_master', 'gubern_owner'];
 // Pelo console o dono não está numa execução desassistida nem lendo conteúdo externo.
@@ -609,7 +496,8 @@ function domainValue(args: GovernanceArgs): AuthorityDomain {
   return domain;
 }
 
-function webhookPort(args: GovernanceArgs): number {
+
+export function webhookPort(args: GovernanceArgs): number {
   const rawPort = single(args, 'port') ?? String(DEFAULT_WEBHOOK_PORT);
   if (typeof rawPort !== 'string' || !/^\d{1,5}$/.test(rawPort) || Number(rawPort) > 65_535) throw new Error('--port precisa ser um inteiro entre 0 e 65535.');
   return Number(rawPort);

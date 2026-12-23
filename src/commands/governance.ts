@@ -4,7 +4,8 @@ import {
   type CliIO, type ParsedArgs,
 } from '../cli-shared.js';
 import { afterAgentResult, prepareRuntimeStart } from './runtime.js';
-import { agentCommand, assertGovernanceInvocation, assertGovernanceTargetsExist, ceoCommand, delegationCommand, memoryCommand, routineCommand, vaultCommand, type GovernanceContext } from '../cli-governance.js';
+import { routineCommand } from './routine.js';
+import { agentCommand, assertGovernanceInvocation, assertGovernanceTargetsExist, ceoCommand, delegationCommand, memoryCommand, vaultCommand, type GovernanceContext } from '../cli-governance.js';
 import { SandboxedNdjsonRuntimeAdapter, auditRuntimeSessionReplay, type RuntimeAdapter } from '../runtime-adapter.js';
 
 // `gubern agent` e `gubern routine` (docs/57 §11, docs/58 §9): a lógica vive em
