@@ -300,3 +300,32 @@ mudança de comportamento com a Etapa 2 desligada, visibilidade de recusas em `g
 `gubern alerts` (`delegation_dispatch_blocked`), e execução ponta-a-ponta nas Etapas 1 e 2 usando
 exclusivamente runtime/worker FAKE de teste sem nenhuma chamada nova de provider fora do caminho
 `runtime run` vigente.
+
+### Reivindicação sem execução
+
+O despacho grava a reivindicação antes de preparar o runtime. Se o preparo falhar sem criar sessão
+(por exemplo, sem worktree), o evento `agent.delegation_dispatch_released` a libera e a filha volta a
+ser despachável; o motivo `prepare_failed` aparece em `gubern status` e `gubern alerts`. Uma
+reivindicação órfã de crash é retomada depois de 10 minutos. O tick desiste após 3 tentativas e deixa
+a filha para o dono. Antes desta correção, a filha ficava em replay permanente e só o `runtime run`
+manual a executava.
+
+### Prova real da Etapa 1 (2026-12-23, firmvs)
+
+Build `8288010`, anterior à correção acima, com o worker de assinatura real pelo
+`scripts/owner-runtime-task.mjs dispatch` e o repositório de teste `owner-sandbox`:
+
+| Verificação | Resultado |
+| --- | --- |
+| CEO propõe a delegação ao `cto` | sessão `succeeded` em 21 s; proposta `prop-121a4d10ae48c0c9` pendente (perfil lê conteúdo externo) |
+| Kill switch `GUBERN_DELEGATION_AUTO_DISPATCH_KILL=1` | nenhum despacho iniciado, quota intocada |
+| Despachar tarefa que não é filha | recusada, `not_delegated_child` no ledger |
+| Dono aprova e despacha a filha `task_f00fd7b0-…` | 1 despachada; sessão `885579ba-…` `succeeded`, 16 s de runtime, custo estimado de 0,204 USD (teto 1 USD) |
+| Escopo no worktree da filha | só `docs/provas.md` criado, além do journal do worker |
+| Repetir o mesmo `dispatch` | 0 despachadas, 1 replay, sem sessão nova e sem uso de quota |
+| `gubern coherence` | 0 achados |
+
+O worktree da filha foi criado à mão antes do despacho, que não o cria. A quota conferida foi a do
+host de dono, injetada pelo script e em memória por processo: a CLI não passa `quotaGate` ao
+despachante. A Etapa 2 não foi exercitada com worker real e continua desligada; ligá-la é decisão do
+dono.

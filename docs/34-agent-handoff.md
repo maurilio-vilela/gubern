@@ -1467,3 +1467,12 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** arquivos afetados 5× cada sem flake; vizinhos 105/105; cobertura do subconjunto byte-idêntica antes/depois; `npm run check` completo e `bash ./scripts/validate-blueprint.sh` registrados no fechamento (ver sprint-progress); `git diff --check` limpo; rotação verbatim das Frentes 204-AUTO/205-AUTO ao archive (teto de 256 KiB respeitado).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum `src/`, comportamento, mensagem, autorização ou contrato mudou. As corrupções continuam provadas fail-closed sobre exatamente os mesmos leitores, e a fixture compartilhada só elimina re-semeaduras idênticas entre vetores sequenciais que já restauravam o estado. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, ADR-0053 Fases 2–3).
 - **Próxima frente exata desta fila:** C9-23 — teste de ponta a ponta do caminho principal num projeto temporário: `init` → `workspace` → `plan` → `task` (ready/queue) → `worktree create` → `gate check` → `review` → `integration evaluate` → `briefing` e `org-view`, só com runtime/worker FAKE dos testes.
+
+## Trilha B — ADR-0048: prova real da Etapa 1 e reivindicação órfã (2026-12-23)
+
+- **Entrega:** branch `feat/human-dispatch-release`. Prova da Etapa 1 no firmvs registrada no docs/58
+  §14 (1 filha `succeeded`, repetição = replay). Novo evento `agent.delegation_dispatch_released`:
+  reivindicação sem sessão volta a ser despachável (achado da Frente 218-AUTO; ADR-0048 §5).
+- **Validações:** `npm run check` e `bash ./scripts/validate-blueprint.sh` verdes.
+- **Risco residual:** Etapa 2 desligada e sem prova com worker real; a CLI não passa `quotaGate` ao
+  despachante; o VPS segue em `8288010`, sem esta correção.

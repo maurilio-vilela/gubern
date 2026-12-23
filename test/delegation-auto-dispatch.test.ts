@@ -8,10 +8,12 @@ import {
   DELEGATION_AUTO_DISPATCH_KILL_ENV,
   DELEGATION_DISPATCHED_EVENT,
   DELEGATION_DISPATCH_REFUSED_EVENT,
+  DELEGATION_DISPATCH_RELEASED_EVENT,
   DelegationAutoDispatcher,
   DelegationDispatchLedger,
   delegationDispatchId,
   findBlockedDelegationChildrenFromRecords,
+  ORPHAN_CLAIM_AFTER_MS,
   resolveWorkspaceAutoDispatchPolicy,
   type DelegationAutoDispatchConfig,
   type DelegationDispatchExecutor,
@@ -24,6 +26,7 @@ import { evaluateOperationalAlerts } from '../src/operational-alerts.js';
 import { RuntimeBackoffSupervisor } from '../src/runtime-backoff-supervisor.js';
 import { getTaskPlan, listTaskPlans, type TaskPlan } from '../src/task-scheduler.js';
 import type { RuntimeAdapter, RuntimeStartOptions } from '../src/runtime-adapter.js';
+import { GUBERN_RUNTIME_PROTOCOL, saveRuntimeSessionRecord, type RuntimeSessionRecord } from '../src/runtime-session.js';
 import { cli, profile, project } from './fixtures/agent-project.js';
 
 const OWNER = { type: 'owner', id: 'owner-user' } as const;
@@ -366,32 +369,141 @@ test('ADR-0048 §5/§6: idempotência, crash entre reivindicar e iniciar, replay
   assert.equal(alertsRes.code, 0, alertsRes.stderr);
   assert.match(alertsRes.stdout, /delegation_dispatch_blocked/);
   assert.match(alertsRes.stdout, /reason=assignee_not_active/);
+});
 
-  // 3. Crash entre reivindicar e iniciar a sessão -> reexecução detecta reivindicação prévia e NÃO executa duas vezes (§5)
-  const fCrash = await setupDelegatedFixture(t);
-  let execCalls = 0;
-  const dCrash = await DelegationAutoDispatcher.open(fCrash.state, {
-    config: { global_kill_switch: false, workspaces: { [WORKSPACE]: { enabled: true, max_dispatches_per_tick: 2, max_concurrent_children: 2 } } },
+const RELEASE_CONFIG = {
+  global_kill_switch: false,
+  workspaces: { [WORKSPACE]: { enabled: true, max_dispatches_per_tick: 2, max_concurrent_children: 2 } },
+};
+const saveFailedSession = (state: string, taskId: string) => saveRuntimeSessionRecord(state, {
+  schema_version: 1,
+  protocol: GUBERN_RUNTIME_PROTOCOL,
+  session_id: '00000000-0000-4000-8000-0000000000ab',
+  task_id: taskId,
+  workspace_id: WORKSPACE,
+  profile_id: 'local-v1',
+  command_sha256: '0'.repeat(64),
+  status: 'failed',
+  started_at: new Date().toISOString(),
+} as unknown as RuntimeSessionRecord);
+const okExecution = { status: 'succeeded', session_id: '00000000-0000-4000-8000-000000000077' };
+const eventsOf = async (state: string, type: string) => (await readEventLedger(state)).filter((r) => r.event.event_type === type);
+
+test('ADR-0048 §5: preparo que falha sem criar sessão libera a reivindicação e a filha volta a ser despachável', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  let calls = 0;
+  const dispatcher = await DelegationAutoDispatcher.open(f.state, {
+    config: RELEASE_CONFIG,
     executor: async () => {
-      execCalls += 1;
-      throw new Error('SIMULATED_CRASH_BEFORE_SESSION');
+      calls += 1;
+      if (calls === 1) throw new Error('SEM_WORKTREE');
+      return okExecution;
     },
   });
-  await assert.rejects(() => dCrash.dispatchTick(), /SIMULATED_CRASH_BEFORE_SESSION/);
-  assert.equal(execCalls, 1);
+  const first = await dispatcher.dispatchTick();
+  assert.deepEqual(first.dispatched, []);
+  assert.equal(first.refused[0]?.reason, 'prepare_failed');
+  const blocked = findBlockedDelegationChildrenFromRecords(await listTaskPlans(f.state), await readEventLedger(f.state));
+  assert.equal(blocked[0]?.reason, 'prepare_failed', 'a falha aparece em status/alerts');
 
-  // Novo tick após crash: evento agent.delegation_dispatched já existe -> replay não dispara de novo!
-  const dAfterCrash = await DelegationAutoDispatcher.open(fCrash.state, {
-    config: { global_kill_switch: false, workspaces: { [WORKSPACE]: { enabled: true, max_dispatches_per_tick: 2, max_concurrent_children: 2 } } },
+  const second = await dispatcher.dispatchTick();
+  assert.equal(second.dispatched.length, 1);
+  const third = await dispatcher.dispatchTick();
+  assert.equal(third.replayed.length, 1);
+  assert.equal(calls, 2);
+  const ledger = await DelegationDispatchLedger.open(f.state);
+  assert.deepEqual(ledger.rejections, []);
+  assert.equal(ledger.getByChild(f.childIds[0]!)?.attempt, 2);
+});
+
+test('ADR-0048 §5: o tick desiste após 3 preparos falhos, sem regravar recusa; o dono ainda despacha e vê o erro', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  let fail = true;
+  let calls = 0;
+  const dispatcher = await DelegationAutoDispatcher.open(f.state, {
+    config: RELEASE_CONFIG,
     executor: async () => {
-      execCalls += 1;
-      return { status: 'succeeded', session_id: '00000000-0000-4000-8000-000000000077' };
+      calls += 1;
+      if (fail) throw new Error('SEM_WORKTREE');
+      return okExecution;
     },
   });
-  const secondTick = await dAfterCrash.dispatchTick();
-  assert.equal(secondTick.dispatched.length, 0);
-  assert.equal(secondTick.replayed.length, 1);
-  assert.equal(execCalls, 1, 'idempotência impede execução duplicada após crash');
+  for (let i = 0; i < 3; i += 1) await dispatcher.dispatchTick();
+  const before = (await readEventLedger(f.state)).length;
+  assert.equal((await dispatcher.dispatchTick()).refused[0]?.reason, 'dispatch_attempts_exhausted');
+  assert.equal((await readEventLedger(f.state)).length, before);
+  assert.equal(calls, 3);
+
+  const byOwner = { owner_id: 'owner-user', task_id: f.childIds[0]! };
+  await assert.rejects(() => dispatcher.dispatchByOperator(byOwner), /SEM_WORKTREE/);
+  fail = false;
+  assert.equal((await dispatcher.dispatchByOperator(byOwner)).dispatched.length, 1);
+  assert.equal((await dispatcher.dispatchByOperator(byOwner)).replayed.length, 1);
+  assert.equal(calls, 5);
+});
+
+test('ADR-0048 §5: reivindicação órfã de um crash espera o prazo antes de ser retomada', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  // Crash real: o processo some depois da reivindicação, sem gravar a liberação.
+  const hung = await DelegationAutoDispatcher.open(f.state, { config: RELEASE_CONFIG, executor: () => new Promise(() => undefined) });
+  void hung.dispatchTick();
+  while ((await eventsOf(f.state, DELEGATION_DISPATCHED_EVENT)).length === 0) await new Promise((r) => setTimeout(r, 5));
+
+  let calls = 0;
+  const executor = async () => { calls += 1; return okExecution; };
+  const early = await DelegationAutoDispatcher.open(f.state, { config: RELEASE_CONFIG, executor });
+  assert.equal((await early.dispatchTick()).replayed.length, 1);
+  assert.equal(calls, 0);
+
+  const later = await DelegationAutoDispatcher.open(f.state, {
+    config: RELEASE_CONFIG, executor, now: () => new Date(Date.now() + ORPHAN_CLAIM_AFTER_MS + 1000),
+  });
+  assert.equal((await later.dispatchTick()).dispatched.length, 1);
+  assert.equal(calls, 1);
+  assert.equal((await eventsOf(f.state, DELEGATION_DISPATCH_RELEASED_EVENT))[0]?.event.payload.reason, 'orphan_claim');
+});
+
+test('ADR-0048 §5: falha depois da sessão criada nunca libera a reivindicação, nem com liberação gravada por fora', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  const child = f.childIds[0]!;
+  let calls = 0;
+  const dispatcher = await DelegationAutoDispatcher.open(f.state, {
+    config: RELEASE_CONFIG,
+    executor: async () => {
+      calls += 1;
+      await saveFailedSession(f.state, child);
+      throw new Error('FALHA_APOS_SESSAO');
+    },
+  });
+  await assert.rejects(() => dispatcher.dispatchTick(), /FALHA_APOS_SESSAO/);
+  assert.equal((await eventsOf(f.state, DELEGATION_DISPATCH_RELEASED_EVENT)).length, 0);
+
+  const claim = (await DelegationDispatchLedger.open(f.state)).getByChild(child)!;
+  await appendLedgerEvent(f.state, {
+    event_type: DELEGATION_DISPATCH_RELEASED_EVENT, workspace_id: WORKSPACE, actor_type: 'system', actor_id: 'x',
+    payload: { dispatch_id: claim.dispatch_id, proposal_id: claim.proposal_id, child_task_id: child, attempt: 1, reason: 'prepare_failed', stage: 'tick' },
+  });
+  assert.equal((await dispatcher.dispatchTick()).replayed.length, 1);
+  assert.equal(calls, 1);
+});
+
+test('ADR-0048 §6: o replay rejeita liberação forjada', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  const child = f.childIds[0]!;
+  const dispatcher = await DelegationAutoDispatcher.open(f.state, { config: RELEASE_CONFIG, executor: async () => okExecution });
+  await dispatcher.dispatchTick();
+  const claim = (await DelegationDispatchLedger.open(f.state)).getByChild(child)!;
+  const base = { dispatch_id: claim.dispatch_id, proposal_id: claim.proposal_id, child_task_id: child, attempt: 1, reason: 'prepare_failed', stage: 'tick' };
+  const forge = (actor_type: 'agent' | 'owner' | 'system', actor_id: string, payload: Record<string, string | number>) => appendLedgerEvent(f.state, {
+    event_type: DELEGATION_DISPATCH_RELEASED_EVENT, workspace_id: WORKSPACE, actor_type, actor_id, payload,
+  });
+  await forge('agent', 'cto', base);
+  await forge('owner', 'outro-dono', base);
+  await forge('system', 'x', { ...base, attempt: 2 });
+  await forge('system', 'x', { ...base, reason: 'qualquer' });
+  const ledger = await DelegationDispatchLedger.open(f.state);
+  assert.deepEqual(ledger.rejections.map((r) => r.reason), ['actor_not_allowed', 'not_sponsor', 'no_active_claim', 'malformed']);
+  assert.equal(ledger.getByChild(child)?.released, null);
 });
 
 test('ADR-0048 ponta-a-ponta: Etapa 1 (CLI delegation dispatch) e Etapa 2 (RuntimeBackoffSupervisor.tickOnce) com runtime FAKE', async (t) => {
