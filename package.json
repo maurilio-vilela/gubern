@@ -8,7 +8,8 @@
     "gubern": "./dist/src/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/test/**"
   ],
   "engines": {
     "node": ">=22.16.0"

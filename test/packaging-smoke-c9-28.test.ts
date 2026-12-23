@@ -10,8 +10,10 @@ import { fileURLToPath } from 'node:url';
 // C9-28: smoke de empacotamento — npm pack num diretório temporário,
 // instalação do tarball em outro diretório temporário e execução do bin
 // INSTALADO (node_modules/.bin/gubern, como o npm o expõe). Nunca
-// npm publish. O tarball deve conter dist/ + package.json e nada mais
-// (sem test/, docs/, src/, .omc/ ou arquivos de sessão locais).
+// npm publish. O tarball deve conter dist/src/ + package.json e nada mais
+// (sem test/, docs/, src/, .omc/, dist/test/ ou arquivos de sessão locais).
+// AUTO-38: dist/test/ (testes compilados, peso morto) fica fora do tarball
+// por negação em `files`; dist/src/ inteiro e o bin instalado seguem íntegros.
 
 const execFileAsync = promisify(execFile);
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -50,7 +52,7 @@ test('C9-28: tarball instala e o bin instalado responde --help e doctor', async 
   const entries = listing.stdout.split('\n').filter(Boolean);
   assert.ok(entries.includes('package/package.json'), 'tarball contém package.json');
   assert.ok(entries.includes('package/dist/src/cli.js'), 'tarball contém o bin compilado');
-  for (const forbidden of ['package/test/', 'package/docs/', 'package/src/', 'package/.omc/', 'package/.github/']) {
+  for (const forbidden of ['package/test/', 'package/docs/', 'package/src/', 'package/.omc/', 'package/.github/', 'package/dist/test/']) {
     assert.equal(entries.some((entry) => entry.startsWith(forbidden)), false, `tarball não contém ${forbidden}`);
   }
   assert.equal(entries.some((entry) => entry.includes('.env')), false, 'tarball não vaza .env');
