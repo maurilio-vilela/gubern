@@ -10,6 +10,10 @@
 //     roda `gubern runtime retry <session-id> --profile <runner-id> --confirm-process-stopped yes
 //     --confirm-unknown-effects yes` com o mesmo host. As confirmações são do operador que invoca o
 //     comando (ADR-0028); o worker reconcilia pelo journal antes de qualquer efeito.
+//   node scripts/owner-runtime-task.mjs dispatch <manifesto.yaml> <profile-id> <runner-id> <task-id> <owner-id> [janelas]
+//     roda `gubern delegation dispatch <task-id> --as <owner-id> --profile <runner-id>` (ADR-0048 Etapa 1)
+//     com o mesmo host: a filha aprovada passa por toda a elegibilidade do despacho e executa pelo
+//     caminho de `runtime run`. Exige a tarefa explícita, para conferir o workspace antes.
 //
 // Executar como o usuário dedicado do perfil. Recusa workspace fora de `gubern_owner` (ADR-0039).
 import { readFile } from 'node:fs/promises';
@@ -23,15 +27,18 @@ import { OwnerRuntimeExecutionHost } from '../dist/src/owner-runtime-host.js';
 import { SandboxedNdjsonRuntimeAdapter } from '../dist/src/runtime-adapter.js';
 
 const WORKER = { executable: '/usr/local/bin/gubern-claude-worker' };
-const [command, manifestPath, profileId, runnerId, taskId, windowsText] = process.argv.slice(2);
+const [command, manifestPath, profileId, runnerId, taskId, ...rest] = process.argv.slice(2);
+// `dispatch` leva o dono antes das janelas; os demais comandos, só as janelas.
+const ownerId = command === 'dispatch' ? rest[0] : undefined;
+const windowsText = command === 'dispatch' ? rest[1] : rest[0];
 
 function fail(message) {
   console.error(message);
   process.exit(2);
 }
 
-if (!['runner-profile', 'run', 'retry'].includes(command) || !manifestPath || !profileId || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(runnerId ?? '')) {
-  fail('uso: owner-runtime-task.mjs runner-profile|run <manifesto.yaml> <profile-id> <runner-id> [<task-id> [janelas]]');
+if (!['runner-profile', 'run', 'retry', 'dispatch'].includes(command) || !manifestPath || !profileId || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(runnerId ?? '')) {
+  fail('uso: owner-runtime-task.mjs runner-profile|run|retry|dispatch <manifesto.yaml> <profile-id> <runner-id> [<task-id> [<owner-id>] [janelas]]');
 }
 const profile = parseOwnerRuntimeProfiles(parse(await readFile(manifestPath, 'utf8'))).find((p) => p.id === profileId);
 if (!profile) fail('Perfil não encontrado no manifesto.');
@@ -66,6 +73,7 @@ if (command === 'retry') {
   planTaskId = JSON.parse(await readFile(join(config.state_dir, 'runtime-sessions', `${taskId}.json`), 'utf8')).task_id;
 }
 if (!/^task_[0-9a-f-]{36}$/.test(planTaskId ?? '')) fail('task-id inválido.');
+if (command === 'dispatch' && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(ownerId ?? '')) fail('owner-id inválido.');
 const plan = parse(await readFile(join(config.state_dir, 'plans', `${planTaskId}.json`), 'utf8'));
 const workspace = registry.workspaces.find((item) => item.id === plan.workspace_id);
 if (!workspace || workspace.authority_domain !== 'gubern_owner') {
@@ -82,7 +90,9 @@ quota.register(profile, windows);
 const host = new OwnerRuntimeExecutionHost({ profile, worker: WORKER, quota });
 const cliArgs = command === 'run'
   ? ['runtime', 'run', taskId, '--profile', runnerId]
-  : ['runtime', 'retry', taskId, '--profile', runnerId, '--confirm-process-stopped', 'yes', '--confirm-unknown-effects', 'yes'];
+  : command === 'dispatch'
+    ? ['delegation', 'dispatch', taskId, '--as', ownerId, '--profile', runnerId]
+    : ['runtime', 'retry', taskId, '--profile', runnerId, '--confirm-process-stopped', 'yes', '--confirm-unknown-effects', 'yes'];
 const code = await runCli(cliArgs, {}, () => new SandboxedNdjsonRuntimeAdapter(host));
 process.stdout.write(JSON.stringify({ quota_audit: quota.auditLog.map(({ event, reason }) => ({ event, reason })) }) + '\n');
 process.exit(code);
