@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { parse } from 'yaml';
 import { appendLedgerEvent } from './event-ledger.js';
 import { inspectRecoveryState, type RecoveryInspection } from './recovery-inspection.js';
+import { MAX_CLOCK_TOLERANCE_SECONDS } from './producer-clock.js';
 
 /**
  * Compartilhados da CLI local (Camada 9, C9-10): tipos, erro público, parser
@@ -438,4 +439,30 @@ export async function loadRecoveryDiagnosis(stateDirectory: string): Promise<Rec
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
+}
+
+export function clockToleranceOption(args: ParsedArgs): number | undefined {
+  const raw = option(args, 'clock-tolerance-seconds');
+  if (raw === undefined) return undefined;
+  // C9-06: valor em branco (só espaços) não é a tolerância zero que
+  // `Number(' ')` produziria — recusar em vez de atribuir ao avaliador uma
+  // escolha que ele não declarou.
+  if (raw.trim() === '') {
+    throw new GubernError('--clock-tolerance-seconds precisa ser um inteiro entre 0 e '
+      + String(MAX_CLOCK_TOLERANCE_SECONDS) + ' segundos.');
+  }
+  const value = parseNumber(raw, Number.NaN, 'clock-tolerance-seconds');
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CLOCK_TOLERANCE_SECONDS) {
+    throw new GubernError('--clock-tolerance-seconds precisa ser um inteiro entre 0 e '
+      + String(MAX_CLOCK_TOLERANCE_SECONDS) + ' segundos.');
+  }
+  return value;
+}
+
+export async function workspaceStatus(workspace: Workspace, env: NodeJS.ProcessEnv): Promise<string> {
+  const root = env[workspace.root_path_env];
+  if (!root || !root.trim()) return 'not-configured';
+  if (!isAbsolute(root)) return 'path-not-found';
+  try { const info = await stat(root); return info.isDirectory() ? 'ready' : 'not-a-directory'; }
+  catch { return 'path-not-found'; }
 }
