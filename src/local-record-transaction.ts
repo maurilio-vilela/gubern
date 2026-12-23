@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { syncDirectory } from './durable-fs.js';
@@ -419,6 +419,29 @@ export async function publishTaskTransitionIntent(
   }
 }
 
+/**
+ * Estatística do diretório de journals para as leituras estritas que não o
+ * criam (C9-05): devolve o caminho validado (diretório real, não symlink,
+ * sem bits de grupo/outros — o mesmo contrato de `ensure`/`list`), `null`
+ * quando ele não existe, e erro estável PT para qualquer hostilidade —
+ * ler intenção através de diretório symlink/amplo nunca é aceito em
+ * silêncio, nem destrava remoção fora do estado.
+ */
+async function statTransactionsDirectory(state: string, osMessage: string): Promise<string | null> {
+  const directory = join(state, 'transactions');
+  let info;
+  try {
+    info = await lstat(directory);
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') return null;
+    wrapOsError(error, osMessage);
+  }
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
+    throw new Error('Diretório de intenções de transação inválido ou com permissões amplas.');
+  }
+  return directory;
+}
+
 /** Lê e valida estritamente a intenção `<tx_id>.json` (somente leitura). */
 export async function loadTaskTransitionIntent(
   stateDirectory: string,
@@ -426,7 +449,12 @@ export async function loadTaskTransitionIntent(
 ): Promise<TaskTransitionIntent> {
   if (typeof txId !== 'string' || !TX_ID_PATTERN.test(txId)) invalid('tx_id');
   const state = readStateDirectory(stateDirectory);
-  return readIntentFile(join(state, 'transactions', txId + '.json'), txId);
+  const directory = await statTransactionsDirectory(
+    state,
+    'Não foi possível ler a intenção de transação.',
+  );
+  if (directory === null) throw notFoundError();
+  return readIntentFile(join(directory, txId + '.json'), txId);
 }
 
 const TX_FILE_PATTERN = /^tx_[0-9a-f]{64}\.json$/;
@@ -458,17 +486,11 @@ function corruptEntry(filename: string): CorruptTransactionFile {
 /** Lista os nomes do diretório de journals validando-o como a leitura
  * estrita; diretório ausente devolve `null` (listar nunca cria estado). */
 async function listTransactionsDirectory(state: string): Promise<string[] | null> {
-  const directory = join(state, 'transactions');
-  let info;
-  try {
-    info = await lstat(directory);
-  } catch (error) {
-    if (osCode(error) === 'ENOENT') return null;
-    wrapOsError(error, 'Não foi possível listar as intenções de transação.');
-  }
-  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0) {
-    throw new Error('Diretório de intenções de transação inválido ou com permissões amplas.');
-  }
+  const directory = await statTransactionsDirectory(
+    state,
+    'Não foi possível listar as intenções de transação.',
+  );
+  if (directory === null) return null;
   try {
     return (await readdir(directory)).sort();
   } catch (error) {
@@ -643,6 +665,74 @@ export async function quarantineCorruptTaskTransitionIntents(
   return Object.freeze(marked);
 }
 
+interface IntentRewriteLock {
+  readonly directory: string;
+  readonly lockPath: string;
+  readonly token: string;
+}
+
+// C9-05: serialização das reescritas terminais do journal. Sem ela, duas
+// chamadas concorrentes (commit × abort, p.ex.) liam ambas `prepared` e
+// renomeavam por cima uma da outra — as duas reportavam sucesso com
+// estados terminais contraditórios e o disco guardava o último rename,
+// revertendo estado já confirmado. Os chamadores internos detêm os locks
+// tarefa→ledger, mas esta API pública não pode depender disso para a
+// invariante "terminal nunca volta": a reescrita é serializada por um
+// claim exclusivo `link(tmp, lock)` com token aleatório (publicação sem
+// sobrescrita, como a própria intenção), retry limitado e — sob o claim —
+// re-leitura e re-validação do pré-requisito `prepared`. Crash do dono
+// deixa o claim órfão e reescritas seguintes recusam com erro estável
+// (fail-closed; destravá-lo é reparo humano, §8.4 — nunca deleção cega).
+const REWRITE_LOCK_ATTEMPTS = 200;
+
+async function acquireIntentRewriteLock(
+  directory: string,
+  txId: string,
+  osMessage: string,
+): Promise<IntentRewriteLock> {
+  const token = randomUUID();
+  const lockPath = join(directory, '.' + txId + '.rewrite-lock');
+  const temporary = join(directory, '.' + txId + '.' + token + '.tmp');
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(token + '\n', 'utf8');
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    for (let attempt = 0; attempt < REWRITE_LOCK_ATTEMPTS; attempt += 1) {
+      try {
+        await link(temporary, lockPath);
+        await rm(temporary, { force: true }).catch(() => undefined);
+        return { directory, lockPath, token };
+      } catch (error) {
+        if (osCode(error) !== 'EEXIST') throw error;
+        if (attempt + 1 < REWRITE_LOCK_ATTEMPTS) await delay(10);
+      }
+    }
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw new Error('Intenção de transação ocupada por outra reescrita: ' + txId + '.');
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    await rm(temporary, { force: true }).catch(() => undefined);
+    if (error instanceof Error && osCode(error) === undefined) throw error;
+    wrapOsError(error, osMessage);
+  }
+}
+
+async function releaseIntentRewriteLock(lock: IntentRewriteLock): Promise<void> {
+  try {
+    const content = await readFile(lock.lockPath, 'utf8');
+    if (content.trim() !== lock.token) return;
+    await rm(lock.lockPath, { force: true });
+    await syncDirectory(lock.directory);
+  } catch {
+    // Limpeza best-effort como os demais rm deste módulo: claim alheio ou
+    // já removido nunca é apagado, e falha aqui só deixa o claim órfão
+    // fail-closed documentado acima.
+  }
+}
+
 async function rewriteIntentState(
   stateDirectory: string,
   txId: string,
@@ -652,18 +742,25 @@ async function rewriteIntentState(
 ): Promise<TaskTransitionIntent> {
   if (typeof txId !== 'string' || !TX_ID_PATTERN.test(txId)) invalid('tx_id');
   const state = readStateDirectory(stateDirectory);
-  const current = await readIntentFile(join(state, 'transactions', txId + '.json'), txId);
-  if (current.state === targetState) return current;
-  if (current.state !== 'prepared') {
-    throw new Error('Intenção de transação não está preparada para ' + verb + ': ' + txId + '.');
-  }
-  const rewritten = parseTaskTransitionIntent({ ...current, state: targetState });
+  const notPrepared = (): Error => new Error(
+    'Intenção de transação não está preparada para ' + verb + ': ' + txId + '.',
+  );
+  const first = await readIntentFile(join(state, 'transactions', txId + '.json'), txId);
+  if (first.state === targetState) return first;
+  if (first.state !== 'prepared') throw notPrepared();
   const directory = await ensureTransactionsDirectory(state);
+  const lock = await acquireIntentRewriteLock(directory, txId, osMessage);
   const target = join(directory, txId + '.json');
   const temporary = join(directory, '.' + txId + '.' + randomUUID() + '.tmp');
-  const serialized = JSON.stringify(rewritten, null, 2) + '\n';
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
+    // Sob o claim: relê e reconfere — quem venceu a corrida já deixou o
+    // journal terminal, e terminal nunca é reescrito por esta via.
+    const current = await readIntentFile(target, txId);
+    if (current.state === targetState) return current;
+    if (current.state !== 'prepared') throw notPrepared();
+    const rewritten = parseTaskTransitionIntent({ ...current, state: targetState });
+    const serialized = JSON.stringify(rewritten, null, 2) + '\n';
     handle = await open(temporary, 'wx', 0o600);
     await handle.writeFile(serialized, 'utf8');
     await handle.sync();
@@ -677,6 +774,8 @@ async function rewriteIntentState(
     await rm(temporary, { force: true }).catch(() => undefined);
     if (error instanceof Error && osCode(error) === undefined) throw error;
     wrapOsError(error, osMessage);
+  } finally {
+    await releaseIntentRewriteLock(lock);
   }
 }
 
@@ -748,7 +847,12 @@ export async function removeTaskTransitionIntentIfUnchanged(
 ): Promise<boolean> {
   const wanted = parseTaskTransitionIntent(expected);
   const state = readStateDirectory(stateDirectory);
-  const directory = join(state, 'transactions');
+  const osMessage = 'Não foi possível remover a intenção de transação.';
+  // C9-05: o diretório é validado como nas demais leituras estritas —
+  // remover através de `transactions` symlink apagava arquivo fora do
+  // estado antes de qualquer fsync de diretório denunciar o problema.
+  const directory = await statTransactionsDirectory(state, osMessage);
+  if (directory === null) return true;
   const target = join(directory, wanted.tx_id + '.json');
   let current: TaskTransitionIntent;
   try {
@@ -758,12 +862,28 @@ export async function removeTaskTransitionIntentIfUnchanged(
     throw error;
   }
   if (JSON.stringify(current) !== JSON.stringify(wanted)) return false;
+  // Sob o mesmo claim das reescritas (C9-05): reconfere identidade depois
+  // de serializar — journal reescrito entre a conferência e o unlink
+  // nunca é apagado por esta via.
+  const lock = await acquireIntentRewriteLock(directory, wanted.tx_id, osMessage);
   try {
-    await rm(target);
-    await syncDirectory(directory);
-  } catch (error) {
-    if (osCode(error) === 'ENOENT') return true;
-    wrapOsError(error, 'Não foi possível remover a intenção de transação.');
+    let reread: TaskTransitionIntent;
+    try {
+      reread = await readIntentFile(target, wanted.tx_id);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return true;
+      throw error;
+    }
+    if (JSON.stringify(reread) !== JSON.stringify(wanted)) return false;
+    try {
+      await rm(target);
+      await syncDirectory(directory);
+    } catch (error) {
+      if (osCode(error) === 'ENOENT') return true;
+      wrapOsError(error, osMessage);
+    }
+    return true;
+  } finally {
+    await releaseIntentRewriteLock(lock);
   }
-  return true;
 }
