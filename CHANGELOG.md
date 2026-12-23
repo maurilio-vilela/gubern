@@ -5,10 +5,10 @@ Gerado automaticamente por `scripts/generate-changelog.mjs` a partir do
 verbatim do commit). Nao editar manualmente: regenere com
 `node scripts/generate-changelog.mjs`.
 
-- Commits incluidos: 405
-- HEAD na geracao: 1e2c29cc8e30
+- Commits incluidos: 428
+- HEAD na geracao: 3887f73b7f5b
 - Primeiro commit: c46a432f8141 (2026-12-12) docs: establish GUBERN architecture baseline
-- Ultimo commit: 1e2c29cc8e30 (2026-12-23) docs(operator): add operator guide with executed examples for briefing/org-view/vault/delegation/coherence (C9-26, GUB-017) (#335)
+- Ultimo commit: 3887f73b7f5b (2026-12-23) test: accelerate cli-cov via shared template with same-root restore (AUTO-49, GUB-017) (#358)
 
 ## Grupos (pelo primeiro GUB citado no assunto de cada commit)
 
@@ -27,13 +27,13 @@ verbatim do commit). Nao editar manualmente: regenere com
 | GUB-014 | 9 | f3d013a01a85 (2026-12-15) | a1ba2cbc6102 (2026-12-16) |
 | GUB-015 | 13 | 80d2c46370ac (2026-12-15) | 66917811fc81 (2026-12-16) |
 | GUB-016 | 15 | 07cb14365536 (2026-12-16) | 618368f26bc3 (2026-12-23) |
-| GUB-017 | 148 | 6b9112fd696c (2026-12-15) | 1e2c29cc8e30 (2026-12-23) |
+| GUB-017 | 170 | 6b9112fd696c (2026-12-15) | 3887f73b7f5b (2026-12-23) |
 | GUB-018 | 8 | db061eef1a41 (2026-12-16) | cb998baa305d (2026-12-16) |
 | GUB-019 | 7 | 251f750322f3 (2026-12-16) | 828801014272 (2026-12-22) |
 | GUB-020 | 2 | 7d5d79dbb358 (2026-12-18) | da210dd83886 (2026-12-23) |
 | GUB-022 | 5 | 2c1a9172ba36 (2026-12-16) | 4d2b76d036bf (2026-12-23) |
 | GUB-023 | 4 | a18652f6e740 (2026-12-18) | ad18209474f5 (2026-12-23) |
-| sem GUB no assunto | 133 | c46a432f8141 (2026-12-12) | 772f07f2bbc4 (2026-12-23) |
+| sem GUB no assunto | 134 | c46a432f8141 (2026-12-12) | 6be69697eb3c (2026-12-23) |
 
 ## GUB-003 (1 commits)
 
@@ -172,7 +172,7 @@ verbatim do commit). Nao editar manualmente: regenere com
 - 3dc8d1ad4147 (2026-12-23) feat(control-plane): loopback worker HTTP client with durable spool and reconnect (AG-09, GUB-016) (#305)
 - 618368f26bc3 (2026-12-23) test(control-plane): multi-process fake worker e2e over loopback (AG-10, GUB-016 Fatia 3) (#306)
 
-## GUB-017 (148 commits)
+## GUB-017 (170 commits)
 
 - 6b9112fd696c (2026-12-15) feat(ledger): add read-only ledger list filters (GUB-017) (#50)
 - 3f105b1e46a5 (2026-12-15) feat(runtime): add read-only runtime list workspace filter (GUB-017 slice) (front 32) (#56)
@@ -322,6 +322,28 @@ verbatim do commit). Nao editar manualmente: regenere com
 - 2599fb9abd1b (2026-12-23) perf(test): speed up gate-review-chaos and remaining-catalogs-chaos (C9-22, GUB-017) (#330)
 - 8636d7a8478c (2026-12-23) test: end-to-end main path with fake runtime (C9-23, GUB-017) (#332)
 - 1e2c29cc8e30 (2026-12-23) docs(operator): add operator guide with executed examples for briefing/org-view/vault/delegation/coherence (C9-26, GUB-017) (#335)
+- 13cb962387cf (2026-12-23) docs(changelog): generate CHANGELOG.md from git log grouped by GUB (C9-27, GUB-017) (#336)
+- 943e80662c6d (2026-12-23) fix(cli): resolve installed bin symlink and ship only dist in the tarball (C9-28, GUB-017) (#337)
+- c7fe180c79f9 (2026-12-23) docs(management): record Layer 9 results in docs/25 and docs/11, verify handoff under 300KB (C9-29, C9-30, GUB-017) (#338)
+- 1ffe998bc70a (2026-12-23) docs(inventory): create first Layer 9 AUTO inventory AUTO-34..40 with evidence (C9-INV, GUB-017) (#339)
+- d4128154a674 (2026-12-23) test: accelerate execution-report-chaos and runtime-effect-identity suites (AUTO-34, GUB-017) (#340)
+- 10cb71a0837f (2026-12-23) test: eliminate sandbox-runner-cov abort flake via spawn-gated abort (AUTO-35, GUB-017) (#341)
+- 855b2f70b8d1 (2026-12-23) test: eliminate lock-wx-window flakes under load (AUTO-36, GUB-017) (#342)
+- 602145124ab2 (2026-12-23) fix(delegation): close C9-01 residuals c/d/e in auto-dispatch replay, batch audit, refusal dedup and blocked projection (AUTO-37, GUB-017) (#343)
+- 34f081704eec (2026-12-23) fix(packaging): exclude dist/test from tarball via files negation and pin it in the smoke test (AUTO-38, GUB-017) (#345)
+- ad2b6ae624ef (2026-12-23) feat(execution-report): persist validated worktree_path as schema v2 with v1 reading preserved (AUTO-39, GUB-017) (#346)
+- f98945187294 (2026-12-23) refactor(cli-governance): extract agent/memory/vault/ceo/delegation handlers to src/commands verbatim under the C9-09 golden (AUTO-40, GUB-017) (#347)
+- 1a62ac219a00 (2026-12-23) docs(inventory): create second Layer 9 AUTO inventory AUTO-41..47 with evidence (C9-INV, GUB-017) (#348)
+- a8f76e398a6d (2026-12-23) fix(supervisor): recheck transient link window in life-lock read, persistent hardlink stays fail-closed (AUTO-41, GUB-017) (#349)
+- cd1cbe67d56b (2026-12-23) test: accelerate route-budget-chaos via shared fixture, cli.test.ts verified without removable cause (AUTO-42, GUB-017) (#350)
+- b1e86657daa7 (2026-12-23) test: accelerate context-bridge-chaos via shared fixture and runtime-real-bridge via stable unknown lock (AUTO-43, GUB-017) (#351)
+- 0cdc3df978e9 (2026-12-23) test: accelerate runner-runs-chaos via shared fixture, supervisor and adapter-cov verified without removable cause (AUTO-44, GUB-017) (#352)
+- 037319e9d50e (2026-12-23) test: eliminate main-path-e2e isolation probe flake with probe-gated bounded retry (AUTO-45, GUB-017) (#353)
+- 29257913eff1 (2026-12-23) test: accelerate published-artifacts-chaos via shared fixture with single distributed healthy pass (AUTO-46, GUB-017) (#354)
+- 812a0939a4f2 (2026-12-23) docs(cli): sync extraction map in docs/13 with post-AUTO-40 state (AUTO-47, GUB-017) (#355)
+- 3244d9c150b1 (2026-12-23) docs(inventory): create third Layer 9 AUTO inventory AUTO-48..50 with fresh evidence (C9-INV, GUB-017) (#356)
+- 85fb60d5f84b (2026-12-23) docs(governance): sync docs/57 section 11 with src/commands/routine.ts home (AUTO-48, GUB-017) (#357)
+- 3887f73b7f5b (2026-12-23) test: accelerate cli-cov via shared template with same-root restore (AUTO-49, GUB-017) (#358)
 
 ## GUB-018 (8 commits)
 
@@ -364,7 +386,7 @@ verbatim do commit). Nao editar manualmente: regenere com
 - 64c8c66286b7 (2026-12-23) feat(briefing): versioned operator-defined local goals format and strict validator (AG-15, GUB-023) (#315)
 - ad18209474f5 (2026-12-23) feat(briefing): project operator goal progress with source, as_of and empty-state honesty (AG-16, GUB-023) (#317)
 
-## sem GUB no assunto (133 commits)
+## sem GUB no assunto (134 commits)
 
 - c46a432f8141 (2026-12-12) docs: establish GUBERN architecture baseline
 - 55d382fcd17d (2026-12-12) feat(cli): bootstrap local GUBERN planning CLI
@@ -499,3 +521,4 @@ verbatim do commit). Nao editar manualmente: regenere com
 - 825fc9f41bc1 (2026-12-23) test(bridge): ADR-0053 Phase 2 regression, read-only revocation and v1 compatibility (AG-13) (#312)
 - b92249eb390b (2026-12-23) docs(management): synchronize Rodada 2 status for AG-01..AG-19 and note AG-20 pending C9-18 (AG-21) (#323)
 - 772f07f2bbc4 (2026-12-23) fix(delegation): release dispatch claims that never became a session (ADR-0048) (#331)
+- 6be69697eb3c (2026-12-23) test(cli-cov): align synthetic delegation-refusal fixture with the real writer (AUTO-37) (#344)
