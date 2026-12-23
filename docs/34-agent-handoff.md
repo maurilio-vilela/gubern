@@ -700,158 +700,272 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   re-forjados seguem indistinguíveis para os leitores locais (já
   documentado nas frentes de caos).
 
-## Frente 173-AUTO — AUTO-04: ramos não cobertos do worktree-manager pinados diretamente (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
+## Trilha B — GUB-013 Fatia 1: motor local do Authorization Gateway (2026-12-15)
 
-- **Entrega (somente testes; nenhum `src/` tocado):** re-sonda
-  verificação-primeiro dos 87,75% da C7-29. Cobertura focada nas 11 suítes
-  que exercitam o módulo reproduziu exatamente os 87,75% e listou os ramos
-  descobertos; sondas pré-fix sobre `dist` provaram que todos os vetores
-  alcançáveis já falham fechados com erro estável PT (sem TypeError cru nem
-  caminho absoluto, inclusive com byte nulo nos caminhos e tipos impossíveis
-  no `inspect`), logo não houve correção em `src/`. Onze testes novos em
-  `test/worktree-manager-chaos.test.ts`: diretórios vazios/com byte nulo em
-  create/remove/list sem criar estado; segunda criação recusada sem
-  sobrescrever; diretório alvo pré-existente; branch gerenciada
-  pré-existente; estado dentro do repo não ignorado (com controle positivo
-  ignorado); tmp de metadado bloqueado revertendo o worktree; diretório de
-  metadados como arquivo; `inspect` com branch inválida/não-string e
-  workspace impossível sem lançar; remove direto feliz e segunda remoção
-  recusada; lock de remoção com diretório amplo/como arquivo preservando o
-  worktree; diretório de metadados amplo e identidade divergente no remove
-  sem apagar nada. Cobertura do módulo nas mesmas 11 suítes: 87,75% →
-  96,58% (restam só ramos de corrida/falha de disco não alcançáveis
-  deterministicamente de fora — já-existe no writeMetadata, mudança durante
-  a leitura, worktree criado resolvendo para fora, realpath do toplevel no
-  inspect e falha de escrita do lock de remoção — registrados como resíduo
-  defensivo, sem teste forçado).
-- **Validações:** focados 63/63; `npm run check` completo exit 0;
+- **Entrega:** Fatia 1 aprovada explicitamente pelo operador em risco L4, implementada na
+  branch `feat/human-gub013-authz-gateway-core`, worktree
+  `.Codex/worktrees/human-gub013-authz-gateway-core`; commit de implementação rebaseado
+  `03a0150`. O contrato `contracts/authorization-gateway.schema.json`, o motor
+  `src/authorization-gateway.ts` e a suíte `test/authorization-gateway.test.ts` implementam
+  `docs/44` §§3–5 e ADR-0035 sem integração com CLI, vault, OAuth, rede ou hosts externos.
+- **Decisão e segurança:** `AuthorizationGateway.authorize(input)` é o ponto único
+  fail-closed. Os domínios `tenant`, `product_master` e `gubern_owner` não são
+  intercambiáveis; Dialogix/FIRMVS, tenant, identidade, workspace, departamento, conexão,
+  issuer, audience, resource, grant e política têm binding exato. Roles ADMIN/CEO e Context
+  Bridge não são bypass. A política reduz scopes amplos por leitura/escrita, ferramenta e
+  finalidade. Regras ambíguas, ferramentas genéricas de SQL/shell remoto/proxy administrativo,
+  auto-elevação, alteração da própria política e downgrade dos pisos L3/L4 são negados.
+- **Aprovação e auditoria:** L3/L4 usam SHA-256 sobre JSON canônico e hash vinculado a
+  requisição, payload, política, grant, recurso, aprovador, validade, contexto e idempotency
+  key. Somente allows são cacheados; revogação e expiração invalidam explicitamente o cache.
+  A trilha sequencial é append-only e imutável em memória, sem payload ou segredos. Somente
+  `secret_ref` opaco é aceito. Não se alega persistência da trilha, autenticação real da
+  pessoa aprovadora nem validação pelo destino externo nessa fatia.
+- **Validações:** `npm run check` verde (incluindo os 24 testes focados do gateway; os probes
+  preexistentes S12/E12/B11 podem apenas fazer o skip honesto já documentado em `docs/43`
+  §14.3), `bash ./scripts/validate-blueprint.sh` verde e `git diff --check` limpo. O blueprint
+  passa a exigir contrato, motor e teste do gateway.
+- **Impacto multi-workspace/autorização:** nenhum estado de `.gubern/`, credencial, grant real
+  ou dado de cliente foi lido ou gravado; nenhum workspace ganha acesso implícito a outro.
+  `GUB-013` permanece **parcial** até integração CLI/vault. `GUB-008`, `GUB-012`, `GUB-016`,
+  promoção do v2 e fase 2 não foram alterados; `src/cli.ts` e `test/cli.test.ts` ficaram intactos.
+- **Próxima frente exatamente definida (não autorizada nesta entrega):** desenho da Fatia 2
+  de integração CLI/vault de `GUB-013`, somente documental e condicionado a nova aprovação L4
+  exata. Partir do motor da Fatia 1 já integrado e da CLI vigente; fixar a fronteira entre
+  decisão e execução, autenticação da pessoa aprovadora, persistência append-only da auditoria,
+  formato real de `secret_ref`/grant e invalidação entre processos, sem emitir grants nem ativar
+  OAuth/rede. Write set do desenho: `docs/44-authorization-gateway-design.md`,
+  `docs/adr/ADR-0035-authorization-gateway.md` e os ponteiros `docs/11`, `docs/25`, `docs/34`;
+  não editar `src/cli.ts`, `test/cli.test.ts`, vault, GUB-008/012/016 ou hosts externos. Aceite:
+  contrato de integração e matriz de testes futuros revistados, comandos/flags somente se
+  verificados na CLI instalada, nenhuma capacidade real alegada, `npm run check`, blueprint e
+  `git diff --check` verdes. A implementação posterior desse desenho exigirá aprovação própria.
+
+## Trilha B — GUB-012 Fatia 1: ciclo de vida local de connector grants (2026-12-15)
+
+- **Entrega:** aprovada pelo operador (escopo "desenho + motores locais", sem vault, OAuth/MCP,
+  rede ou CLI), branch `feat/human-gub012-grant-lifecycle`, worktree
+  `.Codex/worktrees/human-gub012-grant-lifecycle`. Contrato
+  `contracts/connector-grant.schema.json`, motor `src/connector-grants.ts`, suíte
+  `test/connector-grants.test.ts` (17 testes), desenho `docs/48-connector-grants-design.md` e
+  ADR-0037.
+- **Decisão e segurança:** `ConnectorGrantStore` em memória guarda só metadados e `secret_ref`
+  opaco. Emissão exige confirmação humana vinculada ao SHA-256 canônico da emissão (≤ 1 h),
+  proíbe auto-emissão pelo agente beneficiário, casa com o conector do catálogo (id, status
+  `proposed`, workspace, domínio de autoridade) e limita a validade a 30 dias. Revogação e
+  expiração são terminais e chamam listeners de invalidação antes do retorno
+  (`onInvalidate → gateway.revokeGrant`); `revokeConnection` cobre remoção de conexão.
+  `gatewayGrants(workspace_id)` entrega só grants do workspace. Auditoria append-only sem
+  `secret_ref`, segredo ou payload. Scopes do provider continuam reduzidos pela política do gateway.
+- **Validações:** `npm run check` verde (298 testes, 296 aprovados, 0 falhas),
+  `bash ./scripts/validate-blueprint.sh` verde, `git diff --check` limpo.
+- **Impacto multi-workspace/autorização:** nenhum estado de `.gubern/`, credencial, grant real
+  ou host externo foi tocado; `src/cli.ts`/`test/cli.test.ts` intactos. `GUB-012` permanece
+  **parcial** (vault, OAuth/MCP/API, persistência, health e CLI pendentes, cada um com aprovação própria).
+- **Próxima frente (aprovada na mesma sessão, sequencial):** GUB-008 Fatia 1 — desenho da
+  definição do worker de provider classe B e avaliador local de política de egress, sem rede,
+  provider real, credenciais ou CLI.
+
+## Trilha B — GUB-008 Fatia 1: definição da classe B e avaliador local de egress (2026-12-15)
+
+- **Entrega:** aprovada pelo operador (escopo "desenho + motores locais", sequencial após a
+  GUB-012), branch `feat/human-gub008-egress-policy`, worktree
+  `.Codex/worktrees/human-gub008-egress-policy`. Contrato `contracts/egress-policy.schema.json`,
+  avaliador `src/egress-policy.ts`, suíte `test/egress-policy.test.ts` (11 testes), desenho
+  `docs/49-provider-worker-egress-design.md` e ADR-0038.
+- **Decisão e segurança:** `EgressPolicyEvaluator.evaluate` é default-deny, por salto, e nunca
+  lança: só `https` para host DNS público exato na porta 443 (sem curinga, IP literal, IDN,
+  metadata ou nomes internos), prefixos de caminho por segmento, travessia recusada antes do
+  parser, query opcional, métodos/corpo limitados, nenhum cabeçalho de credencial/cookie/host/
+  encaminhamento vindo do worker e grant ativo da mesma conexão e workspace (revogação no
+  `ConnectorGrantStore` corta o egress). Auditoria sem caminho, query, cabeçalhos, corpo ou
+  `secret_ref`. `docs/49` §5 fixa as seis condições que desbloqueiam a classe B.
+- **Validações:** `npm run check` verde (310 testes, 308 aprovados, 0 falhas, 2 skips) após
+  rerun direto: o probe preexistente S12 (`docs/43` §14.3) falhou duas vezes sob carga com a
+  Trilha A rodando em paralelo e passou isolado (13/13) e na terceira suíte completa;
   `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
-  testes. Resíduo honesto pinado: a reversão por falha ao registrar
-  metadados remove o diretório/worktree, mas a branch `gubern/...` criada
-  pelo `git worktree add -b` permanece órfã (retry recusa pela branch
-  pré-existente). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
-  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013
-  CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
-  implementação dos ADR-0048..0053).
-- **Próxima frente exata desta fila:** fila AUTO esgotada (AUTO-01..04
-  entregues) — próximo passo é o inventário C7-INV nº 2 (até 10 itens com
-  evidência em `.Codex/coord/fila-auto.md`, máx. 4 inventários nesta
-  sprint), começando pelos menores% restantes da C7-29 já atualizados por
-  esta frente.
+- **Impacto multi-workspace/autorização:** nenhuma rede, provider, proxy, credencial, grant real,
+  estado `.gubern/` ou host externo; `src/cli.ts`/`test/cli.test.ts` intactos. **A classe B
+  continua bloqueada**; `GUB-008` permanece parcial.
+- **Próxima frente (não autorizada):** o operador escolhe o provider e aprova (L4) um spike
+  somente leitura da versão instalada e da documentação oficial, sem credencial; em paralelo,
+  desenho do proxy local de egress (pinning de IP resolvido, injeção a partir do vault) e da
+  persistência das auditorias de grants/egress no Event Ledger.
 
-## Frente 174-AUTO — C8-00: aceite dos ADR-0048 a ADR-0053 pelo operador (GUB-017, Camada 8 Bloco 8.0, somente documentação) — 2026-12-17
+## Trilha B — GUB-008: spike somente leitura de compatibilidade dos providers (2026-12-16)
 
-- **Entrega (somente documentação; nenhum `src/`/`test/` tocado):** status dos ADR-0048,
-  ADR-0049, ADR-0050, ADR-0051, ADR-0052 e ADR-0053 alterado de `Proposto` para **Aceito**,
-  com linha `Aceite: 2026-12-17, pelo operador (Camada 8, C8-00)`; títulos sem "desenho
-  proposto, implementação pendente de aprovação humana" e headings `Decisão (proposta)` →
-  `Decisão`, sem alterar o sentido dos desenhos. Escopo de implementação registrado em
-  cada ADR: ADR-0049 autorizado na Camada 8 (C8-01 a C8-06, só o par plano+ledger local) e
-  Fases 0–1 do ADR-0053 autorizadas (C8-25 a C8-30); ADR-0048, ADR-0050, ADR-0051, ADR-0052
-  e Fases 2–3 do ADR-0053 **adiados para sessão supervisionada futura**, sem código nesta
-  sprint. Índice `docs/adr/README.md` e ponteiros atualizados (ADR-0019, ADR-0040,
-  ADR-0042, ADR-0046, docs/20, docs/31, docs/32, docs/54, docs/55, docs/58 §14) e nota da
-  Camada 8 em `docs/25`. Frases "enquanto `Proposto`" substituídas pelo escopo acima.
-- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` completo no
-  fechamento (ver registro de CI); `git diff --check` limpo.
-- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento muda; o
-  aceite não promove o `v2`, não habilita grants/cofre como autoridade externa, rede ou
-  efeito externo. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção
-  do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora
-  desta sprint).
-- **Próxima frente exata desta fila:** C8-01 — ADR-0049 §2: journal de intenção do par
-  plano+ledger (formato mínimo, um arquivo por transação, publicação atômica, validação
-  pura e estrita na leitura), com testes primeiro.
+- **Entrega:** `docs/50-provider-compatibility-spike.md`, registrado no blueprint. O operador
+  definiu que o primeiro provider pode ser qualquer um dos três runtimes da orquestração
+  (Claude Code, Antigravity, OpenCode).
+- **Método:** só `command -v`, `--version` e `--help` locais (claude 2.1.348, agy 1.5.31,
+  opencode v2.5.1) e documentação oficial vigente. Sem login, chave, chamada de modelo, leitura
+  de configuração/keyring/sessão ou rede a partir dos CLIs.
+- **Resultado:** Claude Code em `--bare -p` com chave de serviço da Claude Console é o único que
+  atende hoje, com documentação explícita, autenticação de serviço, proxy/CA, desligamento de
+  tráfego não essencial, verificação independente de custo (Usage & Cost API da organização) e
+  negação por padrão sem humano. OpenCode vem em seguida (pendências: `models.dev`, campos de
+  custo do NDJSON, `ask` em `run`). Antigravity fica bloqueado para classe B até haver proxy/CA
+  documentados para o tráfego do agente; termos vedam pool de login de consumidor.
+- **Questão aberta principal:** injeção de credencial. Com `HTTPS_PROXY` (CONNECT) o proxy não
+  injeta cabeçalho; o caminho compatível com ADR-0038 é `ANTHROPIC_BASE_URL` para um gateway
+  local que injeta a chave do vault, o que exige ajustar o avaliador de egress para avaliar a
+  saída do gateway.
+- **Validações:** `npm run check` verde (316 testes, 313 aprovados, 0 falhas, 3 skips),
+  blueprint verde, `git diff --check` limpo.
+- **Impacto:** documental; nenhum código, credencial, rede, `.gubern/` ou CLI alterados. **A
+  classe B continua bloqueada.**
+- **Próxima frente (não autorizada):** com aprovação L4 do operador para o provider Claude Code
+  `anthropic-api-service`, desenho do gateway local de credencial (`ANTHROPIC_BASE_URL`) e do
+  ajuste do avaliador de egress, após leitura completa da página de LLM gateway da Anthropic.
 
-## Frente 175-AUTO — C8-01: journal de intenção do par plano+ledger (ADR-0049 §2) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
+## Trilha B — GUB-008: redesenho para runtime por assinatura do dono (2026-12-16)
 
-- **Entrega (`src/local-record-transaction.ts`, módulo novo; nenhum caminho
-  existente alterado):** o registro de intenção do ADR-0049 §2 como peça
-  isolada — `buildTaskTransitionIntent` (puro, esquema de entrada fechado de
-  9 campos, `state: prepared`), `parseTaskTransitionIntent` (puro e estrito:
-  12 campos exatos de `tx_id, kind, task_id, workspace_id, from, to, at,
-  idempotency_key, before_hash, after_hash, state, created_at`, tipos/formatos
-  sem coerção, timestamps canônicos, hashes `^[0-9a-f]{64}$` distintos,
-  estados no conjunto fechado e `tx_id` conferido contra a derivação),
-  `deriveTaskTransitionTxId` (`tx_` + sha256 da tupla `(kind, task_id, from,
-  to, at, idempotency_key)` do §2 — os hashes ficam fora de propósito: mesmo
-  `tx_id` com hash divergente é conflito, não segunda intenção),
-  `hashTaskPlanContent` (sha256 dos bytes canônicos `JSON.stringify(plan,
-  null, 2) + '\n'` que `savePlanAtomically` grava; recusa valor não-JSON puro
-  ou acima de 1 MiB), `publishTaskTransitionIntent` (valida puro antes de
-  tocar o disco; diretório `transactions/` 0700 criado/sem symlink/sem
-  permissões amplas; arquivo 0600 com fsync publicado via `link(tmp,target)`
-  + fsync de diretório; repetição idêntica idempotente; divergente =
-  conflito fail-closed com o original preservado) e
-  `loadTaskTransitionIntent` (leitura limitada a 16 KiB, `O_NOFOLLOW`,
-  identidade dev/ino conferida antes/depois, `nlink` e modo 0600 exigidos;
-  ausente preserva só o código `ENOENT`, demais erros viram mensagem
-  estável PT sem caminho nem código do SO). Suíte nova
-  `test/local-record-transaction.test.ts` (10 testes: determinismo e
-  esquema fechado, recusas puras sem TypeError cru, adulteração da tupla,
-  hash canônico independente, publicação 0600/0700 sem resíduo e
-  metadata-only, conflito divergente, inválido sem tocar o disco,
-  concorrência idêntica/divergente com um vencedor, load corrompido/amplo/
-  acima do teto e diretório hostil). O protocolo ordenado (§3/C8-02), a
-  recuperação (§4/C8-03), a quarentena (§4/C8-04) e a retenção (§5/C8-06)
-  não foram tocados nesta frente.
-- **Validações:** focada 10/10 (1 vermelha pré-fix no hash de escalares,
-  corrigida exigindo registro no topo) + vizinhos 20/20; `npm run check`
-  completo com 2326 paralelos verdes e seriais 39/40 (S12, flake de probe
-  sob carga — verde isolado 1/1 na reexecução sobre a mesma árvore);
-  `bash ./scripts/validate-blueprint.sh` verde;
-  `git diff --check` limpo. Rotação mínima verbatim da Frente 131-AUTO ao
-  archive pelo teto de 256 KiB (handoff em 257714 bytes antes desta entrada).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum; módulo
-  novo sem chamadores, sem rede, sem credencial e sem efeito externo — só
-  persiste metadados (ids, par de estados, timestamps, hashes) sob o estado
-  local do workspace. Gates humanos preservados `PENDENTE DE APROVAÇÃO
-  HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008
-  fora do arranjo, GUB-016, promoção do `v2`, implementação dos
-  ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
-- **Próxima frente exata desta fila:** C8-02 — ADR-0049 §3: protocolo
-  ordenado no par plano+ledger (validar puro, travar em ordem fixa
-  tarefa→ledger, intenção durável antes dos efeitos, efeitos, commit),
-  atrás da habilitação que a C8-02 definir conforme o §7/Fase 1 do ADR.
+- **Decisão do operador:** a orquestração consome os limites das assinaturas (padrão do
+  mission-control). `docs/51-owner-subscription-runtime.md` e ADR-0039 substituem a
+  recomendação de `docs/50` §4: o primeiro provider da classe B é o Claude Code oficial, logado
+  pelo próprio dono (`claude auth login --claudeai`, verificado no `--help` da 2.1.348) no VPS
+  dele, sob usuário Unix dedicado; o GUBERN nunca lê, copia ou guarda a credencial.
+  `setup-token` não é usado por padrão; a chave de API da Console vira perfil opcional.
+- **Regras:** dono único, workspaces `gubern_owner`, sem pool/rotação/proxy de modelo, pausa ao
+  atingir o limite sem fallback automático, teto de turnos automáticos, um perfil (e um UID)
+  por runtime. `--bare` não serve (ignora OAuth), então o `HOME` dedicado é mínimo e versionado.
+  Egress por host: modo CONNECT do avaliador ou firewall por UID (o que também atende o
+  Antigravity). OpenCode não usa a assinatura da Anthropic.
+- **Riscos residuais aceitos:** termos dos fornecedores não tratam explicitamente de
+  orquestrador em VPS; comprometimento do VPS equivale a acesso às contas; quota compartilhada
+  com o uso interativo.
+- **Validações:** `npm run check` verde (323 testes, 322 aprovados, 0 falhas, 1 skip),
+  blueprint verde, `git diff --check` limpo. Somente documentação; classe B segue bloqueada.
+- **Próxima frente (não autorizada):** modo CONNECT do avaliador de egress e manifesto de perfil
+  de dono por runtime (código local), depois o runbook do VPS.
 
-## Frente 175 — ADR-0052 Fases 1–2: lock de processo do Control Plane e pré-condição da Fase 3 (GUB-016) — 2026-12-17
+## Trilha B — GUB-008 Fatia 2: modo CONNECT e manifesto de perfil de dono (2026-12-16)
 
-- **Aprovação do operador:** implementação aprovada pelo operador em 2026-12-17 (gate GUB-016,
-  Fases 1–2 e pré-condição da Fase 3 no código existente; servidor HTTP da Fatia 3 fora desta
-  aprovação — nenhuma porta aberta).
-- **Entrega (`src/control-plane-lock.ts`, `src/control-plane-leases.ts`,
-  `src/control-plane-events.ts`, `test/control-plane-lock.test.ts`):**
-  - Fase 1: `ControlPlaneProcessLock` publica `.gubern/control-plane/control-plane.lock` (`0600`)
-    via temporário `wx` + `fsync` + `link(tmp, lock)` + `fsync` de diretório com payload estrito
-    `{pid, token, acquired_at}`; recusa imediata e estável (`lock_already_acquired` / `lock_held`)
-    para reaquisição na mesma instância, segunda instância no mesmo processo ou segundo processo
-    real, sem enfileirar nem vazar erros/caminhos crus do SO; `release()` confere `dev`/`ino` e
-    `token` antes de remover, nunca apagando posse alheia.
-  - Fase 2: roubo determinístico de órfão somente com `ESRCH` em dupla inspeção (identidade e
-    dono idênticos) e `rename` verificado para `.stale.<uuid>` + publicação única por `link`;
-    PID vivo (inclusive antigo ou reciclado) bloqueia sempre; lock vazio legado só é roubado após
-    estabilidade completa na janela de graça + reconferência; symlink (lock ou diretório),
-    hardlink (`nlink !== 1`), permissões amplas (`0o077`), diretório no lugar do lock ou payload
-    malformado falham fechados (`lock_tampered`) sem mutação.
-  - Pré-condição da Fase 3 (sem servidor HTTP): `openControlPlaneCore` adquire o lock como
-    primeira ação antes de abrir `ControlPlaneLeaseStore`, `EventJournal` e cunhar `StreamRelay`;
-    opção `processLock` em `ControlPlaneLeaseStore.open` e `EventJournal.open` valida posse para
-    o mesmo `stateDirectory` e recusa mutações após `release()`.
-  - Documentos atualizados: `docs/adr/ADR-0052-control-plane-process-lock.md`,
-    `docs/adr/ADR-0042-control-plane-event-stream.md`, `docs/55-remote-control-plane-design.md` e
-    rotação mínima verbatim da Frente 90 para `docs/34-agent-handoff-archive.md`.
-- **Validações:** suíte nova `test/control-plane-lock.test.ts` (9 testes cobrindo processos
-  reais, SIGKILL, corridas de 6 e 4 processos, lock vazio estável/instável, adulterações e
-  pré-condição Fase 3) + vizinhas `control-plane-*` 45/45; `npm run check`,
-  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree dedicado.
-- **Impacto de segurança/autorização e multi-workspace:** endurecimento fail-closed do único
-  escritor por diretório de estado; nenhuma porta aberta, nenhuma rede, nenhum segredo lido,
-  nenhum acesso cross-workspace novo. Gates humanos preservados (`PENDENTE DE APROVAÇÃO HUMANA`
-  para servidor HTTP da Fatia 3 / exposição de rede de GUB-016 e demais gates da tabela).
-- **Próxima frente desta sessão:** ADR-0050 Fase 1 (rotação da chave mestra do cofre — biblioteca
-  `version: 2`, protocolo, crash recovery e migração v1→v2 na primeira rotação).
+- **Entrega:** aprovada pelo operador ("pode seguir com o desenvolvimento"), branch
+  `feat/human-gub008-owner-runtime`. `EgressPolicyEvaluator.evaluateConnect` (default deny,
+  `host:443` exato, autoridade validada antes da decisão, auditoria com `CONNECT` e só host) e
+  `src/owner-runtime-profile.ts` com contrato `contracts/owner-runtime-profile.schema.json` e
+  exemplo `config/owner-runtime-profiles.example.yaml` (Claude Code e Antigravity).
+- **Regras do manifesto:** `credential_custody: cli_managed`; login/status/quota fixados aos
+  verificados no `--help` instalado (quota do Claude Code `null` até verificação); executável
+  sob `/usr`/`/bin`/`/sbin`; um `unix_user` por perfil e um `owner_id`; sem variáveis ou valores
+  de credencial; argumentos de bypass, `--bare`, `setup-token`, canais remotos e troca de conta
+  proibidos; concorrência ≤ 2, ≤ 10 turnos automáticos, pausa ao esgotar a quota; política
+  CONNECT derivada só para workspaces do perfil. Flags do exemplo conferidas no `--help`
+  (`--permission-mode dontAsk`, `--strict-mcp-config`, `--no-session-persistence`, `agy --mode
+  plan`, `--sandbox`).
+- **Validações:** `npm run check` verde (340 testes, 338 aprovados, 0 falhas, 2 skips),
+  blueprint verde (inclui YAML do exemplo), `git diff --check` limpo.
+- **Impacto:** nenhum VPS, login, rede, credencial ou `.gubern/`; `src/cli.ts` intacto. Classe B
+  segue bloqueada (`docs/51` §9).
+- **Próxima frente (não autorizada):** `HOME` mínimo versionado e montagem pelo bwrap, pausa por
+  quota no scheduler e runbook do VPS (login do dono, usuário dedicado, firewall por UID).
+
+## Trilha B — GUB-008 Fatia 3: HOME do dono, plano de execução, quota e runbook (2026-12-16)
+
+- **Entrega:** branch `feat/human-gub008-owner-home`, só módulos novos (sem tocar
+  `sandbox-runner`, `task-scheduler`, `cli`, reservados ou sensíveis):
+  `config/owner-runtime-home/claude-code/settings.json` + `validateClaudeOwnerSettings` e
+  `ownerRuntimeExecutionPlan` (`src/owner-runtime-home.ts`), `OwnerQuotaGate`
+  (`src/owner-runtime-quota.ts`), runbook `docs/52-owner-runtime-vps-runbook.md` e `docs/51` §11.
+- **Decisões:** chaves do settings conferidas na documentação oficial (dontAsk, bypass desativado,
+  `denyInsteadOfPrompting`, `disableAllHooks`, sem MCP de projeto, `skipWebFetchPreflight`, env
+  sem credencial); o plano recusa executar sem firewall por UID verificado, monta só
+  `/home/<unix_user>` e o worktree e acrescenta `--setting-sources user --strict-mcp-config
+  --disable-slash-commands` (flags conferidas no `--help` 2.1.348) ou `--sandbox` no `agy`; a
+  quota aplica tetos por janela do operador, concorrência, turnos automáticos zerados por humano e
+  pausa sem fallback.
+- **Validações:** `npm run check` verde na terceira rodada (359 testes, 357 aprovados, 0 falhas,
+  2 skips); as duas primeiras falharam só nos probes preexistentes E12/B11, que passam isolados
+  (15/15 e 11/11). Blueprint verde, `git diff --check` limpo.
+- **Impacto:** nenhum VPS, login, rede, credencial ou `.gubern/`. Classe B segue bloqueada.
+- **Próxima frente (não autorizada):** integrar o plano ao `sandbox-runner` (usuário dedicado e
+  rede por UID no lugar de `--unshare-net`) e a quota ao scheduler/CLI quando a Trilha A liberar
+  os arquivos; preparar o VPS seguindo `docs/52` com aprovação L4.
+- **Alerta de CI:** os probes de sandbox (S12, E12, B11) falham com frequência no CI e localmente
+  sob carga; o `main` fica vermelho na maioria dos pushes. Recomenda-se frente própria de
+  estabilização ou separação desses probes do gate obrigatório.
+
+## Trilha B — estabilização dos probes de sandbox S12/E12/B11 (2026-12-16)
+
+- **Entrega:** branch `fix/human-sandbox-probe-serial`. `npm test` usa `scripts/run-tests.mjs`:
+  fase paralela com todos os arquivos exceto `runtime-backoff-supervisor`,
+  `runtime-effect-identity` e `runtime-real-bridge`, depois esses três em série. Registro em
+  `CONTRIBUTING.md` e `docs/43` §16.
+- **Causa:** processos de teste concorrentes consumiam a margem fixa do teto `--nproc` do probe
+  (ADR-0034, `docs/43` §14.3). Nenhum teste removido ou pulado; limites de produção inalterados.
+- **Validações:** `npm run check` verde em três rodadas locais seguidas (322 + 40 testes, 0 falhas,
+  0 skips); blueprint verde; `git diff --check` limpo.
+- **Regra nova:** arquivo de teste que suba sandbox real precisa entrar na lista de
+  `scripts/run-tests.mjs`. A regra antiga de rerun direto de S12/B11/E12 fica como último recurso.
+
+## Trilha B — GUB-008 Fatia 4: modo dono no sandbox-runner (2026-12-16)
+
+- **Entrega:** branch `feat/human-gub008-owner-runner`. `runSandboxedCommand` aceita `owner_plan`
+  opcional; sem ele nada muda. Com ele: exige rodar como o `unix_user` do plano, retira
+  `--unshare-net`, monta só `/home/<unix_user>`, `HOME` aponta para ele, DNS em somente leitura,
+  env do manifesto; demais flags de isolamento e limites do `prlimit` mantidos.
+  `buildOwnerSandboxArguments` exportado; `test/owner-runtime-runner.test.ts` (4 testes);
+  `docs/51` §12 e nota no `docs/52` §5.
+- **Validações:** `npm run check` verde de primeira (360 + 40 testes, 0 falhas, 0 skips);
+  smoke com `bwrap` real (`/usr/bin/true`-like, sem CLI de fornecedor); blueprint verde.
+- **Risco residual:** `firewall_verified` é declarado, não inspecionado pelo GUBERN; sem firewall
+  real o namespace tem a rede do usuário dedicado.
+- **Próxima frente:** quota e plano no scheduler/CLI quando a Trilha A liberar esses arquivos;
+  preparação do VPS (`docs/52`) só com aprovação L4.
+
+## Trilha B — GUB-008 Fatia 5: prova real no VPS (2026-12-16)
+
+- **Entrega:** branch `feat/human-gub008-vps-proof`. VPS `firmvs` preparado com ações aditivas
+  aprovadas pelo dono (bubblewrap, usuário `gubern-claude`, AppArmor `gubern-bwrap`, nftables
+  `inet gubern_egress` + `gubern-egress.service`, Claude Code e Node 22 no `HOME` dedicado).
+  Login feito pelo dono. Primeira execução real concluída pelo runner no modo dono (`docs/52` §8).
+- **Código:** manifesto aceita `/home/<unix_user>/.local/bin/<binário>`; recusa `stream-json` sem
+  `--verbose` (achado da execução real); `scripts/owner-runtime-proof.mjs`.
+- **Validações:** `npm run check` verde (399 + 40, 0 falhas, 0 skips); prova real `completed`, exit 0,
+  2 turnos; firewall verificado dentro e fora do sandbox; serviços do Swarm 1/1.
+- **Riscos:** firewall libera qualquer IP público na 443 (falta proxy por nome de host); VPS
+  comprometido = acesso à sessão da assinatura; perfil AppArmor libera `userns` do `bwrap` para
+  qualquer usuário do host.
+- **Regra:** nada no `firmvs` além dos itens de `docs/52` §8 sem nova aprovação do dono.
+
+## Trilha B — GUB-008 Fatia 6: proxy CONNECT por nome de host (2026-12-16)
+
+- **Entrega:** `src/egress-proxy.ts`, `scripts/egress-proxy.mjs`, `test/egress-proxy.test.ts`
+  (5 testes), `docs/51` §14 e nota no `docs/49`. Só CONNECT; decisão pelo `evaluateConnect`;
+  recusa se qualquer endereço resolvido não for público; conecta ao endereço verificado.
+- **Validações:** `npm run check` verde (436 + 40, 0 falhas); smoke local com rede real
+  (`api.anthropic.com` tunelado, `example.com` recusado).
+- **Próximo:** Fatia 7 (worker `gubern-claude-worker` + host de dono no adapter) e Fatia 8 (VPS:
+  proxy como usuário próprio, firewall só para o proxy, tarefa real de ponta a ponta).
+
+## Trilha B — GUB-008 Fatia 7: worker v2 sobre o Claude Code e host de dono (2026-12-16)
+
+- **Entrega:** `workers/gubern-claude-worker/gubern-claude-worker`, `src/owner-runtime-host.ts`,
+  worker opcional no `ownerRuntimeExecutionPlan`, testes `claude-worker` (4) e
+  `owner-runtime-host` (5), `docs/51` §15. Sem mudança em `src/cli.ts` nem `src/runtime-adapter.ts`
+  (o host entra pelo construtor do adapter e pelo terceiro parâmetro de `runCli`).
+- **Validações:** `npm run check` verde (445 + 40, 0 falhas).
+- **Próximo:** Fatia 8 no VPS (proxy como usuário próprio, firewall só para o proxy, worker em
+  `/usr/local/bin`, tarefa real pelo `runtime run` com o host de dono, checklist `docs/42` §6).
+
+## Trilha B — GUB-008 Fatia 8: prova de ponta a ponta e encerramento do épico (2026-12-16)
+
+- **Entrega:** `scripts/owner-runtime-task.mjs` (`runner-profile`, `run`, `retry` pelo `runCli` real
+  com `OwnerRuntimeExecutionHost`), proxy com tentativa ordenada dos endereços verificados (host sem
+  IPv6), manifesto de exemplo com `acceptEdits` e `HTTPS_PROXY`, `docs/53` (prova e checklist),
+  `docs/52` §9, `docs/51` §16, nota na ADR-0039 e em `docs/02`.
+- **VPS `firmvs` (aprovado pelo dono):** `/opt/gubern`, `/usr/local/bin/gubern-claude-worker`,
+  `/etc/gubern/owner-runtime-profiles.yaml`, usuário `gubern-egress` + `gubern-egress-proxy.service`,
+  tabela `inet gubern_egress` reescrita (runtime só alcança o proxy), projeto `/srv/gubern-owner`.
+- **Prova:** tarefa L1 `succeeded` com o arquivo correto; SIGKILL → recover → retry com efeito
+  `unknown` reconciliado e não repetido; egress só `api.anthropic.com` e `platform.claude.com`;
+  nenhum padrão de credencial no estado.
+- **Validações:** `npm run check` verde (456 + 40, 0 falhas); blueprint verde.
+- **GUB-008:** concluída para o perfil Claude Code por assinatura do dono. Pendentes fora do épico:
+  opção de CLI para o host de dono (Trilha A/`src/cli.ts`), quota durável e sinal de quota
+  esgotada, Antigravity.
+
 
 ## Frente 176-AUTO — C8-02: protocolo ordenado do par plano+ledger (ADR-0049 §3) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
 
@@ -1470,6 +1584,18 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suítes focadas 45/45 em três execuções e em 12 execuções sob carga (6 cópias paralelas × 2 rodadas, 0 falhas); `npm run check` com 2687/2688 paralelos + 40/40 seriais na 1ª corrida — única falha no flake sob carga da suíte AUTO-24 (`sandbox-runner-cov`, módulo intocado pelo diff; verde isolado 18/18 em três execuções) — e exit 0 (2688+40) na reexecução; `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo; suíte de rotação do handoff verde dentro do `check`. Rotação mínima verbatim das Frentes 171-AUTO e 172-AUTO ao archive (docs/34 em 262108 bytes após este registro; teto de 256 KiB).
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum comportamento, autorização ou contrato muda. Nenhum fail-open provado; nenhuma mensagem nova em `inbox-human.md` nesta frente. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e ADR-0053 Fases 2–3 fora do escopo da sprint).
 - **Próxima frente exata desta fila:** nenhuma — AUTO-33 era o último item do inventário nº 4; com ele concluído, a reposição C8-INV está encerrada (inventários nº 2, 3 e 4 executados integralmente) e a Camada 8 (C8-00..C8-06, C8-25..C8-45, C8-INV) está completa. Itens futuros exigem nova definição do operador.
+
+## Frente 218-AG — AG-01: convite de enrollment assinado (Ed25519) e prova de posse (GUB-016 Fatia 2b) — 2026-12-22
+
+- **Aprovação do operador:** implementação aprovada pelo operador em 2026-12-22 (gate GUB-016 Fatia 2b; sem CLI, sem porta, sem rede).
+- **Entrega (`src/control-plane-enrollment.ts`, `test/control-plane-enrollment.test.ts`, `test/agent-handoff-rotation.test.ts`):**
+  - Convite de enrollment estruturado e congelado (`version: 1`, `worker_id`, `authority_domain`, `allowed_workspaces`, `allowed_runtime_profiles`, `max_concurrent_leases`, `issued_at`, `expires_at` <= 15 min, `nonce`, `approved_by`) assinado por Ed25519 sob o contexto separado `gubern.worker-enrollment.v1:` no esquema do ADR-0040 (`ApproverRegistry`).
+  - Verificação fail-closed (`verifyWorkerEnrollmentInvite`): valida forma fechada, limite de TTL (15 min -> `ttl_exceeded`), existência/aprovador/revogação da chave no `ApproverRegistry`, assinatura Ed25519 e janela `[issued_at, expires_at)`.
+  - Prova de posse da chave Ed25519 do worker (`signWorkerKeyProof` / `verifyWorkerKeyProof` sob contexto `gubern.worker-key-proof.v1:` vinculando `worker_id`, `key_id` e `nonce`) e validação completa da submissão (`verifyWorkerEnrollmentSubmission`).
+  - Suporte ao sufixo `-AG` na contagem de rótulos de `test/agent-handoff-rotation.test.ts`, mais rotação mínima verbatim das Frentes 173-AUTO, 174-AUTO, 175-AUTO e 175 para `docs/34-agent-handoff-archive.md`.
+- **Validações:** suítes focadas `control-plane-enrollment.test.ts` (7/7) e `agent-handoff-rotation.test.ts` (3/3); `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree dedicado.
+- **Impacto de segurança/autorização e multi-workspace:** somente módulo novo de verificação criptográfica e validação pura, sem escrita em disco, sem porta/rede, sem `src/cli.ts` e sem leitura de credenciais reais. Separação de domínio (`tenant`/`product_master`/`gubern_owner`) preservada no convite.
+- **Próxima frente desta fila:** AG-02 — `WorkerRegistry` por replay do Event Ledger (registro, revogação, rotação e chave por `key_id`).
 
 ## Trilha B — ADR-0048 Etapa 1 no host de dono (2026-12-22)
 
