@@ -94,3 +94,42 @@ não criam estado local.
 
 - Avaliar distribuição multiplataforma, completions e atualização.
 - Introduzir uma interface de state store antes de adotar SQLite/PostgreSQL.
+
+## Modularização da CLI (Camada 9, Bloco 9B) — mapa de extração
+
+`src/cli.ts` (6.515 linhas na main `da210dd`) será modularizado **sem
+mudança de comportamento**: uma extração por PR, movendo código sem
+reescrevê-lo — nenhuma mudança de mensagem, opção, código de saída ou
+ordem de validação, e a autorização permanece exatamente onde está. Se
+o golden mudar, a PR está errada.
+
+O pino é `test/cli-help-golden.test.ts` + `test/golden/help.txt`
+(gerado da CLI compilada com a flag de ajuda; sha256
+`3c50b84d326bb913952859139a0d872707f209e46377c15461c19c11cf99ab2e`).
+Ele grava, byte a byte (código de saída + stdout + stderr), a flag de
+ajuda de **todas** as frases de comandos/subcomandos e um conjunto de
+erros estáveis anteriores a qualquer leitura de estado. Hoje não existe
+ajuda por subcomando: qualquer posição da flag imprime o HELP global
+único — o golden pina essa realidade. Regenerar o golden só cabe em PR
+que mude o texto do HELP intencionalmente, com o diff revisado como
+contrato; nunca para acomodar desvio de uma extração.
+
+Mapa (linhas = início da função na main `da210dd`; os nomes são a âncora
+— as linhas divergem a cada extração):
+
+| Frente | Destino (`src/commands/`) | Funções movidas de `src/cli.ts` |
+|---|---|---|
+| C9-10 | `plan.ts`, `task.ts` | `makePlan` (:5952), `showPlanEnvelope` (:6041), `listPlanEnvelopes` (:6056), `decomposePlan` (:6089), `revisePlan` (:6227), `showPlanDag` (:6318), `showPlanRisk` (:6372), `assertPlanReadOptions` (:6036); `manageTasks` (:5531) |
+| C9-11 | `worktree.ts`, `gate.ts`, `review.ts`, `integration.ts` | `manageWorktree` (:5736); `gateCommand` (:2121); `reviewCommand` (:2449); `integrationCommand` (:3025) |
+| C9-12 | `runner.ts`, `runtime.ts`, `recovery.ts` | `runnerCommand` (:1891), `taskRuntimeRecords` (:2424); `runtimeCommand` (:5017), `prepareRuntimeStart` (:4759), `afterAgentResult` (:4846), `recordCeoReply` (:4872), `agentMemoryForPrompt` (:4885), `streamRuntimeEvents` (:4898), `parseSupervisorIntervalMs` (:4918), `delegateSupervisorAutoRetry` (:4936), `waitForSupervisorReady` (:4970), `readRuntimeSessionRecordOrMissing` (:1870); `recoveryCommand` (:954) |
+| C9-13 | `ledger.ts`, `alerts.ts`, `doctor.ts`, `status.ts`, `report.ts` | `ledgerCommand` (:1097), `recordLocalEvent` (:1083); `alertsCommand` (:1332); `doctor` (:821) com os auxiliares de diagnóstico de recovery (:872–:952, compartilhados com C9-12); `statusCommand` (:1639); `reportCommand` (:2332) |
+| C9-14 | `connector.ts`, `bridge.ts` (vault já externo) | `connectorCommand` (:2964); `contextBridgeCommand` (:4637) e os nove handlers `contextBridge*Command` (:3716–:4565). O comando `vault` já vive em `src/cli-governance.ts`; aqui só se confere o despacho |
+| C9-15 | `agent`, `delegation`, `memory`, `ceo` (já externos) | Os handlers já vivem em `src/cli-governance.ts`; em `src/cli.ts` resta publicar `governanceCommand` (:2893), o despacho compartilhado — mover só esse despacho, sem tocar a governança |
+| C9-16 | `routine` (já externo) | `routineCommand` já vive em `src/cli-governance.ts`; idem C9-15 — nenhum handler novo nasce nesta frente |
+| C9-17 | `briefing.ts`, `org-view.ts`, `coherence.ts`, `workspace.ts`, `skill.ts`, `route.ts`, `init.ts` | `briefingCommand` (:1408); `orgViewCommand` (:1540), `resolveOrgViewOutputFile` (:1505), `insideProjectRelative` (:1499); `coherenceCommand` (:1751); `listWorkspaces` (:1019), `workspaceStatus` (:1012), `validateWorkspace` (:1036), `inspectWorkspace` (:5847), `retrieveWorkspace` (:5911); `skillCommand` (:2735); `routeCommand` (:3667) e `routeResolve/Reserve/Release/Consume/Refund/BudgetCommand` (:3080–:3594); `initialize` (:742) |
+| C9-18 | `src/cli.ts` (só despacho + compartilhados) | `HELP`/`VERSION`, `GubernError`/`publicErrorMessage`, o parser de args (`parseArgs`, `option`, `repeated`, `parseNumber`, `clockToleranceOption`, `parseHistoryFilters`, `jsonOutputOption`, `selectHistory`, `validateRisk`, `requireText`, `isRecord`), a configuração do projeto (`validateConfig`, `validateRegistry`, `readYaml`, `loadProject`, `loadWorkspaces`, `resolveWorkspace`, `ensureStateInsideProject`, `assertStateInsideProjectReadOnly`) e os compartilhados `resolveTaskWorkspace`/`loadTaskPlan`; `runCli` despacha para os módulos |
+
+Auxiliares compartilhados sem dono único (ex.: diagnóstico de recovery
+entre doctor/recovery, `recordLocalEvent` entre ledger e runtime)
+permanecem em `src/cli.ts` até a PR que os mover provar localidade com o
+golden verde — mover é permitido, mudar semântica não.
