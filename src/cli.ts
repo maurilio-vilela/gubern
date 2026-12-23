@@ -1,17 +1,9 @@
 #!/usr/bin/env node
-import { spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { constants as fsConstants } from 'node:fs';
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parse } from 'yaml';
 import {
-  GubernError, TASK_ID_PATTERN, assertStateInsideProjectReadOnly, ensureStateInsideProject,
-  isRecord, jsonOutputOption, loadProject, loadTaskPlan, loadWorkspaces, option, parseNumber,
-  clockToleranceOption, parseHistoryFilters, publicErrorMessage, recordLocalEvent, repeated, requireText, resolveTaskWorkspace, selectHistory, workspaceStatus,
-  resolveWorkspace, validateRisk, loadRecoveryDiagnosis, pendingRecoveryEntries,
-  type CliIO, type ParsedArgs, type ProjectConfig, type RecoveryEntry, type Workspace,
+  GubernError, jsonOutputOption, option, publicErrorMessage, repeated,
+  type CliIO, type ParsedArgs,
 } from './cli-shared.js';
 import {
   decomposePlan, listPlanEnvelopes, makePlan, revisePlan, showPlanDag, showPlanEnvelope, showPlanRisk,
@@ -39,76 +31,7 @@ import { listWorkspaces, validateWorkspace, inspectWorkspace, retrieveWorkspace 
 import { skillCommand } from './commands/skill.js';
 import { routeCommand } from './commands/route.js';
 import { initialize } from './commands/init.js';
-import { createGateCheckId, filterQualityGates, listGateCheckRecords, loadQualityGates, saveGateCheckRecord, type GateCheckItem, type GateCheckRecord } from './gate-registry.js';
-import { collectExecutionReport, executionReportFingerprint, executionReportSnapshotFingerprint, listExecutionReports, readExecutionReport, saveExecutionReport } from './execution-report.js';
-import { evaluateIntegrationEvidence } from './integration-evaluation.js';
-import { assertIndependentReviewer, buildReviewRequest, createInitialReviewRecord, createReviewId, createReviewRecord, listReviewRecords, parseReviewResult, readReviewRecord, saveReviewRecord } from './review-adapter.js';
-import { filterReviewerProfiles, loadReviewerProfiles } from './review-registry.js';
-import { filterSkillEntries, loadSkillRegistry } from './skill-registry.js';
-import { computeSkillDigest } from './skill-integrity.js';
-import { loadConnectorRegistry } from './connector-registry.js';
-import { RoutineTicker } from './routine-ticker.js';
-import { responsibleAgent } from './agent-assignment.js';
-import { DurableAgentRoster, type AgentProfile } from './agent-roster.js';
-import { buildExecutionPrompt, MAX_MEMORY_SECTION_CHARS, type ExecutionMemoryNote } from './execution-prompt.js';
-import { AgentMemory } from './agent-memory.js';
-import { CeoConversations } from './ceo-conversation.js';
-import { DelegationProposals, readProposalFile, type ProposalMode } from './delegation-proposals.js';
-import { findBlockedDelegationChildrenFromRecords } from './delegation-auto-dispatch.js';
-import { loadModelRoutingConfig } from './model-routing.js';
-import { resolveLogicalRoute } from './route-resolution.js';
-import { ROUTE_BUDGET_RESERVATION_MAX_TTL_SECONDS, ROUTE_CONSUMPTION_EVENT_TYPE, ROUTE_REFUND_EVENT_TYPE, ROUTE_RELEASE_EVENT_TYPE, ROUTE_RESERVATION_EVENT_TYPE, buildRouteBudgetConsumption, buildRouteBudgetRefund, buildRouteBudgetRelease, buildRouteBudgetReservation, buildRouteBudgetStatus, consumeRouteBudget, listRouteBudgetConsumptions, listRouteBudgetRefunds, listRouteBudgetReleases, listRouteBudgetReservations, refundRouteBudget, releaseRouteBudget, reserveRouteBudget, routeBudgetReservationId } from './route-budget-reservation.js';
-import { buildPlanDecompositionDrafts, evaluatePlanDecomposition, loadPlanDecompositionProposal } from './plan-decomposition.js';
-import { authorizeContextBridgeRead, authorizeContextBridgeWorkRequestComment, authorizeContextBridgeWorkRequestCommentRead, authorizeContextBridgeWorkRequestCreate, authorizeContextBridgeWorkRequestPlan, authorizeContextBridgeWorkRequestPlanRead, authorizeContextBridgeWorkRequestRead, authorizeContextBridgeWorkRequestReview, authorizeContextBridgeWorkRequestReviewRead, loadContextBridgeAccess, type ContextBridgePermission } from './context-bridge-access.js';
-import { describePublishedClock, readPublishedCapabilities, readPublishedMetrics } from './context-bridge.js';
-import { MAX_CLOCK_TOLERANCE_SECONDS } from './producer-clock.js';
-import { assertContextBridgeWorkRequestNotExpiredAt, assertContextBridgeWorkRequestPlanLinkMatches, buildContextBridgeWorkRequest, buildContextBridgeWorkRequestPlan, commentContextBridgeWorkRequest, CONTEXT_BRIDGE_WORK_REQUEST_COMMENTED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_MAX_TTL_SECONDS, CONTEXT_BRIDGE_WORK_REQUEST_PLAN_CREATED_EVENT_TYPE, CONTEXT_BRIDGE_WORK_REQUEST_REVIEWED_EVENT_TYPE, contextBridgeWorkRequestExpiredAt, contextBridgeWorkRequestFingerprint, createContextBridgeWorkRequest, createContextBridgeWorkRequestPlan, listContextBridgeWorkRequestComments, listContextBridgeWorkRequestPlans, listContextBridgeWorkRequestReviews, listContextBridgeWorkRequests, reviewContextBridgeWorkRequest, selectAcceptedContextBridgeWorkRequest, selectContextBridgeWorkRequestCommentsForPair, selectContextBridgeWorkRequestDecisionForPair, selectContextBridgeWorkRequestPlanLinkForPair, selectContextBridgeWorkRequestsForPair, validateContextBridgeWorkRequestComment, validateContextBridgeWorkRequestDecision, validateContextBridgeWorkRequestTitle } from './context-bridge-work-request.js';
-import { inspectRecoveryState, type LocalLockDiagnostic, type RecoveryInspection } from './recovery-inspection.js';
-import { syncDirectory } from './durable-fs.js';
-import { discoverWorkspace } from './workspace-discovery.js';
-import { retrieveWorkspaceContext, validateWorkspaceContextSelectionShape } from './workspace-context.js';
-import { createManagedWorktree, filterManagedWorktrees, inspectWorkspaceRepository, listManagedWorktrees, removeManagedWorktree } from './worktree-manager.js';
-import { evaluateAuditGaps } from './audit-gaps.js';
-import { evaluateCrossCoherence } from './coherence-diagnostic.js';
-import { evaluateLedgerCorrelationTrace, validateLedgerCorrelationId } from './ledger-trace.js';
-import { evaluateOperationalAlerts } from './operational-alerts.js';
-import { buildExecutiveBriefing } from './executive-briefing.js';
-import { buildOrganizationView, renderOrganizationViewHtml } from './organization-view.js';
-import { buildRuntimeCostReport } from './runtime-cost-report.js';
-import { appendLedgerEvent, filterEventRecords, readEventLedger, summarizeEventRecords, summarizeSourceFreshness, verifyEventLedger } from './event-ledger.js';
-import { TASK_ENVELOPE_STATUSES, buildTaskPlanDag, buildTaskPlanRisk, filterSchedulerQueue, filterTaskPlans, getSchedulerQueue, getTaskPlan, listTaskPlans, reviseDraftTaskPlan, saveNewTaskPlan, transitionTask, validateNewDependencies, validateTaskEnvelope, type TaskPlan, type TaskPlanRevision, type TaskStatus } from './task-scheduler.js';
-import {
-  acquireRunnerLock,
-  createRunnerRunId,
-  listRunnerRunRecords,
-  loadRunnerProfiles,
-  probeSandboxTools,
-  runnerCommandFingerprint,
-  runSandboxedCommand,
-  saveRunnerRunRecord,
-  type RunnerRunRecord,
-} from './sandbox-runner.js';
-import {
-  SandboxedNdjsonRuntimeAdapter,
-  isRuntimeSessionTerminal,
-  listRuntimeSessionRecords,
-  readRuntimeSessionRecord,
-  recoverRuntimeSession,
-  validateRuntimeAttemptChains,
-  type DurableRuntimeSessionRecord,
-  type RuntimeAgentTask,
-  type RuntimeAdapter,
-  type RuntimeAutoRetryResult,
-  type RuntimeSessionHandle,
-  type AgentResult,
-} from './runtime-adapter.js';
-import {
-  SUPERVISOR_TICK_INTERVAL_MS,
-  readSupervisorStatus,
-  requestSupervisorStop,
-  runSupervisorLoop,
-  waitForSupervisorStop,
-} from './runtime-backoff-supervisor.js';
+import { SandboxedNdjsonRuntimeAdapter, type RuntimeAdapter } from './runtime-adapter.js';
 
 const VERSION = '0.1.0';
 const HELP = [
@@ -397,43 +320,6 @@ function parseArgs(tokens: string[]): ParsedArgs {
   }
   return { positionals, options };
 }
-// ADR-0053 Fase 0: tolerância de relógio é escolha explícita do avaliador;
-// ausente = clock_unverified em toda projeção (sem default universal).
-// `doctor --output json` (GUB-017, Frente 74) é projeção somente leitura dos
-// mesmos valores impressos no texto padrão — sem segunda inspeção de estado,
-// sem campos derivados novos além dos totais já exibidos/truncados no texto e
-// com o marcador `read_only` dos comandos irmãos. O dispatch valida a opção
-// antes de qualquer leitura/impressão; a saída texto permanece byte-idêntica.
-
-
-
-// `status` (GUB-017, Frente 93 — Camada 2 item h) é a visão composta
-// somente leitura do estado local: valida opções fechadas e limiar antes
-// de ler, usa a assertiva somente leitura sem criar estado e lê cada
-// fonte existente uma única vez — registry/workspaces (como `doctor`),
-// inspeção de recuperação (sessões reusadas dela, sem a segunda leitura
-// de `alerts`), planos, ledger verificado e sessões — compondo os mesmos
-// avaliadores puros de `ledger gaps`, `ledger freshness`, `alerts` e
-// `runtime cost`. Nenhuma fonte de verdade nova, nenhum evento, transição
-// ou lock criado/alterado/removido; achados são exit 0 e somente opção ou
-// fonte inválida falham fechado, sem stdout parcial (tudo é computado
-// antes de imprimir). Projeto sem estado relata zeros honestos com
-// `state_present: false`. O custo sai rotulado `unverified` pelo relatório
-// de origem, nunca como billing oficial.
-
-// Frente 95 (GUB-017): leitura de sessão para os escritores de runtime
-// antes de preparar o estado. Estado ausente (`realpath` ENOENT) vira o
-// mesmo diagnóstico de sessão não encontrada, sem criar `.gubern/`;
-// formato inválido e demais erros propagam como antes.
-
-
-// `integration evaluate` é somente leitura (fatias locais do GUB-009/
-// GUB-010): combina os registros já persistidos de gate checks, reviews e
-// relatórios pelo avaliador puro de `integration-evaluation.ts` e falha
-// fechada (exit não-zero) quando há evidência impeditiva ou ausente. Não
-// executa gates/review, não transiciona a tarefa, não toca branches e
-// nunca autoriza integração; ver docs/47.
-
 
 export async function runCli(
   argv: string[],
