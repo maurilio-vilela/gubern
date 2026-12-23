@@ -1,11 +1,13 @@
 # 55 — Control Plane remoto: enrollment, lease, heartbeat e reconnect (GUB-016 Fatia 1)
 
 - **Estado:** desenho aceito (ADR-0041); Fatia 2a ([ADR-0042](adr/ADR-0042-control-plane-event-stream.md)),
-  lock de processo ([ADR-0052](adr/ADR-0052-control-plane-process-lock.md)) e **Fatia 2b**
+  lock de processo ([ADR-0052](adr/ADR-0052-control-plane-process-lock.md)), **Fatia 2b**
   (identidade do worker, replay no ledger, autenticação por requisição assinada e compatibilidade
-  worker × lease; **implementação aprovada pelo operador em 2026-12-22**) entregues sem CLI nem
-  porta de rede. Fatia 3 (servidor HTTP somente em loopback) aprovada pelo operador em 2026-12-22
-  e em preparação; Fatia 4 (`firmvs`/rede) segue `PENDENTE DE APROVAÇÃO HUMANA`.
+  worker × lease) e **Fatia 3 em loopback** ([ADR-0057](adr/ADR-0057-control-plane-loopback-http-and-spool.md):
+  servidor `node:http` em `127.0.0.1:0` sob lock ADR-0052, rotas v1 do §9, cliente com spool
+  durável e prova e2e com worker fake em outro processo; **implementação aprovada pelo operador
+  em 2026-12-22**) entregues sem exposição de rede. Fatia 4 (`firmvs`/porta fixa/TLS/DNS/rede)
+  segue `PENDENTE DE APROVAÇÃO HUMANA`.
 - **ADR:** [ADR-0041](adr/ADR-0041-remote-control-plane.md)
 - **Base:** fencing por identidade persistida ([ADR-0027](adr/ADR-0027-durable-local-dispatch-recovery.md),
   [docs/37](37-durable-local-dispatch-recovery.md)), retry explícito
@@ -234,7 +236,7 @@ segredos de vault ou conteúdo de outros workspaces.
 |---|---|---|
 | 2a | **Entregue** ([ADR-0042](adr/ADR-0042-control-plane-event-stream.md)): `ControlPlaneLeaseStore` (`src/control-plane-leases.ts`: concessão, fence durável, renovação, expiração com carência, acréscimo no boot, cancelamento durável), `EventJournal`/`StreamRelay`/`StreamSubscriber` (`src/control-plane-events.ts`: `seq` gravado uma vez, conflito sem sobrescrita, `epoch` + anel com `resync`, fila limitada com janela de acks), validação de corpos (`src/control-plane-frames.ts`). Cobre A4-A8 com relógio injetado. | Só módulos novos; sem `src/cli.ts`; sem porta. |
 | 2b | **Entregue** (implementação aprovada pelo operador em 2026-12-22, Frentes 218-AG..222-AG): convite de enrollment Ed25519 + prova de posse (`src/control-plane-enrollment.ts`), `WorkerRegistry` por replay do Event Ledger com revogação terminal e rotação de chave (`src/control-plane-worker-registry.ts`), autenticação por requisição assinada `gubern.worker-request.v1` com janela ±120 s e cache limitado de `nonce` (`src/control-plane-request-auth.ts`), compatibilidade worker × lease e expiração imediata de leases na revogação (`src/control-plane-worker-leases.ts` + métodos aditivos em `src/control-plane-leases.ts`), e suíte de caos/matriz (`test/control-plane-fatia2b-chaos.test.ts`). Cobre A1, A2, A3, A9, F7, F8, F9 e F12. | Só módulos novos; sem `src/cli.ts`; sem porta. |
-| 3 | Servidor HTTP do CP **só em loopback** e cliente de worker com spool; e2e com worker fake em outro processo cobrindo queda, reconnect, reinício do CP e eventos tardios. | Escolha da biblioteca HTTP (`node:http` ou Fastify, [docs/01](01-architecture.md)) registrada; comandos de operador dependem de `src/cli.ts` (Trilha A). |
+| 3 | **Entregue — somente loopback** ([ADR-0057](adr/ADR-0057-control-plane-loopback-http-and-spool.md), implementação aprovada pelo operador em 2026-12-22, Frentes 223-AG..227-AG): servidor HTTP `node:http` em `127.0.0.1:0` condicionado ao lock ADR-0052 (`src/control-plane-http-server.ts`), rotas da API de workers v1 do §9 (`src/control-plane-api.ts`), cliente de worker com spool durável e reconexão idempotente (`src/control-plane-worker-client.ts`), e e2e multi-processo com worker fake cobrindo queda, reconnect, reinício do CP e eventos tardios (`test/control-plane-fatia3-e2e.test.ts`). | Biblioteca `node:http` registrada em ADR-0057; sem `0.0.0.0`/porta fixa/daemon; ligação em `src/commands/` adiada para AG-20 (após C9-18). |
 | 4 | Worker do dono no `firmvs` falando com um CP no mesmo host (loopback), depois CP remoto. | Aprovação do dono para cada exposição de rede (porta, TLS, DNS, firewall); bundle de artefatos em pedaços. |
 
 ## 11. Matriz de falhas
@@ -263,11 +265,11 @@ segredos de vault ou conteúdo de outros workspaces.
 | A3 | **Provado (Fatia 2b):** `test/control-plane-worker-leases.test.ts`, `test/control-plane-fatia2b-chaos.test.ts` — lease só para worker compatível (matriz 3×3 de domínios, workspace, perfil, protocolo, `OwnerQuotaGate`/orçamento, concorrência serializada); `gubern_owner`, `tenant` e `product_master` nunca se cruzam. |
 | A4 | **Provado (Fatia 2a):** `fence` estritamente crescente e persistido antes da resposta; escrita com `fence` velho → `409` sem efeito. |
 | A5 | **Provado (Fatia 2a):** sem heartbeat: worker para antes de `ttl − margem`; CP declara `interrupted` só após `ttl + carência`. |
-| A6 | **Provado no núcleo (Fatia 2a); e2e na Fatia 3:** reconnect dentro do TTL reenvia só o que falta; cada `seq` gravado uma vez. |
-| A7 | **Provado no núcleo (Fatia 2a); e2e na Fatia 3:** reinício do CP preserva leases e sessões e acrescenta um TTL; reinício entre lease e sessão expira o órfão. |
-| A8 | **Provado no núcleo (Fatia 2a); e2e na Fatia 3:** evento tardio vira auditoria e não muda o terminal. |
-| A9 | **Provado (Fatia 2b):** `test/control-plane-worker-leases.test.ts`, `test/control-plane-fatia2b-chaos.test.ts` — revogação de worker expira seus leases imediatamente em disco (localmente e via `sync()`), bloqueia próximas requisições assinadas e preserva `last_fence` crescente após reinício. |
-| A10 | **Pendente (Fatia 3/4):** resultado com hash de artefato divergente é recusado; o worker não consegue transicionar a tarefa. |
+| A6 | **Provado (Fatia 2a + e2e Fatia 3):** `test/control-plane-worker-client.test.ts`, `test/control-plane-fatia3-e2e.test.ts` — reconnect dentro do TTL reenvia só o que falta; cada `seq` gravado uma vez mesmo após crash do worker em subprocesso. |
+| A7 | **Provado (Fatia 2a + e2e Fatia 3):** `test/control-plane-fatia3-e2e.test.ts` — reinício do CP em nova porta efêmera preserva leases e sessões e acrescenta um TTL uma vez por `bootId`; reinício entre lease e sessão expira o órfão. |
+| A8 | **Provado (Fatia 2a + e2e Fatia 3):** `test/control-plane-api.test.ts`, `test/control-plane-fatia3-e2e.test.ts` — evento tardio de subprocesso em lease terminal vira auditoria `task.runtime.late_events` no Event Ledger e não altera lease nem journal. |
+| A9 | **Provado (Fatia 2b + e2e Fatia 3):** `test/control-plane-worker-leases.test.ts`, `test/control-plane-fatia2b-chaos.test.ts`, `test/control-plane-fatia3-e2e.test.ts` — revogação de worker expira seus leases imediatamente em disco, bloqueia próximas requisições assinadas com `401` e preserva `last_fence` crescente após reinício. |
+| A10 | **Provado na API v1 (Fatia 3); bundle em pedaços na Fatia 4:** `test/control-plane-api.test.ts` recusa `400 artifact_hash_mismatch` quando o verificador de artefato diverge sem completar o lease nem transicionar a tarefa. |
 
 ## 13. Riscos e decisões em aberto
 
