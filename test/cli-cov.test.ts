@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
@@ -88,6 +88,41 @@ async function initProject(t: test.TestContext) {
   assert.equal(init.code, 0, init.stderr);
   await writeFile(join(root, 'config', 'workspaces.yaml'), registryYaml);
   return { root, env: { GUBERN_WORKSPACE_FIRMVS: join(root, 'firmvs') }, state: join(root, '.gubern') };
+}
+
+// AUTO-49 (C9-INV nº 3, método C9-22/AUTO-34 adaptado a mutação sequencial):
+// diagnóstico medido — project() ≈204ms medianos (git+arquivos ≈20ms;
+// plan/ready/queue ≈23-29ms cada; worktree create ≈54ms) ×10 chamadas
+// ≈2,0s dos ~3,2s do arquivo (14 testes, somatório dos durações ≈3,0s);
+// initProject ≈10ms, intocado. Os dez usos de project() são estritamente
+// sequenciais (conferidos um a um: plan-file-guards usa cada fixture e
+// descarta antes do próximo; worktree-mismatch só usa fx2 depois de
+// terminar fx; os demais usam um único fx), então um único template
+// construído via project() real + snapshot cp serve a todos: cada chamada
+// restaura os bytes pristinos NO MESMO root (rm+cp ≈20-40ms), o que mantém
+// válidos os caminhos absolutos embutidos (metadados .git/worktrees, plano,
+// worktree gerenciado) — sonda prévia: sha256 de toda a árvore idêntico
+// antes/depois do restore, modos preservados (plano 0600, estado 0700) e
+// worktree create verde pós-restore. Nenhuma asserção muda; os caminhos
+// felizes de setup seguem executados na construção do template.
+let sharedTemplate: { fixture: Awaited<ReturnType<typeof project>>; snapshot: string } | undefined;
+
+after(async () => {
+  if (!sharedTemplate) return;
+  await rm(sharedTemplate.fixture.root, { recursive: true, force: true });
+  await rm(sharedTemplate.snapshot, { recursive: true, force: true });
+});
+
+async function sharedProject() {
+  sharedTemplate ??= await (async () => {
+    const fixture = await project({ after: () => undefined } as unknown as test.TestContext);
+    const snapshot = fixture.root + '-snapshot';
+    await cp(fixture.root, snapshot, { recursive: true });
+    return { fixture, snapshot };
+  })();
+  await rm(sharedTemplate.fixture.root, { recursive: true, force: true });
+  await cp(sharedTemplate.snapshot, sharedTemplate.fixture.root, { recursive: true });
+  return sharedTemplate.fixture;
 }
 
 async function planFile(state: string, taskId: string, overrides: Record<string, unknown> = {}) {
@@ -375,26 +410,26 @@ test('AUTO-23: gate checks footer and history limit pins', async (t) => {
 });
 
 test('AUTO-23: plan file guards (missing, wide perms, corrupt) and save catch', async (t) => {
-  const missing = await project(t);
+  const missing = await sharedProject();
   const notFound = await cli(missing.root, missing.env, ['worktree', 'create', 'task_99999999-9999-4999-8999-999999999999']);
   assert.equal(notFound.code, 1, notFound.stdout);
   assert.match(notFound.stderr, /Plano não encontrado/);
 
-  const wide = await project(t);
+  const wide = await sharedProject();
   const planPath = join(wide.state, 'plans', wide.taskId + '.json');
   await chmod(planPath, 0o644);
   const widePerms = await cli(wide.root, wide.env, ['worktree', 'create', wide.taskId]);
   assert.equal(widePerms.code, 1, widePerms.stdout);
   assert.match(widePerms.stderr, /permissões amplas/);
 
-  const corrupt = await project(t);
+  const corrupt = await sharedProject();
   await writeFile(join(corrupt.state, 'plans', corrupt.taskId + '.json'), 'not json\n', { mode: 0o600 });
   const bad = await cli(corrupt.root, corrupt.env, ['worktree', 'create', corrupt.taskId]);
   assert.equal(bad.code, 1, bad.stdout);
   assert.doesNotMatch(bad.stderr, /TypeError/);
   assert.match(bad.stderr, /inválid|JSON|plano/i);
 
-  const locked = await project(t);
+  const locked = await sharedProject();
   const plansDir = join(locked.state, 'plans');
   await chmod(plansDir, 0o500);
   try {
@@ -408,7 +443,7 @@ test('AUTO-23: plan file guards (missing, wide perms, corrupt) and save catch', 
 });
 
 test('AUTO-23: executor guards — not-queued, blocked-by-dependency, unauthorized profile/reviewer, missing worktree', async (t) => {
-  const fx = await project(t);
+  const fx = await sharedProject();
   const draft = await cli(fx.root, fx.env, ['plan', 'Plano rascunho para guardas', '--workspace', 'firmvs', '--risk', 'L1', '--accept', 'Critério', '--max-cost', '5', '--currency', 'USD']);
   assert.equal(draft.code, 0, draft.stderr);
   const draftId = /Plano criado: (task_[a-f0-9-]+)/.exec(draft.stdout)![1]!;
@@ -482,7 +517,7 @@ test('AUTO-23: executor guards — not-queued, blocked-by-dependency, unauthoriz
 });
 
 test('AUTO-23: worktree mismatch and resolve-outside guards (runner, runtime, report, gate)', async (t) => {
-  const fx = await project(t);
+  const fx = await sharedProject();
   const worktreeDir = join(fx.state, 'worktrees', 'firmvs', fx.taskId);
   await rm(worktreeDir, { recursive: true, force: true });
   await writeFile(worktreeDir, 'not a directory\n', { mode: 0o600 });
@@ -493,7 +528,7 @@ test('AUTO-23: worktree mismatch and resolve-outside guards (runner, runtime, re
   assert.equal(runtimeMismatch.code, 1);
   assert.match(runtimeMismatch.stderr, /não corresponde ao diretório gerenciado esperado; runtime bloqueado/);
 
-  const fx2 = await project(t);
+  const fx2 = await sharedProject();
   const stateRoot = fx2.state;
   const wsDir = join(stateRoot, 'worktrees', 'firmvs');
   const outside = await mkdtemp(join(tmpdir(), 'gubern-cli-cov-outside-'));
@@ -514,7 +549,7 @@ test('AUTO-23: worktree mismatch and resolve-outside guards (runner, runtime, re
 });
 
 test('AUTO-23: fake adapter streaming pins result projections; malformed proposals warn without changing outcome', async (t) => {
-  const fx = await project(t);
+  const fx = await sharedProject();
   const roster = await DurableAgentRoster.open(fx.state);
   await roster.register(profile(), OWNER);
   const assigned = await cli(fx.root, fx.env, ['agent', 'assign', fx.taskId, 'ceo', '--as', 'owner-user']);
@@ -563,7 +598,7 @@ test('AUTO-23: fake adapter streaming pins result projections; malformed proposa
 });
 
 test('AUTO-23: CEO reply is recorded from the run result; unwritable conversation warns without changing outcome', async (t) => {
-  const fx = await project(t);
+  const fx = await sharedProject();
   const roster = await DurableAgentRoster.open(fx.state);
   await roster.register(profile(), OWNER);
   await writeFile(join(fx.root, 'msg.md'), 'Qual deve ser o foco da semana?\n');
@@ -608,7 +643,7 @@ test('AUTO-23: CEO reply is recorded from the run result; unwritable conversatio
 });
 
 test('AUTO-23: agent memory notes enter the execution prompt (memory loop)', async (t) => {
-  const fx = await project(t);
+  const fx = await sharedProject();
   const roster = await DurableAgentRoster.open(fx.state);
   await roster.register(profile(), OWNER);
   const assigned = await cli(fx.root, fx.env, ['agent', 'assign', fx.taskId, 'ceo', '--as', 'owner-user']);
