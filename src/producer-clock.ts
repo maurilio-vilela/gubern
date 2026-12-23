@@ -24,7 +24,12 @@ export function validateProducerId(value: unknown): string | undefined {
 }
 
 export function producerClassificationFor(producerId: string | undefined): ProducerClassification {
-  return producerId === undefined ? 'producer_unverified' : 'producer_declared';
+  if (producerId === undefined) return 'producer_unverified';
+  // C9-06: valor presente precisa ser um produtor declarado válido — qualquer
+  // outro (null, vazio, formato hostil) falha fechado em vez de projetar
+  // `producer_declared` para uma atribuição que não foi validada.
+  validateProducerId(producerId);
+  return 'producer_declared';
 }
 
 export const MAX_CLOCK_TOLERANCE_SECONDS = 31_536_000;
@@ -50,22 +55,59 @@ export function validateClockToleranceSeconds(value: unknown): number | null {
   return value;
 }
 
+// C9-06: o instante declarado precisa ser inequívoco entre avaliadores —
+// ISO com zona explícita (`Z` ou offset ±HH:MM) ou date-only (UTC por
+// especificação). Sem zona, `Date.parse` interpretaria o valor no fuso local
+// do processo avaliador, e o desvio/a classe projetados dependeriam do host
+// que lê, não do que o produtor declarou. Componentes impossíveis (30 de
+// fevereiro) são recusados pelo round-trip, nunca rolados em silêncio.
+const DECLARED_INSTANT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2}))?$/;
+
+function declaredInstantMs(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const match = DECLARED_INSTANT_PATTERN.exec(value);
+  if (!match) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, fractionText, zoneText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = hourText === undefined ? 0 : Number(hourText);
+  const minute = minuteText === undefined ? 0 : Number(minuteText);
+  const second = secondText === undefined ? 0 : Number(secondText);
+  const millisecond = fractionText === undefined ? 0 : Number((fractionText + '000').slice(0, 3));
+  let offsetMinutes = 0;
+  if (zoneText !== undefined && zoneText !== 'Z') {
+    const offsetHour = Number(zoneText.slice(1, 3));
+    const offsetMinute = Number(zoneText.slice(4, 6));
+    if (offsetHour > 23 || offsetMinute > 59) return null;
+    offsetMinutes = (zoneText.startsWith('-') ? -1 : 1) * (offsetHour * 60 + offsetMinute);
+  }
+  const wall = new Date(0);
+  wall.setUTCFullYear(year, month - 1, day);
+  wall.setUTCHours(hour, minute, second, millisecond);
+  if (wall.getUTCFullYear() !== year || wall.getUTCMonth() !== month - 1 || wall.getUTCDate() !== day
+    || wall.getUTCHours() !== hour || wall.getUTCMinutes() !== minute || wall.getUTCSeconds() !== second) {
+    return null;
+  }
+  const instant = wall.getTime() - offsetMinutes * 60_000;
+  return Number.isFinite(instant) ? instant : null;
+}
+
 export function classifyDeclaredClock(
   declaredAt: unknown,
   localNow: unknown,
   toleranceSeconds?: number,
 ): DeclaredClockObservation {
   const tolerance = validateClockToleranceSeconds(toleranceSeconds);
-  if (typeof declaredAt !== 'string' || !(localNow instanceof Date)
-    || !Number.isFinite(localNow.getTime())) {
+  if (!(localNow instanceof Date) || !Number.isFinite(localNow.getTime())) {
     throw new Error(INVALID_CLOCK_INPUT);
   }
-  const declaredMs = Date.parse(declaredAt);
-  if (!Number.isFinite(declaredMs)) throw new Error(INVALID_CLOCK_INPUT);
+  const declaredMs = declaredInstantMs(declaredAt);
+  if (declaredMs === null) throw new Error(INVALID_CLOCK_INPUT);
   const localMs = localNow.getTime();
   const truncated = Math.trunc((declaredMs - localMs) / 1000);
   return {
-    declared_at: declaredAt,
+    declared_at: declaredAt as string,
     evaluated_at: localNow.toISOString(),
     deviation_seconds: truncated === 0 ? 0 : truncated,
     clock_tolerance_seconds: tolerance,

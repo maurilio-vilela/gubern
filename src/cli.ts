@@ -440,6 +440,13 @@ function parseNumber(value: string | undefined, fallback: number, name: string):
 function clockToleranceOption(args: ParsedArgs): number | undefined {
   const raw = option(args, 'clock-tolerance-seconds');
   if (raw === undefined) return undefined;
+  // C9-06: valor em branco (só espaços) não é a tolerância zero que
+  // `Number(' ')` produziria — recusar em vez de atribuir ao avaliador uma
+  // escolha que ele não declarou.
+  if (raw.trim() === '') {
+    throw new GubernError('--clock-tolerance-seconds precisa ser um inteiro entre 0 e '
+      + String(MAX_CLOCK_TOLERANCE_SECONDS) + ' segundos.');
+  }
   const value = parseNumber(raw, Number.NaN, 'clock-tolerance-seconds');
   if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CLOCK_TOLERANCE_SECONDS) {
     throw new GubernError('--clock-tolerance-seconds precisa ser um inteiro entre 0 e '
