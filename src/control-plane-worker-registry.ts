@@ -362,6 +362,7 @@ export class WorkerRegistry {
   readonly #workers = new Map<string, MutableWorker>();
   readonly #usedNonces = new Set<string>();
   readonly #rejections: WorkerReplayRejection[] = [];
+  #mutationQueue: Promise<unknown> = Promise.resolve();
   #lastSequence = 0;
 
   private constructor(stateDirectory: string, options: WorkerRegistryOptions) {
@@ -467,7 +468,11 @@ export class WorkerRegistry {
   }
 
   /** Registra um worker novo após verificar convite assinado, janela, nonce único e prova de posse. */
-  public async enroll(submission: unknown): Promise<WorkerMutationResult> {
+  public enroll(submission: unknown): Promise<WorkerMutationResult> {
+    return this.serializeMutation(() => this.enrollSerialized(submission));
+  }
+
+  private async enrollSerialized(submission: unknown): Promise<WorkerMutationResult> {
     this.#processLock?.assertHeld();
     await this.sync();
     const now = this.#now();
@@ -484,6 +489,7 @@ export class WorkerRegistry {
 
     const signed = (submission as WorkerEnrollmentSubmission).signed_invite;
     let sequence: number;
+    let created: boolean;
     try {
       const appended = await appendLedgerEvent(this.#stateDirectory, {
         event_type: WORKER_ENROLLED_EVENT,
@@ -511,6 +517,7 @@ export class WorkerRegistry {
         },
       });
       sequence = appended.record.sequence;
+      created = !appended.duplicate;
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       if (IDEMPOTENCY_CONFLICT.test(message)) {
@@ -521,6 +528,9 @@ export class WorkerRegistry {
     }
 
     await this.sync();
+    if (!created) {
+      return Object.freeze({ ok: false, reason: 'nonce_reused', worker: null, ledger_sequence: null });
+    }
     const enrolled = this.getWorker(verified.invite.worker_id);
     if (!enrolled || enrolled.invite_hash !== verified.invite_hash) {
       return Object.freeze({ ok: false, reason: 'persistence_failed', worker: null, ledger_sequence: null });
@@ -529,7 +539,11 @@ export class WorkerRegistry {
   }
 
   /** Revoga um worker ativo no Event Ledger; revogação é terminal e notifica listeners. */
-  public async revoke(input: WorkerRevokeInput): Promise<WorkerMutationResult> {
+  public revoke(input: WorkerRevokeInput): Promise<WorkerMutationResult> {
+    return this.serializeMutation(() => this.revokeSerialized(input));
+  }
+
+  private async revokeSerialized(input: WorkerRevokeInput): Promise<WorkerMutationResult> {
     this.#processLock?.assertHeld();
     if (!isPlainRecord(input)
       || typeof input.worker_id !== 'string' || !WORKER_ID.test(input.worker_id)
@@ -573,7 +587,11 @@ export class WorkerRegistry {
   }
 
   /** Rotaciona a chave de um worker ativo mediante assinatura da chave atual + prova de posse da nova. */
-  public async rotateKey(request: unknown): Promise<WorkerMutationResult> {
+  public rotateKey(request: unknown): Promise<WorkerMutationResult> {
+    return this.serializeMutation(() => this.rotateKeySerialized(request));
+  }
+
+  private async rotateKeySerialized(request: unknown): Promise<WorkerMutationResult> {
     this.#processLock?.assertHeld();
     const parsed = parseRotationRequest(request);
     if (!parsed) {
@@ -649,6 +667,12 @@ export class WorkerRegistry {
       worker: updated,
       ledger_sequence: sequence,
     });
+  }
+
+  private serializeMutation<T>(step: () => Promise<T>): Promise<T> {
+    const run = this.#mutationQueue.catch(() => undefined).then(step);
+    this.#mutationQueue = run.catch(() => undefined);
+    return run;
   }
 
   private verifyRotationSignatures(
