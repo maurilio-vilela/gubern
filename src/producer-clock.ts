@@ -6,10 +6,16 @@
 export type ClockClassification = 'clock_ok' | 'future-dated' | 'clock_unverified';
 
 // Fase 0 nomeou `producer_unverified` para tudo o que existe. Fase 1 (ADR-0053
-// §1/§4, C8-28/C8-29): um `producer_id` DEclarado projeta `producer_declared` —
-// atribuição nomeada, nunca verificação: `producer_verified` só existirá com
-// assinatura+registro (Fase 2, gate GUB-012/013) e não é emitido por este código.
-export type ProducerClassification = 'producer_unverified' | 'producer_declared';
+// §1/§4, C8-28/C8-29) introduziu `producer_declared` (atribuição nomeada sem
+// verificação). Fase 2 (AG-11..AG-13, aprovação do operador em 2026-12-22)
+// acrescentou `producer_verified` e `producer_revoked`, emitidos exclusivamente
+// pela verificação criptográfica Ed25519 contra o registro de produtores
+// (`verifyBridgePackageSignature`), nunca por `producerClassificationFor`.
+export type ProducerClassification =
+  | 'producer_unverified'
+  | 'producer_declared'
+  | 'producer_verified'
+  | 'producer_revoked';
 
 export const PRODUCER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const INVALID_PRODUCER_ID = 'Produtor declarado inválido.';

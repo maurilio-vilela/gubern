@@ -1,5 +1,6 @@
 import { verify, sign, type KeyObject } from 'node:crypto';
 import { authorizationPayloadHash } from './authorization-gateway.js';
+import type { ProducerClassification } from './producer-clock.js';
 import {
   describePublishedClock,
   type DeclaredClockField,
@@ -54,11 +55,7 @@ export type BridgeSignatureReason =
   | 'signature_invalid'
   | 'key_revoked';
 
-export type BridgeProducerVerificationClassification =
-  | 'producer_verified'
-  | 'producer_declared'
-  | 'producer_unverified'
-  | 'producer_revoked';
+export type BridgeProducerVerificationClassification = ProducerClassification;
 
 export interface BridgeSignatureVerification {
   readonly ok: boolean;
