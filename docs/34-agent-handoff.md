@@ -1444,3 +1444,9 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   assinatura só entra pelo script.
 - **Validações:** `npm run check` verde (2688 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
 - **Próxima frente:** prova real da Etapa 1 no firmvs (exige aprovação do dono).
+
+
+## Frente 221-AG — AG-04: worker × lease (GUB-016 Fatia 2b) — 2026-12-23
+- **Aprovação:** operador 2026-12-22 (sem CLI/porta/rede).
+- **Entrega:** `src/control-plane-worker-leases.ts` + aditivos `listActive`/`findByLeaseId`/`expireWorkerLeases` em `src/control-plane-leases.ts` + `test/control-plane-worker-leases.test.ts` (A3/A9/F8/F9).
+- **Checks:** focados 44/44, `npm run check`, blueprint, `diff --check`. Próx: AG-05.
