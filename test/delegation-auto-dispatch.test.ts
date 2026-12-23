@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DelegationBook, delegatedTaskId } from '../src/agent-delegation.js';
 import { DurableAgentRoster } from '../src/agent-roster.js';
 import { DelegationProposals, type ProposedDelegation } from '../src/delegation-proposals.js';
 import {
@@ -567,4 +568,159 @@ test('ADR-0048 ponta-a-ponta: Etapa 1 (CLI delegation dispatch) e Etapa 2 (Runti
     .filter((e) => e.event_type === DELEGATION_DISPATCHED_EVENT);
   assert.equal(dispatchEvents.length, 1);
   assert.equal(JSON.stringify(dispatchEvents[0]).includes('Executar diagnóstico'), false);
+});
+
+// AUTO-37 (Frente 251-AUTO): resíduos (c)/(d)/(e) da revisão C9-01 (Frente 218-AUTO),
+// cada um com o vetor que falhava antes da correção mínima fail-closed.
+
+test('AUTO-37 (i) replay: batch_limit acima do teto e batch_index acima do limite rejeitam como malformed', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  const childId = f.childIds[0]!;
+  const propId = f.proposalIds[0]!;
+  const base = {
+    dispatch_id: delegationDispatchId(propId, childId),
+    proposal_id: propId,
+    child_task_id: childId,
+    parent_task_id: f.taskId,
+    from_agent: 'ceo',
+    to_agent: 'cto',
+    risk_level: 'L1',
+    max_estimated_cost: 2,
+    currency: 'USD',
+    stage: 'tick',
+    batch_index: 1,
+    batch_limit: 2,
+  };
+  const forged = {
+    event_type: DELEGATION_DISPATCHED_EVENT,
+    workspace_id: WORKSPACE,
+    actor_type: 'system',
+    actor_id: 'gubern-delegation-supervisor',
+  } as const;
+  await appendLedgerEvent(f.state, { ...forged, payload: { ...base, batch_limit: 11 } });
+  await appendLedgerEvent(f.state, { ...forged, payload: { ...base, batch_index: 3, batch_limit: 2 } });
+  const audit = await DelegationDispatchLedger.open(f.state);
+  assert.deepEqual(audit.rejections.map((r) => r.reason), ['malformed', 'malformed']);
+  assert.equal(audit.getByChild(childId), null);
+});
+
+test('AUTO-37 (i) replay: despacho gravado antes de a proposta virar delegated é rejeitado mesmo com o estado final válido', async (t) => {
+  const f = await setupDelegatedFixture(t, { mode: 'approval' });
+  const propId = f.proposalIds[0]!;
+  const childId = delegatedTaskId(f.taskId, 'child-req-1');
+  // A delegação direta grava agent.delegated antes do despacho forjado; a resolução
+  // delegated da proposta só vem depois, com a aprovação do dono abaixo.
+  const book = await DelegationBook.open(f.state);
+  const direct = await book.delegate({
+    parent_task_id: f.taskId,
+    request_id: 'child-req-1',
+    from_agent: 'ceo',
+    to_agent: 'cto',
+    objective: 'Executar diagnóstico automatizado seguro.',
+    acceptance_criteria: ['Relatório técnico validado'],
+    constraints: [],
+    context_refs: [],
+    risk_level: 'L1',
+    max_estimated_cost: 2,
+    max_runtime_seconds: 600,
+  });
+  assert.equal(direct.status, 'delegated');
+  await appendLedgerEvent(f.state, {
+    event_type: DELEGATION_DISPATCHED_EVENT,
+    workspace_id: WORKSPACE,
+    actor_type: 'system',
+    actor_id: 'gubern-delegation-supervisor',
+    payload: {
+      dispatch_id: delegationDispatchId(propId, childId),
+      proposal_id: propId,
+      child_task_id: childId,
+      parent_task_id: f.taskId,
+      from_agent: 'ceo',
+      to_agent: 'cto',
+      risk_level: 'L1',
+      max_estimated_cost: 2,
+      currency: 'USD',
+      stage: 'tick',
+      batch_index: 1,
+      batch_limit: 2,
+    },
+  });
+  const proposals = await DelegationProposals.open(f.state);
+  const approved = await proposals.approve(propId, 'owner-user');
+  assert.equal(approved.status, 'delegated');
+  assert.equal(approved.child_task_id, childId);
+  const audit = await DelegationDispatchLedger.open(f.state);
+  assert.equal(audit.getByChild(childId), null);
+  assert.deepEqual(audit.rejections.map((r) => r.reason), ['proposal_not_yet_applied']);
+});
+
+test('AUTO-37 (ii) Etapa 1 grava batch_limit igual ao lote tentado no workspace, não o teto genérico', async (t) => {
+  const f = await setupDelegatedFixture(t, {
+    proposals: [makeProposal(), makeProposal({ request_id: 'child-req-2' })],
+  });
+  assert.equal(f.childIds.length, 2);
+  const executed: string[] = [];
+  const dispatcher = await DelegationAutoDispatcher.open(f.state, {
+    config: RELEASE_CONFIG,
+    executor: async (candidate) => {
+      executed.push(candidate.child_task_id);
+      return okExecution;
+    },
+  });
+  const result = await dispatcher.dispatchByOperator({ owner_id: 'owner-user' });
+  assert.deepEqual([...executed].sort(), [...f.childIds].sort());
+  assert.equal(result.dispatched.length, 2);
+  const audit = await DelegationDispatchLedger.open(f.state);
+  assert.deepEqual(audit.rejections, []);
+  const records = [audit.getByChild(f.childIds[0]!), audit.getByChild(f.childIds[1]!)];
+  assert.deepEqual(records.map((r) => r?.batch_limit), [2, 2]);
+  assert.deepEqual(records.map((r) => r?.batch_index).sort(), [1, 2]);
+});
+
+test('AUTO-37 (iii) recusa repetida no tick não é re-auditada, mas segue nomeada no resultado', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  const roster = await DurableAgentRoster.open(f.state);
+  await roster.retire('cto', OWNER);
+  const dispatcher = await DelegationAutoDispatcher.open(f.state, {
+    config: RELEASE_CONFIG,
+    executor: async () => okExecution,
+  });
+  const first = await dispatcher.dispatchTick();
+  const second = await dispatcher.dispatchTick();
+  assert.equal(first.refused[0]?.reason, 'assignee_not_active');
+  assert.equal(second.refused[0]?.reason, 'assignee_not_active');
+  const events = (await readEventLedger(f.state))
+    .filter((r) => r.event.event_type === DELEGATION_DISPATCH_REFUSED_EVENT
+      && r.event.payload.child_task_id === f.childIds[0]);
+  assert.equal(events.length, 1);
+});
+
+test('AUTO-37 (iv) findBlocked: ator de agente, reason hostil e proposal_id forjado não projetam', async (t) => {
+  const f = await setupDelegatedFixture(t);
+  const childId = f.childIds[0]!;
+  const propId = f.proposalIds[0]!;
+  const refusedBy = (actorType: 'system' | 'agent', reason: string, proposal: string) => appendLedgerEvent(f.state, {
+    event_type: DELEGATION_DISPATCH_REFUSED_EVENT,
+    workspace_id: WORKSPACE,
+    actor_type: actorType,
+    actor_id: actorType === 'system' ? 'gubern-delegation-supervisor' : 'cto',
+    payload: { child_task_id: childId, proposal_id: proposal, reason, stage: 'tick' },
+  });
+  await refusedBy('system', 'assignee_not_active', 'forged-proposal');
+  let blocked = findBlockedDelegationChildrenFromRecords(await listTaskPlans(f.state), await readEventLedger(f.state));
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0]?.reason, 'assignee_not_active');
+  assert.equal(blocked[0]?.proposal_id, null);
+
+  await refusedBy('system', 'proposal_text_tampered', propId);
+  blocked = findBlockedDelegationChildrenFromRecords(await listTaskPlans(f.state), await readEventLedger(f.state));
+  assert.equal(blocked[0]?.reason, 'proposal_text_tampered');
+  assert.equal(blocked[0]?.proposal_id, propId);
+
+  await refusedBy('agent', 'owner_quota_denied', propId);
+  await refusedBy('system', 'X'.repeat(200), propId);
+  blocked = findBlockedDelegationChildrenFromRecords(await listTaskPlans(f.state), await readEventLedger(f.state));
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0]?.reason, 'proposal_text_tampered');
+  assert.equal(blocked[0]?.proposal_id, propId);
 });
