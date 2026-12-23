@@ -12585,3 +12585,16 @@ exatamente uma vez entre o handoff e este arquivo.
 - **Validações:** suíte nova `file-secret-vault-c9-02.test.ts` 2/2 (vermelha antes da correção com o TypeError cru); focados `file-secret-vault-c9-02` + `vault-key-rotation` + `vault-rotate-cli` + `file-secret-vault` + `file-secret-vault-cov` + `secret-vault` 29/29; `npm run check` exit 0 (2700 paralelos + 40 seriais, de primeira); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
 - **Impacto de segurança/autorização e multi-workspace:** a única mudança em `src/` só estreita a superfície de erro (TypeError cru de cripto → `vault_unavailable` estável já contratado); nenhum caminho é afrouxado, nenhuma autorização, escopo por workspace/domínio ou contrato de formato muda. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 restante incl. taxonomia de erro do cofre fora do Achado 1, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, ADR-0053 Fases 2–3).
 - **Próxima frente exata desta fila:** C9-03 — `src/durable-connector-grants.ts` sync incremental + checkpoint × ADR-0051/0054 (paridade com o replay completo, checkpoint adulterado).
+
+## Frente 219-AG — AG-02: WorkerRegistry por replay do Event Ledger (GUB-016 Fatia 2b) — 2026-12-22
+
+- **Aprovação do operador:** implementação aprovada pelo operador em 2026-12-22 (gate GUB-016 Fatia 2b; sem CLI, sem porta, sem rede).
+- **Entrega (`src/control-plane-worker-registry.ts`, `test/control-plane-worker-registry.test.ts`):**
+  - `WorkerRegistry` derivado por replay do Event Ledger verificado (`worker.enrolled`, `worker.revoked`, `worker.key_rotated`), com `sync()` idempotente, consulta de chave por `key_id` (`getWorkerKey` / `getActiveKey`), guarda opcional de lock ADR-0052 (`processLock`) e listeners de revogação (`onRevoked`).
+  - Enrollment grava primeiro no ledger e aplica via replay; eventos `worker.enrolled` forjados, sem assinatura válida de aprovador, expirados, com chave de aprovador revogada, prova de posse inválida ou `nonce` repetido são rejeitados no replay (`rejections`) e nunca entram no estado ativo (cobre A1).
+  - Revogação é terminal (marca o worker e todas as suas chaves como `revoked`, propaga via `sync()` para listeners e recusa revogações forjadas por `actor.type: agent`).
+  - Rotação de chave exige assinatura Ed25519 da chave ativa atual sob `gubern.worker-key-rotation.v1:` + prova de posse da nova chave + `rotation_nonce` único, aposentando a chave anterior (`rotated`) sem permitir reuso de `key_id` ou rotação após revogação.
+  - Ledger adulterado falha fechado em `open()`/`sync()` (F12).
+- **Validações:** suítes focadas `control-plane-worker-registry.test.ts` (5/5) + `control-plane-enrollment.test.ts` (7/7) + `agent-handoff-rotation.test.ts` (3/3); `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
+- **Impacto de segurança/autorização e multi-workspace:** somente módulo novo de registro de workers sobre o Event Ledger local; sem `src/cli.ts`, sem porta/rede, sem credenciais reais.
+- **Próxima frente desta fila:** AG-03 — verificação de requisição assinada do worker (`nonce` único, janela de tempo ±120 s, chave revogada/rotacionada recusada).
