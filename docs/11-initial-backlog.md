@@ -85,13 +85,14 @@ nenhum status novo é alegado além do que essas suítes provaram.
   `ADR-0053` Fase 2 (`#308`/`#310`/`#312`), `GUB-022` webhook × `FileSecretVault` fail-closed (`#314`),
   `GUB-023` metas locais versionadas + progresso no `briefing` (`#315`/`#317`) e `GUB-013` módulos
   locais (`docs/61`, `AuthorizationVaultAdapter` + X1–X12 + L3/L4 vinculados sem aprovação por
-  agente, `#318`/`#320`/`#321`). O cabeamento desses módulos em `src/commands/` (`AG-20`) aguarda
-  exclusivamente `C9-18` pousar na `main`. Permanecem `PENDENTE DE APROVAÇÃO HUMANA`: Portão P8
+  agente, `#318`/`#320`/`#321`). O cabeamento desses módulos em `src/commands/` (`AG-20`) foi liberado com `C9-18` pousando na `main` (#326); a execução segue com a sessão Antigravity. Permanecem `PENDENTE DE APROVAÇÃO HUMANA`: Portão P8
   fora do arranjo provado, GUB-012 (grants reais/OAuth/MCP/API/cofre como autoridade externa),
   GUB-013 (OAuth/MCP/API reais e rede), GUB-008 fora do arranjo provado, GUB-016 Fatia 4 (exposição
   de rede além de loopback, porta fixa, TLS, VPS `firmvs`, daemon), GUB-005 distribuído, ADR-0053
   Fase 3 (consumo remoto autenticado), GUB-023 (previsões, fontes externas, envio agendado) e
   promoção do `v2`.
+
+- **Camada 9 (Frentes `218-AUTO`–`246-AUTO`, C9-01..C9-30):** Bloco 9A, revisão adversarial dos módulos novos contra seus ADRs (ADR-0048..ADR-0056), com correção mínima fail-closed e teste vermelho antes só onde vetor provou fail-open (PRs `#289`/`#292`/`#294`/`#296`/`#299`/`#300`/`#302`/`#304`); Bloco 9B, modularização sem mudança de comportamento — golden C9-09 antes de mover código e extrações verbatim para `src/commands/`, com `src/cli.ts` de 6.505 para 433 linhas de despacho (PRs `#307`/`#309`/`#311`/`#313`/`#316`/`#319`/`#322`/`#324`/`#325`/`#326`), liberando a AG-20; Bloco 9C, duração por arquivo medida (213 arquivos, 389,50 s sequenciais) e os mais lentos acelerados somente em testes (−80,8 s na soma sequencial, cobertura conferida, 5× sem flake; PRs `#327`–`#330`); Bloco 9D, caminho principal provado de ponta a ponta com runtime FAKE (C9-23), GUB-006 implementado localmente com pino fail-closed (C9-24, ver linha GUB-006), ADR-0058 **Proposto** somente desenho (C9-25, ver linha GUB-004), guia do operador executado (C9-26), `CHANGELOG.md` gerado do `git log` (C9-27) e smoke de empacotamento sem publish (C9-28, PRs `#332`–`#337`); Bloco 9E, C9-29 verificado sem lacuna (handoff abaixo de 300 KB) e C9-30, esta sincronização (Frente `246-AUTO`). Permanecem `PENDENTE DE APROVAÇÃO HUMANA`: Portão P8 fora do arranjo provado, GUB-012 (grants reais/OAuth/MCP/API/cofre como autoridade externa), GUB-013 (OAuth/MCP/API reais e rede), GUB-008 fora do arranjo provado, GUB-016 Fatia 4 (rede/TLS/VPS/daemon), GUB-005 distribuído, ADR-0053 Fase 3 (consumo remoto autenticado), implementação do ADR-0058, GUB-023 (previsões, fontes externas, envio agendado) e promoção do `v2`.
 
 ## Definition of Ready
 
