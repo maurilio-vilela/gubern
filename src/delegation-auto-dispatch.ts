@@ -31,6 +31,12 @@ import { getTaskPlan, listTaskPlans, type TaskPlan } from './task-scheduler.js';
 
 export const DELEGATION_DISPATCHED_EVENT = 'agent.delegation_dispatched';
 export const DELEGATION_DISPATCH_REFUSED_EVENT = 'agent.delegation_dispatch_refused';
+/** Devolve uma reivindicação cuja filha nunca chegou a ter sessão de runtime (ADR-0048 §5). */
+export const DELEGATION_DISPATCH_RELEASED_EVENT = 'agent.delegation_dispatch_released';
+/** Tentativas que o tick faz sozinho; depois disso só o dono despacha de novo. */
+export const MAX_TICK_DISPATCH_ATTEMPTS = 3;
+/** Reivindicação sem liberação e sem sessão por mais que isso é tratada como crash do despachante. */
+export const ORPHAN_CLAIM_AFTER_MS = 10 * 60 * 1000;
 export const DELEGATION_AUTO_DISPATCH_KILL_ENV = 'GUBERN_DELEGATION_AUTO_DISPATCH_DISABLED';
 /** Nome documentado no ADR-0048 (§7/Consequências), docs/58 §14 e docs/25; honrado junto do nome legado acima (C9-01). */
 export const DELEGATION_AUTO_DISPATCH_DOCUMENTED_KILL_ENV = 'GUBERN_DELEGATION_AUTO_DISPATCH_KILL';
@@ -62,6 +68,8 @@ export interface ResolvedWorkspaceAutoDispatchPolicy {
   readonly max_concurrent_children: number;
 }
 
+export type DispatchReleaseReason = 'prepare_failed' | 'orphan_claim';
+
 export interface DelegationDispatchRecord {
   readonly dispatch_id: string;
   readonly proposal_id: string;
@@ -78,6 +86,10 @@ export interface DelegationDispatchRecord {
   readonly actor_id: string;
   readonly batch_index: number;
   readonly batch_limit: number;
+  readonly attempt: number;
+  readonly claimed_at: string;
+  /** Motivo da liberação, ou `null` enquanto a reivindicação vale. */
+  readonly released: DispatchReleaseReason | null;
 }
 
 export interface DelegationDispatchRefusal {
@@ -241,7 +253,8 @@ export function findBlockedDelegationChildrenFromRecords(
   const latestByChild = new Map<string, DelegationBlockedChildSummary | null>();
   for (const record of records) {
     const type = record.event.event_type;
-    if (type !== DELEGATION_DISPATCH_REFUSED_EVENT && type !== DELEGATION_DISPATCHED_EVENT) continue;
+    if (type !== DELEGATION_DISPATCH_REFUSED_EVENT && type !== DELEGATION_DISPATCH_RELEASED_EVENT
+      && type !== DELEGATION_DISPATCHED_EVENT) continue;
     const childId = record.event.payload.child_task_id;
     if (typeof childId !== 'string' || !queuedById.has(childId)) continue;
     if (type === DELEGATION_DISPATCHED_EVENT) {
@@ -324,6 +337,11 @@ export class DelegationDispatchLedger {
         if (reason !== null) {
           this.#rejections.push(Object.freeze({ sequence: record.sequence, reason }));
         }
+      } else if (record.event.event_type === DELEGATION_DISPATCH_RELEASED_EVENT) {
+        const reason = this.applyReleased(record, roster);
+        if (reason !== null) {
+          this.#rejections.push(Object.freeze({ sequence: record.sequence, reason }));
+        }
       }
       this.#lastSequence = record.sequence;
       this.#headHash = record.record_hash;
@@ -362,7 +380,10 @@ export class DelegationDispatchLedger {
         return 'malformed';
       }
       if (delegationDispatchId(proposalId, childTaskId) !== dispatchId) return 'dispatch_id_mismatch';
-      if (this.#byChild.has(childTaskId) || this.#byDispatchId.has(dispatchId)) return 'duplicate_dispatch';
+      const previous = this.#byChild.get(childTaskId) ?? this.#byDispatchId.get(dispatchId);
+      if (previous && previous.released === null) return 'duplicate_dispatch';
+      const attempt = p.attempt === undefined ? 1 : num(p, 'attempt');
+      if (attempt !== (previous?.attempt ?? 0) + 1) return 'attempt_mismatch';
 
       // Exige delegação válida no replay do DelegationBook
       const delegation = book.children(parentTaskId).find((item) => item.child_task_id === childTaskId);
@@ -407,9 +428,36 @@ export class DelegationDispatchLedger {
         actor_id: actor.id,
         batch_index: batchIndex,
         batch_limit: batchLimit,
+        attempt,
+        claimed_at: record.event.recorded_at,
+        released: null,
       });
       this.#byChild.set(childTaskId, accepted);
       this.#byDispatchId.set(dispatchId, accepted);
+      return null;
+    } catch {
+      return 'malformed';
+    }
+  }
+
+  /** Só libera a reivindicação vigente, e só pelo sistema ou pelo patrocinador do destinatário. */
+  private applyReleased(record: LedgerRecord, roster: DurableAgentRoster): string | null {
+    const p = record.event.payload;
+    try {
+      const actor = record.event.actor;
+      if (actor.type !== 'system' && actor.type !== 'owner') return 'actor_not_allowed';
+      const reason = str(p, 'reason');
+      if (reason !== 'prepare_failed' && reason !== 'orphan_claim') return 'malformed';
+      const claim = this.#byChild.get(str(p, 'child_task_id'));
+      if (!claim || claim.released !== null || claim.dispatch_id !== str(p, 'dispatch_id')
+        || claim.attempt !== num(p, 'attempt')) {
+        return 'no_active_claim';
+      }
+      if (record.event.workspace_id !== claim.workspace_id) return 'workspace_mismatch';
+      if (actor.type === 'owner' && roster.get(claim.to_agent)?.profile.sponsor_id !== actor.id) return 'not_sponsor';
+      const released: DelegationDispatchRecord = Object.freeze({ ...claim, released: reason });
+      this.#byChild.set(claim.child_task_id, released);
+      this.#byDispatchId.set(claim.dispatch_id, released);
       return null;
     } catch {
       return 'malformed';
@@ -673,7 +721,10 @@ export class DelegationAutoDispatcher {
 
       if (evaluation.kind === 'refused') {
         refused.push(evaluation.refusal);
-        await this.recordRefusalAudit(evaluation.refusal, params.actorType, params.actorId, params.stage);
+        // Tentativas esgotadas já estão no evento de liberação: não regrava a cada tick.
+        if (evaluation.refusal.reason !== 'dispatch_attempts_exhausted') {
+          await this.recordRefusalAudit(evaluation.refusal, params.actorType, params.actorId, params.stage);
+        }
         continue;
       }
 
@@ -699,6 +750,10 @@ export class DelegationAutoDispatcher {
       }
 
       const candidate = evaluation.candidate;
+      const { attempt } = evaluation;
+      if (evaluation.orphan) {
+        await this.releaseClaim(candidate, attempt - 1, 'orphan_claim', params);
+      }
       const batchIndex = (dispatchedPerWorkspace.get(plan.workspace_id) ?? 0) + 1;
 
       // Reivindica o despacho de forma idempotente no Event Ledger ANTES de iniciar o runtime (§5–§6)
@@ -715,6 +770,7 @@ export class DelegationAutoDispatcher {
         stage: params.stage,
         batch_index: batchIndex,
         batch_limit: batchLimit,
+        ...(attempt > 1 ? { attempt } : {}),
       };
       let claimed: { readonly duplicate: boolean };
       try {
@@ -723,7 +779,7 @@ export class DelegationAutoDispatcher {
           workspace_id: plan.workspace_id,
           actor_type: params.actorType,
           actor_id: params.actorId,
-          idempotency_key: 'delegation-dispatched:' + candidate.dispatch_id,
+          idempotency_key: 'delegation-dispatched:' + candidate.dispatch_id + (attempt > 1 ? ':' + attempt : ''),
           occurred_at: this.#now().toISOString(),
           payload: claimPayload,
         });
@@ -751,7 +807,25 @@ export class DelegationAutoDispatcher {
       }
 
       // Invoca o caminho `runtime run` existente (em testes, worker FAKE; nunca provider fora do caminho vigente)
-      const execution = await this.#executor(candidate);
+      let execution: DelegationDispatchExecutionResult;
+      try {
+        execution = await this.#executor(candidate);
+      } catch (error) {
+        // A sessão é gravada antes de qualquer chamada ao host (docs/37 §4.2): sem sessão, nada executou.
+        const started = (await listRuntimeSessionRecords(this.#stateDirectory).catch(() => null))
+          ?.some((session) => session.task_id === candidate.child_task_id) ?? true;
+        if (started) throw error;
+        await this.releaseClaim(candidate, attempt, 'prepare_failed', params);
+        if (params.stage === 'operator') throw error;
+        // No tick, uma filha com preparo quebrado não pode impedir o despacho das outras.
+        refused.push(Object.freeze({
+          child_task_id: candidate.child_task_id,
+          proposal_id: candidate.proposal.proposal_id,
+          workspace_id: plan.workspace_id,
+          reason: 'prepare_failed',
+        }));
+        continue;
+      }
       dispatchedPerWorkspace.set(plan.workspace_id, batchIndex);
       activeByWorkspace.set(plan.workspace_id, (activeByWorkspace.get(plan.workspace_id) ?? 0) + 1);
       dispatched.push({
@@ -790,7 +864,12 @@ export class DelegationAutoDispatcher {
     readonly activeInWorkspace: number;
     readonly maxConcurrent: number;
   }): Promise<
-    | { readonly kind: 'eligible'; readonly candidate: EligibleDelegationChild }
+    | {
+      readonly kind: 'eligible';
+      readonly candidate: EligibleDelegationChild;
+      readonly attempt: number;
+      readonly orphan: boolean;
+    }
     | { readonly kind: 'replay'; readonly dispatch_id: string; readonly proposal_id: string }
     | { readonly kind: 'refused'; readonly refusal: DelegationDispatchRefusal }
   > {
@@ -833,12 +912,21 @@ export class DelegationAutoDispatcher {
     // 4. Idempotência e recuperação (§5): já reivindicado no ledger => replay (nunca duplica)
     const dispatchId = delegationDispatchId(proposal.proposal_id, plan.task_id);
     const existingClaim = input.dispatchLedger.getByChild(plan.task_id);
-    if (existingClaim) {
+    const taskSessions = input.sessions.filter((s) => s.task_id === plan.task_id);
+    // Reivindicação que nunca virou sessão volta a ser despachável: liberada após falha de preparo,
+    // ou órfã de um crash. Qualquer sessão, mesmo falha, mantém o replay.
+    const orphan = existingClaim !== null && existingClaim.released === null
+      && this.#now().getTime() - Date.parse(existingClaim.claimed_at) > ORPHAN_CLAIM_AFTER_MS;
+    if (existingClaim && (taskSessions.length > 0 || (existingClaim.released === null && !orphan))) {
       return { kind: 'replay', dispatch_id: existingClaim.dispatch_id, proposal_id: existingClaim.proposal_id };
     }
-    const taskSessions = input.sessions.filter((s) => s.task_id === plan.task_id);
+    const attempt = (existingClaim?.attempt ?? 0) + 1;
     if (taskSessions.some((s) => ACTIVE_RUNTIME_STATUSES.has(s.status) || s.status === 'succeeded')) {
       return { kind: 'replay', dispatch_id: dispatchId, proposal_id: proposal.proposal_id };
+    }
+
+    if (input.stage === 'tick' && attempt > MAX_TICK_DISPATCH_ATTEMPTS) {
+      return refuse('dispatch_attempts_exhausted', proposal.proposal_id);
     }
 
     // 5. Destinatário segue ativo no mesmo workspace; delegante conferível no replay (aposentadoria posterior permitida — §2)
@@ -915,6 +1003,8 @@ export class DelegationAutoDispatcher {
 
     return {
       kind: 'eligible',
+      attempt,
+      orphan,
       candidate: Object.freeze({
         dispatch_id: dispatchId,
         proposal,
@@ -924,6 +1014,33 @@ export class DelegationAutoDispatcher {
         assignee,
       }),
     };
+  }
+
+  private async releaseClaim(
+    candidate: EligibleDelegationChild,
+    attempt: number,
+    reason: DispatchReleaseReason,
+    by: { readonly actorType: 'owner' | 'system'; readonly actorId: string; readonly stage: 'operator' | 'tick' },
+  ): Promise<void> {
+    await appendLedgerEvent(this.#stateDirectory, {
+      event_type: DELEGATION_DISPATCH_RELEASED_EVENT,
+      workspace_id: candidate.plan.workspace_id,
+      actor_type: by.actorType,
+      actor_id: by.actorId,
+      idempotency_key: 'delegation-dispatch-released:' + candidate.dispatch_id + ':' + attempt,
+      occurred_at: this.#now().toISOString(),
+      payload: {
+        dispatch_id: candidate.dispatch_id,
+        proposal_id: candidate.proposal.proposal_id,
+        child_task_id: candidate.child_task_id,
+        attempt,
+        reason,
+        stage: by.stage,
+      },
+    }).catch((error: unknown) => {
+      // Outro despachante já liberou a mesma tentativa; a reivindicação seguinte decide quem executa.
+      if (!(error instanceof Error && /Idempotency key já utilizada/.test(error.message))) throw error;
+    });
   }
 
   private async recordRefusalAudit(

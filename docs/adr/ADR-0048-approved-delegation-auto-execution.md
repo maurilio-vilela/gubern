@@ -88,6 +88,14 @@ que continua existindo sem mudanças.
   mesmo padrão de `prop-<hash>` e do Task ID derivado de (mãe, `request_id`) do §3/§13.
 - Crash entre reivindicar e iniciar a sessão usa a recuperação de dispatch existente (docs/37):
   a tarefa volta a ser despachável ou terminal conforme o journal, nunca duplicada em silêncio.
+- **Liberação (2026-12-23):** `agent.delegation_dispatch_released` devolve a reivindicação que nunca
+  virou sessão. A sessão é gravada antes de qualquer chamada ao host (docs/37 §4.2); sem sessão da
+  filha, nada executou. Motivos: `prepare_failed` (o preparo lançou erro) e `orphan_claim`
+  (reivindicação sem liberação nem sessão por mais de 10 minutos, como num crash). A tentativa
+  seguinte grava nova reivindicação com `attempt` incrementado. Com qualquer sessão existente, mesmo
+  falha, segue valendo o replay. O tick tenta até 3 vezes e depois recusa com
+  `dispatch_attempts_exhausted`; o dono pode despachar de novo pelo comando da Etapa 1. O replay só
+  aceita liberação da reivindicação vigente, feita pelo sistema ou pelo patrocinador do destinatário.
 - Reiniciar o supervisor nunca reexecuta filha já `running`/`completed`/`failed`.
 
 ### 6. Auditoria no Event Ledger
