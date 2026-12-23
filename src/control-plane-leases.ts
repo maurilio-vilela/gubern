@@ -288,6 +288,49 @@ export class ControlPlaneLeaseStore {
     return (await this.read(workspaceId, taskId))?.current ?? null;
   }
 
+  /** Lista somente leitura dos leases ativos persistidos, opcionalmente filtrados por `worker_id`. */
+  public async listActive(workerId?: string): Promise<readonly LeaseRecord[]> {
+    if (workerId !== undefined && !ID.test(workerId)) return Object.freeze([]);
+    const active: LeaseRecord[] = [];
+    for (const [workspaceId, taskId] of await this.keys()) {
+      const lease = (await this.read(workspaceId, taskId))?.current;
+      if (lease?.state === 'active' && (workerId === undefined || lease.worker_id === workerId)) {
+        active.push(lease);
+      }
+    }
+    return Object.freeze(active);
+  }
+
+  /** Localiza o registro corrente (ativo ou terminal) por `lease_id`. */
+  public async findByLeaseId(leaseId: string): Promise<LeaseRecord | null> {
+    if (!UUID.test(leaseId)) return null;
+    for (const [workspaceId, taskId] of await this.keys()) {
+      const lease = (await this.read(workspaceId, taskId))?.current;
+      if (lease?.lease_id === leaseId) return lease;
+    }
+    return null;
+  }
+
+  /**
+   * Expira imediatamente todos os leases ativos de um worker revogado (docs/55 §4, §6.4, A9).
+   * Mantém o mesmo formato persistido (`state: 'expired'`, `ended_reason: 'lease_expired'`),
+   * preservando `last_fence` crescente e sem alterar a semântica dos leases de outros workers.
+   */
+  public async expireWorkerLeases(workerId: string): Promise<readonly LeaseRecord[]> {
+    if (!ID.test(workerId)) return Object.freeze([]);
+    const expired: LeaseRecord[] = [];
+    for (const [workspaceId, taskId] of await this.keys()) {
+      const result = await this.serialize<LeaseRecord | null>(workspaceId, taskId, async (file) => {
+        const lease = file.current;
+        if (lease?.state !== 'active' || lease.worker_id !== workerId) return [file, null];
+        const ended = this.ended(lease, 'expired', 'lease_expired', this.#now());
+        return [{ ...file, current: ended }, ended];
+      });
+      if (result) expired.push(result);
+    }
+    return Object.freeze(expired);
+  }
+
   private ended(lease: LeaseRecord, state: LeaseState, reason: LeaseRecord['ended_reason'], now: number): LeaseRecord {
     return Object.freeze({ ...lease, state, ended_reason: reason, ended_at: new Date(now).toISOString() });
   }
