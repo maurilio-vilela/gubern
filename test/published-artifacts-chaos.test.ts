@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -189,9 +189,8 @@ const METRICS_FAMILY: Family = {
 };
 const FAMILIES: readonly Family[] = [CAPABILITIES_FAMILY, METRICS_FAMILY];
 
-async function seed(t: test.TestContext): Promise<ChaosFixture> {
+async function seed(): Promise<ChaosFixture> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-published-artifacts-chaos-'));
-  t.after(async () => rm(root, { recursive: true, force: true }));
   const configDir = join(root, 'config');
   const stateDir = join(root, '.gubern');
   const producerRoot = join(root, 'dialogix');
@@ -271,6 +270,39 @@ async function assertHealthy(fixture: ChaosFixture): Promise<void> {
   }
 }
 
+// AUTO-46 (C9-INV nº 2, método C9-22/AUTO-34): one shared fixture for the
+// whole file instead of a fresh seed per vector, with a single distributed
+// healthy pass. Measurement on the pre-change file (159 tests, 24.5 s):
+// seed+rm ≈ 1.4 ms/test (1%), snapshotTree ≈ 1.3 ms/call, the three
+// corrupted-phase readers ≈ 4.8 ms/pass, and each successful healthy pass
+// (4 readers, each appending its audit event) ≈ 72 ms — the two healthy
+// passes were 93% of every vector. With one shared fixture, the opening
+// pass of vector N+1 measured exactly the state the closing pass of
+// vector N had just proved (tests run sequentially; nothing mutates the
+// fixture in between), so the known-healthy baseline control is kept and
+// measured once per state: assertHealthy runs once when the shared
+// fixture is created and once after every restore. Invariant: every test
+// that mutates the fixture closes with assertHealthy — assertClosed below
+// does, and so does every control. No reader assertion weakened: the
+// corrupted-phase readers, the byte-identical tree snapshots and the
+// closing healthy pass are unchanged. assertClosed restores in a finally
+// so a failed vector cannot leave the shared fixture corrupted for the
+// next one; the file-level after() hook removes the tree once at the end.
+let sharedSeed: Promise<ChaosFixture> | undefined;
+after(async () => {
+  const fixture = await sharedSeed?.catch(() => undefined);
+  if (fixture) await rm(fixture.root, { recursive: true, force: true });
+});
+
+function sharedFixture(): Promise<ChaosFixture> {
+  sharedSeed ??= (async () => {
+    const fixture = await seed();
+    await assertHealthy(fixture);
+    return fixture;
+  })();
+  return sharedSeed;
+}
+
 type Corrupt = (fixture: ChaosFixture, family: Family) => Promise<() => Promise<void>>;
 
 async function assertClosed(
@@ -278,17 +310,23 @@ async function assertClosed(
   family: Family,
   corrupt: Corrupt,
 ): Promise<void> {
-  await assertHealthy(fixture);
+  // AUTO-46: no opening healthy pass — the shared fixture's baseline is
+  // proved at creation and re-proved by the closing pass below (see
+  // sharedFixture). The restore runs in a finally so a failed vector
+  // leaves the shared fixture healthy for the next one.
   const restore = await corrupt(fixture, family);
-  const corrupted = await snapshotTree(fixture.root);
-  for (const args of family.readers) {
-    const { run, code } = await runArgs(fixture, args);
-    assert.notEqual(code, 0, family.file + ' aceitou estado adulterado (' + args.join(' ') + '): ' + run.output().stdout);
-    assert.equal(run.output().stdout, '', family.file + ' emitiu stdout sob adulteração: ' + run.output().stdout);
-    assert.equal(run.output().stderr.includes(SENTINEL), false, family.file + ' vazou sentinela no stderr');
+  try {
+    const corrupted = await snapshotTree(fixture.root);
+    for (const args of family.readers) {
+      const { run, code } = await runArgs(fixture, args);
+      assert.notEqual(code, 0, family.file + ' aceitou estado adulterado (' + args.join(' ') + '): ' + run.output().stdout);
+      assert.equal(run.output().stdout, '', family.file + ' emitiu stdout sob adulteração: ' + run.output().stdout);
+      assert.equal(run.output().stderr.includes(SENTINEL), false, family.file + ' vazou sentinela no stderr');
+    }
+    assert.deepEqual(await snapshotTree(fixture.root), corrupted);
+  } finally {
+    await restore();
   }
-  assert.deepEqual(await snapshotTree(fixture.root), corrupted);
-  await restore();
   await assertHealthy(fixture);
 }
 
@@ -390,8 +428,8 @@ function structuralCorrupts(): ReadonlyArray<readonly [string, Corrupt]> {
 
 for (const family of FAMILIES) {
   for (const [label, corrupt] of structuralCorrupts()) {
-    test('published artifacts chaos ' + family.file + ': ' + label + ' fecha a leitura', async (t) => {
-      const fixture = await seed(t);
+    test('published artifacts chaos ' + family.file + ': ' + label + ' fecha a leitura', async () => {
+      const fixture = await sharedFixture();
       await assertClosed(fixture, family, corrupt);
     });
   }
@@ -449,8 +487,8 @@ function identityVectors(healthy: string): ReadonlyArray<readonly [string, Corru
 
 for (const family of FAMILIES) {
   for (const [label, corrupt] of identityVectors(family.healthy)) {
-    test('published artifacts chaos ' + family.file + ': ' + label + ' fecha a leitura', async (t) => {
-      const fixture = await seed(t);
+    test('published artifacts chaos ' + family.file + ': ' + label + ' fecha a leitura', async () => {
+      const fixture = await sharedFixture();
       await assertClosed(fixture, family, corrupt);
     });
   }
@@ -479,8 +517,8 @@ const capabilitiesVectors: ReadonlyArray<readonly [string, Corrupt]> = [
 ];
 
 for (const [label, corrupt] of capabilitiesVectors) {
-  test('published artifacts chaos .gubern/bridge/capabilities.json: ' + label + ' fecha a leitura', async (t) => {
-    const fixture = await seed(t);
+  test('published artifacts chaos .gubern/bridge/capabilities.json: ' + label + ' fecha a leitura', async () => {
+    const fixture = await sharedFixture();
     await assertClosed(fixture, CAPABILITIES_FAMILY, corrupt);
   });
 }
@@ -536,8 +574,8 @@ const metricsVectors: ReadonlyArray<readonly [string, Corrupt]> = [
 ];
 
 for (const [label, corrupt] of metricsVectors) {
-  test('published artifacts chaos .gubern/bridge/metrics.json: ' + label + ' fecha a leitura', async (t) => {
-    const fixture = await seed(t);
+  test('published artifacts chaos .gubern/bridge/metrics.json: ' + label + ' fecha a leitura', async () => {
+    const fixture = await sharedFixture();
     await assertClosed(fixture, METRICS_FAMILY, corrupt);
   });
 }
@@ -552,8 +590,8 @@ async function replaceArtifact(fixture: ChaosFixture, family: Family, content: s
   return async () => { await writeFile(path, backup, { mode: 0o600 }); await chmod(path, 0o600); };
 }
 
-test('published artifacts chaos: timestamps sem fração e com 1–2 dígitos leem normalmente (padrão do schema)', async (t) => {
-  const fixture = await seed(t);
+test('published artifacts chaos: timestamps sem fração e com 1–2 dígitos leem normalmente (padrão do schema)', async () => {
+  const fixture = await sharedFixture();
   for (const stamp of ['2026-12-13T12:00:00Z', '2026-12-13T12:00:00.1Z', '2026-12-13T12:00:00.12Z']) {
     const restoreCaps = await replaceArtifact(fixture, CAPABILITIES_FAMILY,
       mutated(HEALTHY_CAPABILITIES, '2026-12-13T12:00:00.000Z', stamp));
@@ -566,8 +604,8 @@ test('published artifacts chaos: timestamps sem fração e com 1–2 dígitos le
   await assertHealthy(fixture);
 });
 
-test('published artifacts chaos: listas vazias leem normalmente (publicação vazia legítima)', async (t) => {
-  const fixture = await seed(t);
+test('published artifacts chaos: listas vazias leem normalmente (publicação vazia legítima)', async () => {
+  const fixture = await sharedFixture();
   const restoreCaps = await replaceArtifact(fixture, CAPABILITIES_FAMILY, capsObj({ capabilities: [] }));
   const restoreMets = await replaceArtifact(fixture, METRICS_FAMILY, metricsObj([]));
   const brief = await runArgs(fixture, ['bridge', 'brief', 'dialogix', '--workspace', 'firmvs']);
@@ -581,8 +619,8 @@ test('published artifacts chaos: listas vazias leem normalmente (publicação va
   await assertHealthy(fixture);
 });
 
-test('published artifacts chaos: métrica unavailable com unit e período unilateral lê normalmente (schema permite)', async (t) => {
-  const fixture = await seed(t);
+test('published artifacts chaos: métrica unavailable com unit e período unilateral lê normalmente (schema permite)', async () => {
+  const fixture = await sharedFixture();
   const restore = await replaceArtifact(fixture, METRICS_FAMILY, metricsObj([
     { id: 'nightly-check', value: null, status: 'unavailable', unit: 'count', period_start: '2026-12-01T00:00:00.000Z' },
     { id: 'open-issues', value: 3, status: 'estimated', period_end: '2026-12-13T00:00:00.000Z' },
@@ -595,8 +633,8 @@ test('published artifacts chaos: métrica unavailable com unit e período unilat
   await assertHealthy(fixture);
 });
 
-test('published artifacts chaos: source_updated_at posterior a published_at lê normalmente (sem regra de ordem no schema)', async (t) => {
-  const fixture = await seed(t);
+test('published artifacts chaos: source_updated_at posterior a published_at lê normalmente (sem regra de ordem no schema)', async () => {
+  const fixture = await sharedFixture();
   const restoreCaps = await replaceArtifact(fixture, CAPABILITIES_FAMILY,
     mutated(HEALTHY_CAPABILITIES, '"source_updated_at":"2026-12-13T11:55:00.000Z"', '"source_updated_at":"2026-12-14T09:00:00.000Z"'));
   const restoreMets = await replaceArtifact(fixture, METRICS_FAMILY,
@@ -607,8 +645,8 @@ test('published artifacts chaos: source_updated_at posterior a published_at lê 
   await assertHealthy(fixture);
 });
 
-test('published artifacts chaos: JSON pretty-printed com newline final lê normalmente', async (t) => {
-  const fixture = await seed(t);
+test('published artifacts chaos: JSON pretty-printed com newline final lê normalmente', async () => {
+  const fixture = await sharedFixture();
   const restoreCaps = await replaceArtifact(fixture, CAPABILITIES_FAMILY,
     JSON.stringify(HEALTHY_CAPABILITIES_OBJ, null, 2) + '\n');
   const restoreMets = await replaceArtifact(fixture, METRICS_FAMILY,
@@ -619,8 +657,8 @@ test('published artifacts chaos: JSON pretty-printed com newline final lê norma
   await assertHealthy(fixture);
 });
 
-test('published artifacts chaos: source_system com 64 caracteres lê normalmente (fronteira do ID)', async (t) => {
-  const fixture = await seed(t);
+test('published artifacts chaos: source_system com 64 caracteres lê normalmente (fronteira do ID)', async () => {
+  const fixture = await sharedFixture();
   const restore = await replaceArtifact(fixture, CAPABILITIES_FAMILY,
     mutated(HEALTHY_CAPABILITIES, '"source_system":"dialogix-project"', '"source_system":"' + 'a'.repeat(64) + '"'));
   const caps = await runArgs(fixture, ['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs']);
@@ -629,8 +667,8 @@ test('published artifacts chaos: source_system com 64 caracteres lê normalmente
   await assertHealthy(fixture);
 });
 
-test('published artifacts chaos: artefato coerentemente re-forjado é configuração do produtor (resíduo)', async (t) => {
-  const fixture = await seed(t);
+test('published artifacts chaos: artefato coerentemente re-forjado é configuração do produtor (resíduo)', async () => {
+  const fixture = await sharedFixture();
   const restoreCaps = await replaceArtifact(fixture, CAPABILITIES_FAMILY,
     capsObj({ capabilities: ['support-desk', 'billing'] }));
   const restoreMets = await replaceArtifact(fixture, METRICS_FAMILY, metricsObj([
