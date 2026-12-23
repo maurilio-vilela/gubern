@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { filterReviewerProfiles, loadReviewerProfiles, parseReviewerProfiles } from '../src/review-registry.js';
 import { evaluateIntegrationEvidence } from '../src/integration-evaluation.js';
-import type { ExecutionReport } from '../src/execution-report.js';
+import type { ExecutionReport, ExecutionReportV1 } from '../src/execution-report.js';
 import type { GateCheckRecord } from '../src/gate-registry.js';
 import type { ReviewRecord } from '../src/review-adapter.js';
 import type { TaskPlan } from '../src/task-scheduler.js';
@@ -69,7 +69,7 @@ function review(overrides: Partial<ReviewRecord> = {}): ReviewRecord {
   };
 }
 
-function report(overrides: Partial<ExecutionReport> = {}): ExecutionReport {
+function report(overrides: Partial<ExecutionReportV1> = {}): ExecutionReport {
   return {
     schema_version: 1, report_id: REPORT, task_id: TASK, workspace_id: 'firmvs',
     branch: 'feat/example', base_commit: 'c'.repeat(40), head_commit: 'd'.repeat(40),

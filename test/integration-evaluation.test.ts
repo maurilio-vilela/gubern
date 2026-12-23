@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateIntegrationEvidence } from '../src/integration-evaluation.js';
-import type { ExecutionReport } from '../src/execution-report.js';
+import type { ExecutionReport, ExecutionReportV1 } from '../src/execution-report.js';
 import type { GateCheckRecord } from '../src/gate-registry.js';
 import type { ReviewRecord } from '../src/review-adapter.js';
 import type { TaskPlan } from '../src/task-scheduler.js';
@@ -79,7 +79,7 @@ function review(overrides: Omit<Partial<ReviewRecord>, 'finished_at'> & { finish
   return merged;
 }
 
-function report(overrides: Partial<ExecutionReport> = {}): ExecutionReport {
+function report(overrides: Partial<ExecutionReportV1> = {}): ExecutionReport {
   return {
     schema_version: 1,
     report_id: REPORT,
