@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -426,7 +427,14 @@ export async function runCli(
   }
 }
 
-const invoked = process.argv[1] ? resolve(process.argv[1]) : '';
+// O bin instalado pelo npm é um symlink (node_modules/.bin/gubern) para
+// dist/src/cli.js: sem realpath, argv[1] não bate com import.meta.url e o
+// processo sairia 0 em silêncio, sem executar comando algum (C9-28).
+const invokedRaw = process.argv[1] ? resolve(process.argv[1]) : '';
+let invoked = invokedRaw;
+if (invokedRaw) {
+  try { invoked = realpathSync(invokedRaw); } catch { invoked = invokedRaw; }
+}
 if (invoked && import.meta.url === pathToFileURL(invoked).href) {
   runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 }
