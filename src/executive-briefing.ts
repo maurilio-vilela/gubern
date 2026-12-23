@@ -3,7 +3,7 @@ import {
   type LedgerRecord, type SourceFreshnessEntry,
 } from './event-ledger.js';
 import type { OperationalAlert, OperationalAlertsReport } from './operational-alerts.js';
-import { validateClockToleranceSeconds } from './producer-clock.js';
+import { parseUnambiguousInstantMs, validateClockToleranceSeconds } from './producer-clock.js';
 import { TASK_ENVELOPE_STATUSES, type TaskPlan, type TaskStatus } from './task-scheduler.js';
 
 // GUB-023 recorte local somente leitura (ADR-0055, C8-31..C8-36): projeção
@@ -139,8 +139,11 @@ function emptyStatusCounts(): Record<TaskStatus, number> {
 }
 
 function parsePeriodBound(value: unknown): number {
-  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) fail(INVALID_PERIOD);
-  return Date.parse(value);
+  // C9-07: só ISO inequívoco (zona explícita ou date-only UTC, sem rolagem
+  // de componente impossível) — o mesmo instante julgado em qualquer host.
+  const ms = parseUnambiguousInstantMs(value);
+  if (ms === null) fail(INVALID_PERIOD);
+  return ms;
 }
 
 function validatePlans(plans: unknown): readonly TaskPlan[] {
@@ -150,7 +153,7 @@ function validatePlans(plans: unknown): readonly TaskPlan[] {
       || typeof entry.task_id !== 'string' || entry.task_id.length === 0
       || typeof entry.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(entry.workspace_id)
       || typeof entry.status !== 'string' || !STATUSES.has(entry.status)
-      || typeof entry.created_at !== 'string' || !Number.isFinite(Date.parse(entry.created_at))) {
+      || parseUnambiguousInstantMs(entry.created_at) === null) {
       fail(INVALID_PLANS);
     }
   }
@@ -181,6 +184,12 @@ function validateAlerts(report: unknown): readonly OperationalAlert[] {
         && (typeof entry[field] !== 'number' || !Number.isSafeInteger(entry[field]))) {
         fail(INVALID_ALERTS);
       }
+    }
+    // C9-07: contador é contagem (nunca negativo) e workspace projetado é
+    // chave de agrupamento — fora do formato do registry, falha fechado.
+    if (entry.total_gaps !== undefined && (entry.total_gaps as number) < 0) fail(INVALID_ALERTS);
+    if (entry.workspace_id !== undefined && !WORKSPACE_PATTERN.test(entry.workspace_id as string)) {
+      fail(INVALID_ALERTS);
     }
     if (entry.counts_by_code !== undefined) {
       if (!isRecord(entry.counts_by_code)) fail(INVALID_ALERTS);
@@ -265,13 +274,32 @@ export function buildExecutiveBriefing(input: ExecutiveBriefingInput): Executive
     (sinceMs === null || ms >= sinceMs) && (untilMs === null || ms < untilMs);
 
   const recordEntries = assertDenseArray(input.records, INVALID_INPUT);
+  // C9-07: todo campo que vira número, rótulo ou `as_of` na projeção é
+  // conferido na entrada — os resumos do ledger classificam forma inválida
+  // como 'invalid'/'unscoped' e pulam timestamp/hash inválidos para uso
+  // tolerante legado, o que aqui apresentaria contagem e âncora inventadas
+  // sobre registro que nunca foi verificado (ADR-0055 §§1–2). Registros do
+  // CLI vêm do leitor verificado, cujos invariantes são exatamente estes.
   for (const entry of recordEntries) {
     if (!isRecord(entry) || !isRecord(entry.event)) fail(INVALID_INPUT);
-    if (sinceMs !== null || untilMs !== null) {
-      const recordedAt: unknown = entry.event.recorded_at;
-      if (typeof recordedAt !== 'string' || !Number.isFinite(Date.parse(recordedAt))) {
-        fail(INVALID_PERIOD);
+    const event = entry.event;
+    if (typeof entry.sequence !== 'number' || !Number.isSafeInteger(entry.sequence) || entry.sequence < 1
+      || typeof entry.record_hash !== 'string' || !/^[0-9a-f]{64}$/i.test(entry.record_hash)
+      || typeof event.event_type !== 'string'
+      || !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9_]*){1,4}$/.test(event.event_type)
+      || (event.workspace_id !== undefined
+        && (typeof event.workspace_id !== 'string' || !WORKSPACE_PATTERN.test(event.workspace_id)))
+      || parseUnambiguousInstantMs(event.recorded_at) === null) {
+      fail(INVALID_INPUT);
+    }
+    for (const field of ['source_observed_at', 'source_received_at'] as const) {
+      if (event[field] !== undefined && parseUnambiguousInstantMs(event[field]) === null) {
+        fail(INVALID_INPUT);
       }
+    }
+    if (event.producer_id !== undefined
+      && (typeof event.producer_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(event.producer_id))) {
+      fail(INVALID_INPUT);
     }
   }
   const records = recordEntries as readonly LedgerRecord[];
