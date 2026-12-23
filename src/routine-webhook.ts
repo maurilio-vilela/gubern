@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import type { SecretVault } from './secret-vault.js';
+import { FileSecretVault, VAULT_KEY_ENV } from './file-secret-vault.js';
+import { UnavailableSecretVault, type SecretVault } from './secret-vault.js';
 import { webhookRunKey, webhookRunRejection, type DurableRoutineRegistry } from './routine-registry.js';
 import { createRoutineTask } from './routine-engine.js';
 
@@ -134,4 +135,85 @@ export async function handleRoutineWebhook(
   }
   const taskId = await createRoutineTask(registry.stateDirectory, routine, runKey, nowMs);
   return Object.freeze({ status: 'fired', task_id: taskId });
+}
+
+export interface RoutineWebhookVaultOptions {
+  readonly keyPath?: string | undefined;
+  readonly keyId?: string | undefined;
+  readonly projectRoot?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly now?: () => Date;
+}
+
+export interface RoutineWebhookVaultHandle {
+  readonly vault: SecretVault;
+  readonly mode: 'encrypted_file' | 'unavailable';
+  readonly configured: boolean;
+  readonly reason: 'ready' | 'unconfigured' | 'open_failed';
+  dispose(): void;
+}
+
+/**
+ * Abre o cofre padrão para webhooks de rotina (GUB-022, ADR-0046/0050; aprovação do operador em
+ * 2026-12-22): usa `FileSecretVault` quando `keyPath` (ou `GUBERN_VAULT_KEY_FILE`) está configurado
+ * e válido; na ausência ou falha de abertura retorna `UnavailableSecretVault` (fail-closed), sem
+ * vazar caminhos nem material sensível.
+ */
+export async function openRoutineWebhookVault(
+  stateDirectory: string,
+  options: RoutineWebhookVaultOptions = {},
+): Promise<RoutineWebhookVaultHandle> {
+  const effectiveKeyPath = options.keyPath !== undefined
+    ? options.keyPath
+    : (options.env ? options.env[VAULT_KEY_ENV] : process.env[VAULT_KEY_ENV]);
+  if (typeof effectiveKeyPath !== 'string' || effectiveKeyPath.trim().length === 0) {
+    return Object.freeze({
+      vault: new UnavailableSecretVault(),
+      mode: 'unavailable',
+      configured: false,
+      reason: 'unconfigured',
+      dispose() { /* sem chave em memória */ },
+    });
+  }
+  try {
+    const vault = await FileSecretVault.open(stateDirectory, {
+      keyPath: effectiveKeyPath,
+      ...(options.keyId !== undefined ? { keyId: options.keyId } : {}),
+      ...(options.projectRoot !== undefined ? { projectRoot: options.projectRoot } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    });
+    return Object.freeze({
+      vault,
+      mode: 'encrypted_file',
+      configured: true,
+      reason: 'ready',
+      dispose() { vault.dispose(); },
+    });
+  } catch {
+    return Object.freeze({
+      vault: new UnavailableSecretVault(),
+      mode: 'unavailable',
+      configured: false,
+      reason: 'open_failed',
+      dispose() { /* falha fechada sem chave em memória */ },
+    });
+  }
+}
+
+/**
+ * Resolve o segredo do webhook usando o cofre cifrado padrão (`FileSecretVault`, ADR-0046/0050)
+ * com fallback fail-closed (`UnavailableSecretVault`) e zera a chave em memória ao terminar.
+ */
+export async function handleRoutineWebhookWithVault(
+  registry: DurableRoutineRegistry,
+  delivery: WebhookDelivery,
+  now: Date,
+  vaultOptions: RoutineWebhookVaultOptions = {},
+): Promise<WebhookResult> {
+  const handle = await openRoutineWebhookVault(registry.stateDirectory, vaultOptions);
+  try {
+    return await handleRoutineWebhook(registry, handle.vault, delivery, now);
+  } finally {
+    handle.dispose();
+  }
 }
