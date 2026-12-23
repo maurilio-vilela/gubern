@@ -140,21 +140,32 @@ test('C9-23: caminho principal completo em projeto temporário com runtime/worke
   assert.equal(report.report_id, reportId);
 
   // 4) gate check sandboxado com o script fake. O probe de isolamento do
-  //    bwrap pode falhar transitoriamente sob carga paralela do CI (visto no
-  //    validate 22): re-sondar aqui e pular honestamente em vez de falhar
-  //    por degradação do ambiente — o comportamento fail-closed do sandbox
-  //    já é pinado deterministicamente nas suítes sandbox-runner.
-  const probeGate = await probeSandboxTools();
-  if (!probeGate.available) return t.skip('Sandbox indisponível antes do gate check: ' + probeGate.detail);
-  const gate = await cli(root, env, ['gate', 'check', taskId]);
+  //    bwrap falha transitoriamente sob carga (visto no CI `validate (22)`
+  //    e localmente ~1/6): nesses passos, uma falha com exatamente esse
+  //    detalhe é repetida uma vez e só se o probe voltar a responder
+  //    disponível; falha determinística do sandbox reprova o probe e o
+  //    teste se pula honestamente — o fail-closed do sandbox já é pinado
+  //    deterministicamente nas suítes sandbox-runner.
+  const sandboxedStep = async (argv: string[]) => {
+    let result = await cli(root, env, argv);
+    if (result.code !== 0 && (result.stderr + result.stdout).includes('teste de isolamento falhou')) {
+      const again = await probeSandboxTools();
+      if (!again.available) return { skipped: true as const };
+      result = await cli(root, env, argv);
+    }
+    return { skipped: false as const, result };
+  };
+  const gateStep = await sandboxedStep(['gate', 'check', taskId]);
+  if (gateStep.skipped) return t.skip('Sandbox indisponível no gate check (probe de isolamento)');
+  const gate = gateStep.result;
   assert.equal(gate.code, 0, gate.stdout + gate.stderr);
   assert.match(gate.stdout, /fake-gate ok/);
   assert.match(gate.stdout, /Resultado: passed/);
 
   // 5) review run independente com o reviewer fake (sem findings).
-  const probeReview = await probeSandboxTools();
-  if (!probeReview.available) return t.skip('Sandbox indisponível antes do review run: ' + probeReview.detail);
-  const review = await cli(root, env, ['review', 'run', taskId, '--reviewer', 'reviewer-1', '--report', report.report_id]);
+  const reviewStep = await sandboxedStep(['review', 'run', taskId, '--reviewer', 'reviewer-1', '--report', report.report_id]);
+  if (reviewStep.skipped) return t.skip('Sandbox indisponível no review run (probe de isolamento)');
+  const review = reviewStep.result;
   assert.equal(review.code, 0, review.stdout + review.stderr);
   assert.match(review.stdout, /Revisão completed/);
   assert.match(review.stdout, /findings 0/);
