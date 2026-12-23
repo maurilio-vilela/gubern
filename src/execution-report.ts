@@ -52,8 +52,11 @@ export interface ReportFile {
   readonly sha256: string | null;
 }
 
-export interface ExecutionReport {
-  readonly schema_version: 1;
+// AUTO-39 (GUB-017): schema v2 additionally persists the validated
+// (realpath-checked at collection) `worktree_path`. Schema v1 reports
+// (11 closed keys, no path) remain readable and coexist in listings;
+// `collectExecutionReport` only ever emits v2 now.
+interface ExecutionReportBase {
   readonly report_id: string;
   readonly task_id: string;
   readonly workspace_id: string;
@@ -65,6 +68,17 @@ export interface ExecutionReport {
   readonly total_bytes: number;
   readonly files: readonly ReportFile[];
 }
+
+export interface ExecutionReportV1 extends ExecutionReportBase {
+  readonly schema_version: 1;
+}
+
+export interface ExecutionReportV2 extends ExecutionReportBase {
+  readonly schema_version: 2;
+  readonly worktree_path: string;
+}
+
+export type ExecutionReport = ExecutionReportV1 | ExecutionReportV2;
 
 function withinRoot(root: string, candidate: string): boolean {
   const value = relative(root, candidate);
@@ -146,12 +160,17 @@ function validateRelativePath(path: string): string {
 function parseExecutionReport(value: unknown): ExecutionReport {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Relatório inválido.');
   const item = value as Record<string, unknown>;
+  const isV2 = item.schema_version === 2;
   const expected = new Set([
     'schema_version', 'report_id', 'task_id', 'workspace_id', 'branch', 'base_commit',
     'head_commit', 'generated_at', 'changed_file_count', 'total_bytes', 'files',
   ]);
+  if (isV2) expected.add('worktree_path');
   if (Object.keys(item).length !== expected.size || Object.keys(item).some((key) => !expected.has(key))
-    || item.schema_version !== 1
+    || (item.schema_version !== 1 && item.schema_version !== 2)
+    || (isV2 && (typeof item.worktree_path !== 'string' || item.worktree_path.length < 1
+      || Buffer.byteLength(item.worktree_path, 'utf8') > MAX_PATH_BYTES
+      || !isAbsolute(item.worktree_path) || /[\u0000-\u001f\ufffd]/.test(item.worktree_path)))
     || typeof item.report_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.report_id)
     || typeof item.task_id !== 'string' || !/^task_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.task_id)
     || typeof item.workspace_id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(item.workspace_id)
@@ -196,6 +215,22 @@ function parseExecutionReport(value: unknown): ExecutionReport {
     files.push({ path, git_status: entry.git_status, kind, size_bytes: size, sha256: hash });
   }
   if (byteTotal !== item.total_bytes) throw new Error('Total de bytes divergente no relatório.');
+  if (isV2) {
+    return {
+      schema_version: 2,
+      report_id: item.report_id,
+      task_id: item.task_id,
+      workspace_id: item.workspace_id,
+      worktree_path: item.worktree_path as string,
+      branch: item.branch,
+      base_commit: item.base_commit,
+      head_commit: item.head_commit,
+      generated_at: item.generated_at,
+      changed_file_count: item.changed_file_count as number,
+      total_bytes: item.total_bytes as number,
+      files,
+    };
+  }
   return {
     schema_version: 1,
     report_id: item.report_id,
@@ -325,10 +360,11 @@ export async function collectExecutionReport(input: ReportWorktreeInput): Promis
     totalBytes = result.total_bytes;
   }
   return parseExecutionReport({
-    schema_version: 1,
+    schema_version: 2,
     report_id: randomUUID(),
     task_id: validInput.task_id,
     workspace_id: validInput.workspace_id,
+    worktree_path: worktree,
     branch: validInput.branch,
     base_commit: validInput.base_commit,
     head_commit: headCommit,
@@ -496,6 +532,10 @@ export function executionReportFingerprint(report: ExecutionReport): string {
   return createHash('sha256').update(payload, 'utf8').digest('hex');
 }
 
+// AUTO-39: the snapshot deliberately excludes `schema_version` and
+// `worktree_path` (provenance, not reviewed content) so a persisted v1
+// report still matches a freshly collected v2 snapshot in `review run`;
+// the full `executionReportFingerprint` above binds both.
 export function executionReportSnapshotFingerprint(report: ExecutionReport): string {
   assertFingerprintableReport(report);
   let payload: string | undefined;

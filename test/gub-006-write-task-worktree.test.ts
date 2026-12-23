@@ -146,11 +146,13 @@ test('C9-24/GUB-006: nenhuma execução toca checkout sem worktree gerenciado; c
   assert.equal(reported.code, 0, reported.stderr);
   const reportId = /Relatório criado: ([0-9a-f-]{36})/.exec(reported.stdout)![1]!;
   const report = JSON.parse(await readFile(join(stateReal, 'reports', reportId + '.json'), 'utf8')) as Record<string, unknown>;
-  // O relatório persistido amarra branch gerenciada + commit base (e o HEAD
-  // do checkout); o worktree_path exato vive nos metadados do worktree.
+  // O relatório persistido (schema v2, AUTO-39) amarra branch gerenciada,
+  // commit base, HEAD e o worktree_path validado do mesmo checkout.
   assert.equal(report.branch, metadata.branch);
   assert.equal(report.base_commit, metadata.base_commit);
   assert.equal(report.head_commit, head);
+  assert.equal(report.schema_version, 2);
+  assert.equal(report.worktree_path, expectedWorktree);
 
   // `review run` também é fail-closed sem o registro do worktree: sem os
   // metadados gerenciados, a revisão não inicia mesmo com relatório válido.
