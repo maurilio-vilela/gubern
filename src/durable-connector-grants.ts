@@ -57,6 +57,18 @@ const LEDGER_EVENT_OPTIONAL_KEYS = [
 ] as const;
 const LEDGER_SOURCE_KEYS = ['connection_id', 'source_event_id', 'source_observed_at', 'source_received_at', 'source_system'] as const;
 const LEDGER_ACTOR_TYPES = ['agent', 'cli', 'connector', 'owner', 'system'] as const;
+// C9-03: conjunto fechado de campos do checkpoint (ADR-0054 §2) — somente o que
+// ConnectorGrantRecord e GrantIssuanceProof produzem legitimamente no escritor do checkpoint.
+const CHECKPOINT_RECORD_KEYS = [
+  'grant_id', 'connection_id', 'secret_ref', 'not_before', 'expires_at', 'issuer', 'audience',
+  'resource', 'provider_scopes', 'agent_id', 'sponsor_id', 'domain', 'product_id', 'tenant_id',
+  'workspace_id', 'department_id', 'issuance_hash', 'issued_at', 'requested_by', 'approved_by',
+  'revoked_at', 'revoked_by', 'revocation_reason',
+] as const;
+const CHECKPOINT_PROOF_KEYS = [
+  'approval_id', 'approved_by', 'approved_at', 'approval_expires_at', 'approver_key_id',
+  'approval_signature', 'recorded_at',
+] as const;
 
 export type DurableGrantReason = ConnectorGrantReason | 'approval_signature_invalid' | 'persistence_failed';
 
@@ -896,6 +908,12 @@ export class DurableConnectorGrantStore {
     }
 
     if (!Array.isArray(parsed.grants) || !Array.isArray(parsed.rejections)) return null;
+    // C9-03 (ADR-0054 §1/§4): o estado restaurado do checkpoint so pode conter exatamente os
+    // campos de ConnectorGrantRecord/GrantIssuanceProof que o escritor legitimo produz; campo
+    // extra ou timestamp nao-canonico descarta o cache inteiro. O teto de 4096 espelha
+    // MAX_GRANTS do motor (connector-grants.ts): acima dele o checkpoint e impossivel e
+    // descartado antes de qualquer restauracao parcial.
+    if (parsed.grants.length > 4096) return null;
     const seenGrants = new Set<string>();
     let previousGrantId = '';
     for (const item of parsed.grants) {
@@ -903,6 +921,13 @@ export class DurableConnectorGrantStore {
       const itemKeys = Object.keys(item).sort();
       if (itemKeys.length !== 2 || itemKeys[0] !== 'proof' || itemKeys[1] !== 'record') return null;
       if (!isPlainRecord(item.record) || !isPlainRecord(item.proof)) return null;
+      const recordKeys = Object.keys(item.record);
+      if (recordKeys.length !== CHECKPOINT_RECORD_KEYS.length
+        || recordKeys.some((key) => !(CHECKPOINT_RECORD_KEYS as readonly string[]).includes(key))) return null;
+      const proofKeys = Object.keys(item.proof);
+      if (proofKeys.length !== CHECKPOINT_PROOF_KEYS.length
+        || proofKeys.some((key) => !(CHECKPOINT_PROOF_KEYS as readonly string[]).includes(key))) return null;
+      if (!isCanonicalTimestamp(item.record.issued_at)) return null;
       const grantId = item.record.grant_id;
       if (typeof grantId !== 'string' || !ID.test(grantId) || seenGrants.has(grantId)) return null;
       if (previousGrantId !== '' && previousGrantId.localeCompare(grantId) >= 0) return null;
@@ -912,7 +937,7 @@ export class DurableConnectorGrantStore {
       const revBy = item.record.revoked_by;
       const revReason = item.record.revocation_reason;
       const revokedAllNull = revAt === null && revBy === null && revReason === null;
-      const revokedAllSet = typeof revAt === 'string' && typeof revBy === 'string'
+      const revokedAllSet = isCanonicalTimestamp(revAt) && typeof revBy === 'string' && ID.test(revBy)
         && (GRANT_REVOCATION_REASONS as readonly unknown[]).includes(revReason);
       if (!revokedAllNull && !revokedAllSet) return null;
     }
@@ -925,8 +950,8 @@ export class DurableConnectorGrantStore {
       if (typeof rej.sequence !== 'number' || !Number.isSafeInteger(rej.sequence) || rej.sequence < 1
         || rej.sequence > anchor.sequence
         || (rej.event_type !== GRANT_ISSUED_EVENT && rej.event_type !== GRANT_REVOKED_EVENT)
-        || (rej.grant_id !== null && typeof rej.grant_id !== 'string')
-        || typeof rej.reason !== 'string') {
+        || (rej.grant_id !== null && (typeof rej.grant_id !== 'string' || rej.grant_id.length > MAX_STRING_LENGTH))
+        || typeof rej.reason !== 'string' || rej.reason.length === 0 || rej.reason.length > 128) {
         return null;
       }
     }
