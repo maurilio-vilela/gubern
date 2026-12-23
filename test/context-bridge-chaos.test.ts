@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, link, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -80,9 +80,25 @@ interface ChaosFixture {
 // Seeds one healthy project through the store APIs themselves: two requests of
 // the firmvs->dialogix pair (A accepted with plan link and two comments, B
 // rejected with one comment) and one inverted-pair request (C).
-async function seed(t: test.TestContext): Promise<ChaosFixture> {
+// One shared healthy fixture for the whole file (AUTO-43, pattern
+// C9-22/AUTO-34/AUTO-42): every vector below restores the exact original
+// bytes through assertChaosCloses — which re-proves the healthy read after
+// each restore — and the two vectors that add/truncate files restore them
+// explicitly, so the shared state is healthy at the start of every test.
+// Re-seeding per subtest cost ~200-300 ms each in store transactions.
+let sharedSeed: Promise<ChaosFixture> | undefined;
+after(async () => {
+  const fixture = await sharedSeed?.catch(() => undefined);
+  if (fixture) await rm(fixture.root, { recursive: true, force: true });
+});
+
+function sharedFixture(): Promise<ChaosFixture> {
+  sharedSeed ??= seed();
+  return sharedSeed;
+}
+
+async function seed(): Promise<ChaosFixture> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-bridge-chaos-'));
-  t.after(async () => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'config'));
   await mkdir(join(root, 'firmvs'));
   const producerRoot = join(root, 'dialogix');
@@ -232,7 +248,7 @@ function flipHex(value: string): string {
 }
 
 test('chaos control: every healthy read succeeds, stays read-only and isolates pairs', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const before = await snapshotTree(fixture.state);
 
   const listed = await readCommand(fixture, requestsArgs);
@@ -314,7 +330,7 @@ test('chaos: malformed work-request files close the listing before any output', 
   ];
   for (const chaosCase of cases) {
     await t.test(chaosCase.name, async (t2) => {
-      const fixture = await seed(t2);
+      const fixture = await sharedFixture();
       const original = await readFile(fixture.requestPathA, 'utf8');
       await assertChaosCloses(fixture, requestsArgs, TITLE_A, async () => {
         await writeFile(fixture.requestPathA, chaosCase.mutate(original), { mode: 0o600 });
@@ -326,7 +342,7 @@ test('chaos: malformed work-request files close the listing before any output', 
 });
 
 test('chaos: swapping two request filenames breaks the id binding and closes', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const originalA = await readFile(fixture.requestPathA, 'utf8');
   const originalB = await readFile(fixture.requestPathB, 'utf8');
   await assertChaosCloses(fixture, requestsArgs, TITLE_A, async () => {
@@ -340,7 +356,7 @@ test('chaos: swapping two request filenames breaks the id binding and closes', a
 });
 
 test('chaos: residual temporary and stray files are never exposed as records', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const fake = buildContextBridgeWorkRequest({
     consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
     title: 'Registro fantasma CHAOS72', created_at: TS,
@@ -362,11 +378,13 @@ test('chaos: residual temporary and stray files are never exposed as records', a
     (await listContextBridgeWorkRequests(fixture.state)).map((record) => record.request_id).sort(),
     [fixture.requestA, fixture.requestB, fixture.requestC].sort(),
   );
+  await rm(temporary);
+  await rm(stray);
 });
 
 test('chaos: symlink, wide permissions and hardlink record files close the listing', async (t) => {
   await t.test('arquivo substituído por symlink', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.requestPathA, 'utf8');
     const outside = join(fixture.root, 'outside.json');
     await writeFile(outside, original, { mode: 0o600 });
@@ -381,7 +399,7 @@ test('chaos: symlink, wide permissions and hardlink record files close the listi
   });
 
   await t.test('arquivo com permissões amplas', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, requestsArgs, TITLE_A, async () => {
       await chmod(fixture.requestPathA, 0o644);
       return async () => { await chmod(fixture.requestPathA, 0o600); };
@@ -389,7 +407,7 @@ test('chaos: symlink, wide permissions and hardlink record files close the listi
   });
 
   await t.test('diretório de registros com permissões amplas', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const directory = join(fixture.state, 'bridge-work-requests');
     await assertChaosCloses(fixture, requestsArgs, TITLE_A, async () => {
       await chmod(directory, 0o755);
@@ -398,7 +416,7 @@ test('chaos: symlink, wide permissions and hardlink record files close the listi
   });
 
   await t.test('segundo nome por hardlink para o mesmo inode', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const twin = join(fixture.state, 'bridge-work-requests', 'f'.repeat(64) + '.json');
     await assertChaosCloses(fixture, requestsArgs, TITLE_A, async () => {
       await link(fixture.requestPathA, twin);
@@ -408,7 +426,7 @@ test('chaos: symlink, wide permissions and hardlink record files close the listi
 });
 
 test('chaos: tampering an other-pair record closes the addressed listing', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const original = await readFile(fixture.requestPathC, 'utf8');
   const tampered = JSON.parse(original) as Record<string, unknown>;
   tampered.fingerprint_sha256 = flipHex(tampered.fingerprint_sha256 as string);
@@ -420,7 +438,7 @@ test('chaos: tampering an other-pair record closes the addressed listing', async
 
 test('chaos: comment chain corruption closes the comments read', async (t) => {
   await t.test('elo removido deixa sequência com lacuna', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.commentPathA1, 'utf8');
     await assertChaosCloses(fixture, commentsArgs(fixture.requestA), COMMENT_A1, async () => {
       await rm(fixture.commentPathA1);
@@ -430,7 +448,7 @@ test('chaos: comment chain corruption closes the comments read', async (t) => {
   });
 
   await t.test('campo extra no comentário de outro pedido fecha a listagem inteira', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.commentPathB1, 'utf8');
     const tampered = JSON.parse(original) as Record<string, unknown>;
     tampered.sentinel_extra = 'EXTRA72';
@@ -441,7 +459,7 @@ test('chaos: comment chain corruption closes the comments read', async (t) => {
   });
 
   await t.test('comentário truncado', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.commentPathA2, 'utf8');
     await assertChaosCloses(fixture, commentsArgs(fixture.requestA), COMMENT_A1, async () => {
       await writeFile(fixture.commentPathA2, original.slice(0, 40), { mode: 0o600 });
@@ -450,7 +468,7 @@ test('chaos: comment chain corruption closes the comments read', async (t) => {
   });
 
   await t.test('comentário do pedido A vinculado ao fingerprint do pedido B', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const cross = buildContextBridgeWorkRequestComment({
       consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
       request_id: fixture.requestA, sequence: 3, comment: 'Comentário cruzado CHAOS72',
@@ -466,7 +484,7 @@ test('chaos: comment chain corruption closes the comments read', async (t) => {
 
 test('chaos: divergent or other-pair decisions close the decision read', async (t) => {
   await t.test('decisão com fingerprint de outro pedido', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.reviewPathA, 'utf8');
     const divergent = buildContextBridgeWorkRequestReview({
       consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
@@ -480,7 +498,7 @@ test('chaos: divergent or other-pair decisions close the decision read', async (
   });
 
   await t.test('decisão do mesmo pedido sob o par invertido', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.reviewPathA, 'utf8');
     const inverted = buildContextBridgeWorkRequestReview({
       consumer_workspace_id: 'dialogix', producer_workspace_id: 'firmvs',
@@ -494,7 +512,7 @@ test('chaos: divergent or other-pair decisions close the decision read', async (
   });
 
   await t.test('decisão truncada', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.reviewPathA, 'utf8');
     await assertChaosCloses(fixture, decisionArgs(fixture.requestA), 'accepted', async () => {
       await writeFile(fixture.reviewPathA, original.slice(0, 30), { mode: 0o600 });
@@ -505,7 +523,7 @@ test('chaos: divergent or other-pair decisions close the decision read', async (
 
 test('chaos: divergent plan links close the plan-link read', async (t) => {
   await t.test('vínculo do pedido rejeitado B', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const healthyB = await readCommand(fixture, planLinkArgs(fixture.requestB));
     assert.equal(healthyB.code, 0, healthyB.run.output().stderr);
     assert.match(healthyB.run.output().stdout, /null/);
@@ -536,7 +554,7 @@ test('chaos: divergent plan links close the plan-link read', async (t) => {
   });
 
   await t.test('vínculo de A com fingerprint de outra decisão', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.planPathA, 'utf8');
     const cross = buildContextBridgeWorkRequestPlan({
       consumer_workspace_id: 'firmvs', producer_workspace_id: 'dialogix',
@@ -551,7 +569,7 @@ test('chaos: divergent plan links close the plan-link read', async (t) => {
   });
 
   await t.test('vínculo truncado', async (t2) => {
-    const fixture = await seed(t2);
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.planPathA, 'utf8');
     await assertChaosCloses(fixture, planLinkArgs(fixture.requestA), TASK_ID, async () => {
       await writeFile(fixture.planPathA, original.slice(0, 30), { mode: 0o600 });
@@ -636,7 +654,7 @@ test('chaos: pure selectors reject duplicate or cross-bound singular records', (
 });
 
 test('chaos: directory listing helpers stay private after a closed read', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const original = await readFile(fixture.requestPathB, 'utf8');
   await writeFile(fixture.requestPathB, original.slice(0, 20), { mode: 0o600 });
   const closed = await readCommand(fixture, requestsArgs);
@@ -648,4 +666,5 @@ test('chaos: directory listing helpers stay private after a closed read', async 
       assert.equal((await stat(join(fixture.state, directory, name))).mode & 0o077, 0, directory + '/' + name);
     }
   }
+  await writeFile(fixture.requestPathB, original, { mode: 0o600 });
 });
