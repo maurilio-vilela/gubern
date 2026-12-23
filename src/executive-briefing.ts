@@ -2,6 +2,13 @@ import {
   summarizeEventRecords, summarizeSourceFreshness,
   type LedgerRecord, type SourceFreshnessEntry,
 } from './event-ledger.js';
+import {
+  EXECUTIVE_GOAL_METRIC_SOURCE,
+  parseExecutiveGoals,
+  type ExecutiveGoalDirection,
+  type ExecutiveGoalMetric,
+  type ExecutiveGoalsDocument,
+} from './executive-goals.js';
 import type { OperationalAlert, OperationalAlertsReport } from './operational-alerts.js';
 import { parseUnambiguousInstantMs, validateClockToleranceSeconds } from './producer-clock.js';
 import { TASK_ENVELOPE_STATUSES, type TaskPlan, type TaskStatus } from './task-scheduler.js';
@@ -25,6 +32,36 @@ export interface ExecutiveBriefingInput {
   readonly workspaceId?: string;
   readonly since?: string;
   readonly until?: string;
+  readonly goals?: ExecutiveGoalsDocument;
+  readonly goalsSourcePath?: string;
+}
+
+export type ExecutiveGoalProgressStatus = 'met' | 'below_target' | 'above_limit' | 'sem_observacoes';
+
+export interface ExecutiveGoalProgressItem {
+  readonly goal_id: string;
+  readonly workspace_id: string | null;
+  readonly metric: ExecutiveGoalMetric;
+  readonly direction: ExecutiveGoalDirection;
+  readonly target: number;
+  readonly label: string;
+  readonly defined_by: string;
+  readonly defined_at: string;
+  readonly period_start: string | null;
+  readonly period_end: string | null;
+  readonly source: string;
+  readonly as_of: string;
+  readonly observed: number | null;
+  readonly status: ExecutiveGoalProgressStatus;
+  readonly observation: 'com observações' | 'sem observações';
+}
+
+export interface ExecutiveGoalsProgressReport {
+  readonly source: string;
+  readonly as_of: string;
+  readonly total: number;
+  readonly counts_by_status: Readonly<Record<ExecutiveGoalProgressStatus, number>>;
+  readonly items: readonly ExecutiveGoalProgressItem[];
 }
 
 export interface ExecutiveAlert {
@@ -100,6 +137,7 @@ export interface ExecutiveBriefingReport {
     }[];
     readonly alerts: readonly ExecutiveAlert[];
   };
+  readonly goals_progress?: ExecutiveGoalsProgressReport;
 }
 
 const WORKSPACE_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -348,6 +386,109 @@ export function buildExecutiveBriefing(input: ExecutiveBriefingInput): Executive
     alertWorkspaceBuckets.set(key, bucket);
   }
 
+  const goalsDoc = input.goals !== undefined ? parseExecutiveGoals(input.goals) : null;
+  if (input.goalsSourcePath !== undefined
+    && (typeof input.goalsSourcePath !== 'string' || input.goalsSourcePath.trim().length === 0
+      || /[\u0000-\u001f]/.test(input.goalsSourcePath))) {
+    fail(INVALID_INPUT);
+  }
+
+  let goalsProgress: ExecutiveGoalsProgressReport | undefined;
+  if (goalsDoc !== null) {
+    const countsByStatus: Record<ExecutiveGoalProgressStatus, number> = {
+      met: 0,
+      below_target: 0,
+      above_limit: 0,
+      sem_observacoes: 0,
+    };
+    const items: ExecutiveGoalProgressItem[] = [];
+    const sortedGoals = [...goalsDoc.goals]
+      .filter((goal) => workspaceId === undefined || goal.workspace_id === null || goal.workspace_id === workspaceId)
+      .sort((a, b) => a.goal_id.localeCompare(b.goal_id));
+
+    for (const goal of sortedGoals) {
+      const effectiveWs = goal.workspace_id ?? workspaceId;
+      const gStart = goal.period_start !== undefined ? parsePeriodBound(goal.period_start) : null;
+      const gEnd = goal.period_end !== undefined ? parsePeriodBound(goal.period_end) : null;
+      const inGoalPeriod = (ms: number): boolean =>
+        inPeriod(ms) && (gStart === null || ms >= gStart) && (gEnd === null || ms < gEnd);
+
+      const goalRecords = records.filter((record) =>
+        (effectiveWs === undefined || record.event.workspace_id === effectiveWs)
+        && inGoalPeriod(Date.parse(record.event.recorded_at)));
+      const goalPlans = plans.filter((plan) =>
+        (effectiveWs === undefined || plan.workspace_id === effectiveWs)
+        && inGoalPeriod(Date.parse(plan.created_at)));
+      const goalAlerts = projectedAlerts.filter((alert) =>
+        effectiveWs === undefined || alert.workspace_id === effectiveWs);
+      const goalFreshness = summarizeSourceFreshness(
+        goalRecords, input.now, input.staleAfterSeconds, effectiveWs,
+        clockTolerance === null ? undefined : clockTolerance,
+      );
+
+      let observed: number | null = null;
+      let asOf = evaluatedAt;
+      if (goal.metric === 'tasks_completed') {
+        if (goalPlans.length > 0) {
+          observed = goalPlans.filter((plan) => plan.status === 'completed').length;
+        }
+      } else if (goal.metric === 'tasks_failed_max') {
+        if (goalPlans.length > 0) {
+          observed = goalPlans.filter((plan) => plan.status === 'failed').length;
+        }
+      } else if (goal.metric === 'ledger_events_min') {
+        if (goalRecords.length > 0) {
+          const summary = summarizeEventRecords(goalRecords, effectiveWs);
+          observed = summary.total_events;
+          asOf = summary.last_recorded_at ?? evaluatedAt;
+        }
+      } else if (goal.metric === 'alerts_max') {
+        if (goalRecords.length > 0 || goalPlans.length > 0 || goalAlerts.length > 0) {
+          observed = goalAlerts.length;
+        }
+      } else if (goal.metric === 'stale_sources_max') {
+        if (goalFreshness.length > 0) {
+          observed = goalFreshness.filter((entry) => entry.status === 'stale' || entry.status === 'future-dated').length;
+        }
+      }
+
+      let status: ExecutiveGoalProgressStatus;
+      if (observed === null) {
+        status = 'sem_observacoes';
+      } else if (goal.direction === 'at_least') {
+        status = observed >= goal.target ? 'met' : 'below_target';
+      } else {
+        status = observed <= goal.target ? 'met' : 'above_limit';
+      }
+      countsByStatus[status] += 1;
+      items.push({
+        goal_id: goal.goal_id,
+        workspace_id: goal.workspace_id,
+        metric: goal.metric,
+        direction: goal.direction,
+        target: goal.target,
+        label: goal.label,
+        defined_by: goal.defined_by,
+        defined_at: goal.defined_at,
+        period_start: goal.period_start ?? null,
+        period_end: goal.period_end ?? null,
+        source: EXECUTIVE_GOAL_METRIC_SOURCE[goal.metric],
+        as_of: asOf,
+        observed,
+        status,
+        observation: observed === null ? 'sem observações' : 'com observações',
+      });
+    }
+
+    goalsProgress = {
+      source: input.goalsSourcePath ?? 'local-goals-file',
+      as_of: evaluatedAt,
+      total: items.length,
+      counts_by_status: countsByStatus,
+      items,
+    };
+  }
+
   return {
     id: 'gubern.executive-briefing.v1',
     read_only: true,
@@ -401,5 +542,6 @@ export function buildExecutiveBriefing(input: ExecutiveBriefingInput): Executive
         })),
       alerts: projectedAlerts,
     },
+    ...(goalsProgress !== undefined ? { goals_progress: goalsProgress } : {}),
   };
 }

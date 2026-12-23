@@ -84,11 +84,28 @@ Regras de leitura:
 - O formato texto projeta os mesmos valores; sem observações, a linha
   "Sem observações locais sob o filtro informado" substitui qualquer juízo.
 
+## Metas locais do operador (`goals_progress`, AG-15/AG-16)
+
+Com **implementação aprovada pelo operador em 2026-12-22** (GUB-023, metas locais
+somente leitura), `src/executive-goals.ts` e `src/executive-briefing.ts` passam a
+suportar um arquivo local versionado (`version: 1`, YAML ou JSON dentro da raiz do
+projeto, regular, sem symlink, `nlink === 1`, até 64 KiB) onde o próprio operador
+declara metas sobre o conjunto fechado de métricas locais verificáveis
+(`tasks_completed`, `tasks_failed_max`, `ledger_events_min`, `alerts_max`,
+`stale_sources_max`), cada uma com `defined_by`, `defined_at` inequívoco e período
+opcional.
+
+Quando o documento de metas é fornecido a `buildExecutiveBriefing`, a saída inclui
+o bloco aditivo `goals_progress` com `source`, `as_of`, `counts_by_status` e
+`items[]`. Cada item projeta sua própria `source` e `as_of`; quando a fonte local
+está vazia no escopo/período da meta, o resultado é sempre `observed: null`,
+`status: "sem_observacoes"` e `observation: "sem observações"` — ausência nunca é
+convertida em meta batida. Sem arquivo de metas, `goals_progress` é omitido.
+
 ## Fora do contrato
 
-Metas versus realizado, previsões, indicadores comerciais de fontes externas,
-briefing agendado ou entregue por canal e qualquer escrita/assinatura de
-produtor são o restante do GUB-023 e permanecem `PENDENTE DE APROVAÇÃO
-HUMANA`. Este comando não cria `.gubern/`, não anexa evento ao ledger, não
-transiciona tarefa e não remove lock; ledger corrompido falha fechado sem
-stdout parcial.
+Previsões/forecasts, indicadores comerciais de fontes externas, briefing agendado
+ou entregue por canal e qualquer escrita de estado continuam fora do contrato e
+permanecem `PENDENTE DE APROVAÇÃO HUMANA`. Este comando não cria `.gubern/`, não
+anexa evento ao ledger, não transiciona tarefa e não remove lock; ledger corrompido
+falha fechado sem stdout parcial.
