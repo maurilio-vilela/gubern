@@ -5,7 +5,12 @@ import {
 } from '../cli-shared.js';
 import { afterAgentResult, prepareRuntimeStart } from './runtime.js';
 import { routineCommand } from './routine.js';
-import { agentCommand, assertGovernanceInvocation, assertGovernanceTargetsExist, ceoCommand, delegationCommand, memoryCommand, vaultCommand, type GovernanceContext } from '../cli-governance.js';
+import { assertGovernanceInvocation, assertGovernanceTargetsExist, type GovernanceContext } from '../cli-governance.js';
+import { agentCommand } from './agent.js';
+import { memoryCommand } from './memory.js';
+import { vaultCommand } from './vault.js';
+import { ceoCommand } from './ceo.js';
+import { delegationCommand } from './delegation.js';
 import { SandboxedNdjsonRuntimeAdapter, auditRuntimeSessionReplay, type RuntimeAdapter } from '../runtime-adapter.js';
 
 // `gubern agent` e `gubern routine` (docs/57 §11, docs/58 §9): a lógica vive em

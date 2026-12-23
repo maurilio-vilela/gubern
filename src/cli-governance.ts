@@ -7,12 +7,11 @@ import { DelegationBook } from './agent-delegation.js';
 import { CeoConversations, assertMessage, CEO_ASKED_EVENT } from './ceo-conversation.js';
 import { readEventLedger } from './event-ledger.js';
 import { DelegationProposals, type Proposal } from './delegation-proposals.js';
-import { DelegationAutoDispatcher, isGlobalKillSwitchActive } from './delegation-auto-dispatch.js';
+import { isGlobalKillSwitchActive } from './delegation-auto-dispatch.js';
 import { getTaskPlan } from './task-scheduler.js';
 import { DurableRoutineRegistry, validateRoutineDefinition, type RoutineDefinition } from './routine-registry.js';
 import { AgentMemory, assertNoteAllowed, MEMORY_DELETED_EVENT, MEMORY_WRITTEN_EVENT, SHARED_DEPARTMENT } from './agent-memory.js';
 import type { AuthorityDomain } from './authorization-gateway.js';
-import { FileSecretVault, VAULT_KEY_ENV, createVaultKey } from './file-secret-vault.js';
 
 /**
  * Comandos de governança da CLI local (docs/57 §11, docs/58 §9): `gubern agent ...` e
@@ -52,7 +51,7 @@ export interface GovernanceContext {
   ) => Promise<{ readonly status: string; readonly session_id: string | null }>;
 }
 
-const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_FILE_BYTES = 64 * 1024;
 
 const DEFAULT_WEBHOOK_PORT = 8742;
@@ -99,7 +98,7 @@ async function assertProjectFile(ctx: GovernanceContext, path: string | undefine
 }
 
 /** Lê um arquivo de entrada dentro da raiz do projeto, sem seguir link simbólico, até 64 KiB. */
-async function readProjectFile(ctx: GovernanceContext, path: string | undefined): Promise<string> {
+export async function readProjectFile(ctx: GovernanceContext, path: string | undefined): Promise<string> {
   const absolute = await assertProjectFile(ctx, path);
   try { return await readFile(absolute, 'utf8'); }
   catch { throw new Error('Não foi possível ler o arquivo informado.'); }
@@ -127,370 +126,17 @@ export function pick<T>(value: Record<string, unknown>, keys: readonly string[],
   return value as T;
 }
 
-const AGENT_KEYS = ['agent_id', 'role', 'sponsor_id', 'domain', 'workspace_id', 'department_id', 'reports_to',
+export const AGENT_KEYS = ['agent_id', 'role', 'sponsor_id', 'domain', 'workspace_id', 'department_id', 'reports_to',
   'max_risk_level', 'max_task_cost', 'currency', 'max_turns', 'persona'];
-
-export async function agentCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
-  if (args.positionals[0] === 'assign' && args.positionals.length === 3) {
-    onlyOptions(args, ['config', 'as'], 'agent assign');
-    const actor = owner(args);
-    const [, taskId, agentId] = args.positionals as [string, string, string];
-    const assignments = await AgentAssignments.open(ctx.stateDirectory);
-    await assignments.assign(taskId, agentId, actor);
-    ctx.stdout('Tarefa ' + taskId + ' atribuída a ' + agentId + '. Ao rodar, executa com a persona e os tetos do agente; a atribuição é definitiva.\n');
-    return;
-  }
-  const [operation, target, ...rest] = args.positionals;
-  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
-  if (operation === 'list' && target === undefined) {
-    onlyOptions(args, ['config', 'output'], 'agent list');
-    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
-    const agents = roster.all();
-    if (jsonOutput(args)) {
-      ctx.stdout(JSON.stringify({ agents: agents.map((a) => ({ ...a.profile, status: a.status })), rejections: roster.rejections, read_only: true }, null, 2) + '\n');
-      return;
-    }
-    if (!agents.length) { ctx.stdout('Nenhum agente registrado.\n'); return; }
-    ctx.stdout('AGENT               ROLE        WORKSPACE       DEPARTMENT      REPORTS_TO          RISK  STATUS\n');
-    for (const { profile: p, status } of agents) {
-      ctx.stdout(p.agent_id.padEnd(19) + ' ' + p.role.padEnd(11) + ' ' + p.workspace_id.padEnd(15) + ' ' + p.department_id.padEnd(15) + ' '
-        + (p.reports_to ?? '-').padEnd(19) + ' ' + p.max_risk_level.padEnd(5) + ' ' + status + '\n');
-    }
-    if (roster.rejections.length) ctx.stdout(roster.rejections.length + ' evento(s) de agente recusado(s) no replay (auditoria).\n');
-    return;
-  }
-  if (operation === 'register' && target === undefined) {
-    onlyOptions(args, ['config', 'file', 'as'], 'agent register');
-    const actor = owner(args);
-    const raw = await readDefinitionFile(ctx, single(args, 'file'));
-    const profile = pick<AgentProfile>({ reports_to: null, persona: '', ...raw }, AGENT_KEYS, 'Agente');
-    assertWorkspace(ctx, profile.workspace_id);
-    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
-    await roster.register(profile, { type: 'owner', id: actor });
-    ctx.stdout('Agente registrado: ' + profile.agent_id + ' (' + profile.role + ', patrocinado por ' + actor + '). Cadastro imutável.\n');
-    return;
-  }
-  if (operation === 'retire' && target !== undefined) {
-    onlyOptions(args, ['config', 'as'], 'agent retire');
-    const actor = owner(args);
-    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
-    await roster.retire(target, { type: 'owner', id: actor });
-    ctx.stdout('Agente aposentado: ' + target + '. O id não pode ser reutilizado.\n');
-    return;
-  }
-  if (operation === 'assign' && target !== undefined) {
-    // `agent assign <task-id> <agent-id> --as <dono>`: o segundo id vem de `rest`.
-    throw new Error('Uso inválido: gubern agent assign <task-id> <agent-id> --as <dono>.');
-  }
-  throw new Error('Uso inválido. Execute gubern agent list|register --file <f> --as <dono>|retire <id> --as <dono>|assign <task-id> <agent-id> --as <dono>.');
-}
 
 
 export const ROUTINE_KEYS = ['routine_id', 'workspace_id', 'schedule', 'time_zone', 'webhook_secret_ref', 'template'];
 export const TEMPLATE_KEYS = ['objective', 'acceptance_criteria', 'constraints', 'context_refs', 'risk_level', 'budget', 'runtime_profile'];
 
-const DOMAINS: readonly AuthorityDomain[] = ['tenant', 'product_master', 'gubern_owner'];
-// Pelo console o dono não está numa execução desassistida nem lendo conteúdo externo.
-const OWNER_CONSOLE = { mode: 'supervised', reads_external_content: false } as const;
+export const DOMAINS: readonly AuthorityDomain[] = ['tenant', 'product_master', 'gubern_owner'];
 
-/**
- * `gubern memory` (docs/58 §10): o dono grava e remove notas só na partição `shared` de um workspace
- * onde patrocina agente ativo, e vê o que um agente que ele patrocina enxerga. Notas de departamento
- * são escritas pelos próprios agentes, em execução; não há como o dono escrever por eles.
- */
-export async function memoryCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
-  const [operation, target, ...rest] = args.positionals;
-  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
-  const now = ctx.now ?? (() => new Date());
-  if (operation === 'write' && target === undefined) {
-    onlyOptions(args, ['config', 'domain', 'workspace', 'kind', 'title', 'file', 'as'], 'memory write');
-    const actor = owner(args);
-    const domain = domainValue(args);
-    const workspace = single(args, 'workspace');
-    assertWorkspace(ctx, workspace);
-    const text = (await readProjectFile(ctx, single(args, 'file'))).replace(/\s+$/, '');
-    const memory = await AgentMemory.open(ctx.stateDirectory, { now });
-    const noteId = await memory.write(
-      { type: 'owner', id: actor },
-      { domain, workspace_id: workspace!, department_id: SHARED_DEPARTMENT },
-      { kind: single(args, 'kind') ?? '', title: single(args, 'title') ?? '', text },
-      OWNER_CONSOLE,
-    );
-    ctx.stdout('Nota gravada: ' + noteId + ' em ' + domain + '/' + workspace + '/' + SHARED_DEPARTMENT + '.\n');
-    return;
-  }
-  if (operation === 'show' && target === undefined) {
-    onlyOptions(args, ['config', 'agent', 'as', 'output'], 'memory show');
-    const actor = owner(args);
-    const agentId = single(args, 'agent');
-    if (!agentId || !ID.test(agentId)) throw new Error('Informe o agente com --agent <agent-id>.');
-    const roster = await DurableAgentRoster.open(ctx.stateDirectory);
-    const profile = roster.active(agentId);
-    if (!profile) throw new Error('Agente desconhecido ou aposentado.');
-    if (profile.sponsor_id !== actor) throw new Error('Somente o dono patrocinador vê a memória do agente.');
-    const memory = await AgentMemory.open(ctx.stateDirectory, { now });
-    const { notes, tampered } = await memory.read({ type: 'agent', id: agentId });
-    if (jsonOutput(args)) {
-      ctx.stdout(JSON.stringify({ agent_id: agentId, notes, tampered, read_only: true }, null, 2) + '\n');
-      return;
-    }
-    if (!notes.length) ctx.stdout('Nenhuma nota visível para ' + agentId + '.\n');
-    for (const note of notes) {
-      ctx.stdout(note.note_id + '  ' + note.partition.department_id + '  ' + note.kind + '  ' + note.written_at + '  ' + note.written_by + '\n'
-        + '  ' + note.title + '\n' + note.text.split('\n').map((line) => '    ' + line).join('\n') + '\n');
-    }
-    if (tampered.length) ctx.stdout('ATENÇÃO: ' + tampered.length + ' nota(s) com arquivo ausente ou adulterado foram omitidas: ' + tampered.join(', ') + '\n');
-    return;
-  }
-  if (operation === 'remove' && target !== undefined) {
-    onlyOptions(args, ['config', 'as'], 'memory remove');
-    const actor = owner(args);
-    const memory = await AgentMemory.open(ctx.stateDirectory, { now });
-    await memory.remove({ type: 'owner', id: actor }, target);
-    ctx.stdout('Nota removida: ' + target + '. O registro da remoção fica no ledger.\n');
-    return;
-  }
-  throw new Error('Uso inválido. Execute gubern memory write --domain <d> --workspace <ws> --kind <k> --title <t> --file <f> --as <dono>|show --agent <id> --as <dono>|remove <note-id> --as <dono>.');
-}
 
-/**
- * `gubern vault` (ADR-0046): cofre cifrado em arquivo. A chave mestra fica fora do projeto, em
- * `GUBERN_VAULT_KEY_FILE`. Nenhum comando lê valor de segredo da linha de comando: `generate` cria um
- * valor aleatório e o mostra uma única vez, para o dono configurar no emissor.
- */
-export async function vaultCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
-  const [operation, target, ...rest] = args.positionals;
-  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
-  const open = () => FileSecretVault.open(ctx.stateDirectory, { keyPath: ctx.vaultKeyPath ?? '', projectRoot: ctx.projectRoot, ...(ctx.now ? { now: ctx.now } : {}) });
-  if (operation === 'init-key' && target !== undefined) {
-    onlyOptions(args, ['config'], 'vault init-key');
-    await createVaultKey(target, [ctx.projectRoot, ctx.stateDirectory]);
-    ctx.stdout('Chave do cofre criada (0600): ' + target + '\nExporte ' + VAULT_KEY_ENV + '=' + target
-      + ' e guarde uma cópia de segurança fora desta máquina: sem a chave, os segredos não podem ser lidos.\n');
-    return;
-  }
-  if (operation === 'list' && target === undefined) {
-    onlyOptions(args, ['config', 'output'], 'vault list');
-    const vault = await open();
-    try {
-      const entries = await vault.list();
-      if (jsonOutput(args)) { ctx.stdout(JSON.stringify({ entries, read_only: true }, null, 2) + '\n'); return; }
-      if (!entries.length) { ctx.stdout('Cofre vazio.\n'); return; }
-      ctx.stdout('REF                                      WORKSPACE       DOMAIN          CREATED_BY\n');
-      for (const e of entries) ctx.stdout(e.ref.padEnd(40) + ' ' + e.workspace_id.padEnd(15) + ' ' + e.domain.padEnd(15) + ' ' + e.created_by + '\n');
-    } finally { vault.dispose(); }
-    return;
-  }
-  if (operation === 'generate' && target !== undefined) {
-    onlyOptions(args, ['config', 'workspace', 'domain', 'as'], 'vault generate');
-    const actor = owner(args);
-    const domain = single(args, 'domain') as AuthorityDomain | undefined;
-    if (!domain || !DOMAINS.includes(domain)) throw new Error('Informe --domain tenant|product_master|gubern_owner.');
-    const workspace = single(args, 'workspace');
-    assertWorkspace(ctx, workspace);
-    const vault = await open();
-    try {
-      const value = await vault.generate(target, workspace!, domain, actor);
-      ctx.stdout('Segredo criado em ' + target + ' (' + domain + '/' + workspace + '). Valor, mostrado só agora:\n'
-        + value.toString('hex') + '\nConfigure-o no emissor; o GUBERN não o exibe de novo.\n');
-      value.fill(0);
-    } finally { vault.dispose(); }
-    return;
-  }
-  if (operation === 'remove' && target !== undefined) {
-    onlyOptions(args, ['config', 'as'], 'vault remove');
-    const actor = owner(args);
-    const vault = await open();
-    try { await vault.remove(target, actor); } finally { vault.dispose(); }
-    ctx.stdout('Segredo removido: ' + target + '. A remoção fica no ledger.\n');
-    return;
-  }
-  if (operation === 'rotate' && target !== undefined) {
-    onlyOptions(args, ['config', 'as', 'confirm-rotate', 'key-id', 'output'], 'vault rotate');
-    const isJson = jsonOutput(args);
-    const actor = owner(args);
-    if (single(args, 'confirm-rotate') !== 'yes') {
-      throw new Error('Rotação da chave mestra exige --confirm-rotate yes após criar a nova chave fora do projeto.');
-    }
-    const newKeyId = single(args, 'key-id');
-    const vault = await open();
-    try {
-      const result = await vault.rotateMasterKey({
-        newKeyPath: target,
-        ownerId: actor,
-        ...(newKeyId !== undefined ? { newKeyId } : {}),
-      });
-      const nextStep = 'Atualize ' + VAULT_KEY_ENV + ' para a nova chave antes de descartar a chave antiga com segurança; o arquivo antigo não foi removido.';
-      if (isJson) {
-        ctx.stdout(JSON.stringify({ ...result, old_key_retained: true, next_step: nextStep }, null, 2) + '\n');
-        return;
-      }
-      ctx.stdout(
-        'Chave mestra do cofre rotacionada (version ' + result.version + ').\n'
-        + 'Chave anterior (retired): ' + result.previous_key_id + '\n'
-        + 'Chave nova (active): ' + result.new_key_id + '\n'
-        + 'Entradas: ' + result.reencrypted_entries + ' recifradas, ' + result.skipped_entries
-        + ' puladas, ' + result.total_entries + ' no total' + (result.resumed ? ' (retomada).' : '.') + '\n'
-        + nextStep + '\n',
-      );
-    } finally { vault.dispose(); }
-    return;
-  }
-  throw new Error('Uso inválido. Execute gubern vault init-key <caminho-absoluto>|list|generate <ref> --workspace <ws> --domain <d> --as <dono>|remove <ref> --as <dono>|rotate <caminho-nova-chave> --as <dono> --confirm-rotate yes [--key-id <id>] [--output json].');
-}
-
-/**
- * `gubern ceo` (docs/58 §12): o dono conversa com o CEO do workspace. Cada mensagem vira uma tarefa
- * queued atribuída ao CEO; a resposta é o resultado da execução, gravada quando o runtime termina.
- */
-export async function ceoCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
-  const [operation, target, ...rest] = args.positionals;
-  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
-  const now = ctx.now ?? (() => new Date());
-  if (operation === 'ask' && target === undefined) {
-    onlyOptions(args, ['config', 'workspace', 'file', 'conversation', 'as'], 'ceo ask');
-    const actor = owner(args);
-    const workspace = single(args, 'workspace');
-    assertWorkspace(ctx, workspace);
-    const message = (await readProjectFile(ctx, single(args, 'file'))).replace(/\s+$/, '');
-    const conversations = await CeoConversations.open(ctx.stateDirectory, { now });
-    const conversation = single(args, 'conversation');
-    const asked = await conversations.ask({
-      workspace_id: workspace!, owner_id: actor, message, ...(conversation !== undefined ? { conversation_id: conversation } : {}),
-    });
-    ctx.stdout('Mensagem enviada ao CEO ' + asked.agent_id + ' na conversa ' + asked.conversation_id + '.\n'
-      + 'Tarefa ' + asked.task_id + ' (queued, atribuída ao CEO). Para obter a resposta:\n'
-      + '  gubern worktree create ' + asked.task_id + '\n'
-      + '  gubern runtime run ' + asked.task_id + ' --profile <perfil-v2>\n'
-      + 'Depois: gubern ceo thread ' + asked.conversation_id + ' --as ' + actor + '\n');
-    return;
-  }
-  if (operation === 'list' && target === undefined) {
-    onlyOptions(args, ['config', 'as', 'output'], 'ceo list');
-    const actor = owner(args);
-    const list = (await CeoConversations.open(ctx.stateDirectory, { now })).list(actor);
-    if (jsonOutput(args)) { ctx.stdout(JSON.stringify({ conversations: list, read_only: true }, null, 2) + '\n'); return; }
-    if (!list.length) { ctx.stdout('Nenhuma conversa sua com um CEO.\n'); return; }
-    for (const c of list) ctx.stdout(c.conversation_id + '  CEO ' + c.agent_id + '  ' + c.turns + ' mensagem(ns)\n');
-    return;
-  }
-  if (operation === 'thread' && target !== undefined) {
-    onlyOptions(args, ['config', 'as', 'output'], 'ceo thread');
-    const actor = owner(args);
-    const turns = await (await CeoConversations.open(ctx.stateDirectory, { now })).thread(target, actor);
-    const statuses = await Promise.all(turns.map(async (turn) => (await getTaskPlan(ctx.stateDirectory, turn.task_id).catch(() => null))?.status ?? 'missing'));
-    if (jsonOutput(args)) {
-      ctx.stdout(JSON.stringify({ conversation_id: target, turns: turns.map((turn, i) => ({ ...turn, task_status: statuses[i] })), read_only: true }, null, 2) + '\n');
-      return;
-    }
-    turns.forEach((turn, i) => {
-      if (turn.tampered) { ctx.stdout('#' + turn.seq + ' ATENÇÃO: texto ausente ou adulterado; omitido (tarefa ' + turn.task_id + ').\n\n'); return; }
-      ctx.stdout('#' + turn.seq + ' Dono (' + turn.asked_at + '):\n' + indent(turn.message) + '\n');
-      ctx.stdout(turn.reply
-        ? 'CEO (' + turn.reply.status + ', ' + turn.reply.replied_at + '):\n' + indent(turn.reply.text) + '\n\n'
-        : 'CEO: sem resposta ainda (tarefa ' + turn.task_id + ', ' + statuses[i] + ').\n\n');
-    });
-    return;
-  }
-  throw new Error('Uso inválido. Execute gubern ceo ask --workspace <ws> --file <mensagem> [--conversation <id>] --as <dono>|list --as <dono>|thread <conversa> --as <dono>.');
-}
-
-function indent(text: string): string {
-  return text.split('\n').map((line) => '  ' + line).join('\n');
-}
-
-/**
- * `gubern delegation` (docs/58 §13): propostas de delegação feitas por agentes em execução. Lista e
- * detalhe são somente leitura; aprovar ou recusar é do dono patrocinador do agente que propôs.
- */
-export async function delegationCommand(args: GovernanceArgs, ctx: GovernanceContext): Promise<void> {
-  const [operation, target, ...rest] = args.positionals;
-  if (rest.length) throw new Error('Uso inválido. Execute gubern --help.');
-  if (operation === 'list' && target === undefined) {
-    onlyOptions(args, ['config', 'as', 'output'], 'delegation list');
-    const actor = owner(args);
-    const proposals = (await DelegationProposals.open(ctx.stateDirectory)).list(actor);
-    if (jsonOutput(args)) { ctx.stdout(JSON.stringify({ proposals, read_only: true }, null, 2) + '\n'); return; }
-    if (!proposals.length) { ctx.stdout('Nenhuma proposta de delegação dos seus agentes.\n'); return; }
-    for (const p of proposals) ctx.stdout(proposalLine(p) + '\n');
-    return;
-  }
-  if (operation === 'show' && target !== undefined) {
-    onlyOptions(args, ['config', 'as', 'output'], 'delegation show');
-    const { proposal, text } = await (await DelegationProposals.open(ctx.stateDirectory)).details(target, owner(args));
-    if (jsonOutput(args)) { ctx.stdout(JSON.stringify({ proposal, text, tampered: text === null, read_only: true }, null, 2) + '\n'); return; }
-    ctx.stdout(proposalLine(proposal) + '\n');
-    if (!text) { ctx.stdout('ATENÇÃO: texto ausente ou adulterado; a proposta não pode ser aprovada.\n'); return; }
-    ctx.stdout('Objetivo:\n' + text.objective.split('\n').map((l) => '  ' + l).join('\n') + '\n');
-    ctx.stdout('Critérios de aceite:\n' + text.acceptance_criteria.map((c) => '  - ' + c).join('\n') + '\n');
-    if (text.constraints.length) ctx.stdout('Restrições:\n' + text.constraints.map((c) => '  - ' + c).join('\n') + '\n');
-    return;
-  }
-  if ((operation === 'approve' || operation === 'reject') && target !== undefined) {
-    onlyOptions(args, ['config', 'as'], 'delegation ' + operation);
-    const proposals = await DelegationProposals.open(ctx.stateDirectory);
-    const decided = operation === 'approve' ? await proposals.approve(target, owner(args)) : await proposals.reject(target, owner(args));
-    ctx.stdout(decided.status === 'delegated'
-      ? 'Proposta ' + decided.proposal_id + ' aprovada: tarefa filha ' + decided.child_task_id + ' (queued, do agente ' + decided.to_agent + ').\n'
-      : 'Proposta ' + decided.proposal_id + ' recusada (' + (decided.reason ?? 'rejected') + '); nenhuma tarefa criada.\n');
-    return;
-  }
-  if (operation === 'dispatch') {
-    onlyOptions(args, ['config', 'as', 'profile', 'workspace', 'output'], 'delegation dispatch');
-    const isJson = jsonOutput(args);
-    const actor = owner(args);
-    const profileId = single(args, 'profile');
-    if (!profileId || !profileId.trim()) throw new Error('delegation dispatch exige --profile <id>.');
-    const workspace = single(args, 'workspace');
-    if (workspace !== undefined) assertWorkspace(ctx, workspace);
-    if (target !== undefined && !TASK_ID.test(target)) throw new Error('Task ID inválido para delegation dispatch.');
-    if (!ctx.dispatchDelegationChild) {
-      throw new Error('Executor de runtime indisponível para delegation dispatch.');
-    }
-    const dispatcher = await DelegationAutoDispatcher.open(ctx.stateDirectory, {
-      config: { global_kill_switch: false, workspaces: {} },
-      ...(ctx.env ? { env: ctx.env } : {}),
-      ...(ctx.now ? { now: ctx.now } : {}),
-      executor: async (candidate) => ctx.dispatchDelegationChild!(candidate.child_task_id, profileId.trim()),
-    });
-    const batch = await dispatcher.dispatchByOperator({
-      owner_id: actor,
-      ...(target !== undefined ? { task_id: target } : {}),
-      ...(workspace !== undefined ? { workspace_id: workspace } : {}),
-    });
-    if (isJson) {
-      ctx.stdout(JSON.stringify(batch, null, 2) + '\n');
-      return;
-    }
-    if (batch.kill_switch_active) {
-      ctx.stdout('Kill switch global ativo: nenhum despacho de delegação foi iniciado.\n');
-      return;
-    }
-    ctx.stdout(
-      'Despacho de delegação (Etapa 1): '
-      + batch.dispatched.length + ' despachada(s), '
-      + batch.replayed.length + ' replay(s), '
-      + batch.refused.length + ' recusada(s).\n',
-    );
-    for (const item of batch.dispatched) {
-      ctx.stdout('  OK ' + item.child_task_id + ' (' + item.to_agent + ') sessão ' + (item.session_id ?? '-') + ' [' + item.runtime_status + ']\n');
-    }
-    for (const item of batch.refused) {
-      ctx.stdout('  RECUSADA ' + item.child_task_id + ' (' + item.reason + ')\n');
-    }
-    return;
-  }
-  throw new Error('Uso inválido. Execute gubern delegation list --as <dono>|show <proposta> --as <dono>|approve <proposta> --as <dono>|reject <proposta> --as <dono>|dispatch [task-id] --as <dono> --profile <id> [--workspace <ws>] [--output json].');
-}
-
-function proposalLine(p: Proposal): string {
-  return p.proposal_id + '  ' + p.status.padEnd(9) + ' ' + p.from_agent + ' -> ' + p.to_agent + '  ' + p.risk_level + '  '
-    + p.max_estimated_cost + '  mãe ' + p.parent_task_id
-    + (p.child_task_id ? '  filha ' + p.child_task_id : '') + (p.reason ? '  motivo ' + p.reason : '')
-    + (p.status === 'pending' ? (p.mode === 'approval' ? '  (aguarda o dono)' : '  (aplicação automática pendente)') : '');
-}
-
-function domainValue(args: GovernanceArgs): AuthorityDomain {
+export function domainValue(args: GovernanceArgs): AuthorityDomain {
   const domain = single(args, 'domain') as AuthorityDomain | undefined;
   if (typeof domain !== 'string' || !domain || !DOMAINS.includes(domain)) throw new Error('Informe --domain tenant|product_master|gubern_owner.');
   return domain;
@@ -695,7 +341,7 @@ export function assertGovernanceInvocation(
   throw new Error('Uso inválido. Execute gubern ceo ask --workspace <ws> --file <mensagem> [--conversation <id>] --as <dono>|list --as <dono>|thread <conversa> --as <dono>.');
 }
 
-const TASK_ID = /^task_[0-9a-f-]{36}$/i;
+export const TASK_ID = /^task_[0-9a-f-]{36}$/i;
 const PROPOSAL_ID = /^prop-[0-9a-f]{16}$/;
 const CONVERSATION_ID = /^conv-[0-9a-f]{16}$/;
 
