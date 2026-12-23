@@ -18,6 +18,7 @@ import {
   DelegationAutoDispatcher,
   DelegationDispatchLedger,
   delegationDispatchId,
+  isGlobalKillSwitchActive,
   resolveWorkspaceAutoDispatchPolicy,
   type DelegationAutoDispatchConfig,
   type DelegationDispatchExecutor,
@@ -626,4 +627,66 @@ test('AUTO-09 livro de despachos sincronizado diverge quando o ledger perde a ca
     () => ledger.sync(),
     /Event Ledger divergiu do livro de despachos de delegação já sincronizado\./,
   );
+});
+
+// C9-01 (Frente 218-AUTO): revisão adversarial de delegation-auto-dispatch x ADR-0048.
+
+test('C9-01 kill switch: o nome documentado no ADR-0048/docs (GUBERN_DELEGATION_AUTO_DISPATCH_KILL) também desliga', () => {
+  const DOCUMENTED_KILL_ENV = 'GUBERN_DELEGATION_AUTO_DISPATCH_KILL';
+  const config: DelegationAutoDispatchConfig = { global_kill_switch: false, workspaces: { [WORKSPACE]: { enabled: true } } };
+  for (const on of ['1', 'true', ' TRUE ', 'yes', 'on']) {
+    assert.equal(isGlobalKillSwitchActive(config, { [DOCUMENTED_KILL_ENV]: on }), true, DOCUMENTED_KILL_ENV + '=' + JSON.stringify(on));
+  }
+  for (const off of ['0', 'false', '', 'off']) {
+    assert.equal(isGlobalKillSwitchActive(config, { [DOCUMENTED_KILL_ENV]: off }), false, DOCUMENTED_KILL_ENV + '=' + JSON.stringify(off));
+  }
+  // Os dois nomes: qualquer um ligado vence (o nome legado do código segue valendo).
+  assert.equal(isGlobalKillSwitchActive(config, { [DELEGATION_AUTO_DISPATCH_KILL_ENV]: '0', [DOCUMENTED_KILL_ENV]: '1' }), true);
+  assert.equal(isGlobalKillSwitchActive(config, { [DELEGATION_AUTO_DISPATCH_KILL_ENV]: '1', [DOCUMENTED_KILL_ENV]: '0' }), true);
+  assert.equal(
+    resolveWorkspaceAutoDispatchPolicy(config, WORKSPACE, { [DOCUMENTED_KILL_ENV]: '1' }).reason,
+    'global_kill_switch',
+  );
+});
+
+test('C9-01 kill switch documentado bloqueia Etapa 1 e Etapa 2 sem executar ninguém', async (t) => {
+  const fixture = await setupDelegatedFixture(t);
+  const executed: string[] = [];
+  const dispatcher = await DelegationAutoDispatcher.open(fixture.state, {
+    config: ENABLED,
+    env: { GUBERN_DELEGATION_AUTO_DISPATCH_KILL: '1' },
+    executor: spyExecutor(executed),
+  });
+  const tick = await dispatcher.dispatchTick();
+  assert.equal(tick.kill_switch_active, true);
+  assert.deepEqual(tick.dispatched, []);
+  assert.deepEqual(tick.replayed, []);
+  assert.deepEqual(tick.refused, []);
+  const operator = await dispatcher.dispatchByOperator({ owner_id: 'owner-user' });
+  assert.equal(operator.kill_switch_active, true);
+  assert.deepEqual(operator.dispatched, []);
+  assert.deepEqual(executed, []);
+});
+
+test('C9-01 tetos da mãe: plano pai ausente do estado recusa fechado (nunca despacha sem rechecar risco/tempo da mãe)', async (t) => {
+  const fixture = await setupDelegatedFixture(t);
+  const childId = fixture.childIds[0]!;
+  await rm(join(fixture.state, 'plans', fixture.taskId + '.json'));
+  const executed: string[] = [];
+  const dispatcher = await DelegationAutoDispatcher.open(fixture.state, {
+    config: ENABLED,
+    executor: spyExecutor(executed),
+  });
+  const result = await dispatcher.dispatchTick();
+  assert.deepEqual(result.dispatched, []);
+  assert.deepEqual(executed, []);
+  assert.deepEqual(
+    result.refused.map((r) => ({ child_task_id: r.child_task_id, reason: r.reason })),
+    [{ child_task_id: childId, reason: 'ceiling_parent_not_found' }],
+  );
+  const refusals = (await readEventLedger(fixture.state))
+    .filter((r) => r.event.event_type === DELEGATION_DISPATCH_REFUSED_EVENT
+      && r.event.payload.child_task_id === childId
+      && r.event.payload.reason === 'ceiling_parent_not_found');
+  assert.equal(refusals.length, 1);
 });
