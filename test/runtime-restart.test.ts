@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readEventLedger } from '../src/event-ledger.js';
 import { listRuntimeSessionRecords } from '../src/runtime-session.js';
+import { runCli } from '../src/cli.js';
 
 const execFileAsync = promisify(execFile);
 const CLI = join(process.cwd(), 'dist', 'test', 'fixtures', 'runtime-cli-process.js');
@@ -35,6 +36,23 @@ async function cli(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv)
   return { code: code ?? 1, stdout, stderr };
 }
 
+// C9-21: o setup do projeto (plan/ready/queue/worktree) não é o objeto sob
+// teste nestas suítes — é exercitado como subprocesso nas suítes de CLI —,
+// então roda in-process via runCli (mesmas saídas/códigos). As ações cujo
+// processo real importa (runtime run destacado, recover, retry, auto-retry)
+// seguem em subprocesso via `cli`/`startDetached` abaixo.
+async function cliInProcess(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<CliProcessResult> {
+  let stdout = '';
+  let stderr = '';
+  const code = await runCli([...args], {
+    cwd,
+    env: { ...env, USER: 'runtime-restart-test' },
+    stdout: (value) => { stdout += value; },
+    stderr: (value) => { stderr += value; },
+  });
+  return { code, stdout, stderr };
+}
+
 async function git(cwd: string, args: readonly string[]): Promise<void> {
   await execFileAsync('git', [...args], { cwd, timeout: 20_000, maxBuffer: 1024 * 1024 });
 }
@@ -45,8 +63,9 @@ async function setupProject(
 ): Promise<{ root: string; taskId: string; worktree: string; env: NodeJS.ProcessEnv }> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-runtime-restart-'));
   t.after(async () => {
-    await delay(750);
-    await rm(root, { recursive: true, force: true });
+    // C9-21: sem sleep fixo de teardown — o retry do próprio `rm` só espera
+    // se a remoção encontrar recurso transitório (worker destacado fechando).
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const repository = join(root, 'firmvs');
   await mkdir(join(root, 'config'), { recursive: true });
@@ -68,7 +87,7 @@ async function setupProject(
     }],
   }));
   const env: NodeJS.ProcessEnv = { GUBERN_WORKSPACE_FIRMVS: repository };
-  const planned = await cli(root, [
+  const planned = await cliInProcess(root, [
     'plan', 'Exercise durable local dispatch', '--workspace', 'firmvs', '--risk', 'L1',
     '--accept', 'A crash never duplicates the local effect', '--timeout', '30',
   ], env);
@@ -76,7 +95,7 @@ async function setupProject(
   const taskId = planned.stdout.match(/Plano criado: (task_[a-f0-9-]+)/)?.[1];
   assert.ok(taskId);
   for (const args of [['task', 'ready', taskId], ['task', 'queue', taskId], ['worktree', 'create', taskId]] as const) {
-    const result = await cli(root, args, env);
+    const result = await cliInProcess(root, args, env);
     assert.equal(result.code, 0, result.stderr + result.stdout);
   }
   const worktree = join(root, '.gubern', 'worktrees', 'firmvs', taskId);
@@ -272,11 +291,14 @@ test('R5/R3: encerramento abrupto após sessão e antes do efeito permite recupe
     await delay(1);
   }
   assert.equal(names.length, 1, running.output().stderr + running.output().stdout);
-  // Segura a janela inteira antes de matar: com o gate, o efeito nunca pode
-  // aparecer neste intervalo; sem ele, o worker destacado nasceria e
-  // escreveria host-started muito antes dos 1,2 s (asserção vermelha).
+  // C9-21: espera o sinal observável de que o controlador entrou no gate
+  // (spawn-gated, gravado pelo fixture) em vez de segurar 1,2 s fixos. Se a
+  // env do gate for ignorada, o marcador nunca aparece e o waitForFile falha
+  // fechado; com o marcador, uma janela curta de ausência pega um gate que
+  // sai do bloqueio sem nunca ter criado o spawn-gate.
+  await waitForFile(join(worktree, 'spawn-gated'));
   const hostStartedPath = join(worktree, 'host-started');
-  const holdDeadline = Date.now() + 1_200;
+  const holdDeadline = Date.now() + 300;
   let seenBeforeKill = false;
   while (Date.now() < holdDeadline) {
     try {
