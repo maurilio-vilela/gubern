@@ -46,6 +46,7 @@ import {
   runnerCommandFingerprint,
   saveRunnerRunRecord,
   type RunnerProfile,
+  type RunnerResult,
   type RunnerRunRecord,
 } from '../src/sandbox-runner.js';
 
@@ -214,41 +215,48 @@ test('runSandboxedCommand com stdin solicitado mas canal ausente mata o processo
 test('runSandboxedCommand abortado após o início termina cancelled; grupo que falha cai para kill direto', async (t) => {
   if (process.platform !== 'linux') return t.skip('Linux sandbox runner only');
   const worktree = await realWorktree(t, 'gubern-sandbox-cov-abort-');
-  // Subcaso 1: signal_process_group lança → fallback para child.kill(SIGTERM).
-  {
-    const { child, kills } = fakeChild();
-    const spawnProcess = (() => child) as unknown as typeof spawn;
+  // AUTO-35: o abort só é disparado DEPOIS do spawn observável. Antes, o
+  // teste abortava de imediato e sondava `kills` com orçamento fixo de
+  // 400×5ms — mas o kill só pode ocorrer após o spawn (o listener de abort
+  // é registrado no trecho síncrono que sucede o spawn), e a cadeia
+  // pré-spawn (realpath, inspeção do workspace e a varredura completa de
+  // `/proc` do baseline de processos) estica sem limite sob carga: foi
+  // esse orçamento fixo que falhou com `[]` sob carga (Frentes 218/232/
+  // 246-AUTO; 1 em 3 isolado no host da Trilha B). Aguardar o sinal
+  // observável do spawn torna o abort determinístico sem afrouxar
+  // asserção nem timeout; se o runner falhar antes do spawn, a corrida
+  // expõe o erro real em vez de um `kills` vazio enganoso.
+  const abortAfterSpawn = async (
+    fake: FakeChild,
+    extra: { signal_process_group?: (pid: number, signal: NodeJS.Signals) => void } = {},
+  ): Promise<RunnerResult> => {
+    let signalSpawn!: () => void;
+    const spawned = new Promise<void>((resolve) => { signalSpawn = resolve; });
+    const spawnProcess = (() => { signalSpawn(); return fake.child; }) as unknown as typeof spawn;
     const controller = new AbortController();
     const promise = runSandboxedCommand(worktree, profile(), TOOLS, {
       spawn_process: spawnProcess,
       abort_signal: controller.signal,
+      ...extra,
+    });
+    const failure = promise.then(() => null, (error: unknown) => error);
+    const spawnedOrFailure = await Promise.race([spawned.then(() => null), failure]);
+    if (spawnedOrFailure !== null) throw spawnedOrFailure;
+    controller.abort();
+    assert.deepEqual(fake.kills, ['SIGTERM']);
+    fake.child.emit('close', 0, null);
+    return promise;
+  };
+  // Subcaso 1: signal_process_group lança → fallback para child.kill(SIGTERM).
+  {
+    const result = await abortAfterSpawn(fakeChild(), {
       signal_process_group: () => { throw new Error('grupo indisponível'); },
     });
-    controller.abort();
-    for (let attempt = 0; attempt < 400 && kills.length === 0; attempt += 1) {
-      await new Promise((resolve) => { setTimeout(resolve, 5); });
-    }
-    assert.deepEqual(kills, ['SIGTERM']);
-    child.emit('close', 0, null);
-    const result = await promise;
     assert.equal(result.status, 'cancelled');
   }
   // Subcaso 2: filho sem pid → sendSignal vai direto ao kill do filho.
   {
-    const { child, kills } = fakeChild({ pid: undefined });
-    const spawnProcess = (() => child) as unknown as typeof spawn;
-    const controller = new AbortController();
-    const promise = runSandboxedCommand(worktree, profile(), TOOLS, {
-      spawn_process: spawnProcess,
-      abort_signal: controller.signal,
-    });
-    controller.abort();
-    for (let attempt = 0; attempt < 400 && kills.length === 0; attempt += 1) {
-      await new Promise((resolve) => { setTimeout(resolve, 5); });
-    }
-    assert.deepEqual(kills, ['SIGTERM']);
-    child.emit('close', 0, null);
-    const result = await promise;
+    const result = await abortAfterSpawn(fakeChild({ pid: undefined }));
     assert.equal(result.status, 'cancelled');
   }
 });
