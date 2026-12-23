@@ -382,7 +382,12 @@ async function drain(adapter: SandboxedNdjsonRuntimeAdapter, handle: RuntimeSess
 async function makeInterruptedV4(root: string): Promise<{ readonly session_id: string; readonly path: string }> {
   await mkdir(join(root, 'events'), { recursive: true, mode: 0o700 });
   const ledgerLock = join(root, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  // Stable unknown-writer lock (AUTO-43, pattern AUTO-34 in
+  // runtime-effect-identity): the live-PID lock made start() wait out its
+  // acquisition timeout (~2 s per B8/B9/B10); the unknown writer is rejected
+  // immediately and recover still lands on interrupted. The live-owner path
+  // stays pinned in runtime-effect-identity (R3) + event-ledger suites.
+  await writeFile(ledgerLock, 'unknown-writer\n', { mode: 0o600 });
   const host: RuntimeExecutionHost = {
     async execute() {
       return {
