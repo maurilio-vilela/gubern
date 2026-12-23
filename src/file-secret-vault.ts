@@ -655,10 +655,12 @@ export class FileSecretVault implements SecretVault {
   }
 
   private decryptWithKey(ref: string, entry: StoredEntryV1, key: Buffer): Buffer {
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(entry.iv, 'base64'));
-    decipher.setAAD(aad(ref, entry.workspace_id, entry.domain));
-    decipher.setAuthTag(Buffer.from(entry.tag, 'base64'));
     try {
+      // createDecipheriv/setAuthTag também lançam em entrada adulterada
+      // (ex.: tag com tamanho decodificado != 16 bytes): tudo vira fail-closed.
+      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(entry.iv, 'base64'));
+      decipher.setAAD(aad(ref, entry.workspace_id, entry.domain));
+      decipher.setAuthTag(Buffer.from(entry.tag, 'base64'));
       return Buffer.concat([decipher.update(Buffer.from(entry.ciphertext, 'base64')), decipher.final()]);
     } catch {
       // Chave errada ou entrada adulterada/movida: nada é devolvido.
