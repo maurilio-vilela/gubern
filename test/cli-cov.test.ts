@@ -275,7 +275,9 @@ test('AUTO-23: text projections pin source/alert/finding lines (briefing, org-vi
   void planPath;
   await appendLedgerEvent(state, {
     event_type: 'agent.delegation_dispatch_refused', workspace_id: 'firmvs', correlation_id: TASK,
-    payload: { child_task_id: TASK, reason: 'risk_above_parent', proposal_id: 'prop-1' },
+    // AUTO-37: o escritor real grava como system/owner com proposal_id no formato prop-<hex>.
+    actor_type: 'system', actor_id: 'gubern-delegation-supervisor',
+    payload: { child_task_id: TASK, reason: 'risk_above_parent', proposal_id: 'prop-' + '0'.repeat(16) },
   });
   const briefing = await run(root, env, ['briefing', '--stale-after', '60']);
   assert.equal(briefing.code, 0, briefing.stderr);
