@@ -257,6 +257,9 @@ export function findBlockedDelegationChildrenFromRecords(
       && type !== DELEGATION_DISPATCHED_EVENT) continue;
     const childId = record.event.payload.child_task_id;
     if (typeof childId !== 'string' || !queuedById.has(childId)) continue;
+    // AUTO-37 (iv): só ator de despacho (system/owner) projeta; evento de agente nunca esconde nem inventa bloqueio.
+    const actorType = record.event.actor.type;
+    if (actorType !== 'system' && actorType !== 'owner') continue;
     if (type === DELEGATION_DISPATCHED_EVENT) {
       latestByChild.set(childId, null);
       continue;
@@ -264,11 +267,11 @@ export function findBlockedDelegationChildrenFromRecords(
     const reason = record.event.payload.reason;
     const propId = record.event.payload.proposal_id;
     const plan = queuedById.get(childId)!;
-    if (typeof reason !== 'string' || reason.length === 0) continue;
+    if (typeof reason !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(reason)) continue;
     latestByChild.set(childId, Object.freeze({
       workspace_id: plan.workspace_id,
       task_id: childId,
-      proposal_id: typeof propId === 'string' && propId.length > 0 ? propId : null,
+      proposal_id: typeof propId === 'string' && PROPOSAL_ID.test(propId) ? propId : null,
       reason,
       recorded_at: record.event.recorded_at,
     }));
@@ -331,9 +334,22 @@ export class DelegationDispatchLedger {
     const proposals = await DelegationProposals.open(this.#stateDirectory);
     const roster = await DurableAgentRoster.open(this.#stateDirectory);
 
+    // AUTO-37 (i): sequências da delegação e da resolução aplicada, para o replay conferir
+    // o estado no instante do despacho, não só o estado final.
+    const delegatedSeqByChild = new Map<string, number>();
+    const resolvedSeqByProposal = new Map<string, number>();
+    for (const record of records) {
+      if (record.event.event_type === 'agent.delegated') {
+        const child = record.event.payload.child_task_id;
+        if (typeof child === 'string' && !delegatedSeqByChild.has(child)) delegatedSeqByChild.set(child, record.sequence);
+      } else if (record.event.event_type === 'agent.delegation_resolved' && record.event.payload.outcome === 'delegated') {
+        const proposal = record.event.payload.proposal;
+        if (typeof proposal === 'string' && !resolvedSeqByProposal.has(proposal)) resolvedSeqByProposal.set(proposal, record.sequence);
+      }
+    }
     for (const record of records.slice(this.#lastSequence)) {
       if (record.event.event_type === DELEGATION_DISPATCHED_EVENT) {
-        const reason = this.applyDispatched(record, book, proposals, roster);
+        const reason = this.applyDispatched(record, book, proposals, roster, { delegatedSeqByChild, resolvedSeqByProposal });
         if (reason !== null) {
           this.#rejections.push(Object.freeze({ sequence: record.sequence, reason }));
         }
@@ -353,6 +369,10 @@ export class DelegationDispatchLedger {
     book: DelegationBook,
     proposals: DelegationProposals,
     roster: DurableAgentRoster,
+    order: {
+      readonly delegatedSeqByChild: ReadonlyMap<string, number>;
+      readonly resolvedSeqByProposal: ReadonlyMap<string, number>;
+    },
   ): string | null {
     const p = record.event.payload;
     try {
@@ -376,7 +396,9 @@ export class DelegationDispatchLedger {
       if (stage !== 'operator' && stage !== 'tick') return 'malformed';
       if (stage === 'tick' && actor.type !== 'system') return 'actor_not_allowed';
       if (stage === 'operator' && actor.type !== 'owner') return 'actor_not_allowed';
-      if (!Number.isSafeInteger(batchIndex) || batchIndex < 1 || !Number.isSafeInteger(batchLimit) || batchLimit < 1) {
+      // AUTO-37 (i): lote coerente — índice dentro do limite; na Etapa 2 o limite nunca passa do teto.
+      if (!Number.isSafeInteger(batchIndex) || batchIndex < 1 || !Number.isSafeInteger(batchLimit) || batchLimit < 1
+        || batchIndex > batchLimit || (stage === 'tick' && batchLimit > MAX_AUTO_DISPATCH_LIMIT)) {
         return 'malformed';
       }
       if (delegationDispatchId(proposalId, childTaskId) !== dispatchId) return 'dispatch_id_mismatch';
@@ -406,6 +428,13 @@ export class DelegationDispatchLedger {
       ) {
         return 'ceiling_mismatch';
       }
+
+      // AUTO-37 (i): delegação e proposta aplicada já valiam na sequência do despacho;
+      // estado final válido não retroativa um despacho forjado antes da resolução.
+      const delegatedSeq = order.delegatedSeqByChild.get(childTaskId);
+      if (delegatedSeq === undefined || delegatedSeq >= record.sequence) return 'delegation_not_yet_valid';
+      const resolvedSeq = order.resolvedSeqByProposal.get(proposalId);
+      if (resolvedSeq === undefined || resolvedSeq >= record.sequence) return 'proposal_not_yet_applied';
 
       if (actor.type === 'owner') {
         const assignee = roster.get(toAgent)?.profile;
@@ -647,6 +676,32 @@ export class DelegationAutoDispatcher {
         .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.task_id.localeCompare(b.task_id));
     }
 
+    // AUTO-37 (ii): a Etapa 1 não tem teto de lote; o evento grava o tamanho do lote tentado
+    // por workspace nesta invocação, para a auditoria descrever o lote real.
+    const candidatesPerWorkspace = new Map<string, number>();
+    for (const candidate of candidates) {
+      candidatesPerWorkspace.set(candidate.workspace_id, (candidatesPerWorkspace.get(candidate.workspace_id) ?? 0) + 1);
+    }
+
+    // AUTO-37 (iii): recusas já auditadas e ainda vigentes (evento de despacho mais recente
+    // da filha é a mesma recusa) não são regravadas a cada tick/invocação.
+    const recordedRefusals = new Set<string>();
+    {
+      const latestByChild = new Map<string, string | null>();
+      for (const record of records) {
+        const type = record.event.event_type;
+        if (type !== DELEGATION_DISPATCH_REFUSED_EVENT && type !== DELEGATION_DISPATCHED_EVENT
+          && type !== DELEGATION_DISPATCH_RELEASED_EVENT) continue;
+        const child = record.event.payload.child_task_id;
+        if (typeof child !== 'string') continue;
+        const reason = record.event.payload.reason;
+        latestByChild.set(child, type === DELEGATION_DISPATCH_REFUSED_EVENT && typeof reason === 'string'
+          ? child + '\0' + reason
+          : null);
+      }
+      for (const entry of latestByChild.values()) if (entry !== null) recordedRefusals.add(entry);
+    }
+
     // Conta filhas de delegação em execução simultânea por workspace (§4)
     const activeByWorkspace = new Map<string, number>();
     const activeSessionTasks = new Set<string>(
@@ -680,7 +735,7 @@ export class DelegationAutoDispatcher {
     for (const plan of candidates) {
       if (params.workspaceFilter !== undefined && plan.workspace_id !== params.workspaceFilter) continue;
 
-      let batchLimit = MAX_AUTO_DISPATCH_LIMIT;
+      let batchLimit = candidatesPerWorkspace.get(plan.workspace_id) ?? 1;
       let maxConcurrent = MAX_AUTO_DISPATCH_LIMIT;
       if (params.stage === 'tick') {
         const wsPolicy = resolveWorkspaceAutoDispatchPolicy(this.#config, plan.workspace_id, this.#env);
@@ -723,7 +778,7 @@ export class DelegationAutoDispatcher {
         refused.push(evaluation.refusal);
         // Tentativas esgotadas já estão no evento de liberação: não regrava a cada tick.
         if (evaluation.refusal.reason !== 'dispatch_attempts_exhausted') {
-          await this.recordRefusalAudit(evaluation.refusal, params.actorType, params.actorId, params.stage);
+          await this.recordRefusalAudit(evaluation.refusal, params.actorType, params.actorId, params.stage, recordedRefusals);
         }
         continue;
       }
@@ -744,7 +799,7 @@ export class DelegationAutoDispatcher {
             reason: 'owner_quota_denied',
           });
           refused.push(quotaRefusal);
-          await this.recordRefusalAudit(quotaRefusal, params.actorType, params.actorId, params.stage);
+          await this.recordRefusalAudit(quotaRefusal, params.actorType, params.actorId, params.stage, recordedRefusals);
           continue;
         }
       }
@@ -1048,8 +1103,11 @@ export class DelegationAutoDispatcher {
     actorType: 'owner' | 'system',
     actorId: string,
     stage: 'operator' | 'tick',
+    recordedRefusals?: Set<string>,
   ): Promise<void> {
     if (!refusal.workspace_id || !ID.test(refusal.workspace_id)) return;
+    const refusalKey = refusal.child_task_id + '\0' + refusal.reason;
+    if (recordedRefusals?.has(refusalKey)) return;
     await appendLedgerEvent(this.#stateDirectory, {
       event_type: DELEGATION_DISPATCH_REFUSED_EVENT,
       workspace_id: refusal.workspace_id,
@@ -1063,5 +1121,6 @@ export class DelegationAutoDispatcher {
         stage,
       },
     });
+    recordedRefusals?.add(refusalKey);
   }
 }
