@@ -252,25 +252,23 @@ async function runArgs(fixture: ChaosFixture, args: readonly string[]) {
 }
 
 async function assertHealthy(fixture: ChaosFixture): Promise<void> {
-  const allReaders: readonly (readonly string[])[] = [
-    ['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'],
-    ['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'],
-    ...BRIEF_READERS,
+  // C9-20: passada única pelos quatro leitores (antes eram 8 invocações: o
+  // laço geral repetia exatamente as quatro chamadas com asserção de
+  // conteúdo). Cada leitor conserva as três asserções gerais e o marcador
+  // de conteúdo que tinha na segunda passada.
+  const allReaders: readonly { readonly args: readonly string[]; readonly marker: string }[] = [
+    { args: ['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs'], marker: '"ticketing"' },
+    { args: ['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs'], marker: 'open-issues' },
+    { args: BRIEF_READERS[0]!, marker: 'Context Bridge brief: consumer=firmvs producer=dialogix' },
+    { args: BRIEF_READERS[1]!, marker: '"reported_data_verification": "unverified"' },
   ];
-  for (const args of allReaders) {
+  for (const { args, marker } of allReaders) {
     const { run, code } = await runArgs(fixture, args);
     assert.equal(code, 0, args.join(' ') + ' saudável recusou: ' + run.output().stderr);
     assert.equal(run.output().stdout.includes(SENTINEL), false);
     assert.notEqual(run.output().stdout, '', args.join(' ') + ' saudável emitiu vazio');
+    assert.ok(run.output().stdout.includes(marker), args.join(' ') + ': ' + run.output().stdout);
   }
-  const capabilities = await runArgs(fixture, ['bridge', 'capabilities', 'dialogix', '--workspace', 'firmvs']);
-  assert.ok(capabilities.run.output().stdout.includes('"ticketing"'), capabilities.run.output().stdout);
-  const metrics = await runArgs(fixture, ['bridge', 'metrics', 'dialogix', '--workspace', 'firmvs']);
-  assert.ok(metrics.run.output().stdout.includes('open-issues'), metrics.run.output().stdout);
-  const brief = await runArgs(fixture, ['bridge', 'brief', 'dialogix', '--workspace', 'firmvs']);
-  assert.ok(brief.run.output().stdout.includes('Context Bridge brief: consumer=firmvs producer=dialogix'), brief.run.output().stdout);
-  const briefJson = await runArgs(fixture, ['bridge', 'brief', 'dialogix', '--workspace', 'firmvs', '--output', 'json']);
-  assert.ok(briefJson.run.output().stdout.includes('"reported_data_verification": "unverified"'), briefJson.run.output().stdout);
 }
 
 type Corrupt = (fixture: ChaosFixture, family: Family) => Promise<() => Promise<void>>;

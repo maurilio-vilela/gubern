@@ -160,11 +160,17 @@ function runnerLockPath(root: string): string {
   return join(root, 'runner-locks', 'firmvs-' + TASK_ID + '.lock');
 }
 
-/** Sessão v2 `starting` determinística: lock do ledger bloqueia o append de `started` no start (padrão R3). Dono vivo (pid próprio): desde a AUTO-01 um lock vazio estável é recuperado, então o escritor ativo é simulado com {pid,token,acquired_at} canônico. */
-async function makeStartingV2(root: string): Promise<{ readonly session_id: string; readonly path: string }> {
+/** Lock do ledger estável e desconhecido: o contendente falha fechado com o mesmo `LEDGER_LOCK_BUSY` após a graça de 250 ms (C9-20), em vez de pagar o timeout cheio de 2 s do dono vivo. O caminho de dono vivo segue pinado no R3 e na suíte do event-ledger. */
+async function writeUnknownLedgerLock(root: string): Promise<string> {
   await mkdir(join(root, 'events'), { recursive: true, mode: 0o700 });
   const ledgerLock = join(root, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  await writeFile(ledgerLock, 'unknown-writer\n', { mode: 0o600 });
+  return ledgerLock;
+}
+
+/** Sessão v2 `starting` determinística: lock do ledger bloqueia o append de `started` no start (padrão R3, com lock desconhecido estável da C9-20). */
+async function makeStartingV2(root: string): Promise<{ readonly session_id: string; readonly path: string }> {
+  const ledgerLock = await writeUnknownLedgerLock(root);
   let calls = 0;
   const host: RuntimeExecutionHost = { async execute() { calls += 1; return runnerResult(); } };
   await assert.rejects(
@@ -585,9 +591,7 @@ test('R9/R10: fingerprint, JSON, v1 não final, lock e cadeia inválida falham s
 
 test('R9: lock de mutação residual e cadeia inválida bloqueiam recuperação sem alterar sessão', { timeout: 30_000 }, async (t) => {
   const root = await setup(t);
-  await mkdir(join(root, 'events'), { mode: 0o700 });
-  const ledgerLock = join(root, 'events', 'ledger.ndjson.lock');
-  await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  const ledgerLock = await writeUnknownLedgerLock(root);
   const host: RuntimeExecutionHost = { async execute() { return runnerResult(); } };
   await assert.rejects(new SandboxedNdjsonRuntimeAdapter(host, availableProbe).start(options(root)));
   await rm(ledgerLock);
@@ -1106,9 +1110,7 @@ test('N9: ledger inválido e falha do append started bloqueiam/reparam sem host 
   const lockedRoot = await setup(t);
   {
     const previous = await makeInterruptedV2(lockedRoot);
-    await mkdir(join(lockedRoot, 'events'), { recursive: true, mode: 0o700 });
-    const ledgerLock = join(lockedRoot, 'events', 'ledger.ndjson.lock');
-    await writeFile(ledgerLock, JSON.stringify({ pid: process.pid, token: '11111111-1111-4111-8111-111111111111', acquired_at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+    const ledgerLock = await writeUnknownLedgerLock(lockedRoot);
     const host = countingSuccessHost();
     const adapter = new SandboxedNdjsonRuntimeAdapter(host, availableProbe);
     await assert.rejects(
