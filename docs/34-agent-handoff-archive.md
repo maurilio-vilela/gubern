@@ -11941,3 +11941,58 @@ exatamente uma vez entre o handoff e este arquivo.
   para servidor HTTP da Fatia 3 / exposição de rede de GUB-016 e demais gates da tabela).
 - **Próxima frente desta sessão:** ADR-0050 Fase 1 (rotação da chave mestra do cofre — biblioteca
   `version: 2`, protocolo, crash recovery e migração v1→v2 na primeira rotação).
+## Frente 176-AUTO — C8-02: protocolo ordenado do par plano+ledger (ADR-0049 §3) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
+
+- **Entrega (`src/task-transition-transaction.ts`, módulo novo; primitivas
+  equivalentes nos dois registros; `transitionTask`/CLI inalterados):**
+  `transitionTaskTransactional` explícita — a habilitação da Fase 1 (§7) é a
+  chamada deliberada a esta API, desligada por padrão: sem ela, nenhum
+  journal é criado e o comportamento vigente da ADR-0025 segue intacto
+  (pinado em teste). O protocolo segue o §3 à risca: (1) validação pura por
+  leituras — recusa não deixa intenção, lock, diretório de ledger nem byte
+  mudado no plano; (2) locks em ordem global fixa tarefa→ledger via
+  `withTaskPlanLock` (scheduler) e `withLedgerLock` (ledger), primitivas
+  novas sobre os locks existentes com o mesmo regime de roubo/morte provado;
+  (3) revalidação sob os locks; (4) intenção `prepared` durável (C8-01)
+  antes de qualquer efeito; (5) efeito 1, o plano, pela mesma escrita
+  atômica vigente (`saveExistingTaskPlan` sobre `savePlanAtomically`),
+  conferido contra `after_hash` relido do disco; (6) efeito 2, o evento
+  `task.lifecycle.transitioned` com a mesma idempotency key/payload do
+  caminho vigente, anexado com o lock do ledger já detido
+  (`appendLedgerEventLocked` — refatoração equivalente de
+  `appendLedgerEvent` em `buildLedgerEvent`/`resolveLedgerEventsDirectory`/
+  append sob lock, conferida com `git diff -w` e pelas suítes do ledger);
+  (7) commit durável do journal (`commitTaskTransitionIntent` novo:
+  temporário 0600 + fsync + rename + fsync de diretório, idempotente,
+  fail-closed fora de `prepared`/`committed`) — o retorno de sucesso é a
+  primeira coisa depois dele; (8) liberação em ordem inversa pelo
+  aninhamento. Replay com a tarefa já no estado alvo devolve a semântica
+  vigente (idempotent/legacy) sem escrever journal; falha após a intenção
+  (provada com ledger de permissões amplas) deixa o journal `prepared` e o
+  plano no estado novo, sem sucesso reportado — a reconciliação é a C8-03.
+  Suíte nova `test/task-transition-transaction.test.ts` (8 testes: caminho
+  feliz ready e queued com hashes/journal/evento/resíduos conferidos,
+  recusas puras sem tocar disco, opções forjadas, falha no efeito 2 sem
+  commit, concorrência idêntica com um vencedor/journal/evento, replay pós-
+  commit puro, caminho vigente sem journal). A recuperação (§4/C8-03), a
+  quarentena (§8.4/C8-04), a suíte de caos por janela (§7/C8-05) e a
+  reescrita de `docs/20` (C8-06) não foram tocadas nesta frente.
+- **Validações:** focada 8/8; vizinhos 149/149 (ledger, journal C8-01,
+  scheduler, envelope, ledger-trace); `npm run check` completo executado
+  nesta árvore sem falhas (fase serial 39 verdes + 1 skip honesto E12 de
+  probe de sandbox); `bash ./scripts/validate-blueprint.sh` verde;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 132-AUTO ao
+  archive pelo teto de 256 KiB (handoff em 257139 bytes antes desta entrada).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho
+  existente muda de comportamento; a API nova só persiste, sob o estado
+  local, os metadados do journal e o evento já previsto no caminho vigente,
+  sem rede, credencial, efeito externo ou mudança de autorização (quem pode
+  transicionar e os pares permitidos são os mesmos da ADR-0009/0025).
+  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo,
+  GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e das
+  Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** C8-03 — ADR-0049 §4: recuperação
+  determinística na abertura, por janela de crash (abort/roll-forward/
+  quarentena conforme a tabela do §4, replay retomando a reconciliação),
+  com testes primeiro.

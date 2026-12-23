@@ -967,62 +967,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   esgotada, Antigravity.
 
 
-## Frente 176-AUTO — C8-02: protocolo ordenado do par plano+ledger (ADR-0049 §3) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
-
-- **Entrega (`src/task-transition-transaction.ts`, módulo novo; primitivas
-  equivalentes nos dois registros; `transitionTask`/CLI inalterados):**
-  `transitionTaskTransactional` explícita — a habilitação da Fase 1 (§7) é a
-  chamada deliberada a esta API, desligada por padrão: sem ela, nenhum
-  journal é criado e o comportamento vigente da ADR-0025 segue intacto
-  (pinado em teste). O protocolo segue o §3 à risca: (1) validação pura por
-  leituras — recusa não deixa intenção, lock, diretório de ledger nem byte
-  mudado no plano; (2) locks em ordem global fixa tarefa→ledger via
-  `withTaskPlanLock` (scheduler) e `withLedgerLock` (ledger), primitivas
-  novas sobre os locks existentes com o mesmo regime de roubo/morte provado;
-  (3) revalidação sob os locks; (4) intenção `prepared` durável (C8-01)
-  antes de qualquer efeito; (5) efeito 1, o plano, pela mesma escrita
-  atômica vigente (`saveExistingTaskPlan` sobre `savePlanAtomically`),
-  conferido contra `after_hash` relido do disco; (6) efeito 2, o evento
-  `task.lifecycle.transitioned` com a mesma idempotency key/payload do
-  caminho vigente, anexado com o lock do ledger já detido
-  (`appendLedgerEventLocked` — refatoração equivalente de
-  `appendLedgerEvent` em `buildLedgerEvent`/`resolveLedgerEventsDirectory`/
-  append sob lock, conferida com `git diff -w` e pelas suítes do ledger);
-  (7) commit durável do journal (`commitTaskTransitionIntent` novo:
-  temporário 0600 + fsync + rename + fsync de diretório, idempotente,
-  fail-closed fora de `prepared`/`committed`) — o retorno de sucesso é a
-  primeira coisa depois dele; (8) liberação em ordem inversa pelo
-  aninhamento. Replay com a tarefa já no estado alvo devolve a semântica
-  vigente (idempotent/legacy) sem escrever journal; falha após a intenção
-  (provada com ledger de permissões amplas) deixa o journal `prepared` e o
-  plano no estado novo, sem sucesso reportado — a reconciliação é a C8-03.
-  Suíte nova `test/task-transition-transaction.test.ts` (8 testes: caminho
-  feliz ready e queued com hashes/journal/evento/resíduos conferidos,
-  recusas puras sem tocar disco, opções forjadas, falha no efeito 2 sem
-  commit, concorrência idêntica com um vencedor/journal/evento, replay pós-
-  commit puro, caminho vigente sem journal). A recuperação (§4/C8-03), a
-  quarentena (§8.4/C8-04), a suíte de caos por janela (§7/C8-05) e a
-  reescrita de `docs/20` (C8-06) não foram tocadas nesta frente.
-- **Validações:** focada 8/8; vizinhos 149/149 (ledger, journal C8-01,
-  scheduler, envelope, ledger-trace); `npm run check` completo executado
-  nesta árvore sem falhas (fase serial 39 verdes + 1 skip honesto E12 de
-  probe de sandbox); `bash ./scripts/validate-blueprint.sh` verde;
-  `git diff --check` limpo. Rotação mínima verbatim da Frente 132-AUTO ao
-  archive pelo teto de 256 KiB (handoff em 257139 bytes antes desta entrada).
-- **Impacto de segurança/autorização e multi-workspace:** nenhum caminho
-  existente muda de comportamento; a API nova só persiste, sob o estado
-  local, os metadados do journal e o evento já previsto no caminho vigente,
-  sem rede, credencial, efeito externo ou mudança de autorização (quem pode
-  transicionar e os pares permitidos são os mesmos da ADR-0009/0025).
-  Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
-  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo,
-  GUB-016, promoção do `v2`, implementação dos ADR-0048/0050/0051/0052 e das
-  Fases 2–3 do ADR-0053 fora desta sprint).
-- **Próxima frente exata desta fila:** C8-03 — ADR-0049 §4: recuperação
-  determinística na abertura, por janela de crash (abort/roll-forward/
-  quarentena conforme a tabela do §4, replay retomando a reconciliação),
-  com testes primeiro.
-
 ## Frente 176 — ADR-0050 Fase 1: rotação da chave mestra do cofre na biblioteca (GUB-012) — 2026-12-17
 
 - **Aprovação do operador:** implementação aprovada pelo operador em 2026-12-17 (gate GUB-012,
@@ -1620,3 +1564,14 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suítes focadas `control-plane-worker-registry.test.ts` (5/5) + `control-plane-enrollment.test.ts` (7/7) + `agent-handoff-rotation.test.ts` (3/3); `npm run check`, `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes.
 - **Impacto de segurança/autorização e multi-workspace:** somente módulo novo de registro de workers sobre o Event Ledger local; sem `src/cli.ts`, sem porta/rede, sem credenciais reais.
 - **Próxima frente desta fila:** AG-03 — verificação de requisição assinada do worker (`nonce` único, janela de tempo ±120 s, chave revogada/rotacionada recusada).
+## Frente 219-AUTO — C9-02: revisão adversarial da rotação do cofre × ADR-0050 (correção mínima fail-closed) — 2026-12-22
+
+- **Verificação primeiro:** leitura integral do ADR-0050 (§§1–8) e de `rotateMasterKey`/`planRotation`/`withLock`/`decryptWithKey` em `src/file-secret-vault.ts`, do comando `gubern vault rotate` em `src/cli-governance.ts` e das suítes `vault-key-rotation`/`vault-rotate-cli`/`file-secret-vault*`; sonda executada somente sobre cofres temporários em `/tmp` (nunca o cofre real). Claims `claim-human` (ativa) e `claim-sprint` (Antigravity) relidos; nenhum caminho reivindicado tocado (`docs/58`, `scripts/owner-runtime-task.mjs` intocados).
+- **Achado 1 — CORRIGIDO (erro cru vazando na decifragem, contrato §4 violado):** `decryptWithKey` construía o decipher e chamava `setAuthTag` fora do `try`; entrada com tag adulterada em tamanho decodificado (≠16 bytes) lançava `TypeError: Invalid authentication tag length` cru (código `ERR_CRYPTO_INVALID_AUTH_TAG`, em `resolve` e no passo 4 da rotação), em vez do `vault_unavailable` estável que o ADR-0050 §4 promete para arquivo adulterado em qualquer janela. Correção mínima: `createDecipheriv`/`setAAD`/`setAuthTag` movidos para dentro do mesmo `try` que embrulha em `SecretVaultError('vault_unavailable')`. Provado por teste vermelho→verde em `test/file-secret-vault-c9-02.test.ts` (2 testes: `resolve` com tag de 1 byte e rotação sobre entrada adulterada recusando sem `vault.key_rotated` e sem recifrar a entrada; terceiro pin: tag de 16 bytes errada já embrulhava).
+- **Achado 2 — registrado SEM correção (auditoria × janela de crash):** o evento `vault.key_rotation_started` é emitido depois da escrita de registro da chave nova (§3.3→§3.6); um crash entre a escrita e o evento deixa arquivo `version: 2` misto sem `started`, enfraquecendo a assinatura "started sem rotated = incompleta" do §4 apenas nesse sentido inverso. A recuperação segue idempotente pelo `key_id` registrado no próprio arquivo; mover o evento para antes da escrita só troca a janela (started sem registro). Decisão de desenho, não correção mínima.
+- **Achado 3 — registrado FORA DE ESCOPO por ADR expresso (§6, gate GUB-012):** `JSON.parse` cru na lectura do arquivo do cofre (SyntaxError do SO/JS) e erros crus de SO em `write()` seguem como a taxonomia de erro adiada que o ADR-0050 §6 declara não endurecer nesta fatia; a correção do Achado 1 não mistura as duas coisas porque ela alinha a decifragem ao contrato `vault_unavailable` que o próprio §4 já promete.
+- **Verificado sem lacuna:** pré-condições puras antes de tocar o disco (chave nova sob todas as recusas de ADR-0046 via `loadVaultKey`, toda entrada referenciando `key_id` ativo registrado) com revalidação sob o lock; lock exclusivo de rotação (`resolve`/`put`/`remove` e segunda rotação recusam de imediato falando o motivo, roubo apenas de PID morto comprovado, `put` em estado misto recusa pedindo concluir a rotação); decifragem escolhida exclusivamente pelo `key_id` da entrada, sem tentativa com a outra chave; recifra entrada a entrada sob escrita atômica com retry idempotente exigindo o mesmo `newKeyId` ativo; aposentadoria por último na escrita final, arquivo da chave antiga nunca apagado/movido pelo programa; buffers de valor/chave zerados; auditoria só com metadados (nenhum valor, chave, IV ou ciphertext em evento); CLI exige `--confirm-rotate yes` antes de abrir o cofre, recusa chave idêntica à atual, e imprime apenas ids públicos e contagens.
+- **Resíduo honesto:** a liberação do lock do cofre (`rm` incondicional no `finally` de `withLock`) não confere posse do conteúdo, mesmo padrão dos locks por arquivo do projeto; como o roubo exige PID morto comprovado, a janela residual é a conhecida de substituição externa do arquivo de lock — endurecer exigiria token no payload, fora da correção mínima desta revisão.
+- **Validações:** suíte nova `file-secret-vault-c9-02.test.ts` 2/2 (vermelha antes da correção com o TypeError cru); focados `file-secret-vault-c9-02` + `vault-key-rotation` + `vault-rotate-cli` + `file-secret-vault` + `file-secret-vault-cov` + `secret-vault` 29/29; `npm run check` exit 0 (2700 paralelos + 40 seriais, de primeira); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** a única mudança em `src/` só estreita a superfície de erro (TypeError cru de cripto → `vault_unavailable` estável já contratado); nenhum caminho é afrouxado, nenhuma autorização, escopo por workspace/domínio ou contrato de formato muda. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012 restante incl. taxonomia de erro do cofre fora do Achado 1, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, ADR-0053 Fases 2–3).
+- **Próxima frente exata desta fila:** C9-03 — `src/durable-connector-grants.ts` sync incremental + checkpoint × ADR-0051/0054 (paridade com o replay completo, checkpoint adulterado).
