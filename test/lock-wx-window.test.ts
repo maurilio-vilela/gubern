@@ -107,12 +107,21 @@ test('AUTO-05: lock de runner vazio permissivo ou symlink segue fail-closed sem 
   assert.ok((await lstat(lockPath)).isSymbolicLink(), 'symlink intacto');
 });
 
+// AUTO-36: a asserção de rejeição é anexada no mesmo turno síncrono da
+// aquisição (antes de qualquer await do teste). Antes, `assert.rejects`
+// só era chamado depois de `delay`+`writeFile`: se a escrita aterrissasse
+// antes da primeira inspeção do contendente (caminho ocupado imediato), a
+// promise rejeitava sem handler durante os awaits do teste e o runner
+// atribuía a rejeição não tratada ao teste (PromiseRejectionHandledWarning
+// observado em sonda sob paralelismo, 1/48 cópias) — flake sem afrouxar a
+// asserção: mesmos regex e conteúdo final intacto.
 test('AUTO-05: lock de runner vazio que perde a estabilidade na grace segue fail-closed', { timeout: 30_000 }, async (t) => {
   const { state, lockPath } = await seedRunnerLock(t, '');
   const pending = acquireRunnerLock(state, 'firmvs', TASK);
+  const assertion = assert.rejects(pending, RUNNER_BUSY);
   await delay(30);
   await writeFile(lockPath, 'not-json\n', { mode: 0o600 });
-  await assert.rejects(pending, RUNNER_BUSY);
+  await assertion;
   assert.equal(await readFile(lockPath, 'utf8'), 'not-json\n', 'lock alheio intacto');
 });
 
@@ -140,8 +149,22 @@ test('AUTO-05: lock de vida do supervisor vazio estável é recuperado (não é 
   assert.deepEqual(await readdir(state), [], 'sem resíduo de lock/tmp após liberar');
 });
 
+// AUTO-36: o perdedor falha fechado, mas a mensagem estável depende de
+// onde a leitura de classificação aterrissa na publicação do vencedor:
+// `acquireSupervisorLifeLock` publica via `link(tmp, lock)` e só depois
+// remove o tmp — nessa janela o lock tem nlink=2 e
+// `readSupervisorLifeLock` o rejeita (guarda nlink!==1), caindo no
+// "ilegível ou inválido"; fora dela, o payload válido com pid vivo rende
+// "supervisor em execução". Sob carga o `rm(tmp)` do vencedor atrasa
+// (threadpool) e a janela alarga — reproduzido em sonda com 24 cópias
+// paralelas do arquivo (1/72: perdedor com "ilegível ou inválido" em vez
+// de "em execução"). O pino central permanece exato (exatamente um
+// adquire, o outro rejeita fail-closed sem mutar o lock do vencedor, sem
+// resíduo) e o desfecho "em execução" segue pinado deterministicamente
+// nos testes de dono vivo deste arquivo e do supervisor; aqui a rejeição
+// é aceita apenas nas duas mensagens estáveis fail-closed do módulo.
 test('AUTO-05: dois contendentes no lock do supervisor vazio — exatamente um adquire', { timeout: 30_000 }, async (t) => {
-  const { state } = await seedSupervisorLock(t, '');
+  const { state, lockPath } = await seedSupervisorLock(t, '');
   const results = await Promise.allSettled([
     acquireSupervisorLifeLock(state),
     acquireSupervisorLifeLock(state),
@@ -150,7 +173,10 @@ test('AUTO-05: dois contendentes no lock do supervisor vazio — exatamente um a
   const rejected = results.filter((r) => r.status === 'rejected');
   assert.equal(fulfilled.length, 1);
   assert.equal(rejected.length, 1);
-  assert.match((rejected[0] as PromiseRejectedResult).reason.message, SUPERVISOR_RUNNING);
+  const message = (rejected[0] as PromiseRejectedResult).reason.message as string;
+  assert.match(message, /Já existe um supervisor em execução|Lock do supervisor ilegível ou inválido/);
+  const winnerPayload = JSON.parse(await readFile(lockPath, 'utf8')) as Record<string, unknown>;
+  assert.equal(winnerPayload.pid, process.pid, 'payload do vencedor intacto após a contenção');
   await (fulfilled[0] as PromiseFulfilledResult<() => Promise<void>>).value();
   assert.deepEqual(await readdir(state), [], 'sem resíduo após liberar');
 });
