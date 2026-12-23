@@ -382,106 +382,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   aberta. Reavaliar esta regra quando a janela de 5h for
   restabelecida.
 
-### Registro da Frente 95 (nenhum escritor local cria estado sob entidade inexistente ou pré-condição ausente, GUB-017)
-
-- Branch: `feat/gub-017-writers-no-state-on-missing-entity`; worktree:
-  `.Codex/worktrees/feat-gub-017-writers-no-state-on-missing-entity`, a
-  partir da `main` integrada então vigente (`3951b54`, Frente 94).
-  Nenhum `claimed_path` da Trilha B (Fatia 8 do GUB-008) foi tocado
-  (`scripts/validate-blueprint.sh` apenas executado); `docs/11`,
-  `docs/25` e este handoff somente no fechamento sob rebase + merge
-  lock.
-- Inventário handler a handler delegado ao `explore` free
-  (`deepseek-v4.1-flash-free`) em sessão nova e sondas sobre a CLI
-  compilada em projeto fresco temporário (sem `.gubern/`) antes de
-  qualquer escrita: mapa vetor→preparação→recusa refeito sem presumir
-  a cobertura das Frentes 90–94. Quinze vetores bem-formados com
-  entidade inexistente (e IDs malformados) criavam `.gubern/` antes de
-  recusar: `runner run`, `gate check`, `report <task>`,
-  `review run --report`, `task ready|queue|cancel`,
-  `worktree create|remove`, `runtime run|recover|retry|auto-retry`
-  (inclusive `recover` com confirmação inválida),
-  `runtime supervisor stop`, `bridge capabilities|metrics`
-  (produtor/consumidor inexistente) e `plan` create com
-  `--depends-on` inexistente.
-- Correções mínimas somente em `src/cli.ts`: novo helper
-  `readRuntimeSessionRecordOrMissing` (ENOENT de estado ausente vira o
-  mesmo diagnóstico `Runtime Session não encontrada`; formato
-  inválido e demais erros propagam como antes) e reordenação
-  validar-antes-de-preparar em cada handler demonstrado —
-  `runner run`/`gate check` após plano+fila elegível (o catálogo de
-  gates é lido em seguida, como antes), `report` após o plano,
-  `review run` após tarefa/reviewer/perfil/relatório,
-  `task ready|queue|cancel` com `getTaskPlan` (mesmo leitor da
-  transição) antes da preparação, `worktree create|remove` após
-  `loadTaskPlan`+workspace, `runtime run` após `prepareRuntimeStart`,
-  `retry`/`auto-retry` após sessão+preparo, `recover` com confirmação
-  e sessão validadas antes (`recoverRuntimeSession` revalida ambos ao
-  gravar; precedência confirmação>entidade preservada),
-  `supervisor stop` recusando sem estado com o mesmo diagnóstico de
-  `requestSupervisorStop` (com estado, a preparação é no-op e os
-  diagnósticos originais permanecem), `capabilities|metrics` sem a
-  preparação prematura (permanece a pós-leitura para o evento de
-  auditoria) e `plan` create com `validateNewDependencies` antes da
-  preparação. Nenhum comando, flag ou formato novo; caminhos válidos
-  byte-idênticos (a preparação só é alcançada com estado já existente,
-  onde é no-op; as suítes próprias dos handlers seguem verdes sem
-  alteração).
-- Diagnósticos alterados somente nos vetores frescos corrigidos:
-  `gate check` sem tarefa agora responde `Plano não encontrado`
-  (antes o erro de registry, artefato da preparação prematura) e
-  `task ready|queue|cancel` agora responde `Plano não encontrado`
-  (antes o ENOENT cru do lock em `plans/`); todas as demais mensagens
-  dos vetores sondados são idênticas às anteriores, inclusive
-  `supervisor stop` e `recover`.
-- Controles pinados sem alteração de código: `bridge
-  request|request-review|request-comment|request-plan` em projeto
-  fresco (grant/workspace negam antes de qualquer preparação; com
-  grant válido o estado já existe por definição, logo nenhuma
-  criação é observável), `route release|consume`, `plan revise`,
-  `skill verify`, `plan` create com workspace inexistente e
-  `workspace inspect|context` inexistente; `init` e
-  `runtime supervisor start|run` são criação legítima por desenho
-  (`start` válido cria o estado para o loop; havendo supervisor vivo,
-  o estado já existe). O `recordLocalEvent` best-effort segue resíduo
-  compartilhado fora do escopo, conforme a decisão de entrada (3) da
-  frente.
-- Suíte nova `test/writer-missing-entity-conformance.test.ts`
-  (3 testes): 24 vetores frescos corrigidos (entidade inexistente e
-  IDs malformados) e 11 controles frescos já fechados, todos com exit
-  não-zero, `stdout` vazio, árvore byte-idêntica e `.gubern/` ausente;
-  fixture íntegra com controles válidos (`plan` create, dependência
-  existente, `task ready`, `worktree create|remove` criam estado como
-  antes) e ausentes sobre estado existente sem mutação. Ponteiros em
-  `docs/11` (GUB-017) e `docs/25` (GUB-017) atualizados como
-  cláusulas.
-- Validações: suíte focada 3/3; relacionadas (`cli` + Frentes 90/92 +
-  recovery + supervisor) 148/148; `npm run check` verde com 1494
-  testes na fase paralela + 40 na serial (1534 no total, 0 falhas,
-  0 skips; baseline pré-frente 1531);
-  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes
-  no worktree dedicado; `package-lock.json` do `npm install` local
-  removido sem commit.
-- Impacto de segurança/autorização e multi-workspace: nenhum acesso
-  cross-workspace novo, nenhum grant, credencial, rede ou provider;
-  apenas a ordem de validação local antes da preparação de estado,
-  com os mesmos leitores e diagnósticos nos caminhos alcançáveis.
-  Nenhum isolamento entre workspaces foi alterado.
-- Orquestração: sessão autônoma da Trilha A — leitura direta do
-  handoff (Frente 95 já exatamente definida), estado git/PRs e coord;
-  inventário delegado ao `explore` free em sessão nova, sem leitura
-  de segredos; sondas e implementação sequenciais do agente principal
-  no worktree dedicado, auditoria do diff e gates pelo principal.
-- Riscos residuais: pré-leituras duplicadas em `recover`/`retry`/
-  `auto-retry` (padrão já existente de revalidação no ponto de
-  escrita); `supervisor start` mantém a preparação antes das
-  checagens de instância/executável (criação legítima; com supervisor
-  vivo o estado já existe); `bridge request-review` mantém a
-  preparação após o grant e antes da existência do pedido —
-  inalcançável sem estado porque o grant vive no estado, pinado como
-  controle fresco; `recordLocalEvent` best-effort inalterado;
-  frentes gated seguem pendentes de aprovação própria.
-
 ### Registro da Frente 96 (seleção de `workspace context` validada antes da descoberta e reconferência de inode no discovery, GUB-015/GUB-017)
 
 - Branch: `feat/gub-017-workspace-discovery-residuals`; worktree:
@@ -1465,3 +1365,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** `npm run check`, `validate-blueprint.sh` e `git diff --check` no fechamento (ver `.Codex/coord/sprint-progress.md`); rotação verbatim das seções mais antigas ao archive pelo teto de 256 KiB.
 - **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; autorização, mensagens e contratos intactos, e a fixture compartilhada prova a cada vetor a restauração byte-idêntica do estado saudável (`snapshotTree` antes/corrompido/depois inalterado). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, ADR-0053 Fases 2–3, ADR-0058, promoção do `v2`).
 - **Próxima frente exata desta fila:** AUTO-45 — flake do probe de isolamento em `test/main-path-e2e.test.ts` (C9-23) sob carga, SOMENTE TESTES (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2 da C9-INV).
+
+## Frente 260-AUTO — AUTO-45: flake do probe de isolamento em `main-path-e2e` eliminado por laço limitado ancorado em probe fresco (GUB-017, C9-INV nº 2) — 2026-12-23
+
+- **Verificação primeiro (diagnóstico da etapa que falha):** sonda do probe sob saturação (24 cópias paralelas × 40 sondagens de `probeSandboxTools` + `getCurrentRealUidProcessCount`): 102/960 falhas, todas no ramo do exec `bwrap`/`prlimit` do probe (detalhe `teste de isolamento falhou`); a enumeração `/proc` do baseline falhou 0/960 — a corrida está no baseline e nas guardas já tratadas, não no exec do isolamento (EAGAIN/fork sob carga). Reprodução antes da correção: 16 cópias paralelas do arquivo deram 11 pass, 5 skip honesto no probe inicial e 1 vermelha com `teste de isolamento falhou` sobrevivendo ao retry único condicionado ao probe (`test/main-path-e2e.test.ts:145-156` anterior) — o retry único exigia que a segunda sondagem interna do passo tivesse sucesso na única nova tentativa. Claims relidos idle antes de editar (Trilha B e Antigravity) — nenhum `claimed_path` alheio tocado além do acréscimo da própria seção ao `docs/34` e desta rotação; `scripts/validate-blueprint.sh` apenas executado.
+- **Entrega SOMENTE TESTES (nenhum `src/` tocado, nenhuma asserção enfraquecida, nenhum timeout/sleep fixo novo):** `test/main-path-e2e.test.ts` — o `sandboxedStep` de gate/review vira laço limitado de até 3 repetições, cada uma ancorada num `probeSandboxTools()` fresco disponível (sinal observável, padrão AUTO-07/AUTO-17); só repete falha cujo stdout/stderr contém exatamente `teste de isolamento falhou`. Se o probe responder indisponível em qualquer ponto — inclusive no probe final após esgotar as repetições — o teste se pula honestamente (`t.skip`), nunca verde falso; se o probe disser disponível e o passo seguir falhando com esse detalhe, o resultado é devolvido e reprova como antes. O caminho feliz e todas as asserções de sucesso seguem intocados.
+- **Medição depois:** isolado 5/5 pass sem flake; sob saturação, duas rodadas de 24 cópias paralelas do arquivo: 48/48 exit 0 (na 1ª rodada, 19 pass + 5 skip honesto no probe inicial sob saturação extrema), contra 1/16 vermelha antes da correção na mesma sonda.
+- **Resíduos honestos:** (a) sob saturação extrema o probe inicial continua pulando honestamente (~5/24 na sonda) — é o comportamento pré-existente da guarda `:59`, e o fail-closed do sandbox segue pinado deterministicamente nas suítes `sandbox-runner`; (b) se o probe disser disponível mas o passo interno seguir falhando com o detalhe de isolamento após 3 repetições, o teste reprova honestamente por desenho — alargar o laço só giraria sondagens sob a mesma carga; (c) tempos desta máquina — relativos comparáveis, absolutos não portáveis (as sondas de saturação são o ambiente extremo, não a suíte).
+- **Validações:** `npm run check` exit 0 (2818 pass + 40 seriais, 0 skip nesta passagem), `validate-blueprint.sh` verde, `git diff --check` limpo; rotação verbatim do Registro da Frente 95 ao archive pelo teto de 256 KiB (ver sprint-progress).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum — somente testes; nenhum `src/` tocado, nenhuma mensagem, opção, exit code ou autorização mudou, e o skip só ocorre quando o próprio probe responde indisponível naquele momento (nunca verde falso). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, ADR-0053 Fases 2–3, ADR-0058, promoção do `v2`).
+- **Próxima frente exata desta fila:** AUTO-46 — re-diagnóstico verification-first de `test/published-artifacts-chaos.test.ts` (25,77 s, segue o mais lento), SOMENTE TESTES (evidência/id em `.Codex/coord/fila-auto.md`, inventário nº 2 da C9-INV).
