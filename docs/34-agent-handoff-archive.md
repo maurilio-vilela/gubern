@@ -11789,3 +11789,155 @@ exatamente uma vez entre o handoff e este arquivo.
   C7-29), cobrindo só lacunas reais de comportamento (régua
   verificação-primeiro; sem lacuna, anotar e passar), marcando `- [x]` em
   `.Codex/coord/fila-auto.md`.
+## Frente 173-AUTO — AUTO-04: ramos não cobertos do worktree-manager pinados diretamente (GUB-017, Camada 7 Bloco 7E) — 2026-12-17
+
+- **Entrega (somente testes; nenhum `src/` tocado):** re-sonda
+  verificação-primeiro dos 87,75% da C7-29. Cobertura focada nas 11 suítes
+  que exercitam o módulo reproduziu exatamente os 87,75% e listou os ramos
+  descobertos; sondas pré-fix sobre `dist` provaram que todos os vetores
+  alcançáveis já falham fechados com erro estável PT (sem TypeError cru nem
+  caminho absoluto, inclusive com byte nulo nos caminhos e tipos impossíveis
+  no `inspect`), logo não houve correção em `src/`. Onze testes novos em
+  `test/worktree-manager-chaos.test.ts`: diretórios vazios/com byte nulo em
+  create/remove/list sem criar estado; segunda criação recusada sem
+  sobrescrever; diretório alvo pré-existente; branch gerenciada
+  pré-existente; estado dentro do repo não ignorado (com controle positivo
+  ignorado); tmp de metadado bloqueado revertendo o worktree; diretório de
+  metadados como arquivo; `inspect` com branch inválida/não-string e
+  workspace impossível sem lançar; remove direto feliz e segunda remoção
+  recusada; lock de remoção com diretório amplo/como arquivo preservando o
+  worktree; diretório de metadados amplo e identidade divergente no remove
+  sem apagar nada. Cobertura do módulo nas mesmas 11 suítes: 87,75% →
+  96,58% (restam só ramos de corrida/falha de disco não alcançáveis
+  deterministicamente de fora — já-existe no writeMetadata, mudança durante
+  a leitura, worktree criado resolvendo para fora, realpath do toplevel no
+  inspect e falha de escrita do lock de remoção — registrados como resíduo
+  defensivo, sem teste forçado).
+- **Validações:** focados 63/63; `npm run check` completo exit 0;
+  `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; somente
+  testes. Resíduo honesto pinado: a reversão por falha ao registrar
+  metadados remove o diretório/worktree, mas a branch `gubern/...` criada
+  pelo `git worktree add -b` permanece órfã (retry recusa pela branch
+  pré-existente). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA`
+  (P8 fora do arranjo provado, GUB-012 cofre/taxonomia de erro, GUB-013
+  CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`,
+  implementação dos ADR-0048..0053).
+- **Próxima frente exata desta fila:** fila AUTO esgotada (AUTO-01..04
+  entregues) — próximo passo é o inventário C7-INV nº 2 (até 10 itens com
+  evidência em `.Codex/coord/fila-auto.md`, máx. 4 inventários nesta
+  sprint), começando pelos menores% restantes da C7-29 já atualizados por
+  esta frente.
+
+## Frente 174-AUTO — C8-00: aceite dos ADR-0048 a ADR-0053 pelo operador (GUB-017, Camada 8 Bloco 8.0, somente documentação) — 2026-12-17
+
+- **Entrega (somente documentação; nenhum `src/`/`test/` tocado):** status dos ADR-0048,
+  ADR-0049, ADR-0050, ADR-0051, ADR-0052 e ADR-0053 alterado de `Proposto` para **Aceito**,
+  com linha `Aceite: 2026-12-17, pelo operador (Camada 8, C8-00)`; títulos sem "desenho
+  proposto, implementação pendente de aprovação humana" e headings `Decisão (proposta)` →
+  `Decisão`, sem alterar o sentido dos desenhos. Escopo de implementação registrado em
+  cada ADR: ADR-0049 autorizado na Camada 8 (C8-01 a C8-06, só o par plano+ledger local) e
+  Fases 0–1 do ADR-0053 autorizadas (C8-25 a C8-30); ADR-0048, ADR-0050, ADR-0051, ADR-0052
+  e Fases 2–3 do ADR-0053 **adiados para sessão supervisionada futura**, sem código nesta
+  sprint. Índice `docs/adr/README.md` e ponteiros atualizados (ADR-0019, ADR-0040,
+  ADR-0042, ADR-0046, docs/20, docs/31, docs/32, docs/54, docs/55, docs/58 §14) e nota da
+  Camada 8 em `docs/25`. Frases "enquanto `Proposto`" substituídas pelo escopo acima.
+- **Validações:** `bash ./scripts/validate-blueprint.sh` verde; `npm run check` completo no
+  fechamento (ver registro de CI); `git diff --check` limpo.
+- **Impacto de segurança/autorização e multi-workspace:** nenhum comportamento muda; o
+  aceite não promove o `v2`, não habilita grants/cofre como autoridade externa, rede ou
+  efeito externo. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do
+  arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção
+  do `v2`, implementação dos ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora
+  desta sprint).
+- **Próxima frente exata desta fila:** C8-01 — ADR-0049 §2: journal de intenção do par
+  plano+ledger (formato mínimo, um arquivo por transação, publicação atômica, validação
+  pura e estrita na leitura), com testes primeiro.
+
+## Frente 175-AUTO — C8-01: journal de intenção do par plano+ledger (ADR-0049 §2) (GUB-017, Camada 8 Bloco 8A) — 2026-12-17
+
+- **Entrega (`src/local-record-transaction.ts`, módulo novo; nenhum caminho
+  existente alterado):** o registro de intenção do ADR-0049 §2 como peça
+  isolada — `buildTaskTransitionIntent` (puro, esquema de entrada fechado de
+  9 campos, `state: prepared`), `parseTaskTransitionIntent` (puro e estrito:
+  12 campos exatos de `tx_id, kind, task_id, workspace_id, from, to, at,
+  idempotency_key, before_hash, after_hash, state, created_at`, tipos/formatos
+  sem coerção, timestamps canônicos, hashes `^[0-9a-f]{64}$` distintos,
+  estados no conjunto fechado e `tx_id` conferido contra a derivação),
+  `deriveTaskTransitionTxId` (`tx_` + sha256 da tupla `(kind, task_id, from,
+  to, at, idempotency_key)` do §2 — os hashes ficam fora de propósito: mesmo
+  `tx_id` com hash divergente é conflito, não segunda intenção),
+  `hashTaskPlanContent` (sha256 dos bytes canônicos `JSON.stringify(plan,
+  null, 2) + '\n'` que `savePlanAtomically` grava; recusa valor não-JSON puro
+  ou acima de 1 MiB), `publishTaskTransitionIntent` (valida puro antes de
+  tocar o disco; diretório `transactions/` 0700 criado/sem symlink/sem
+  permissões amplas; arquivo 0600 com fsync publicado via `link(tmp,target)`
+  + fsync de diretório; repetição idêntica idempotente; divergente =
+  conflito fail-closed com o original preservado) e
+  `loadTaskTransitionIntent` (leitura limitada a 16 KiB, `O_NOFOLLOW`,
+  identidade dev/ino conferida antes/depois, `nlink` e modo 0600 exigidos;
+  ausente preserva só o código `ENOENT`, demais erros viram mensagem
+  estável PT sem caminho nem código do SO). Suíte nova
+  `test/local-record-transaction.test.ts` (10 testes: determinismo e
+  esquema fechado, recusas puras sem TypeError cru, adulteração da tupla,
+  hash canônico independente, publicação 0600/0700 sem resíduo e
+  metadata-only, conflito divergente, inválido sem tocar o disco,
+  concorrência idêntica/divergente com um vencedor, load corrompido/amplo/
+  acima do teto e diretório hostil). O protocolo ordenado (§3/C8-02), a
+  recuperação (§4/C8-03), a quarentena (§4/C8-04) e a retenção (§5/C8-06)
+  não foram tocados nesta frente.
+- **Validações:** focada 10/10 (1 vermelha pré-fix no hash de escalares,
+  corrigida exigindo registro no topo) + vizinhos 20/20; `npm run check`
+  completo com 2326 paralelos verdes e seriais 39/40 (S12, flake de probe
+  sob carga — verde isolado 1/1 na reexecução sobre a mesma árvore);
+  `bash ./scripts/validate-blueprint.sh` verde;
+  `git diff --check` limpo. Rotação mínima verbatim da Frente 131-AUTO ao
+  archive pelo teto de 256 KiB (handoff em 257714 bytes antes desta entrada).
+- **Impacto de segurança/autorização e multi-workspace:** nenhum; módulo
+  novo sem chamadores, sem rede, sem credencial e sem efeito externo — só
+  persiste metadados (ids, par de estados, timestamps, hashes) sob o estado
+  local do workspace. Gates humanos preservados `PENDENTE DE APROVAÇÃO
+  HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008
+  fora do arranjo, GUB-016, promoção do `v2`, implementação dos
+  ADR-0048/0050/0051/0052 e das Fases 2–3 do ADR-0053 fora desta sprint).
+- **Próxima frente exata desta fila:** C8-02 — ADR-0049 §3: protocolo
+  ordenado no par plano+ledger (validar puro, travar em ordem fixa
+  tarefa→ledger, intenção durável antes dos efeitos, efeitos, commit),
+  atrás da habilitação que a C8-02 definir conforme o §7/Fase 1 do ADR.
+
+## Frente 175 — ADR-0052 Fases 1–2: lock de processo do Control Plane e pré-condição da Fase 3 (GUB-016) — 2026-12-17
+
+- **Aprovação do operador:** implementação aprovada pelo operador em 2026-12-17 (gate GUB-016,
+  Fases 1–2 e pré-condição da Fase 3 no código existente; servidor HTTP da Fatia 3 fora desta
+  aprovação — nenhuma porta aberta).
+- **Entrega (`src/control-plane-lock.ts`, `src/control-plane-leases.ts`,
+  `src/control-plane-events.ts`, `test/control-plane-lock.test.ts`):**
+  - Fase 1: `ControlPlaneProcessLock` publica `.gubern/control-plane/control-plane.lock` (`0600`)
+    via temporário `wx` + `fsync` + `link(tmp, lock)` + `fsync` de diretório com payload estrito
+    `{pid, token, acquired_at}`; recusa imediata e estável (`lock_already_acquired` / `lock_held`)
+    para reaquisição na mesma instância, segunda instância no mesmo processo ou segundo processo
+    real, sem enfileirar nem vazar erros/caminhos crus do SO; `release()` confere `dev`/`ino` e
+    `token` antes de remover, nunca apagando posse alheia.
+  - Fase 2: roubo determinístico de órfão somente com `ESRCH` em dupla inspeção (identidade e
+    dono idênticos) e `rename` verificado para `.stale.<uuid>` + publicação única por `link`;
+    PID vivo (inclusive antigo ou reciclado) bloqueia sempre; lock vazio legado só é roubado após
+    estabilidade completa na janela de graça + reconferência; symlink (lock ou diretório),
+    hardlink (`nlink !== 1`), permissões amplas (`0o077`), diretório no lugar do lock ou payload
+    malformado falham fechados (`lock_tampered`) sem mutação.
+  - Pré-condição da Fase 3 (sem servidor HTTP): `openControlPlaneCore` adquire o lock como
+    primeira ação antes de abrir `ControlPlaneLeaseStore`, `EventJournal` e cunhar `StreamRelay`;
+    opção `processLock` em `ControlPlaneLeaseStore.open` e `EventJournal.open` valida posse para
+    o mesmo `stateDirectory` e recusa mutações após `release()`.
+  - Documentos atualizados: `docs/adr/ADR-0052-control-plane-process-lock.md`,
+    `docs/adr/ADR-0042-control-plane-event-stream.md`, `docs/55-remote-control-plane-design.md` e
+    rotação mínima verbatim da Frente 90 para `docs/34-agent-handoff-archive.md`.
+- **Validações:** suíte nova `test/control-plane-lock.test.ts` (9 testes cobrindo processos
+  reais, SIGKILL, corridas de 6 e 4 processos, lock vazio estável/instável, adulterações e
+  pré-condição Fase 3) + vizinhas `control-plane-*` 45/45; `npm run check`,
+  `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes no worktree dedicado.
+- **Impacto de segurança/autorização e multi-workspace:** endurecimento fail-closed do único
+  escritor por diretório de estado; nenhuma porta aberta, nenhuma rede, nenhum segredo lido,
+  nenhum acesso cross-workspace novo. Gates humanos preservados (`PENDENTE DE APROVAÇÃO HUMANA`
+  para servidor HTTP da Fatia 3 / exposição de rede de GUB-016 e demais gates da tabela).
+- **Próxima frente desta sessão:** ADR-0050 Fase 1 (rotação da chave mestra do cofre — biblioteca
+  `version: 2`, protocolo, crash recovery e migração v1→v2 na primeira rotação).
