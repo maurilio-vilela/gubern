@@ -20,6 +20,12 @@
   `src/executive-briefing.ts`, comando `gubern briefing` somente leitura e suítes
   `test/executive-briefing.test.ts` + `test/executive-briefing-chaos.test.ts`. Nenhuma
   fonte externa, rede, credencial, servidor, porta, envio ou escrita de estado.
+- **Extensão — metas locais do operador (2026-12-23, AG-15/AG-16, implementação aprovada
+  pelo operador em 2026-12-22):** acréscimo local somente leitura de metas definidas pelo
+  operador em arquivo versionado (`version: 1`, `src/executive-goals.ts`) e projeção de
+  progresso (`goals_progress`) em `buildExecutiveBriefing`, com `source` e `as_of` em cada
+  meta e classificação explícita `"sem observações"` quando a fonte local está vazia.
+  Previsões, fontes externas e envio agendado continuam `PENDENTE DE APROVAÇÃO HUMANA`.
 
 ## Decisão
 
