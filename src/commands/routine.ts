@@ -123,4 +123,3 @@ export async function routineCommand(args: GovernanceArgs, ctx: GovernanceContex
   }
   throw new Error('Uso inválido. Execute gubern routine list|create --file <f> --as <dono>|approve|pause|resume <id> --as <dono>|tick|serve [--port <n>].');
 }
-
