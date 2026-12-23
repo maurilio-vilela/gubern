@@ -1410,7 +1410,6 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 
 ## Frente 223-AG — AG-06: ADR-0057 Fatia 3 loopback (GUB-016) — 2026-12-23
 - **Aprovação:** 2026-12-22 (loopback `127.0.0.1:0`). **Entrega:** `ADR-0057` (`node:http`, lock ADR-0052, rotas §9, spool), `adr/README`, `validate-blueprint.sh`. Próx: AG-07.
->>>>>>> a0d5de2 (fix(journal): serialize terminal intent rewrites and validate transactions directory (C9-05, GUB-017))
 
 ## Frente 223-AUTO — C9-06: revisão adversarial de `producer-clock.ts` + `producer_id` no bridge/ledger × ADR-0053 Fases 0–1 (correções mínimas fail-closed) — 2026-12-23
 
@@ -1423,3 +1422,10 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova `test/producer-clock-c9-06.test.ts` 6/6, vermelha antes das correções nos três achados (classificação direta, instantes ambíguos aceitos, tolerância em branco seguindo para o erro de configuração) e verde depois, repetida sob `TZ=UTC`, `America/Sao_Paulo`, `America/New_York` e `Pacific/Kiritimati` (juízo independente de fuso); vizinhos 44/44 + 95/95 + 38/38 (producer/bridge/ledger/alerts/briefing/org-view/cli-cov/grants e caos correspondentes); `npm run check` exit 0 (cadeia completa até a fase serial: 37 pass + 3 skips honestos de probe); `bash ./scripts/validate-blueprint.sh` e `git diff --check` verdes. Rotação verbatim das Frentes 180-AUTO e 181-AUTO ao archive.
 - **Impacto de segurança/autorização e multi-workspace:** as três correções só estreitam (produtor presente inválido jamais vira declarado; instante ambíguo jamais recebe juízo; tolerância em branco jamais vira zero); nenhuma autorização, grant, formato gravado ou semântica de frescor muda, e nenhuma verificação é fingida onde a Fase 2 (gate GUB-012/GUB-013) ainda não existe. Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, ADR-0053 Fases 2–3).
 - **Próxima frente exata desta fila:** C9-07 — `src/executive-briefing.ts` × ADR-0055 (todo número com fonte e timestamp, nada inventado com ledger vazio/corrompido).
+
+
+## Frente 224-AG — AG-07: servidor HTTP loopback 127.0.0.1:0 com lock ADR-0052 (GUB-016 Fatia 3) — 2026-12-23
+
+- **Aprovação:** operador em 2026-12-22 (GUB-016 Fatia 3, somente loopback).
+- **Entrega (`src/control-plane-http-server.ts`, `test/control-plane-http-server.test.ts`):** `ControlPlaneHttpServer` sobre `node:http` aceitando apenas `127.0.0.1` com porta efêmera `0` (`loopback_only`), condicionado à posse do `ControlPlaneProcessLock` ADR-0052 (`lock_required`), checagem de lock a cada requisição (`503 lock_lost`), leitura de corpo em fluxo <= 1 MiB (`413 body_too_large`) e fechamento gracioso idempotente liberando o lock.
+- **Validações:** focados 4/4 + `agent-handoff-rotation` 3/3; `npm run check`, blueprint e `diff --check`. Próx: AG-08 (rotas da API v1).
