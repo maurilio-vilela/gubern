@@ -140,9 +140,12 @@ revisão por LLM, quando houver, é adicional — nunca substitui os testes, com
   (domínios, MCP, Master, alto risco, CEO/Office, grants, Mundo das Dunas).
 - Decisão: ADR-0035. Backlog: `docs/11` linha GUB-013. Estado: `docs/25` e `docs/34`
   (registro no rebase final, arquivos quentes da Trilha A).
-- Sequência: com a matriz X1–X12 verde no motor local, as frentes dependentes
-  (integração CLI/vault de grants reais, GUB-008 classe B e GUB-016) ganham definição
-  própria — cada uma com aprovação L4 exata quando aplicável.
+- Sequência: com a matriz X1–X12 verde no motor local, a integração local gateway ↔ grants
+  duráveis ↔ `FileSecretVault` ↔ aprovação vinculada L3/L4 teve **implementação aprovada pelo
+  operador em 2026-12-22** (GUB-013, Frentes AG-17..AG-19 e cabeamento na CLI em AG-20 após
+  `C9-18`). O mapa fechado de comandos CLI e decisões exigidas vive em
+  [docs/61](61-authorization-gateway-cli-map.md). OAuth/MCP/API reais, egress de rede, grants
+  reais, GUB-008 classe B e GUB-016 Fatia 4 permanecem `PENDENTE DE APROVAÇÃO HUMANA`.
 
 ## 9. Contrato implementado na Fatia 1
 

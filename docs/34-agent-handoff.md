@@ -1440,3 +1440,8 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 
 - **Aprovação:** operador em 2026-12-22 (GUB-023 — metas locais no briefing, sem previsões, fontes externas ou envio agendado).
 - **Entrega (`src/executive-briefing.ts`, `test/executive-goals-briefing.test.ts`, `docs/59`, `ADR-0055`):** bloco aditivo `goals_progress` (omitido sem `goals`), `source`/`as_of` por meta, isolamento por workspace e janela `[period_start, period_end)`, e `"sem observações"` (`observed: null`) quando fonte vazia. Próx: AG-17 (GUB-013 mapa CLI×gateway).
+
+## Frente 234-AG — AG-17: mapa CLI/vault/grants ↔ AuthorizationGateway (GUB-013, somente doc) — 2026-12-23
+
+- **Aprovação:** operador em 2026-12-22 (GUB-013 local: mapa CLI×gateway, adaptador gateway↔vault/grants e L3/L4 vinculados; sem OAuth/MCP/rede).
+- **Entrega (`docs/61-authorization-gateway-cli-map.md`, `docs/44`, `ADR-0035`, `scripts/validate-blueprint.sh`):** tabela fechada de comandos `vault`/`routine serve`/`grant` com domínio, operação, piso L0–L4, escopo e aprovação humana exigida + ordem fail-closed do adaptador (`sync()` -> invalidação -> aprovação -> `authorize` -> `SecretLease`). Próx: AG-18 (`src/authorization-vault-adapter.ts` + matriz X1–X12).

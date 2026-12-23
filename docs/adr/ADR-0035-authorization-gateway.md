@@ -3,7 +3,7 @@
 - **Status:** Accepted (critérios de desenho e Fatia 1 local; não autoriza provider, auth/egress, credenciais, grants reais, vault ou mudança de autoridade)
 - **Date:** 2026-12-15
 - **Owners:** GUBERN Core
-- **Implementation:** Fatia 1 em `contracts/authorization-gateway.schema.json`, `src/authorization-gateway.ts` e `test/authorization-gateway.test.ts`: contrato de decisão, confirmação humana vinculada e matriz X1–X12 no motor local, sem CLI/vault/OAuth/rede. `docs/04`, `docs/08` (domínios, MCP, Master, alto risco, controles), ADR-0002 (workspaces e domínios de autoridade), ADR-0004 (runtime e fronteiras de credenciais) e ADR-0006 (office e conectores) permanecem vigentes e não são alterados no sentido.
+- **Implementation:** Fatia 1 em `contracts/authorization-gateway.schema.json`, `src/authorization-gateway.ts` e `test/authorization-gateway.test.ts`: contrato de decisão, confirmação humana vinculada e matriz X1–X12 no motor local, sem CLI/vault/OAuth/rede. **Extensão local (implementação aprovada pelo operador em 2026-12-22, AG-17..AG-19 / cabeamento CLI em AG-20 após `C9-18`):** mapa CLI/vault/grants em `docs/61-authorization-gateway-cli-map.md` e adaptador local gateway ↔ `DurableConnectorGrantStore` ↔ `FileSecretVault` ↔ `DurableApprovalFlow` L3/L4 (somente local, sem OAuth/MCP/API reais nem rede). `docs/04`, `docs/08` (domínios, MCP, Master, alto risco, controles), ADR-0002 (workspaces e domínios de autoridade), ADR-0004 (runtime e fronteiras de credenciais) e ADR-0006 (office e conectores) permanecem vigentes e não são alterados no sentido.
 
 ## Contexto
 
