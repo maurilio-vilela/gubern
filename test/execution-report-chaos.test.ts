@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, link, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -148,14 +148,31 @@ interface ChaosFixture {
   readonly reportBPath: string;
 }
 
+// AUTO-34 (C9-INV nº 1, método C9-22): one shared fixture for the whole
+// file instead of a fresh seed per vector. Top-level tests in this file
+// run sequentially and every vector restores the bytes it corrupted
+// (assertChaosCloses + the doctor/junk/semantic-tamper tests), so the
+// healthy pass that opens each vector re-proves the previous restore; the
+// file-level after() hook removes the tree once at the end. No assertion
+// weakened: before/corrupted/after healthy passes are unchanged.
+let sharedSeed: Promise<ChaosFixture> | undefined;
+after(async () => {
+  const fixture = await sharedSeed?.catch(() => undefined);
+  if (fixture) await rm(fixture.root, { recursive: true, force: true });
+});
+
+function sharedFixture(): Promise<ChaosFixture> {
+  sharedSeed ??= seed();
+  return sharedSeed;
+}
+
 // Seeds healthy coherent evidence through the store APIs themselves:
 // firmvs TASK_A queued with report A (10:00) <- review completed (10:10)
 // <- gate passed (10:20) is the addressed pair; dialogix TASK_B/report B
 // are the other workspace whose records must never be exposed by firmvs
 // readings.
-async function seed(t: test.TestContext): Promise<ChaosFixture> {
+async function seed(): Promise<ChaosFixture> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-execution-report-chaos-'));
-  t.after(async () => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'config'));
   await mkdir(join(root, 'firmvs'));
   await mkdir(join(root, 'dialogix'));
@@ -271,12 +288,12 @@ async function rewriteRaw(path: string, content: string): Promise<() => Promise<
 }
 
 test('healthy report readings are readable and workspace-isolated', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   for (const reader of Object.keys(HEALTHY)) await assertReaderHealthy(fixture, reader);
 });
 
 test('report show of an absent report fails closed without writing state', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const before = await snapshotTree(fixture.state);
   const run = capture(fixture.root, fixture.env);
   const code = await runCli(['report', 'show', REPORT_ABSENT], run.io);
@@ -334,13 +351,13 @@ const reportVectors: Record<string, (fixture: ChaosFixture) => Promise<() => Pro
 
 for (const [name, corrupt] of Object.entries(reportVectors)) {
   test('report chaos closes readings: ' + name, async (t) => {
-    const fixture = await seed(t);
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, REPORT_READERS, corrupt);
   });
 }
 
 test('report chaos: conteúdos trocados entre arquivos fecham listagem e show', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const originalA = await readFile(fixture.reportAPath, 'utf8');
   const originalB = await readFile(fixture.reportBPath, 'utf8');
   await assertChaosCloses(fixture, REPORT_READERS, async () => {
@@ -354,7 +371,7 @@ test('report chaos: conteúdos trocados entre arquivos fecham listagem e show', 
 });
 
 test('filesystem chaos: symlink, permissões amplas, hardlink, diretório disfarçado e diretório amplo fecham as leituras', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const twinPath = join(fixture.state, 'reports', REPORT_TWIN + '.json');
   const reportsDir = join(fixture.state, 'reports');
 
@@ -395,7 +412,7 @@ test('filesystem chaos: symlink, permissões amplas, hardlink, diretório disfar
 });
 
 test('doctor e alerts não carregam reports: relatório corrompido não os afeta', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   await assertReaderHealthy(fixture, 'doctor');
   await assertReaderHealthy(fixture, 'alerts');
 
@@ -415,7 +432,7 @@ test('doctor e alerts não carregam reports: relatório corrompido não os afeta
 });
 
 test('arquivos alheios ignorados não quebram nem são expostos pelas leituras', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   const junkReport = join(fixture.state, 'reports', 'junk_file.json');
   await writeFile(junkReport, JSON.stringify({ marker: JUNK_MARKER }), { mode: 0o600 });
   await writeFile(join(fixture.state, 'reports', 'notes.txt'), JUNK_MARKER, { mode: 0o600 });
@@ -429,7 +446,7 @@ test('arquivos alheios ignorados não quebram nem são expostos pelas leituras',
 });
 
 test('adulteração cruzada semanticamente válida bloqueia integration evaluate (nunca libera)', async (t) => {
-  const fixture = await seed(t);
+  const fixture = await sharedFixture();
   await assertReaderHealthy(fixture, 'integration');
 
   const cases: { name: string; path: string; mutate: (v: Record<string, any>) => void; reason: string }[] = [
