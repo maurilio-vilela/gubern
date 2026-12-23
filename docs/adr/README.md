@@ -58,3 +58,4 @@ ADRs registram decisões que afetam limites de domínio, contratos, segurança e
 - [ADR-0054 — Checkpoint persistido com âncora verificável para o `sync()` de grants duráveis (ADR-0051 Fase 2, GUB-012)](ADR-0054-grants-sync-persisted-checkpoint.md)
 - [ADR-0055 — Briefing executivo local somente leitura (GUB-023, recorte Camada 8)](ADR-0055-executive-briefing-local-readonly.md)
 - [ADR-0056 — Organization View local somente leitura (GUB-020, recorte Camada 8)](ADR-0056-organization-view-local-readonly.md)
+- [ADR-0057 — Servidor HTTP do Control Plane em loopback (`node:http`), API de workers v1 e spool durável (GUB-016 Fatia 3)](ADR-0057-control-plane-loopback-http-and-spool.md)
