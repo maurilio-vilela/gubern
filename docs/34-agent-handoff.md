@@ -1434,3 +1434,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Validações:** suíte nova `durable-connector-grants-c9-03.test.ts` 4/4 (os achados 1 e 2 vermelhos antes da correção: `open()` lançava `Revogação persistida inválida.`; campo extra/`issued_at` lixo aceitos com `checkpoint_discards=0`; o achado 3 pinado como `[ABERTA]`); focados `durable-connector-grants-c9-03` + `durable-connector-grants` + `-cov` + `durable-grants-incremental-sync` + `connector-grants` + `connector-grant-chaos` 60/60; rotação do handoff 3/3; `npm run check` exit 0 de primeira (2709 paralelos + 37/40 seriais com 3 skips de probe); `bash ./scripts/validate-blueprint.sh` verde; `git diff --check` limpo. Rotação verbatim das Frentes 176 e 177-AUTO ao archive (docs/34 em 255363 bytes).
 - **Impacto de segurança/autorização e multi-workspace:** as duas correções só estreitam a aceitação do checkpoint (documentos fora do esquema estrito agora descartam para o replay completo, que é a fonte da verdade); nenhum caminho de emissão, revogação, assinatura ou decisão é afrouxado, nenhum formato de arquivo muda, nenhum escritor novo. O achado 3 fica registrado e pinado, não corrigido por exigir desenho/aprovação (gate GUB-012). Gates humanos preservados `PENDENTE DE APROVAÇÃO HUMANA` (P8 fora do arranjo provado, GUB-012, GUB-013 CLI/vault, GUB-008 fora do arranjo, GUB-016, promoção do `v2`, ADR-0053 Fases 2–3).
 - **Próxima frente exata desta fila:** C9-04 — `src/control-plane-lock.ts` × ADR-0052 (roubo só de PID morto, posse na liberação, nenhuma porta).
+
+## Trilha B — ADR-0048 Etapa 1 no host de dono (2026-12-22)
+
+- **Entrega:** branch `feat/human-dispatch-owner`. `scripts/owner-runtime-task.mjs dispatch` chama
+  `gubern delegation dispatch <task> --as <dono> --profile <runner>` com o `OwnerRuntimeExecutionHost`
+  injetado (mesma quota e mesma recusa fora de `gubern_owner` de `run`/`retry`); docs/58 §14.
+- **Por quê:** a Etapa 2 da ADR-0048 exige a Etapa 1 provada em uso real; no VPS o runtime de
+  assinatura só entra pelo script.
+- **Validações:** `npm run check` verde (2688 testes, 0 falhas), `bash ./scripts/validate-blueprint.sh` verde.
+- **Próxima frente:** prova real da Etapa 1 no firmvs (exige aprovação do dono).

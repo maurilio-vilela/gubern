@@ -253,6 +253,11 @@ negado pela política do sandbox. Estado sem padrão de credencial e `gubern coh
 > o comportamento segue idêntico ao ADR-0047 ("nada roda sozinho"). A Etapa 1 é acionada pelo dono
 > patrocinador via `gubern delegation dispatch [task-id] --as <owner-id> --profile <id> [--workspace <ws>] [--output json]`,
 > reusando integralmente o caminho `runtime run` existente.
+>
+> **Host de dono:** no VPS, onde o runtime de assinatura entra pelo script e não pela CLI instalada,
+> a Etapa 1 roda com `node scripts/owner-runtime-task.mjs dispatch <manifesto> <perfil> <runner>
+> <task-id> <dono> [janelas]`. O script injeta o mesmo `OwnerRuntimeExecutionHost` e a mesma quota
+> de `run`/`retry` e recusa workspace fora de `gubern_owner`; a elegibilidade é toda do despacho.
 
 - **Quem dispara (proposto, em duas etapas desligadas por padrão):** primeiro um comando explícito
   do operador que despacha filhas elegíveis sob demanda, reusando o caminho `runtime run` atual;
