@@ -97,14 +97,25 @@ test('C7-16: lock órfão de PID morto também é recuperado na revisão de draf
 test('C7-16: PID vivo e PID próprio mantêm fail-closed sem tocar o lock nem o plano', { timeout: 30_000 }, async (t) => {
   const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
   t.after(async () => { sleeper.kill('SIGKILL'); });
+  // C9-21: cada chamada com dono vivo paga o deadline cheio de 2 s por
+  // desenho; os quatro cenários (2 PIDs × transição/revisão) usam locks e
+  // diretórios independentes e falham fechados sem mutação, então disputar
+  // em paralelo exercita exatamente as mesmas chamadas — só não serializa
+  // quatro esperas de relógio idênticas uma após a outra.
+  const scenarios: { dir: string; lockPath: string; content: string }[] = [];
   for (const pid of [sleeper.pid!, process.pid]) {
     const dir = await stateDir(t);
     await seedPlan(dir);
     const lockPath = lockPathOf(dir, ID);
     const content = ownerContent(pid);
     await writeFile(lockPath, content, { mode: 0o600 });
-    await assert.rejects(transitionTask(dir, ID, 'ready'), BUSY);
-    await assert.rejects(reviseDraftTaskPlan(dir, ID, { objective: 'x' }), BUSY);
+    scenarios.push({ dir, lockPath, content });
+  }
+  await Promise.all(scenarios.flatMap(({ dir }) => [
+    assert.rejects(transitionTask(dir, ID, 'ready'), BUSY),
+    assert.rejects(reviseDraftTaskPlan(dir, ID, { objective: 'x' }), BUSY),
+  ]));
+  for (const { dir, lockPath, content } of scenarios) {
     assert.equal(await readFile(lockPath, 'utf8'), content, 'lock alheio intacto');
     const onDisk = JSON.parse(await readFile(join(dir, 'plans', ID + '.json'), 'utf8')) as TaskPlan;
     assert.equal(onDisk.status, 'draft', 'plano intacto');
@@ -125,12 +136,20 @@ test('C7-16: lock corrompido ou com dono malformado falha fechado sem roubo nem 
     JSON.stringify({ pid: 0, token: randomUUID(), acquired_at: '2026-12-15T10:00:00.000Z' }) + '\n',
     '[' + JSON.stringify({ pid: deadPid, token: randomUUID(), acquired_at: '2026-12-15T10:00:00.000Z' }) + ']\n',
   ];
+  // C9-21: variantes em diretórios independentes; a graça de lock
+  // desconhecido (250 ms) de cada uma é espera de relógio, não interação —
+  // disputar em paralelo preserva cada asserção e não serializa as graças.
+  const scenarios: { index: number; dir: string; lockPath: string; content: string }[] = [];
   for (const [index, content] of variants.entries()) {
     const dir = await stateDir(t);
     await seedPlan(dir);
     const lockPath = lockPathOf(dir, ID);
     await writeFile(lockPath, content, { mode: 0o600 });
-    await assert.rejects(transitionTask(dir, ID, 'ready'), BUSY, 'variante ' + index);
+    scenarios.push({ index, dir, lockPath, content });
+  }
+  await Promise.all(scenarios.map(({ index, dir }) =>
+    assert.rejects(transitionTask(dir, ID, 'ready'), BUSY, 'variante ' + index)));
+  for (const { index, dir, lockPath, content } of scenarios) {
     assert.equal(await readFile(lockPath, 'utf8'), content, 'variante ' + index + ': lock intacto');
     const onDisk = JSON.parse(await readFile(join(dir, 'plans', ID + '.json'), 'utf8')) as TaskPlan;
     assert.equal(onDisk.status, 'draft', 'variante ' + index + ': plano intacto');

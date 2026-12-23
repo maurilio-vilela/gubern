@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCli } from '../../src/cli.js';
 import {
@@ -23,6 +23,10 @@ class LocalFakeWorkerHost implements RuntimeExecutionHost {
     // started persistidos, nenhum efeito ainda" que o R5/R3 mata no meio.
     // Sem a variável, nenhum byte muda para os demais testes deste fixture.
     if (process.env.GUBERN_RUNTIME_RESTART_SPAWN_GATE === '1') {
+      // C9-21: marcador observável de entrada no gate — o teste espera este
+      // sinal em vez de segurar uma janela fixa torcendo para o controlador
+      // já ter chegado ao bloqueio.
+      writeFileSync(join(options.worktree_path, 'spawn-gated'), '1');
       const gatePath = join(options.worktree_path, 'spawn-gate');
       while (!existsSync(gatePath)) {
         if (signal.aborted) {
