@@ -8,6 +8,7 @@ import {
 } from './producer-clock.js';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const BASE64_SIGNATURE = /^[A-Za-z0-9+/]+={0,2}$/;
 const MAX_METRICS = 128;
 const MAX_CAPABILITIES = 64;
 const MAX_PUBLICATION_BYTES = 256 * 1024;
@@ -18,6 +19,8 @@ export interface PublishedCapabilities {
   readonly published_at: string;
   readonly source_system: string;
   readonly producer_id?: string;
+  readonly key_id?: string;
+  readonly signature?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
   readonly capabilities: readonly string[];
@@ -38,6 +41,8 @@ export interface PublishedProjectContext {
   readonly published_at: string;
   readonly source_system: string;
   readonly producer_id?: string;
+  readonly key_id?: string;
+  readonly signature?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
   readonly capabilities: readonly string[];
@@ -50,6 +55,8 @@ export interface PublishedMetrics {
   readonly published_at: string;
   readonly source_system: string;
   readonly producer_id?: string;
+  readonly key_id?: string;
+  readonly signature?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
   readonly metrics: readonly PublishedMetric[];
@@ -84,6 +91,8 @@ interface PublicationIdentity {
   readonly published_at: string;
   readonly source_system: string;
   readonly producer_id?: string;
+  readonly key_id?: string;
+  readonly signature?: string;
   readonly source_updated_at: string;
   readonly classification: 'public' | 'internal';
 }
@@ -98,6 +107,17 @@ function assertPackageIdentity(
     || !isTimestamp(value.published_at) || !isTimestamp(value.source_updated_at)
     || (value.classification !== 'public' && value.classification !== 'internal')) {
     throw new Error('Identidade, proveniência, horário ou classificação inválida no ' + subject + '.');
+  }
+  const hasKeyId = 'key_id' in value && value.key_id !== undefined;
+  const hasSignature = 'signature' in value && value.signature !== undefined;
+  if (hasKeyId || hasSignature) {
+    if (!hasKeyId || !hasSignature
+      || typeof value.producer_id !== 'string' || !ID.test(value.producer_id)
+      || typeof value.key_id !== 'string' || !ID.test(value.key_id)
+      || typeof value.signature !== 'string' || !BASE64_SIGNATURE.test(value.signature)
+      || Buffer.from(value.signature, 'base64').length !== 64) {
+      throw new Error('Assinatura do produtor inválida ou incompleta no ' + subject + '.');
+    }
   }
 }
 
@@ -159,7 +179,7 @@ export function parsePublishedProjectContext(value: unknown): PublishedProjectCo
   if (!isRecord(value)) throw new Error('Pacote do Context Bridge precisa ser um objeto.');
   assertKeys(value,
     ['version', 'workspace_id', 'published_at', 'source_system', 'source_updated_at', 'classification', 'capabilities', 'metrics'],
-    ['producer_id'], 'Pacote do Context Bridge');
+    ['producer_id', 'key_id', 'signature'], 'Pacote do Context Bridge');
   assertPackageIdentity(value, 'pacote do Context Bridge');
   assertCapabilities(value, 'Capabilities do Context Bridge');
   return {
@@ -168,6 +188,8 @@ export function parsePublishedProjectContext(value: unknown): PublishedProjectCo
     published_at: value.published_at,
     source_system: value.source_system,
     ...(value.producer_id !== undefined ? { producer_id: value.producer_id as string } : {}),
+    ...(value.key_id !== undefined ? { key_id: value.key_id as string } : {}),
+    ...(value.signature !== undefined ? { signature: value.signature as string } : {}),
     source_updated_at: value.source_updated_at,
     classification: value.classification as PublishedProjectContext['classification'],
     capabilities: [...value.capabilities] as string[],
@@ -179,7 +201,7 @@ export function parsePublishedCapabilities(value: unknown, expectedWorkspaceId?:
   if (!isRecord(value)) throw new Error('Pacote de capabilities precisa ser um objeto.');
   assertKeys(value,
     ['version', 'workspace_id', 'published_at', 'source_system', 'source_updated_at', 'classification', 'capabilities'],
-    ['producer_id'], 'Pacote de capabilities');
+    ['producer_id', 'key_id', 'signature'], 'Pacote de capabilities');
   assertPackageIdentity(value, 'pacote de capabilities', expectedWorkspaceId);
   assertCapabilities(value, 'Capabilities');
   return {
@@ -188,6 +210,8 @@ export function parsePublishedCapabilities(value: unknown, expectedWorkspaceId?:
     published_at: value.published_at,
     source_system: value.source_system,
     ...(value.producer_id !== undefined ? { producer_id: value.producer_id as string } : {}),
+    ...(value.key_id !== undefined ? { key_id: value.key_id as string } : {}),
+    ...(value.signature !== undefined ? { signature: value.signature as string } : {}),
     source_updated_at: value.source_updated_at,
     classification: value.classification as PublishedCapabilities['classification'],
     capabilities: [...value.capabilities] as string[],
@@ -198,7 +222,7 @@ export function parsePublishedMetrics(value: unknown, expectedWorkspaceId?: stri
   if (!isRecord(value)) throw new Error('Pacote de métricas do Context Bridge precisa ser um objeto.');
   assertKeys(value,
     ['version', 'workspace_id', 'published_at', 'source_system', 'source_updated_at', 'classification', 'metrics'],
-    ['producer_id'], 'Pacote de métricas do Context Bridge');
+    ['producer_id', 'key_id', 'signature'], 'Pacote de métricas do Context Bridge');
   assertPackageIdentity(value, 'pacote de métricas do Context Bridge', expectedWorkspaceId);
   return {
     version: 1,
@@ -206,6 +230,8 @@ export function parsePublishedMetrics(value: unknown, expectedWorkspaceId?: stri
     published_at: value.published_at,
     source_system: value.source_system,
     ...(value.producer_id !== undefined ? { producer_id: value.producer_id as string } : {}),
+    ...(value.key_id !== undefined ? { key_id: value.key_id as string } : {}),
+    ...(value.signature !== undefined ? { signature: value.signature as string } : {}),
     source_updated_at: value.source_updated_at,
     classification: value.classification as PublishedMetrics['classification'],
     metrics: parseMetricsArray(value),
