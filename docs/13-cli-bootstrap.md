@@ -133,3 +133,17 @@ Auxiliares compartilhados sem dono único (ex.: diagnóstico de recovery
 entre doctor/recovery, `recordLocalEvent` entre ledger e runtime)
 permanecem em `src/cli.ts` até a PR que os mover provar localidade com o
 golden verde — mover é permitido, mudar semântica não.
+
+## Guia do operador (C9-26)
+
+A seção *Operator guide* do `README.md` é o guia vigente do operador para
+`briefing` (ADR-0055), `org-view` (ADR-0056), `coherence`, `vault rotate`
+(ADR-0050) e `delegation dispatch` (ADR-0048): opções obrigatórias, o que é
+somente leitura, o que recusa antes de mutar, e os limites honestos (Etapa 2
+do ADR-0048 é gancho de biblioteca sem flag na CLI; rotação não troca os
+valores dos segredos nem apaga a chave antiga). Cada exemplo foi executado num
+projeto temporário — comanda o teste `test/operator-guide-c9-26.test.ts`
+(briefing/org-view/coherence em projeto recém-inicializado, vault só com
+chaves temporárias fora do projeto, delegation dispatch só com runtime FAKE
+em processo, incluindo kill switch e replay). Mudança de comando voltada ao
+operador atualiza o guia na mesma PR e executa o exemplo novo no mesmo padrão.

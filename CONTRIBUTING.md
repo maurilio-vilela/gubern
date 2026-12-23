@@ -44,6 +44,10 @@ memory or `.Codex/` contents are available.
   between concurrent executors.
 - Add or update tests for behavior changes. Keep local runtime state, generated output and
   credentials out of commits.
+- Operator-facing CLI changes: update the operator guide in `README.md` (and
+  `docs/13`) in the same PR and execute every new example in a temporary
+  project, following `test/operator-guide-c9-26.test.ts`. Automation must
+  parse `--output json`, never the human-readable text.
 - Create a commit only after checks pass. Report the commit, changed files, checks, security
   and workspace impact, observed usage/cost, and unresolved risks.
 
