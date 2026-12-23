@@ -142,16 +142,33 @@ test('C9-23: caminho principal completo em projeto temporário com runtime/worke
   // 4) gate check sandboxado com o script fake. O probe de isolamento do
   //    bwrap falha transitoriamente sob carga (visto no CI `validate (22)`
   //    e localmente ~1/6): nesses passos, uma falha com exatamente esse
-  //    detalhe é repetida uma vez e só se o probe voltar a responder
-  //    disponível; falha determinística do sandbox reprova o probe e o
-  //    teste se pula honestamente — o fail-closed do sandbox já é pinado
+  //    detalhe é repetida e só se o probe voltar a responder disponível;
+  //    falha determinística do sandbox reprova o probe e o teste se pula
+  //    honestamente — o fail-closed do sandbox já é pinado
   //    deterministicamente nas suítes sandbox-runner.
+  //    AUTO-45 (Frente 260-AUTO): o retry único sobrevivia à falha —
+  //    sonda paralela (16 cópias) reproduziu 1 vermelha com o isolamento
+  //    sobrevivendo ao retry, e a sonda do probe isolou a causa no ramo do
+  //    exec do bwrap/prlimit (~10% por sondagem sob saturação de 24 cópias;
+  //    a enumeração /proc do baseline nunca falhou em 960 chamadas). O
+  //    retry passa a ser um laço limitado (até 3 repetições), cada uma
+  //    ancorada num probe fresco disponível; se o probe responder
+  //    indisponível em qualquer ponto — inclusive no probe final após
+  //    esgotar as repetições — o teste se pula honestamente, nunca verde
+  //    falso; se o probe disser disponível e o passo seguir falhando com
+  //    esse detalhe, o resultado vermelho é devolvido como está.
   const sandboxedStep = async (argv: string[]) => {
+    const isIsolationFailure = (r: Awaited<ReturnType<typeof cli>>): boolean =>
+      r.code !== 0 && (r.stderr + r.stdout).includes('teste de isolamento falhou');
     let result = await cli(root, env, argv);
-    if (result.code !== 0 && (result.stderr + result.stdout).includes('teste de isolamento falhou')) {
+    for (let attempt = 0; attempt < 3 && isIsolationFailure(result); attempt += 1) {
       const again = await probeSandboxTools();
       if (!again.available) return { skipped: true as const };
       result = await cli(root, env, argv);
+    }
+    if (isIsolationFailure(result)) {
+      const finalProbe = await probeSandboxTools();
+      if (!finalProbe.available) return { skipped: true as const };
     }
     return { skipped: false as const, result };
   };
