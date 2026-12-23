@@ -168,6 +168,136 @@ gubern audit <run-id>
 Implemented now: `init`, `doctor`, `workspace list/inspect/context/validate`, `plan` with `plan show/list`,
 `ledger list/verify`, `worktree create/list/remove`, local task lifecycle/queue inspection (`task list/show/ready/queue/cancel/scheduler`; `task show` read-only without creating state), a Linux sandboxed static-profile command runner (`runner doctor/profiles/run/runs`), deterministic quality gates (`gate list/check/checks`), metadata-only worktree reports (`report`/`report show` read-only without creating state), a local independent-review adapter (`review list/run/show/history`; `review show` read-only without creating state), and a workspace-scoped skills metadata registry with local content verification (`skill list/validate/verify`; `skill validate` read-only without creating state), plus a metadata-only workspace-scoped connector catalog (`connector list/validate`), and logical model routing metadata validation (`route list/validate`) plus read-only local route resolution (`route resolve`, capability/candidates as opaque unverified references, declared budget ceiling only with `--task`, never dispatch) and a local persisted declared-ceiling reservation (`route reserve`, one private metadata-only record per task+profile with an auditable fingerprint, `route.budget_reserved` ledger event, cost/quota always `unverified`, never official quota, no candidate/provider selection or dispatch) plus its explicit local release (`route release`, a separate private metadata-only release record bound by reservation id+fingerprint without rewriting the reservation, one `route.budget_released` ledger event, idempotent replay, no expiry, consumption or dispatch) and auditable partial consumption of the declared ceiling (`route consume <profile> --task <id> --amount <n> --currency <ISO>`, one append-only private record per explicit invocation chained by sequence/accumulated amount against the persisted declared ceiling, currency must equal the declared one, exactly-at-ceiling allowed and excess refused fail-closed, released/absent reservations refused, one `route.budget_consumed` ledger event, cost/quota always `unverified`, no worker-usage import, provider selection or dispatch) plus an auditable partial refund of effectively consumed amount (`route refund <profile> --task <id> --amount <n> --currency <ISO>`, one append-only private record per explicit invocation chained by sequence/refunded total against the persisted reservation, never above the gross consumed amount, released/expired/absent reservations refused fail-closed, one `route.budget_refunded` ledger event, no consumption rewritten and no money moved, cost/quota always `unverified`, no worker-usage import, provider selection or dispatch; thereafter consumption and projection use the net amount = gross − refunded, with refunded headroom re-consumable to the declared ceiling) plus a read-only effective-ceiling projection (`route budget <profile> --task <id>`, composes only the persisted reservation/release/consumption/refund records of the exact pair through the already-validated listings, revalidates the consumption and refund chains and refuses post-release or post-expiry consumptions/refunds, reports the locally accumulated net amount alongside gross consumed and refunded totals, the remaining declared ceiling and the derived state always `unverified`, and never writes a record, event or state). The reviewer runs in a separate process with a read-only worktree and returns structured findings; no reviewer worker/provider is bundled or configured by default. The skills registry does not install or execute skill content; `skill verify` compares its declared checksum against the bounded local tree. The connector catalog has only proposed/deprecated states and does not authenticate or grant access. The route catalog validates logical profiles and policy rules without selecting or invoking a provider. Gates and reviews do not complete or integrate a task. The provider-neutral `gubern.runtime.v1` adapter (`runtime run/status/list/recover`) also requires a separately installed worker; new sessions use the local v2 record for stable dispatch identity, idempotent replay and explicit `interrupted` reconciliation without changing the wire protocol. `runtime status` is read-only without creating state. Recovery inspection through doctor/recovery plan and history filters are read-only; `gubern status --stale-after <seconds> [--output json]` composes one read-only local view (workspace readiness, task counts, recovery/locks, verified ledger summary, audit gaps, freshness, operational alerts and worker-reported cost labelled `unverified`) without creating state or writing events. The connector catalog listings (`connector list|validate`) are likewise read-only and accept the same additive `--output json` projection. See the [local recovery and retention guide](docs/35-local-recovery-and-retention.md). Commands such as `run`, `wave` and `audit` remain planned, not implemented.
 
+## Operator guide — local views, vault rotation and delegation dispatch
+
+Conventions for every command below: run from an initialized project root
+(`gubern init`, or pass `--config <path>`), with workspace roots exported as
+absolute `GUBERN_WORKSPACE_*` variables; start with `gubern doctor`. Where
+listed, `--output json` is the only accepted value — automation should parse
+JSON, never the human text (at this stage that text is emitted in Portuguese).
+Every example in this section was executed in a temporary project
+(`test/operator-guide-c9-26.test.ts`); vault keys and runtime workers in those
+runs were temporary files and fakes, never real credentials or providers.
+
+### Executive briefing (read-only, ADR-0055)
+
+```bash
+gubern briefing --stale-after 3600 [--workspace <id>] [--since <iso-8601>] [--until <iso-8601>] [--output json]
+```
+
+`--stale-after <seconds>` is required. `--since` (inclusive) / `--until`
+(exclusive) select a period over ledger `recorded_at` and plan `created_at`;
+`--clock-tolerance-seconds` is an optional declared-clock tolerance (absent
+means `clock_unverified`, there is no universal default). Every number carries
+its `source` and `as_of` (task plans, the verified Event Ledger, operational
+alerts). With no local observations the briefing reports
+`"observation": "sem_observacoes"` and zeros — never "healthy" or on-target
+claims. No external source, forecast, goal or scheduled delivery is involved:
+
+```text
+Briefing executivo local (somente leitura; avaliado em 2026-12-23T08:25:05.031Z):
+  Sem observações locais sob o filtro informado (nenhum plano, evento ou alerta local).
+  Tarefas (fonte task-plans): 0 (draft=0, ready=0, queued=0, running=0, waiting_approval=0, completed=0, failed=0, cancelled=0).
+  Event Ledger (fonte event-ledger): 0 evento(s).
+```
+
+### Organization view (read-only, static HTML, ADR-0056)
+
+```bash
+gubern org-view --stale-after 3600 [--workspace <id>] [--output json]
+gubern org-view --stale-after 3600 --output html --output-file org-view.html
+```
+
+`--stale-after <seconds>` is required. Text and `--output json` create no
+state. The HTML form requires `--output-file` **inside the project root**
+(paths outside are refused) and writes exactly that one file: a single
+self-contained report with no `<script>`, no external URL/CDN resource, no
+server or port — open it from disk. All user-derived text is HTML-escaped.
+
+### Cross-coherence (read-only diagnostic, never repairs)
+
+```bash
+gubern coherence [--workspace <id>] [--output json]
+```
+
+Cross-checks local plans, Context Bridge links, budget reservations/releases/
+consumptions/refunds, the Event Ledger, agents, assignments, delegations,
+routines, memory and CEO conversations. Findings are printed with stable
+codes and their sources; fixing them is manual — the command creates,
+changes and repairs nothing, and exits `0` even when findings exist (it is a
+diagnostic, not a gate; use `gubern doctor`/`status` for the operational
+view):
+
+```text
+Coerência cruzada local (somente leitura): 0 achado(s) (planos 0; ...; estado local presente).
+Diagnóstico somente leitura: nenhum arquivo, evento ou estado foi criado, alterado ou reparado.
+```
+
+### Vault master-key rotation (local file vault, ADR-0050)
+
+Master-key files must live **outside the project and outside the state
+directory**, be `0600`, and contain 32 random bytes in hex; the active key is
+selected by `GUBERN_VAULT_KEY_FILE`. Rotation re-encrypts every entry to a new
+master key — it does not change the secret values themselves (rotate those at
+their issuers separately) and cannot reach copies outside the live state:
+
+```bash
+gubern vault init-key /path/outside-the-project/k1.key   # keep a backup of every key outside this machine
+gubern vault init-key /path/outside-the-project/k2.key
+export GUBERN_VAULT_KEY_FILE=/path/outside-the-project/k1.key
+gubern vault generate webhook/daily --workspace <ws> --domain <domain> --as <owner-id>  # secret value shown once
+gubern vault rotate /path/outside-the-project/k2.key --as <owner-id> --confirm-rotate yes [--key-id <id>] [--output json]
+export GUBERN_VAULT_KEY_FILE=/path/outside-the-project/k2.key
+gubern vault list
+```
+
+Without the exact `--confirm-rotate yes` (or `--as <owner-id>`) the rotation
+is refused **before** anything is mutated; an insecure new key (for example
+mode `0644`) is likewise refused. The old key file is never deleted or moved
+by GUBERN: switch `GUBERN_VAULT_KEY_FILE` to the new key, confirm
+`gubern vault list` works, and only then retire the old file yourself. If a
+rotation is interrupted, re-run it with the **same** new key file (and the
+same `--key-id`, if one was used) to resume idempotently; a mixed state
+refuses a different key id. This covers the local file vault only — real
+provider credentials, OAuth and grants remain separate human-gated work
+(GUB-012).
+
+### Delegation dispatch (ADR-0048)
+
+During a runtime run an agent may propose delegations. With a profile whose
+`external_content` is `none` the proposal mode is `auto` (a queued child task
+is created); otherwise it is `approval` (a pending proposal waits for the
+owner). Dispatch never approves anything:
+
+```bash
+gubern delegation list --as <owner-id> [--output json]
+gubern delegation show <proposal-id> --as <owner-id> [--output json]
+gubern delegation approve <proposal-id> --as <owner-id>   # approving only queues the child task
+gubern delegation reject <proposal-id> --as <owner-id>
+gubern worktree create <child-task-id>                    # every checkout-touching execution requires it
+gubern delegation dispatch [<child-task-id>] --as <owner-id> --profile <id> [--workspace <ws>] [--output json]
+```
+
+`dispatch` (Etapa 1) is the explicit operator command: it reuses the normal
+`runtime run` path — ceilings and risk are rechecked fail-closed at dispatch
+time, agent tasks require a protocol-v2 profile, and without a task id it
+dispatches every eligible queued child in scope. Repeating the same command
+is an idempotent replay; the worker is not started twice. To stop all
+dispatches immediately, set `GUBERN_DELEGATION_AUTO_DISPATCH_KILL=1` (the
+legacy `GUBERN_DELEGATION_AUTO_DISPATCH_DISABLED=1` is also accepted): the
+command then reports `kill_switch_active: true` with zero dispatches, and
+unset the variable to resume.
+
+Honest boundary: the Etapa 2 tick hook exists in the library
+(`RuntimeBackoffSupervisor` `delegationAutoDispatch`, off by default,
+per-workspace ceilings via programmatic config), but the CLI
+`runtime supervisor start` today wires backoff retries and routines only —
+there is no CLI flag that enables automatic tick dispatch. The worked
+example in `test/operator-guide-c9-26.test.ts` uses a FAKE in-process runtime
+adapter; a real dispatch needs your own configured runtime profile and worker
+(none is bundled). Alerts/status surface blocked delegation children
+(`delegation_dispatch_blocked`) instead of silently dropping them.
+
 ## Documentation map
 
 - [Product charter](docs/00-product-charter.md)
