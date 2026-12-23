@@ -1523,10 +1523,13 @@ async function resolveOrgViewOutputFile(
   if (parentRel === null) refuse();
   const target = join(parentReal, basename(lexical));
   const displayPath = relative(rootReal, target);
-  if (displayPath === '' || displayPath.startsWith('..')) refuse();
+  if (displayPath === '' || displayPath === '..' || displayPath.startsWith('..' + sep) || isAbsolute(displayPath)) refuse();
   try {
     const info = await lstat(target);
-    if (info.isSymbolicLink() || !info.isFile()) refuse();
+    // C9-08: destino existente precisa ser arquivo regular único — um
+    // hardlink (nlink > 1) truncaria, através do mesmo inode, um arquivo
+    // fora do projeto apontado pelo outro nome.
+    if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1) refuse();
   } catch (error) {
     if (error instanceof GubernError) throw error;
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') refuse();
