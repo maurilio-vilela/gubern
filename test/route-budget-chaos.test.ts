@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, link, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -101,9 +101,27 @@ interface ChaosFixture {
 // 10, two partial consumptions of 2.5), B (ceiling 20, one consumption of
 // 4, never addressed by the chaos vectors except as the other pair) and C
 // (ceiling 10, one consumption of 1 followed by an explicit release).
-async function seed(t: test.TestContext): Promise<ChaosFixture> {
+// AUTO-42 (C9-INV nº 2, método C9-22/AUTO-34): one shared fixture for the
+// whole file instead of a fresh seed per vector. Top-level tests and
+// subtests in this file run sequentially and every vector restores the
+// bytes it corrupted (assertChaosCloses + the residual-files cleanup at
+// the end of its test), so the healthy pass that opens each vector
+// re-proves the previous restore; the file-level after() hook removes
+// the tree once at the end. No assertion weakened: before/corrupted/
+// after healthy passes are unchanged.
+let sharedSeed: Promise<ChaosFixture> | undefined;
+after(async () => {
+  const fixture = await sharedSeed?.catch(() => undefined);
+  if (fixture) await rm(fixture.root, { recursive: true, force: true });
+});
+
+function sharedFixture(): Promise<ChaosFixture> {
+  sharedSeed ??= seed();
+  return sharedSeed;
+}
+
+async function seed(): Promise<ChaosFixture> {
   const root = await mkdtemp(join(tmpdir(), 'gubern-route-budget-chaos-'));
-  t.after(async () => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'config'));
   await mkdir(join(root, 'firmvs'));
   await writeFile(join(root, 'gubern.yaml'), rootConfig);
@@ -233,8 +251,8 @@ async function rewritten(
   return async () => { await writeFile(path, original, { mode: 0o600 }); };
 }
 
-test('chaos control: healthy projections stay read-only and isolate each pair', async (t) => {
-  const fixture = await seed(t);
+test('chaos control: healthy projections stay read-only and isolate each pair', async () => {
+  const fixture = await sharedFixture();
   const before = await snapshotTree(fixture.state);
 
   const a = await readBudget(fixture, TASK_A);
@@ -304,8 +322,8 @@ test('chaos: malformed reservation files close the addressed projection', async 
     },
   ];
   for (const chaosCase of cases) {
-    await t.test(chaosCase.name, async (t2) => {
-      const fixture = await seed(t2);
+    await t.test(chaosCase.name, async () => {
+      const fixture = await sharedFixture();
       const original = await readFile(fixture.reservationAPath, 'utf8');
       await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
         await writeFile(fixture.reservationAPath, chaosCase.mutate(original), { mode: 0o600 });
@@ -317,8 +335,8 @@ test('chaos: malformed reservation files close the addressed projection', async 
 });
 
 test('chaos: swapping reservation filenames and tampering another pair close the projection', async (t) => {
-  await t.test('nomes de arquivo das reservas A e B trocados', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('nomes de arquivo das reservas A e B trocados', async () => {
+    const fixture = await sharedFixture();
     const originalA = await readFile(fixture.reservationAPath, 'utf8');
     const originalB = await readFile(fixture.reservationBPath, 'utf8');
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
@@ -331,8 +349,8 @@ test('chaos: swapping reservation filenames and tampering another pair close the
     }, [TASK_B]);
   });
 
-  await t.test('fingerprint da reserva de outro par adulterado fecha a leitura de A', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('fingerprint da reserva de outro par adulterado fecha a leitura de A', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       return rewritten(fixture.reservationBPath, (r) => {
         r.fingerprint_sha256 = flipHex(r.fingerprint_sha256 as string);
@@ -354,8 +372,8 @@ test('chaos: malformed consumption files close the addressed projection', async 
     },
   ];
   for (const chaosCase of cases) {
-    await t.test(chaosCase.name, async (t2) => {
-      const fixture = await seed(t2);
+    await t.test(chaosCase.name, async () => {
+      const fixture = await sharedFixture();
       const original = await readFile(fixture.consumptionA1Path, 'utf8');
       await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
         await writeFile(fixture.consumptionA1Path, chaosCase.mutate(original), { mode: 0o600 });
@@ -365,8 +383,8 @@ test('chaos: malformed consumption files close the addressed projection', async 
     });
   }
 
-  await t.test('consumo do outro par com campo extra fecha a listagem inteira', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('consumo do outro par com campo extra fecha a listagem inteira', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       return rewritten(fixture.consumptionB1Path, (r) => { r.sentinel_extra = 'EXTRA76'; });
     }, [TASK_B]);
@@ -374,8 +392,8 @@ test('chaos: malformed consumption files close the addressed projection', async 
 });
 
 test('chaos: consumption chain breaks close the projection', async (t) => {
-  await t.test('primeiro consumo removido deixa sequência com lacuna', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('primeiro consumo removido deixa sequência com lacuna', async () => {
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.consumptionA1Path, 'utf8');
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       await rm(fixture.consumptionA1Path);
@@ -384,8 +402,8 @@ test('chaos: consumption chain breaks close the projection', async (t) => {
     });
   });
 
-  await t.test('consumo rival duplicando a sequência 1 fecha a listagem', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('consumo rival duplicando a sequência 1 fecha a listagem', async () => {
+    const fixture = await sharedFixture();
     const reservations = await listRouteBudgetReservations(fixture.state);
     const reservationA = reservations.find((r) => r.reservation_id === fixture.reservationIdA)!;
     const rival = buildRouteBudgetConsumption({
@@ -398,8 +416,8 @@ test('chaos: consumption chain breaks close the projection', async (t) => {
     });
   });
 
-  await t.test('consumo vinculado ao fingerprint da reserva de outro par', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('consumo vinculado ao fingerprint da reserva de outro par', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       return rewritten(fixture.consumptionA1Path, (r) => {
         r.fingerprint_sha256 = fixture.fingerprintB;
@@ -412,15 +430,15 @@ test('chaos: consumption chain breaks close the projection', async (t) => {
     }, [TASK_B]);
   });
 
-  await t.test('workspace ecoado divergente no consumo', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('workspace ecoado divergente no consumo', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       return rewritten(fixture.consumptionA1Path, (r) => { r.workspace_id = 'dialogix'; });
     });
   });
 
-  await t.test('moeda divergente do teto com vínculo recalculado', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('moeda divergente do teto com vínculo recalculado', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       return rewritten(fixture.consumptionA1Path, (r) => {
         r.currency = 'BRL';
@@ -433,8 +451,8 @@ test('chaos: consumption chain breaks close the projection', async (t) => {
     });
   });
 
-  await t.test('cadeia coerente acima do teto declarado', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('cadeia coerente acima do teto declarado', async () => {
+    const fixture = await sharedFixture();
     const second = JSON.parse(await readFile(fixture.consumptionA2Path, 'utf8')) as Record<string, unknown>;
     const over = {
       ...second,
@@ -452,8 +470,8 @@ test('chaos: consumption chain breaks close the projection', async (t) => {
     });
   });
 
-  await t.test('arquivos de consumo de A e B trocados', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('arquivos de consumo de A e B trocados', async () => {
+    const fixture = await sharedFixture();
     const originalA = await readFile(fixture.consumptionA1Path, 'utf8');
     const originalB = await readFile(fixture.consumptionB1Path, 'utf8');
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
@@ -468,8 +486,8 @@ test('chaos: consumption chain breaks close the projection', async (t) => {
 });
 
 test('chaos: release corruption and post-release consumption close the projection', async (t) => {
-  await t.test('baixa truncada', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('baixa truncada', async () => {
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.releaseCPath, 'utf8');
     await assertChaosCloses(fixture, TASK_C, 'released', async () => {
       await writeFile(fixture.releaseCPath, original.slice(0, 30), { mode: 0o600 });
@@ -477,8 +495,8 @@ test('chaos: release corruption and post-release consumption close the projectio
     }, [TASK_A]);
   });
 
-  await t.test('fingerprint da baixa adulterado', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('fingerprint da baixa adulterado', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_C, 'released', async () => {
       return rewritten(fixture.releaseCPath, (r) => {
         r.fingerprint_sha256 = flipHex(r.fingerprint_sha256 as string);
@@ -486,8 +504,8 @@ test('chaos: release corruption and post-release consumption close the projectio
     });
   });
 
-  await t.test('reservation_id da baixa adulterado', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('reservation_id da baixa adulterado', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_C, 'released', async () => {
       return rewritten(fixture.releaseCPath, (r) => {
         r.reservation_id = flipHex(r.reservation_id as string);
@@ -495,15 +513,15 @@ test('chaos: release corruption and post-release consumption close the projectio
     });
   });
 
-  await t.test('workspace ecoado divergente na baixa', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('workspace ecoado divergente na baixa', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_C, 'released', async () => {
       return rewritten(fixture.releaseCPath, (r) => { r.workspace_id = 'dialogix'; });
     });
   });
 
-  await t.test('segunda baixa divergente para a mesma reserva', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('segunda baixa divergente para a mesma reserva', async () => {
+    const fixture = await sharedFixture();
     const divergentReservation = reservationFor(TASK_C, 99);
     assert.equal(divergentReservation.reservation_id, fixture.reservationIdC);
     assert.notEqual(divergentReservation.fingerprint_sha256, fixture.fingerprintC);
@@ -517,8 +535,8 @@ test('chaos: release corruption and post-release consumption close the projectio
     });
   });
 
-  await t.test('consumo com timestamp posterior à baixa', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('consumo com timestamp posterior à baixa', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_C, 'released', async () => {
       return rewritten(fixture.consumptionC1Path, (r) => {
         r.consumed_at = '2999-01-01T00:00:00.000Z';
@@ -528,8 +546,8 @@ test('chaos: release corruption and post-release consumption close the projectio
 });
 
 test('chaos: filesystem-level tampering of the records directory closes the projection', async (t) => {
-  await t.test('reserva substituída por symlink', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('reserva substituída por symlink', async () => {
+    const fixture = await sharedFixture();
     const original = await readFile(fixture.reservationAPath, 'utf8');
     const outside = join(fixture.root, 'outside.json');
     await writeFile(outside, original, { mode: 0o600 });
@@ -543,24 +561,24 @@ test('chaos: filesystem-level tampering of the records directory closes the proj
     });
   });
 
-  await t.test('reserva com permissões amplas', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('reserva com permissões amplas', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       await chmod(fixture.reservationAPath, 0o644);
       return async () => { await chmod(fixture.reservationAPath, 0o600); };
     });
   });
 
-  await t.test('diretório de registros com permissões amplas', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('diretório de registros com permissões amplas', async () => {
+    const fixture = await sharedFixture();
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       await chmod(fixture.directory, 0o755);
       return async () => { await chmod(fixture.directory, 0o700); };
     });
   });
 
-  await t.test('segundo nome por hardlink para a mesma reserva', async (t2) => {
-    const fixture = await seed(t2);
+  await t.test('segundo nome por hardlink para a mesma reserva', async () => {
+    const fixture = await sharedFixture();
     const twin = join(fixture.directory, 'f'.repeat(64) + '.json');
     await assertChaosCloses(fixture, TASK_A, 'partially_consumed', async () => {
       await link(fixture.reservationAPath, twin);
@@ -569,8 +587,8 @@ test('chaos: filesystem-level tampering of the records directory closes the proj
   });
 });
 
-test('chaos: residual temporary and stray files are never exposed as records', async (t) => {
-  const fixture = await seed(t);
+test('chaos: residual temporary and stray files are never exposed as records', async () => {
+  const fixture = await sharedFixture();
   const directory = fixture.directory;
   const temporary = join(directory, '.' + fixture.reservationIdB + '.11111111-1111-4111-8111-111111111111.tmp');
   const stray = join(directory, 'rascunho.json');
@@ -585,4 +603,8 @@ test('chaos: residual temporary and stray files are never exposed as records', a
   assert.equal(healthy.run.output().stdout.includes(fixture.reservationIdB), false);
   assert.deepEqual(await snapshotTree(fixture.state), before);
   assert.equal((await stat(directory)).mode & 0o077, 0);
+  // AUTO-42: shared fixture — remove this vector's own stray files so the
+  // seeded state is healthy again for any later vector.
+  await rm(temporary);
+  await rm(stray);
 });
