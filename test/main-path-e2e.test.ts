@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli, profile } from './fixtures/agent-project.js';
 import { DurableAgentRoster } from '../src/agent-roster.js';
+import { probeSandboxTools } from '../src/sandbox-runner.js';
 import type { RuntimeAdapter, RuntimeStartOptions } from '../src/runtime-adapter.js';
 
 /**
@@ -24,15 +25,13 @@ import type { RuntimeAdapter, RuntimeStartOptions } from '../src/runtime-adapter
 const execFileAsync = promisify(execFile);
 const OWNER = { type: 'owner', id: 'owner-user' } as const;
 
-const FAKE_GATE = "console.log('fake-gate ok');\n";
+const FAKE_GATE = "print('fake-gate ok')\n";
 const FAKE_REVIEWER = [
-  "let data = '';",
-  "process.stdin.on('data', (d) => { data += d; });",
-  "process.stdin.on('end', () => {",
-  "  const req = JSON.parse(data.trim().split('\\n')[0]);",
-  "  console.log(JSON.stringify({ protocol: 'gubern.review.v1', type: 'result',",
-  '    review_id: req.review_id, task_id: req.task.task_id, reviewer_id: req.reviewer_id, findings: [] }));',
-  '});',
+  'import json, sys',
+  "req = json.loads(sys.stdin.read().strip().splitlines()[0])",
+  "print(json.dumps({'protocol': 'gubern.review.v1', 'type': 'result',",
+  "  'review_id': req['review_id'], 'task_id': req['task']['task_id'],",
+  "  'reviewer_id': req['reviewer_id'], 'findings': []}))",
   '',
 ].join('\n');
 
@@ -57,7 +56,8 @@ function fakeAdapter(): () => RuntimeAdapter {
 }
 
 test('C9-23: caminho principal completo em projeto temporário com runtime/worker FAKE', async (t) => {
-  if (process.platform !== 'linux' || process.getuid?.() === 0) return t.skip('Linux non-root only (sandbox)');
+  const probe = await probeSandboxTools();
+  if (!probe.available) return t.skip('Sandbox indisponível neste ambiente: ' + probe.detail);
 
   const root = await mkdtemp(join(tmpdir(), 'gubern-main-path-'));
   t.after(async () => rm(root, { recursive: true, force: true }));
@@ -67,8 +67,8 @@ test('C9-23: caminho principal completo em projeto temporário com runtime/worke
     await execFileAsync('git', args, { cwd: repository });
   }
   await writeFile(join(repository, 'README.md'), '# fixture\n');
-  await writeFile(join(repository, 'fake-gate.mjs'), FAKE_GATE);
-  await writeFile(join(repository, 'fake-reviewer.mjs'), FAKE_REVIEWER);
+  await writeFile(join(repository, 'fake-gate.py'), FAKE_GATE);
+  await writeFile(join(repository, 'fake-reviewer.py'), FAKE_REVIEWER);
   await execFileAsync('git', ['add', '.'], { cwd: repository });
   await execFileAsync('git', ['commit', '-m', 'fixture'], { cwd: repository });
   const env = { GUBERN_WORKSPACE_FIRMVS: repository };
@@ -99,8 +99,8 @@ test('C9-23: caminho principal completo em projeto temporário com runtime/worke
   await writeFile(join(state, 'runner-profiles.yaml'), [
     'version: 1', 'profiles:',
     ...profileYaml('local-v2', '/usr/bin/python3', ['"/workspace/worker.py"'], ['    protocol_version: 2']),
-    ...profileYaml('local-gate', '/usr/bin/node', ['"/workspace/fake-gate.mjs"']),
-    ...profileYaml('local-reviewer', '/usr/bin/node', ['"/workspace/fake-reviewer.mjs"']),
+    ...profileYaml('local-gate', '/usr/bin/python3', ['"/workspace/fake-gate.py"']),
+    ...profileYaml('local-reviewer', '/usr/bin/python3', ['"/workspace/fake-reviewer.py"']),
     '',
   ].join('\n'), { mode: 0o600 });
   await writeFile(join(state, 'gates.yaml'), [
