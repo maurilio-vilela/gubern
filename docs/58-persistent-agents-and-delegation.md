@@ -326,7 +326,8 @@ Build `8288010`, anterior à correção acima, com o worker de assinatura real p
 | `gubern coherence` | 0 achados |
 
 O worktree da filha foi criado à mão antes do despacho, que não o cria. A quota conferida nesse build
-foi a do host de dono, em memória por processo; a ligação abaixo passou a usá-la no despachante. A Etapa 2 não foi exercitada com worker real e continua desligada; ligá-la é decisão do dono.
+foi a do host de dono, em memória por processo; a ligação abaixo passou a usá-la no despachante. A Etapa 2 foi
+provada depois, no fim desta seção.
 
 ### Etapa 2 ligada ao supervisor, desligada por padrão
 
@@ -354,5 +355,26 @@ workspaces:
 - **Desligar:** `enabled: false` ou `global_kill_switch: true` valem no tick seguinte, sem reiniciar.
   A variável `GUBERN_DELEGATION_AUTO_DISPATCH_KILL` só é lida na partida do processo.
 - **Execução em série:** o tick espera cada filha terminar; rotinas e backoff aguardam nesse tempo.
-- **Provado até aqui:** testes com adapter falso (`test/supervisor-delegation-dispatch.test.ts`). O
-  despacho automático ainda não rodou com worker real.
+- **Provado até aqui:** testes com adapter falso (`test/supervisor-delegation-dispatch.test.ts`) e a
+  prova real abaixo.
+
+### Prova real da Etapa 2 (2026-12-25, firmvs)
+
+Build `9c85d5e`, worker de assinatura real por `scripts/owner-runtime-task.mjs supervise` em primeiro
+plano, ciclos de 30 s, lote e concorrência de 1, repositório de teste `owner-sandbox`. O dono aprovou
+`prop-0ec1ecbedc857661` (CEO para `cto`) antes da partida:
+
+| Verificação | Resultado |
+| --- | --- |
+| `global_kill_switch: true` com a filha pendente, 2 ciclos | nenhum despacho, sessão ou recusa nova |
+| Kill switch desligado no arquivo, sem reiniciar | o ciclo seguinte criou o worktree e despachou `task_286e1b38-…`; sessão `93405e6d-…` `succeeded` em 19 s, custo estimado de 0,205 USD (teto 1 USD) |
+| Mais 2 ciclos ligados | nenhuma sessão ou despacho novo; as duas filhas antigas também não se repetiram |
+| `enabled: false` com o supervisor ativo, 1 ciclo | nenhum despacho; não havia filha pendente nesse momento |
+| Cota durável | um `auto_turn`, um `start` permitido e um `finish` |
+| Escopo no worktree da filha | só `docs/supervisor.md` criado, além do journal do worker |
+| SIGTERM | saída 0, sem lock nem processo restante |
+| `ledger verify` e `gubern coherence` | 66 eventos íntegros, 0 achados |
+
+A prova terminou com `global_kill_switch: true` e `enabled: false` no arquivo do VPS, sem supervisor
+em execução. Não foram exercitados com worker real: várias filhas na fila, cota esgotada, queda do
+processo durante a execução e operação contínua. Manter o supervisor ligado é decisão do dono.
