@@ -253,7 +253,9 @@ async function loadUsableAutoDispatch(project: ProjectConfig, io: CliIO): Promis
 async function autoDispatchTick(project: ProjectConfig, adapter: RuntimeAdapter, io: CliIO, stopRequested: () => boolean): Promise<void> {
   const config = await loadUsableAutoDispatch(project, io);
   if (enabledAutoDispatchWorkspaces(config).length === 0) return;
-  const { gate, profileId } = io.ownerQuota!;
+  const { gate, profileId, staleExecutionMs } = io.ownerQuota!;
+  // A vaga de uma execução que caiu vence com o supervisor em execução; só na partida, ela ficaria presa.
+  if (staleExecutionMs !== undefined) await gate.recoverStale(staleExecutionMs, 'supervisor');
   const dispatcher = await DelegationAutoDispatcher.open(project.stateDirectory, {
     config,
     env: io.env,

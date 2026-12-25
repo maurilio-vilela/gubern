@@ -39,7 +39,12 @@ export interface CliIO {
   signal?: AbortSignal;
   onListening?: (port: number) => void;
   /** Controle de cota do dono, injetado pelo host de assinatura (scripts/owner-runtime-task.mjs). */
-  ownerQuota?: { readonly gate: DurableOwnerQuotaGate; readonly profileId: string };
+  ownerQuota?: {
+    readonly gate: DurableOwnerQuotaGate;
+    readonly profileId: string;
+    /** Idade a partir da qual o supervisor libera, a cada tick, a vaga de uma execução cujo processo caiu. */
+    readonly staleExecutionMs?: number;
+  };
 }
 export interface Workspace {
   id: string;

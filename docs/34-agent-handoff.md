@@ -1177,3 +1177,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
   nenhum supervisor em execução.
 - **Risco residual:** fila com várias filhas, cota esgotada, queda durante a execução e operação
   contínua não foram exercitados com worker real. Manter o supervisor ligado é decisão do dono.
+
+## Trilha B — ADR-0048 Etapa 2: fila, cota esgotada e queda (2026-12-25)
+
+- **Entrega:** branch `feat/human-stage2-resilience`. Testes com host falso para três filhas na fila,
+  cota esgotada e SIGKILL do supervisor no meio de uma filha (processo próprio, sessões reais).
+- **Correções:** filha já encerrada não ocupa mais vaga de concorrência no mesmo tick (gerava recusa e
+  alerta falsos com lote maior que a concorrência); a vaga de cota de uma execução caída vence a cada
+  tick, não só na partida do supervisor.
+- **Risco residual:** nada disso rodou com worker real; o VPS segue em `9c85d5e`, sem estas correções e
+  com o despacho automático desligado. Operação contínua não foi exercitada.
