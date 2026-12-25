@@ -887,7 +887,10 @@ export class DelegationAutoDispatcher {
         continue;
       }
       dispatchedPerWorkspace.set(plan.workspace_id, batchIndex);
-      activeByWorkspace.set(plan.workspace_id, (activeByWorkspace.get(plan.workspace_id) ?? 0) + 1);
+      // O executor drena a filha até o fim: só ocupa vaga se a sessão continuar ativa (§4, simultaneidade).
+      if (ACTIVE_RUNTIME_STATUSES.has(execution.status)) {
+        activeByWorkspace.set(plan.workspace_id, (activeByWorkspace.get(plan.workspace_id) ?? 0) + 1);
+      }
       dispatched.push({
         dispatch_id: candidate.dispatch_id,
         proposal_id: candidate.proposal.proposal_id,

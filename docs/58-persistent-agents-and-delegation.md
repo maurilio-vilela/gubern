@@ -351,7 +351,14 @@ workspaces:
   iniciar com algum workspace ligado, porque não tem o controle de cota.
 - **Cota:** o script usa o `DurableOwnerQuotaGate` em todos os comandos. Execuções manuais e do
   supervisor dividem as janelas, inclusive após reinício. As do supervisor contam como automáticas
-  (`max_auto_turns`). Uma execução cujo processo caiu ocupa a vaga por até 75 minutos.
+  (`max_auto_turns`). Uma execução cujo processo caiu ocupa a vaga por até 75 minutos;
+  o supervisor a libera a cada tick, sem precisar reiniciar. Com a cota esgotada, a filha espera com
+  uma única recusa (`owner_quota_denied`) e roda quando a janela abre.
+- **Queda no meio de uma filha:** ela nunca é repetida sozinha. A sessão sem término conhecido segura
+  a vaga de concorrência e as outras filhas são recusadas (`concurrency_limit_reached`) até o dono
+  confirmar a parada com `gubern runtime recover <sessão> --confirm-process-stopped yes`. A fila volta
+  depois disso, quando a vaga de cota também vencer. Repetir a filha caída é decisão do dono
+  (`runtime retry`).
 - **Desligar:** `enabled: false` ou `global_kill_switch: true` valem no tick seguinte, sem reiniciar.
   A variável `GUBERN_DELEGATION_AUTO_DISPATCH_KILL` só é lida na partida do processo.
 - **Execução em série:** o tick espera cada filha terminar; rotinas e backoff aguardam nesse tempo.
@@ -376,5 +383,6 @@ plano, ciclos de 30 s, lote e concorrência de 1, repositório de teste `owner-s
 | `ledger verify` e `gubern coherence` | 66 eventos íntegros, 0 achados |
 
 A prova terminou com `global_kill_switch: true` e `enabled: false` no arquivo do VPS, sem supervisor
-em execução. Não foram exercitados com worker real: várias filhas na fila, cota esgotada, queda do
+em execução. Não foram exercitados com worker real (os três primeiros só com host falso, em
+`test/supervisor-delegation-dispatch.test.ts`): várias filhas na fila, cota esgotada, queda do
 processo durante a execução e operação contínua. Manter o supervisor ligado é decisão do dono.

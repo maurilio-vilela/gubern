@@ -105,6 +105,6 @@ const cliArgs = command === 'supervise'
   : command === 'dispatch'
     ? ['delegation', 'dispatch', taskId, '--as', ownerId, '--profile', runnerId]
     : ['runtime', 'retry', taskId, '--profile', runnerId, '--confirm-process-stopped', 'yes', '--confirm-unknown-effects', 'yes'];
-const code = await runCli(cliArgs, { ownerQuota: { gate: quota, profileId: profile.id } }, () => new SandboxedNdjsonRuntimeAdapter(host));
+const code = await runCli(cliArgs, { ownerQuota: { gate: quota, profileId: profile.id, staleExecutionMs: STALE_EXECUTION_MS } }, () => new SandboxedNdjsonRuntimeAdapter(host));
 process.stdout.write(JSON.stringify({ quota_audit: quota.auditLog.slice(auditedBefore).map(({ event, reason }) => ({ event, reason })) }) + '\n');
 process.exit(code);
