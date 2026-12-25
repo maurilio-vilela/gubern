@@ -1167,3 +1167,13 @@ estiver estourada e deve ser reavaliada quando ela for restabelecida:
 - **Risco residual:** o despacho automático ainda não rodou com worker real. O VPS segue em `8288010`;
   atualizá-lo e ligar a Etapa 2 lá são decisões separadas do dono.
 - **Rotação:** dez seções da Trilha B de 2026-12-15/16 movidas sem alteração para o arquivo.
+
+## Trilha B — prova real da ADR-0048 Etapa 2 no firmvs (2026-12-25)
+
+- **Entrega:** branch `feat/human-stage2-proof`, só documentação. O supervisor despachou sozinho uma
+  filha aprovada, com worker real, uma única vez; o kill switch pelo arquivo segurou a filha pendente
+  e a liberou sem reiniciar (docs/58 §14).
+- **VPS:** GUBERN em `9c85d5e` (backup `app.8288010.bak`); despacho automático desligado no arquivo e
+  nenhum supervisor em execução.
+- **Risco residual:** fila com várias filhas, cota esgotada, queda durante a execução e operação
+  contínua não foram exercitados com worker real. Manter o supervisor ligado é decisão do dono.
